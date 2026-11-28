@@ -1419,10 +1419,8 @@ function chipBox(head) {
 function placeStatusChip(el) {
 	var head = document.getElementById('modemname');
 	if (!head) { return; }
-	var box = chipBox(head), meta = box.parentNode;
-	if (el.id === 'stale-mark') {
-		if (el.nextSibling !== box) { meta.insertBefore(el, box); }
-	} else if (el.parentNode !== meta) { meta.appendChild(el); }
+	var meta = chipBox(head).parentNode;
+	if (el.parentNode !== meta) { meta.appendChild(el); }
 }
 
 function renderVidPid(json) {
@@ -1455,7 +1453,8 @@ function renderProtoChip(json) {
 		if (!adm) {
 			adm = routerAdminIcon(gw);
 			adm.id = 'router-admin-link';
-			head.insertBefore(adm, document.getElementById('modemname-text') || head.firstChild);
+			var name = document.getElementById('modemname-text');
+			name.parentNode.insertBefore(adm, name);
 		}
 		adm.href = 'http://' + gw + '/';
 		adm.title = _('Open its admin page (%s)').format(gw);
@@ -2661,31 +2660,16 @@ function applyMetrics(json) {
 					}
 
 					(function() {
-						var head = document.getElementById('modemname');
-						if (!head) { return; }
-						var age = parseInt(json.age, 10);
 						var mark = document.getElementById('stale-mark');
-						if (isNaN(age) || age <= 10) { if (mark) { mark.remove(); } return; }
+						if (!mark) { return; }
+						var age = parseInt(json.age, 10);
+						mark.hidden = !(age > 10);
+						if (mark.hidden) { return; }
 						var txt = (age < 120)
 							? _('Data has not been updated for %d s (shown from the last snapshot)').format(age)
 							: _('Data has not been updated for %d min (shown from the last snapshot)').format(Math.round(age / 60));
-						if (mark) {
-							mark.title = txt;
-							var mi = mark.querySelector('img');
-							if (mi) { mi.title = txt; }
-							placeStatusChip(mark);
-							return;
-						}
-						mark = head.appendChild(E('span', {
-							'id': 'stale-mark', 'title': txt,
-							'class': 'tg-status-chip', 'style': 'opacity:.55'
-						}, [
-							E('img', {
-								'src': mutil.icon('icons/5gmodem/cloading.svg'), 'title': txt, 'alt': '⌛',
-								'style': 'width:12px;height:12px'
-							})
-						]));
-						placeStatusChip(mark);
+						mark.title = txt;
+						mark.firstElementChild.title = txt;
 					}());
 
 					if (document.getElementById('temp')) {
@@ -3272,8 +3256,19 @@ simDialog: baseclass.extend({
 				}, _('☰')),
 			]),
 
-			E('h3', { 'id': 'modemname', 'style': 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; display:flow-root;' }, [
-				E('span', { 'id': 'modemname-text' }, _('Modem'))
+			E('h3', { 'id': 'modemname', 'style': 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;' }, [
+				E('span', { 'id': 'modemtitle' }, [
+					E('span', { 'id': 'modemname-text' }, _('Modem'))
+				]),
+				E('span', { 'id': 'modemmeta' }, [
+					E('span', { 'id': 'stale-mark', 'class': 'tg-status-chip', 'hidden': true, 'style': 'opacity:.55' }, [
+						E('img', {
+							'src': mutil.icon('icons/5gmodem/cloading.svg'), 'alt': '⌛',
+							'style': 'width:12px;height:12px'
+						})
+					]),
+					E('span', { 'id': 'modemchips' })
+				])
 			]),
 
 			E('div', { 'class': 'tginfo-general' }, [

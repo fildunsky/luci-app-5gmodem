@@ -409,7 +409,8 @@ function updBarPaint() {
 	var fill = byId('upd-fill');
 	if (!fill) { return false; }
 	fill.style.width = updBar.pos.toFixed(1) + '%';
-	updLine('upd-ptext', Math.round(updBar.pos) + '%' + (updBar.text ? ' · ' + updBar.text : ''));
+	updSet('upd-percent', Math.round(updBar.pos) + '%');
+	updLine('upd-ptext', updBar.text);
 	return true;
 }
 
@@ -432,7 +433,7 @@ function updBarReset() {
 	updBar.text = '';
 }
 
-// The progress bar takes the place of the small line (same slot, same height).
+// The progress bar takes the place of the small status line.
 function updProgress(d) {
 	var box = byId('upd-sub');
 	if (!box) { return; }
@@ -1059,11 +1060,13 @@ return view.extend({
 						E('span', { 'class': 'tg-set-subt', 'id': 'upd-subt' }, []),
 						E('span', { 'class': 'tg-set-prog' }, [
 							E('span', { 'class': 'tg-updprog' }, [ E('span', { 'id': 'upd-fill', 'class': 'tg-updfill' }) ]),
-							E('span', { 'id': 'upd-ptext', 'class': 'tg-set-pt' }, [])
+							E('span', { 'class': 'tg-set-pt' }, [
+								E('span', { 'id': 'upd-percent' }, []),
+								E('span', { 'id': 'upd-ptext', 'class': 'tg-set-progress-label' }, [])
+							])
 						])
 					]),
-					// the one action button, under the status lines: fixed rows above it, so it
-					// never moves, and away from the pill so the two do not merge
+					// Keep the action under the status and away from the pill.
 					E('div', { 'class': 'tg-set-act' }, [ updBtn ])
 				]),
 				E('div', { 'class': 'tginfo-right' }, [

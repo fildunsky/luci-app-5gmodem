@@ -7,10 +7,8 @@
   --tg-set-bad: #e5484d;
   --tg-set-line: rgba(128,128,128,.28);
 }
-/* Update card. Three fixed one-line slots (caption, state, detail or progress) and the one
-   action button under them, the pill alone on the right; the version in the text links to
-   its release. Slots keep their height in every
-   state and the button keeps its size, so nothing moves while checking or installing. */
+/* Keep the caption, state and detail compact. On mobile the progress label wraps
+   below the bar and percentage. */
 .tg-set-ico { color: var(--tg-accent); }
 .tg-set-ico { display: flex; flex-direction: column; align-items: center; }
 /* the gear spins in its own fixed square box, centred, so it turns around its own centre */
@@ -28,6 +26,7 @@
 .tg-set-prog .tg-updprog { display: block; flex: 0 0 min(160px, 40%); margin: 0; }
 .tg-set-prog .tg-updfill { display: block; }
 .tg-set-pt { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tg-muted); font-variant-numeric: tabular-nums; }
+.tg-set-progress-label:not(:empty)::before { content: " · "; white-space: pre; }
 
 .tg-set-head .tginfo-right { flex: none; gap: 6px; }
 .tg-set-act { display: flex; justify-content: flex-start; margin-top: 10px; }
@@ -155,6 +154,12 @@
   /* the pill moves to the title row, the right column has nothing left */
   .tg-set-head .tginfo-right { display: none; }
   .tg-set-title .tg-set-pillm { display: inline-flex; }
+  .tg-set-head .tginfo-status > .tg-set-sub.prog { height: auto; white-space: normal; }
+  .tg-set-sub.prog > .tg-set-prog { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; height: auto; color: var(--tg-muted); font-variant-numeric: tabular-nums; }
+  .tg-set-prog .tg-updprog { max-width: none; }
+  .tg-set-prog .tg-set-pt { display: contents; }
+  .tg-set-progress-label { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .tg-set-progress-label::before { display: none; }
   .tg-set-cell select { max-width: none; }
   .tg-set-sec[data-tgset="look"] > .cbi-section-node { grid-template-columns: minmax(0, 1fr); }
   .tg-wl-row { grid-template-columns: 18px minmax(0, 1fr) auto; }

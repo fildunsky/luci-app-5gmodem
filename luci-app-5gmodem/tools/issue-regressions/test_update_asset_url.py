@@ -15,11 +15,16 @@ from test_runtime_audit import SHARE, function, shell
 LOG_ARGS = '''#!/bin/sh
 printf '%s\\n' "$(basename "$0") $*" >> "$LOG"
 o=""
+proxy=0
 while [ $# -gt 0 ]; do
-	case "$1" in -qO|-o) o="$2"; shift ;; esac
+	case "$1" in -qO|-o) o="$2"; shift ;; -x) proxy=1; shift ;; esac
 	shift
 done
 [ "$(basename "$0")" = wget ] && [ "$MODE" = direct_fails ] && exit 4
+if [ "$(basename "$0")" = curl ] && [ "$MODE" = curl_idle ] && [ "$proxy" = 0 ]; then
+	printf 'incomplete' > "$o"
+	exit 28
+fi
 [ "$o" = /dev/null ] && exit 0
 if [ -n "$o" ] && [ "$o" != - ]; then printf 'pkg' > "$o"; else printf 'pkg'; fi
 '''
@@ -30,11 +35,12 @@ class UpdateAssetUrl(unittest.TestCase):
         src = (SHARE / 'update.sh').read_text()
         self.assertIn("jsonfilter -e \"@.assets[@.name='$NAME'].url\"", src)
         self.assertIn('ACC="Accept: application/octet-stream"', src)
-        self.assertIn('net_fetch 120 "$URL" "$F" "$ACC"', src)
+        self.assertIn('net_fetch 120 "$URL" "$F" "$ACC" download', src)
+        self.assertIn('net_fetch 60 "$MTK_URL" "$MTK_FILE" "" download', src)
         self.assertRegex(src, r"notes-\$2\.txt'\]\.url\"")
         self.assertIn('net_fetch 4 "$_nl_url" "" "Accept: application/octet-stream" check', src)
 
-    def run_fetch(self, mode, out, header='Accept: application/octet-stream'):
+    def run_fetch(self, mode, out, header='Accept: application/octet-stream', transfer=''):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             (d / 'bin').mkdir()
@@ -50,7 +56,8 @@ class UpdateAssetUrl(unittest.TestCase):
                 'net_proxy_port() { echo 7890; }',
                 'net_alt_paths() { echo "-x http://127.0.0.1:7890"; }',
                 function('_nf_wget', 'lib.sh'), function('_nf_remaining', 'lib.sh'), function('net_fetch', 'lib.sh'),
-                f'net_fetch 120 https://api.example/assets/1 "{target}" {'"' + header + '"' if header else ''}; echo "rc=$?"',
+                f'net_fetch 120 https://api.example/assets/1 "{target}" "{header}" "{transfer}"; echo "rc=$?"',
+                f'[ ! -f "{target}" ] || cat "{target}"',
             ])
             r = shell(src, env)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -71,6 +78,37 @@ class UpdateAssetUrl(unittest.TestCase):
             self.assertEqual(len(curls), 2, log)  # probe and download
             for l in curls:
                 self.assertIn('-H Accept: application/octet-stream', l)
+
+    def test_package_download_prefers_curl_with_a_short_idle_limit(self):
+        stdout, log = self.run_fetch('ok', True, transfer='download')
+        self.assertEqual(stdout.strip(), 'rc=0\npkg')
+        self.assertEqual(len(log), 1, log)
+        self.assertTrue(log[0].startswith('curl '), log)
+        self.assertIn('--connect-timeout 8 --speed-limit 1 --speed-time 10 -m 120', log[0])
+
+    def test_idle_package_download_retries_through_proxy(self):
+        stdout, log = self.run_fetch('curl_idle', True, transfer='download')
+        self.assertEqual(stdout.strip(), 'rc=0\npkg')
+        self.assertEqual(len(log), 3, log)
+        self.assertTrue(all(line.startswith('curl ') for line in log), log)
+        self.assertIn('-x http://127.0.0.1:7890', log[2])
+        self.assertIn('--speed-time 10', log[2])
+        self.assertIn('-H Accept: application/octet-stream', log[2])
+
+    def test_wget_without_curl_stops_waiting_for_first_byte(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            script = '\n'.join((
+                function('_nf_wget', 'lib.sh'),
+                'wget() { exec /bin/sleep 5; }',
+                f'sleep() {{ echo "$1" >> "{tmp}/ticks"; /bin/sleep 0.02; }}',
+                f'_nf_watch="{tmp}/missing"',
+                '_nf_wget 120 && exit 1',
+                'exit 0',
+            ))
+            result = shell(script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((tmp / 'ticks').read_text().splitlines(), ['2'] * 6)
 
     def test_no_header_by_default(self):
         for mode in ('ok', 'direct_fails'):

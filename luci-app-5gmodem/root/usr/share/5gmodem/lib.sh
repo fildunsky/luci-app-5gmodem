@@ -1780,7 +1780,27 @@ _nf_wget() {
 	_nw_t="$1"; shift
 	wget "$@" &
 	_nw_p=$!
-	( sleep "$_nw_t"; kill "$_nw_p" ) >/dev/null 2>&1 </dev/null &
+	(
+		if [ -z "$_nf_watch" ]; then
+			sleep "$_nw_t"
+		else
+			# uclient-fetch's read timeout does not bound a connection that never opens.
+			_nw_elapsed=0; _nw_idle=0; _nw_last=0
+			while [ "$_nw_elapsed" -lt "$_nw_t" ] && [ "$_nw_idle" -lt 12 ]; do
+				sleep 2
+				kill -0 "$_nw_p" || exit 0
+				_nw_elapsed=$((_nw_elapsed + 2))
+				_nw_size=$(wc -c 2>/dev/null < "$_nf_watch") || _nw_size=0
+				if [ "$_nw_size" -gt "$_nw_last" ]; then
+					_nw_idle=0
+				else
+					_nw_idle=$((_nw_idle + 2))
+				fi
+				_nw_last=$_nw_size
+			done
+		fi
+		kill "$_nw_p"
+	) >/dev/null 2>&1 </dev/null &
 	_nw_k=$!
 	wait "$_nw_p"; _nw_rc=$?
 	kill "$_nw_k" 2>/dev/null
@@ -1801,8 +1821,9 @@ _nf_remaining() {
 net_fetch() {
 	# $4: one optional request header, e.g. "Accept: application/octet-stream"
 	# $5=check shares the time limit across routes for synchronous LuCI requests.
+	# $5=download bounds idle package transfers without shortening active ones.
 	_nf_t="$1"; _nf_u="$2"; _nf_o="$3"; _nf_h="$4"
-	local _nf_deadline="" _nf_now _nf_limit _nf_wait _nf_m
+	local _nf_deadline="" _nf_watch="" _nf_download_opts="" _nf_now _nf_limit _nf_wait _nf_m
 	_nf_limit="$_nf_t"; _nf_wait=$((_nf_t + 20))
 	if [ "$5" = check ]; then
 		read -r _nf_now _ </proc/uptime || return 1
@@ -1811,6 +1832,11 @@ net_fetch() {
 		[ "$_nf_t" -gt 5 ] || _nf_limit=1
 		_nf_wait="$_nf_limit"
 	fi
+	if [ "$5" = download ] && [ -n "$_nf_o" ]; then
+		_nf_download_opts="--speed-limit 1 --speed-time 10"
+		_nf_watch=$_nf_o
+		_nf_wait=$_nf_t
+	fi
 	# a device the owner picked for downloads (GitHub blocked on the default uplink) goes first;
 	# binding to a device needs curl, wget cannot do it
 	_nf_d=$(uci -q get 5gmodem.@5gmodem[0].fetch_dev)
@@ -1818,7 +1844,7 @@ net_fetch() {
 	if [ -n "$_nf_d" ] && [ -d "/sys/class/net/$_nf_d" ] && command -v curl >/dev/null 2>&1; then
 		_nf_m=$(_nf_remaining "$_nf_limit") || return 1
 		if [ -n "$_nf_o" ]; then
-			curl -fsSL --connect-timeout 8 -m "$_nf_m" --interface "$_nf_d" ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} -o "$_nf_o" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && return 0
+			curl -fsSL --connect-timeout 8 $_nf_download_opts -m "$_nf_m" --interface "$_nf_d" ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} -o "$_nf_o" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && return 0
 			rm -f "$_nf_o" 2>/dev/null
 		else
 			if _nf_b=$(curl -fsSL --connect-timeout 8 -m "$_nf_m" --interface "$_nf_d" ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} "$_nf_u" 2>/dev/null) && [ -n "$_nf_b" ]; then
@@ -1829,7 +1855,11 @@ net_fetch() {
 	fi
 	_nf_wait=$(_nf_remaining "$_nf_wait") || return 1
 	if [ -n "$_nf_o" ]; then
-		_nf_wget "$_nf_wait" -qO "$_nf_o" ${_nf_h:+"--header=$_nf_h"} --timeout="$_nf_limit" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && return 0
+		if [ -n "$_nf_download_opts" ] && command -v curl >/dev/null 2>&1; then
+			curl -fsSL --connect-timeout 8 $_nf_download_opts -m "$_nf_t" ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} -o "$_nf_o" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && return 0
+		else
+			_nf_wget "$_nf_wait" -qO "$_nf_o" ${_nf_h:+"--header=$_nf_h"} --timeout="$_nf_limit" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && return 0
+		fi
 		rm -f "$_nf_o" 2>/dev/null
 	else
 		if _nf_b=$(_nf_wget "$_nf_wait" -qO- ${_nf_h:+"--header=$_nf_h"} --timeout="$_nf_limit" "$_nf_u" 2>/dev/null) && [ -n "$_nf_b" ]; then
@@ -1838,7 +1868,12 @@ net_fetch() {
 	fi
 	if ! command -v curl >/dev/null 2>&1; then
 		_nf_p=$(net_proxy_port "$5") && [ -n "$_nf_p" ] || return 1
-		_nf_wait=$(_nf_remaining "$((_nf_t + 20))") || return 1
+		if [ -n "$_nf_watch" ]; then
+			_nf_wait=$((_nf_t))
+		else
+			_nf_wait=$((_nf_t + 20))
+		fi
+		_nf_wait=$(_nf_remaining "$_nf_wait") || return 1
 		_nf_m=$(_nf_remaining "$_nf_t") || return 1
 		logger -t 5gmodem "net: direct fetch failed - retrying via local proxy 127.0.0.1:$_nf_p"
 		if [ -n "$_nf_o" ]; then
@@ -1861,7 +1896,7 @@ net_fetch() {
 			_nf_m=$(_nf_remaining "$_nf_t") || exit 1
 			logger -t 5gmodem "net: direct fetch failed - using $_nf_a"
 			if [ -n "$_nf_o" ]; then
-				curl -fsSL -m "$_nf_m" $_nf_a ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} -o "$_nf_o" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && exit 0
+				curl -fsSL --connect-timeout 8 $_nf_download_opts -m "$_nf_m" $_nf_a ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} -o "$_nf_o" "$_nf_u" 2>/dev/null && [ -s "$_nf_o" ] && exit 0
 				rm -f "$_nf_o" 2>/dev/null
 			else
 				if _nf_b=$(curl -fsSL -m "$_nf_m" $_nf_a ${_nf_h:+-H} ${_nf_h:+"$_nf_h"} "$_nf_u" 2>/dev/null) && [ -n "$_nf_b" ]; then

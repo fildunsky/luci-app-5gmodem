@@ -205,7 +205,7 @@ mtk_helper_download() {
 	[ -n "$MTK_FILE" ] || return 0
 	rm -f "$MTK_FILE" "$MTK_FILE.ok"
 	st download "$offset" "$total" mtk
-	( net_fetch 60 "$MTK_URL" "$MTK_FILE" && : > "$MTK_FILE.ok" ) >/dev/null 2>&1 </dev/null &
+	( net_fetch 60 "$MTK_URL" "$MTK_FILE" "" download && : > "$MTK_FILE.ok" ) >/dev/null 2>&1 </dev/null &
 	pid=$!
 	while kill -0 "$pid" 2>/dev/null; do
 		st download "$((offset + $(fsize "$MTK_FILE")))" "$total" mtk
@@ -361,7 +361,7 @@ install)
 			F="$TMP/$PKG.$EXT"
 			rm -f "$F" "$F.ok"
 			st download 0 "$DOWNLOAD_TOTAL"
-			( net_fetch 120 "$URL" "$F" "$ACC" && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
+			( net_fetch 120 "$URL" "$F" "$ACC" download && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
 			_dp=$!
 			while kill -0 "$_dp" 2>/dev/null; do
 				st download "$(fsize "$F")" "$DOWNLOAD_TOTAL"
