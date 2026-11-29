@@ -5,6 +5,7 @@
 'require poll';
 'require ui';
 'require view.modem5g.mutil as mutil';
+'require view.modem5g.workbench as workbench';
 
 (function() {
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
@@ -77,12 +78,8 @@ function modelName(m) {
 }
 
 function dedupLabels(modems) {
-	var seen = {}, out = modems.map(function(m, i) { return label(m, i); });
-	out.forEach(function(l) { seen[l] = (seen[l] || 0) + 1; });
-	return out.map(function(l, i) {
-		if (modems[i] && modems[i].alias) { return l; }
-		return (seen[l] > 1) ? (l + ' (' + (modems[i].path || (i + 1)) + ')') : l;
-	});
+	return workbench.distinguishModems(modems, label, function(m) { return m.path; },
+		function(m) { return m && m.alias; });
 }
 
 function label(m, i) {
@@ -110,10 +107,8 @@ function loadModems() {
 		if (_sel && modems.some(function(m) { return m.path === _sel; })) {
 			active = _sel;
 		}
-		if (!modems.some(function(m) { return m.path === active; })) {
-			active = modems.length ? modems[0].path : '';
-		}
-		return { modems: modems, active: active };
+		var chosen = workbench.selectedModem(modems, active, 'path');
+		return { modems: modems, active: chosen ? chosen.path : '' };
 	});
 }
 

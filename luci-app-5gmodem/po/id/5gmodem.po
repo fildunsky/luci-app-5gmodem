@@ -7779,5 +7779,8 @@ msgstr "Pengaturan tidak dapat dimuat."
 msgid "Could not switch to the selected interface."
 msgstr "Tidak dapat beralih ke antarmuka yang dipilih."
 
+msgid "Neighbour cell measurement with matching PCI and EARFCN"
+msgstr "Pengukuran sel tetangga dengan PCI dan EARFCN yang sama"
+
 msgid "Serving tower"
 msgstr "Menara yang melayani"

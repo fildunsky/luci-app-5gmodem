@@ -2,6 +2,7 @@
 'require baseclass';
 'require uci';
 'require view.modem5g.mutil as mutil';
+'require view.modem5g.networkcard as networkcard';
 
 var LS_TAB = '5gm-mvtab';
 var TAB_KEYS = [ 'sig', 'freq', 'cell', 'more' ];
@@ -24,14 +25,6 @@ function val(v) {
 	if (s === '' || s === '-') { return null; }
 	var n = parseFloat(s);
 	return isNaN(n) ? null : n;
-}
-
-function qualWord(lvl) {
-	return [ _('Poor'), _('Fair'), _('Good'), _('Excellent') ][lvl];
-}
-
-function lvlClass(lvl) {
-	return [ 'tg-mv-bad', 'tg-mv-warn', 'tg-mv-ok', 'tg-mv-good' ][lvl] || '';
 }
 
 function readTab() {
@@ -73,28 +66,12 @@ function tagChildren() {
 	if (st.tabBtn[st.tab] && st.tabBtn[st.tab].hidden) { setTab('sig'); }
 }
 
-function spark(key, v) {
-	var a = st.hist[key] || (st.hist[key] = []);
-	if (v != null) { a.push(v); if (a.length > SPARK_N) { a.shift(); } }
-	if (a.length < 3) { return '<svg class="tg-mv-spark" aria-hidden="true"></svg>'; }
-	var mn = Math.min.apply(null, a), mx = Math.max.apply(null, a);
-	if (mx - mn < 1) { mx = mn + 1; }
-	var pts = a.map(function(x, i) {
-		return (i * 100 / (a.length - 1)).toFixed(1) + ',' + (16 - 14 * (x - mn) / (mx - mn)).toFixed(1);
-	}).join(' ');
-	return '<svg class="tg-mv-spark" viewBox="0 0 100 18" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + pts + '"/></svg>';
-}
-
 function tile(key, label, unit, v, rat, hk) {
-	var lvl = mutil.qualLevel(key, v, rat);
-	var pct = mutil.qualPct(key, v, rat);
-	var word = (lvl == null) ? '' : qualWord(lvl);
-	var cls = (lvl == null) ? '' : lvlClass(lvl);
-	return '<div class="tg-mv-tile ' + cls + '">' +
-		'<div class="tg-mv-k"><span>' + label + '</span><span class="tg-mv-w">' + word + '</span></div>' +
-		'<div class="tg-mv-v">' + (Math.round(v * 10) / 10) + ' <small>' + unit + '</small></div>' +
-		'<div class="tg-mv-meter"><i style="width:' + (pct == null ? 0 : pct) + '%"></i></div>' +
-		spark(hk || key, v) + '</div>';
+	var id = hk || key;
+	var history = st.hist[id] || (st.hist[id] = []);
+	history.push(v);
+	if (history.length > SPARK_N) { history.shift(); }
+	return networkcard.mobileSignalTile(_, key, label, unit, v, rat, history);
 }
 
 function freqPart(s) {
@@ -140,23 +117,14 @@ function lvlSpan(key, v, rat) {
 	var n = val(v);
 	if (n == null) { return '<span class="tg-mv-r">—</span>'; }
 	var lvl = mutil.qualLevel(key, n, rat);
-	var cl = lvl == null ? '' : lvlClass(Math.min(3, Math.max(0, lvl)));
+	var cl = lvl == null ? '' : networkcard.mobileLevelClass(Math.min(3, Math.max(0, lvl)));
 	return '<span class="tg-mv-r ' + cl + '">' + (Math.round(n * 10) / 10) + '</span>';
 }
 
 function techBadge(j, cs) {
-	var m = String(j.mode || '').trim();
-	var k = mutil.ratFill ? mutil.ratFill(m) : 'none';
-	var big = { sa: '5G', nsa: '5G', lte: '4G', umts: '3G', gsm: '2G' }[k] || '—';
-	var sub = '';
-	if (k === 'sa') { sub = 'SA'; }
-	else if (k === 'nsa') { sub = 'NSA'; }
-	else if (k === 'lte') { sub = /lte-a|4g\+/i.test(m) || cs.length > 1 ? 'LTE-A' : 'LTE'; }
-	else if (k === 'umts') { sub = (/hspa\+?|hsdpa|hsupa/i.exec(m) || [ 'WCDMA' ])[0].toUpperCase(); }
-	else if (k === 'gsm') { sub = /edge/i.test(m) ? 'EDGE' : 'GSM'; }
-	if ((k === 'nsa' || k === 'lte' || k === 'sa') && cs.length > 1) { sub += '\n' + cs.length + 'CA'; }
-	st.badge.firstChild.textContent = big;
-	st.badge.lastChild.textContent = sub;
+	var tech = networkcard.mobileTechnology(j.mode, cs.length);
+	st.badge.firstChild.textContent = tech.generation;
+	st.badge.lastChild.textContent = tech.detail;
 	st.badge.hidden = false;
 }
 

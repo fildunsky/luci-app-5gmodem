@@ -7779,5 +7779,8 @@ msgstr "Không thể tải cài đặt."
 msgid "Could not switch to the selected interface."
 msgstr "Không thể chuyển sang giao diện đã chọn."
 
+msgid "Neighbour cell measurement with matching PCI and EARFCN"
+msgstr "Kết quả đo từ ô lân cận có cùng PCI và EARFCN"
+
 msgid "Serving tower"
 msgstr "Trạm đang phục vụ"

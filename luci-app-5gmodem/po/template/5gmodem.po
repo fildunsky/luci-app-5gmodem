@@ -2193,5 +2193,8 @@ msgstr ""
 msgid "Could not switch to the selected interface."
 msgstr ""
 
+msgid "Neighbour cell measurement with matching PCI and EARFCN"
+msgstr ""
+
 msgid "Serving tower"
 msgstr ""

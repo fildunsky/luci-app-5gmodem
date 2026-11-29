@@ -1,0 +1,638 @@
+'use strict';
+'require baseclass';
+
+// Shared Network card layout and signal presentation. Data access belongs to the host.
+
+var QUAL_T = {
+	lte:  { rsrp: [ -110, -100, -90 ], rsrq: [ -17, -13, -10 ], sinr: [ 0, 10, 20 ], rssi: [ -85, -75, -65 ] },
+	nr:   { rsrp: [ -115, -105, -95 ], rsrq: [ -15, -13, -10 ], sinr: [ 0, 10, 20 ], rssi: [ -85, -75, -65 ] },
+	umts: { rscp: [ -105, -95, -85 ], ecio: [ -15, -10, -6 ], rssi: [ -103, -97, -89 ] },
+	gsm:  { rssi: [ -103, -97, -89 ] }
+};
+var QUAL_WIN = {
+	rsrp: [ -120, -70 ], rsrq: [ -20, -3 ], sinr: [ -5, 30 ], rssi: [ -100, -50 ],
+	csq: [ 0, 31 ], rscp: [ -120, -75 ], ecio: [ -24, 0 ]
+};
+var QUAL_COLOR = [ '#d95c5c', '#d97a3c', '#7fae3a', '#2fb885' ];
+var QUAL_GRAD = [
+	'linear-gradient(90deg, #d95c5c, #f87171)',
+	'linear-gradient(90deg, #d97a3c, #fb923c)',
+	'linear-gradient(90deg, #7fae3a, #a3cf4f)',
+	'linear-gradient(90deg, #2fb885, #34d399)'
+];
+function ratFill(mode) {
+	var m = String(mode == null ? '' : mode).trim().toLowerCase();
+	if (!m || m === '-') { return 'none'; }
+	if (/nsa|5g\s*\|\s*4g/.test(m)) { return 'nsa'; }
+	if (/5g|\bnr/.test(m)) { return 'sa'; }
+	if (/lte|4g/.test(m)) { return 'lte'; }
+	if (/umts|hs[dpu]?pa|wcdma|td-scdma|3g|\bh\+?\b/.test(m)) { return 'umts'; }
+	if (/gsm|edge|gprs|2g/.test(m)) { return 'gsm'; }
+	return 'none';
+}
+function qualRat(mode) {
+	var m = String(mode == null ? '' : mode).toLowerCase();
+	if (/nsa/.test(m)) { return 'lte'; }
+	if (/5g|nr/.test(m)) { return 'nr'; }
+	if (/lte|4g/.test(m)) { return 'lte'; }
+	if (/umts|hspa|wcdma|3g/.test(m)) { return 'umts'; }
+	if (/gsm|edge|gprs|2g/.test(m)) { return 'gsm'; }
+	return 'lte';
+}
+function qualThresholds(key, rat) {
+	var tab = QUAL_T[rat] || QUAL_T.lte;
+	if (key === 'csq') {
+		var r = tab.rssi || QUAL_T.lte.rssi;
+		return r.map(function(x) { return (x + 113) / 2; });
+	}
+	return tab[key] || QUAL_T.lte[key] || QUAL_T.umts[key] || null;
+}
+var _rssiCapRsrq = null;
+function qualRssiCap(rsrq) {
+	var n = parseFloat(rsrq);
+	_rssiCapRsrq = isNaN(n) ? null : n;
+}
+function qualLevel(key, v, rat, rsrq) {
+	var t = qualThresholds(key, rat), n = parseFloat(v);
+	if (!t || isNaN(n)) { return null; }
+	var l = 0;
+	for (var i = 0; i < t.length; i++) { if (n >= t[i]) { l = i + 1; } }
+	var rr = QUAL_T[rat] ? rat : 'lte';
+	if (key === 'rssi' && (rr === 'lte' || rr === 'nr')) {
+		var q = (rsrq != null && rsrq !== '' && rsrq !== '-') ? rsrq : _rssiCapRsrq;
+		var lq = (q == null) ? null : qualLevel('rsrq', q, rr);
+		if (lq != null && lq < l) { l = lq; }
+	}
+	return l;
+}
+function qualPct(key, v, rat, rsrq) {
+	var w = QUAL_WIN[key], n = parseFloat(v);
+	if (!w || isNaN(n)) { return null; }
+	var t = qualThresholds(key, rat);
+	var pc;
+	if (!t || t.length !== 3) {
+		pc = 100 * (n - w[0]) / (w[1] - w[0]);
+	} else {
+		var pts = [ Math.min(w[0], t[0] - (t[1] - t[0])), t[0], t[1], t[2], Math.max(w[1], t[2] + (t[2] - t[1])) ];
+		if (n <= pts[0]) { pc = 0; }
+		else if (n >= pts[4]) { pc = 100; }
+		else {
+			for (var i = 0; i < 4; i++) {
+				if (n < pts[i + 1]) { pc = 25 * i + 25 * (n - pts[i]) / (pts[i + 1] - pts[i]); break; }
+			}
+		}
+		var lvl = qualLevel(key, n, rat, rsrq);
+		if (lvl != null) { pc = Math.max(lvl * 25 + 1, Math.min(lvl * 25 + 25, pc)); }
+	}
+	pc = Math.round(pc);
+	return pc < 0 ? 0 : (pc > 100 ? 100 : pc);
+}
+
+var SIG_BARS = [ [ 3.1, 24.4 ], [ 11.5, 18.8 ], [ 19.9, 13.6 ], [ 28, 8.1 ], [ 36.4, 2.4 ] ];
+function signalStep(p) {
+	p = parseInt(p, 10);
+	if (isNaN(p) || p <= 0) { return 0; }
+	return p < 20 ? 1 : p < 40 ? 2 : p < 60 ? 3 : p < 80 ? 4 : 5;
+}
+function signalColor(step) {
+	return QUAL_COLOR[step < 3 ? 0 : step - 2];
+}
+function signalSet(svg, p) {
+	var st = signalStep(p);
+	svg.setAttribute('data-step', String(st));
+	svg.style.color = signalColor(st);
+	var r = svg.querySelectorAll('rect');
+	for (var i = 0; i < r.length; i++) { r[i].setAttribute('fill-opacity', i < st ? '1' : '0.35'); }
+	return svg;
+}
+function signalBars() {
+	return SIG_BARS.map(function(b) {
+		return { x: b[0], y: b[1], width: 6.9, height: Math.round((29.8 - b[1]) * 10) / 10, rx: 1.9 };
+	});
+}
+function signalSvg(p) {
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('class', 'tg-sig');
+	svg.setAttribute('viewBox', '0 0 48 32');
+	svg.setAttribute('width', '48');
+	svg.setAttribute('height', '32');
+	svg.setAttribute('aria-hidden', 'true');
+	signalBars().forEach(function(b) {
+		var r = document.createElementNS(ns, 'rect');
+		Object.keys(b).forEach(function(name) { r.setAttribute(name, String(b[name])); });
+		r.setAttribute('fill', 'currentColor');
+		svg.appendChild(r);
+	});
+	return signalSet(svg, p);
+}
+
+function qualLabel(lvl, _) {
+	return [ _('Poor'), _('Fair'), _('Good'), _('Excellent') ][lvl];
+}
+function metricBarEl(E, id, proton) {
+	if (proton) {
+		return E('div', { 'id': id, 'class': 'cbi-progressbar', 'title': '-' }, E('div'));
+	}
+	return E('div', { 'id': id, 'class': 'tg-mbar', 'title': '-' }, [
+		E('div', { 'class': 'tg-mbar-t' }, E('div', { 'class': 'tg-mbar-fill' })),
+		E('div', { 'class': 'tg-mbar-v' }, '-')
+	]);
+}
+var METRICS = [
+	[ 'csq', 'CSQ', '' ], [ 'rssi', 'RSSI', 'dBm' ], [ 'rsrp', 'RSRP', 'dBm' ],
+	[ 'rsrq', 'RSRQ', 'dB' ], [ 'sinr', 'SINR', 'dB' ],
+	[ 'rscp', 'RSCP', 'dBm' ], [ 'ecio', 'Ec/No', 'dB' ]
+];
+var UNITS = Object.fromEntries(METRICS.map(function(row) { return [ row[0], row[2] ]; }));
+
+function paintMetric(E, _, pg, metrics, key) {
+	var rawVal = metrics.values[key], unit = UNITS[key];
+	var rat = key === 'rscp' || key === 'ecio' ? 'umts' : metrics.rat;
+	var rsrq = metrics.values.rsrq;
+	if (!pg || !pg.firstElementChild) { return; }
+	var pf = pg.querySelector('.tg-mbar-fill') || pg.firstElementChild;
+	var tv = pg.querySelector('.tg-mbar-v');
+	if (!tv) { pg.style.width = '100%'; }
+
+	var vn = parseFloat(rawVal);
+	if (rawVal == null || rawVal === '' || rawVal === '-' || isNaN(vn)) {
+		pf.style.width = '0%';
+		pf.style.background = 'rgba(128,128,128,.35)';
+		pg.setAttribute('title', '—');
+		if (tv) { tv.textContent = '—'; }
+		return;
+	}
+
+	var lvl = qualLevel(key, vn, rat, rsrq), pc = qualPct(key, vn, rat, rsrq);
+	if (pc == null) { pc = 0; }
+	pf.style.width = (pc < 3 ? 3 : pc) + '%';
+	pf.style.background = (lvl == null) ? 'rgba(128,128,128,.45)' : QUAL_GRAD[lvl];
+	var vt = vn + (unit ? (' ' + unit) : '');
+	pg.setAttribute('title', (lvl == null) ? vt : (vt + ' | ' + qualLabel(lvl, _)));
+	if (tv) {
+		tv.textContent = '';
+		tv.appendChild(pg.ownerDocument.createTextNode(vt));
+		if (lvl != null) {
+			tv.appendChild(E('small', { 'style': 'color:' + QUAL_COLOR[lvl] }, qualLabel(lvl, _)));
+		}
+	}
+}
+
+function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
+	var has = (v != null && v !== '' && v !== '-');
+	var txt = has ? String(text != null ? text : v) : '-';
+	var level = has ? qualLevel(key, v, rat, cap) : null;
+	var color = level == null ? null : QUAL_COLOR[level];
+	var width = level == null ? null : qualPct(key, v, rat);
+	var pc = width == null ? null : Math.max(4, width);
+
+	if (proton) {
+		if (pc != null) {
+			var pb = td.querySelector('.cbi-progressbar');
+			if (!pb) {
+				td.textContent = '';
+				pb = E('div', { 'class': 'cbi-progressbar' }, [ E('div', { 'style': 'box-shadow:none' }) ]);
+				td.appendChild(pb);
+			}
+			pb.setAttribute('title', txt);
+			var pf = pb.firstElementChild;
+			pf.style.width = pc + '%';
+			pf.style.background = QUAL_GRAD[level] || color;
+			return;
+		}
+		td.textContent = txt;
+		return;
+	}
+
+	var tn = td.firstChild;
+	if (!tn || tn.nodeType !== 3) { td.textContent = ''; tn = td.ownerDocument.createTextNode(''); td.appendChild(tn); }
+	tn.nodeValue = txt;
+	td.style.color = color || '';
+	td.style.fontWeight = color ? '600' : '';
+
+	var bar = td.querySelector('.metric-bar');
+	if (pc != null) {
+		if (!bar) { bar = E('div', { 'class': 'metric-bar' }, [ E('div', {}) ]); td.appendChild(bar); }
+		var bf = bar.firstElementChild;
+		bf.style.width = pc + '%';
+		bf.style.background = QUAL_GRAD[level] || color;
+	} else if (bar) {
+		bar.parentNode.removeChild(bar);
+	}
+}
+
+var CARRIER_METRICS = [ 'rsrp', 'rsrq', 'rssi', 'sinr' ];
+
+function numericField(value) {
+	if (!/^-?\d+(?:\.\d+)?$/.test(String(value).trim())) { return null; }
+	return Number(value);
+}
+
+function lteBand(value) {
+	var match = String(value || '').match(/^B?(\d+)$/i);
+	return match ? 'B' + match[1] : null;
+}
+
+function freshNeighbors(neighbors, snapshotAge) {
+	var age = snapshotAge == null || snapshotAge === '' ? 0 : numericField(snapshotAge);
+	if (age == null || age < 0 || age > 30 || !Array.isArray(neighbors)) { return []; }
+	return neighbors.filter(function(cell) {
+		var measuredAge = numericField(cell.age);
+		return measuredAge != null && measuredAge >= 0 && measuredAge + age <= 30;
+	});
+}
+
+// Both views receive raw serving-carrier data and dated LTE cell measurements.
+function carrierFromNeighbor(carrier, primary, neighbors, snapshotAge, inferChannel) {
+	var pci = numericField(carrier.pci);
+	if (carrier.rat !== 'lte' || pci == null) { return carrier; }
+	var channel = numericField(carrier.channel);
+	var band = lteBand(carrier.band);
+	var matches = freshNeighbors(neighbors, snapshotAge).filter(function(cell) {
+		var measuredBand = lteBand(cell.band);
+		var measuredChannel = numericField(cell.earfcn);
+		return (cell.serving !== true && String(cell.serving) !== '1' && cell.rat !== 'nr' &&
+			!/^n\d/i.test(cell.band || '') && numericField(cell.pci) === pci &&
+			measuredChannel != null && (channel == null || measuredChannel === channel) &&
+			(!band || !measuredBand || band === measuredBand));
+	});
+	if (matches.length !== 1) { return carrier; }
+	var neighbor = matches[0];
+	var measuredChannel = numericField(neighbor.earfcn);
+	var primaryPci = numericField(primary.pci);
+	if ((channel == null && (!inferChannel || pci === primaryPci)) ||
+		(pci === primaryPci && measuredChannel === numericField(primary.channel))) { return carrier; }
+	var result = Object.assign({}, carrier);
+	if (channel == null) {
+		result.channel = measuredChannel;
+		result.inferred = true;
+	}
+	if (!result.band || result.band === '-') {
+		result.band = lteBand(neighbor.band);
+		result.inferred = !!result.band || result.inferred;
+	}
+	var marked = CARRIER_METRICS.filter(function(key) {
+		var value = numericField(neighbor[key]);
+		if (isFinite(parseFloat(result[key])) || value == null) { return false; }
+		result[key] = value;
+		return true;
+	});
+	if (marked.length) { result.neighbor_metrics = marked; }
+	return result;
+}
+
+function carrierMetricSource(_) {
+	return _('Neighbour cell measurement with matching PCI and EARFCN');
+}
+
+function paintCarrierMetric(E, _, td, key, carrier, rat, proton) {
+	var marked = (carrier.neighbor_metrics || []).indexOf(key) !== -1;
+	if (marked) { td.title = carrierMetricSource(_); }
+	else { td.removeAttribute('title'); }
+	td.classList.toggle('tg-ca-neighbor-mark', marked && proton);
+	paintMetricCell(E, td, key, carrier[key], marked ? carrier[key] + '*' : null,
+		rat, key === 'rssi' ? carrier.rsrq : undefined, proton);
+}
+
+function summary(E, content) {
+	var children = [ E('div', { 'class': 'tginfo-signal', 'id': 'signal' }, [ '-' ]) ];
+	if (content.sim) { children.push(content.sim); }
+	children.push(
+		E('div', { 'class': 'tginfo-status' }, content.status),
+		E('div', { 'class': 'tginfo-info' }, content.connection)
+	);
+	if (content.actions) { children.push(content.actions); }
+	return E('div', { 'class': 'tginfo-general' }, children);
+}
+
+function paintSignal(E, container, percent) {
+	if (!container) { return; }
+	if (percent == null) {
+		container.textContent = '—';
+		return;
+	}
+	var svg = container.querySelector('svg.tg-sig');
+	if (!svg) {
+		container.textContent = '';
+		container.appendChild(signalSvg(percent));
+		container.appendChild(E('br'));
+		container.appendChild(E('medium', {}, percent + '%'));
+	} else {
+		signalSet(svg, percent);
+		var label = container.querySelector('medium');
+		if (label) { label.textContent = percent + '%'; }
+	}
+}
+
+function operatorIcon(name) {
+	var n = (name || '').toLowerCase();
+	var compact = n.replace(/[\s_-]+/g, '');
+	if (compact.indexOf('chinabroadnet') >= 0 || compact.indexOf('chinabroadcastingnetwork') >= 0 || compact.indexOf('chinabroadcastnetwork') >= 0 || compact == 'cbn' || compact == 'chncbn' || compact == 'cbn5g' || /中国广电|中國廣電/.test(n)) { return 'op-china-broadnet'; }
+	if (compact.indexOf('chinatelecom') >= 0 || compact == 'chnct' || compact == 'ctcc' || /中国电信|中國電信/.test(n)) { return 'op-china-telecom'; }
+	if (compact.indexOf('chinaunicom') >= 0 || compact == 'chnunicom' || compact == 'cucc' || /中国联通|中國聯通/.test(n)) { return 'op-china-unicom'; }
+	if (compact.indexOf('chinamobile') >= 0 || compact == 'cmcc' || compact == 'chncmcc' || /中国移动|中國移動/.test(n)) { return 'op-china-mobile'; }
+	if (/telkomsel|simpati|kartu\s*(?:as|halo)/.test(n) || /^(?:idn)?tsel(?:4g|5g)?$/.test(compact)) { return 'op-telkomsel'; }
+	if (/indosat|im3/.test(n) || /^(?:mentari|matrix)$/.test(compact)) { return 'op-im3'; }
+	if (/^(?:3|tri|three|3id|idn3|idntri|3indonesia|triindonesia|hutchison3indonesia)$/.test(compact)) { return 'op-tri'; }
+	if (/^(?:xl|xlaxiata|xlsmart|xlprioritas|idnxl)(?:4g|5g)?$/.test(compact) || n.indexOf('excelcom') >= 0) { return 'op-xl'; }
+	if (/^(?:axis|idnaxis)(?:4g|5g)?$/.test(compact)) { return 'op-axis'; }
+	if (compact.indexOf('smartfren') >= 0) { return 'op-smartfren'; }
+	if (/sktelecom|sk텔레콤|에스케이텔레콤/.test(compact) || /^(?:skt|kskt|kor05)(?:4g|5g)?$/.test(compact)) { return 'op-sk-telecom'; }
+	if (/lguplus|lgu\+|lg유플러스|엘지유플러스/.test(compact) || /^(?:lgu|lgt|u\+)(?:4g|5g)?$/.test(compact)) { return 'op-lg-uplus'; }
+	if (compact.indexOf('viettel') >= 0) { return 'op-viettel'; }
+	if (compact.indexOf('vinaphone') >= 0 || compact == 'vnp' || compact == 'vnvinaphone') { return 'op-vinaphone'; }
+	if (compact.indexOf('mobifone') >= 0 || compact == 'vms' || compact == 'vnmobi') { return 'op-mobifone'; }
+	if (/(^|[^0-9a-zа-яё])(t-mobile|tinkoff|t-bank|т-мобайл|т-банк|тинькофф)/.test(n)) { return 'op-tbank'; }
+	if (n.indexOf('ekomobile') >= 0 || n.indexOf('eko mobile') >= 0 || n.indexOf('экомобайл') >= 0 || n.indexOf('эко мобайл') >= 0) { return 'op-ekomobile'; }
+	if (n.indexOf('dobrosim') >= 0 || n.indexOf('dobro sim') >= 0 || n.indexOf('dobrosvyaz') >= 0 || n.indexOf('добросим') >= 0 || n.indexOf('добросвязь') >= 0) { return 'op-dobrosim'; }
+	if (n.indexOf('beeline') >= 0 || n.indexOf('билайн') >= 0 || n.indexOf('vimpel') >= 0) { return 'op-beeline'; }
+	if (n.indexOf('mts') >= 0 || n.indexOf('мтс') >= 0) { return 'op-mts'; }
+	if (n.indexOf('megafon') >= 0 || n.indexOf('мегафон') >= 0) { return 'op-megafon'; }
+	if (n.indexOf('tele2') >= 0 || n.indexOf('теле2') >= 0 || n.trim() == 't2' || n.indexOf('t2 ') == 0 || n.indexOf(' t2') >= 0) { return 'op-t2'; }
+	if (n.indexOf('just esim') >= 0 || n.indexOf('justesim') >= 0 || n.indexOf('just-esim') >= 0) { return 'op-justesim'; }
+	if (n.indexOf('yota') >= 0) { return 'op-yota'; }
+	if (n.indexOf('gigsky') >= 0) { return 'op-gigsky'; }
+	if (n.indexOf('eskimo') >= 0) { return 'op-eskimo'; }
+	if (n.indexOf('motiv') >= 0 || n.indexOf('мотив') >= 0 || n.indexOf('ekaterinburg') >= 0 || n.indexOf('екатеринбург') >= 0) { return 'op-motiv'; }
+	if (n.indexOf('sbermobile') >= 0 || n.indexOf('sber mobile') >= 0 || n.indexOf('sber') >= 0 || n.indexOf('сбер') >= 0) { return 'op-sbermobile'; }
+	if (n.indexOf('tattelecom') >= 0 || n.indexOf('таттелеком') >= 0 || n.indexOf('letai') >= 0 || n.indexOf('летай') >= 0) { return 'op-tattelecom'; }
+	if (n.indexOf('vainah') >= 0 || n.indexOf('vainakh') >= 0 || n.indexOf('вайнах') >= 0) { return 'op-vainah'; }
+	if (n.indexOf('rostelecom') >= 0 || n.indexOf('ростелеком') >= 0 ||
+	    n.indexOf('rt-mobile') >= 0 || n.indexOf('rtmobile') >= 0 || n.indexOf('рт-мобайл') >= 0 ||
+	    n.trim() == 'rtk' || n.trim() == 'ртк' || n.indexOf('rtk ') == 0 || n.indexOf(' rtk') >= 0) { return 'op-rostelecom'; }
+	if (compact == 'kt' || compact == 'korkt' || /케이티|한국통신/.test(n) || n.indexOf('olleh') >= 0 || n.indexOf('kt ') == 0 || n.indexOf(' kt') >= 0 || n.indexOf('ktf') >= 0 || n.indexOf('korea telecom') >= 0) { return 'op-kt'; }
+	if (n.indexOf('o2 - de') >= 0) {
+		return 'op-o2-de';
+	}
+	return null;
+}
+
+function formatPhone(raw) {
+    var s = String(raw || '').trim();
+    if (!s) { return s; }
+    var d = s.replace(/[^\d]/g, '');
+    if (d.length === 11 && d.charAt(0) === '8') { d = '7' + d.slice(1); }
+    if (d.length === 11 && d.charAt(0) === '7') {
+        return '+7 (' + d.slice(1, 4) + ') ' + d.slice(4, 7) + '-' + d.slice(7, 9) + '-' + d.slice(9, 11);
+    }
+    return s;
+}
+
+function formatDuration(sec) {
+    if (sec === '-' || sec === '') { return '-'; }
+    sec = parseInt(sec, 10);
+    if (isNaN(sec)) { return '-'; }
+    var d = Math.floor(sec / 86400),
+        h = Math.floor(sec / 3600) % 24,
+        m = Math.floor(sec / 60) % 60,
+        s = sec % 60;
+    var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+    var out = (h > 0 || d > 0) ? (h + ':' + pad(m) + ':' + pad(s)) : (m + ':' + pad(s));
+    if (d > 0) { out = d + 'd ' + out; }
+    return out;
+}
+
+function paintBattery(box, json, _) {
+	if (!box) { return; }
+	var b = parseInt(json.battery, 10);
+	if (isNaN(b) || b < 0 || b > 100) { box.style.display = 'none'; return; }
+	var chg = json.battery_charging === '1';
+	var key = b + ':' + (chg ? 1 : 0);
+	var tip = chg ? _('Modem battery, charging') : _('Modem battery');
+	if (json.backend === 'android') {
+		var extra = [];
+		var mv = parseInt(json.battery_voltage, 10);
+		if (mv > 0) { extra.push(_('Voltage') + ': ' + (mv / 1000).toFixed(2) + ' V'); }
+		var health = ({ '2': _('good'), '3': _('overheated'), '4': _('dead'), '5': _('over-voltage'), '6': _('failure'), '7': _('too cold') })[String(json.battery_health)];
+		if (health) { extra.push(_('Health') + ': ' + health); }
+		var thermal = parseInt(json.thermal_status, 10);
+		if (thermal > 0) { extra.push(_('Thermal throttling') + ': ' + thermal + '/6'); }
+		if (extra.length) { tip += ' · ' + extra.join(' · '); }
+	}
+	box.title = tip;
+	box.style.display = '';
+	if (box.getAttribute('data-k') === key) { return; }
+	box.setAttribute('data-k', key);
+	var w = Math.max(1, Math.round(15 * b / 100));
+	var col = chg ? '#2fb344' : (b <= 15 ? '#d9534f' : 'currentColor');
+	var svg = '<svg class="tg-batt-ico" viewBox="0 0 24 14" width="24" height="14" fill="none">'
+		+ '<rect x="1" y="1" width="19" height="12" rx="2.5" stroke="currentColor" stroke-width="1.6"></rect>'
+		+ '<rect x="21.2" y="4.5" width="1.8" height="5" rx=".8" fill="currentColor"></rect>'
+		+ '<rect x="3" y="3" width="' + w + '" height="8" rx="1.2" fill="' + col + '"></rect>'
+		+ (chg ? '<path d="M11.6 2.2 8 7.6h2.9L9.9 11.8l3.9-5.6h-2.9z" fill="#fff" stroke="#1d7a2f" stroke-width=".5" stroke-linejoin="round"></path>' : '')
+		+ '</svg>';
+	box.innerHTML = '<span class="tg-batt-wrap">' + svg + '</span><span id="batt">' + b + '%</span>';
+}
+
+var TEMP_SENSOR_ICONS = {
+	modem: '<rect x="4" y="9" width="16" height="11" rx="2"/><path d="M8 9V4M8 13h8M8 16.5h5"/>',
+	pa: '<path d="M12 11v10M8.5 21h7"/><circle cx="12" cy="9" r="1.6"/><path d="M8.6 5.6a4.8 4.8 0 0 0 0 6.8M15.4 5.6a4.8 4.8 0 0 1 0 6.8M5.8 2.8a8.8 8.8 0 0 0 0 12.4M18.2 2.8a8.8 8.8 0 0 1 0 12.4"/>',
+	cpu: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+	board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h4v4M17 8v4h-4M7 16h10"/><circle cx="7" cy="8" r=".8"/><circle cx="17" cy="8" r=".8"/><circle cx="7" cy="16" r=".8"/>',
+	pmic: '<path d="M13 2 5 13.5h6L10 22l8-11.5h-6z"/>',
+	rf: '<path d="M2 12h4l3-7 6 14 3-7h4"/>',
+	crystal: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+	gnss: '<path d="M13 7 9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4 6-6-4-4Z"/><path d="m16 8 3-3"/><path d="M9 21a6 6 0 0 0-6-6"/>'
+};
+
+var FG360_TEMP_SENSORS = [
+	[ 'md_4g', 'LTE', TEMP_SENSOR_ICONS.modem ],
+	[ 'md_5g', '5G', TEMP_SENSOR_ICONS.modem ],
+	[ 'md_rf', 'RF', TEMP_SENSOR_ICONS.rf ],
+	[ 'ltepa_ntc', 'LTE PA', TEMP_SENSOR_ICONS.pa ],
+	[ 'nrpa_ntc', 'NR PA', TEMP_SENSOR_ICONS.pa ],
+	[ 'rf_ntc', 'RF NTC', TEMP_SENSOR_ICONS.rf ],
+	[ 'soc_max', 'SoC', TEMP_SENSOR_ICONS.cpu ],
+	[ 'dramc', 'DRAM', TEMP_SENSOR_ICONS.board ],
+	[ 'soc_dram_ntc', 'DRAM NTC', TEMP_SENSOR_ICONS.board ],
+	[ 'pmic', 'PMIC', TEMP_SENSOR_ICONS.pmic ],
+	[ 'crystal', 'XO', TEMP_SENSOR_ICONS.crystal ],
+	[ 'conn_gps', 'GNSS', TEMP_SENSOR_ICONS.gnss ]
+];
+
+function tempSensors(_) {
+	return [
+		[ 'modem', _('Modem'), TEMP_SENSOR_ICONS.modem ],
+		[ 'pa', _('Radio amplifier'), TEMP_SENSOR_ICONS.pa ],
+		[ 'gpu', 'GPU', '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="4"/>' ],
+		[ 'cpu', _('Processor'), TEMP_SENSOR_ICONS.cpu ],
+		[ 'wifi', _('Wi-Fi'), '<path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.4a9.2 9.2 0 0 1 12.4 0M9.1 15.8a4.4 4.4 0 0 1 5.8 0"/><circle cx="12" cy="19" r="1.2"/>' ],
+		[ 'pmic', _('Power controller'), TEMP_SENSOR_ICONS.pmic ],
+		[ 'skin', _('Surface temperature'), '<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>' ],
+		[ 'bat', _('Battery'), '<rect x="7" y="4" width="10" height="17" rx="2"/><path d="M10 2h4M10 9h4M10 13h4M10 17h4"/>' ],
+		[ 'charger', _('Charger'), '<path d="M9 2v5M15 2v5M6.5 7h11v4a5.5 5.5 0 0 1-11 0zM12 16.5V22"/>' ],
+		[ 'board', _('Board'), TEMP_SENSOR_ICONS.board ]
+	];
+}
+
+function paintTemperatures(E, _, box, main, raw, fg360) {
+	if (!box) { return; }
+	box.classList[fg360 ? 'add' : 'remove']('tginfo-temps-fg360');
+	raw = String(raw || '').trim();
+	var v = {};
+	raw.split(/\s+/).forEach(function(p) { var kv = p.split('='); if (kv.length === 2) { v[kv[0]] = kv[1]; } });
+	var sensors = (fg360 ? FG360_TEMP_SENSORS : tempSensors(_)).filter(function(s) { return v[s[0]] != null; });
+	if (!sensors.length) {
+		box.style.display = 'none';
+		if (main) { main.classList.remove('tg-texp'); main.title = _('Modem temperature'); var op = main.querySelector('.tg-tpop'); if (op) { op.remove(); } }
+		box.removeAttribute('data-k');
+		return;
+	}
+	box.style.display = '';
+	if (main) { main.classList.add('tg-texp'); main.removeAttribute('title'); }
+	var key = fg360 ? 'fg360:' + sensors.map(function(s) { return s[0] + '=' + v[s[0]]; }).join(' ') : raw;
+	if (box.getAttribute('data-k') === key) { return; }
+	box.setAttribute('data-k', key);
+	box.innerHTML = '';
+	var pop = E('div', { 'class': 'tg-tpop' });
+	sensors.forEach(function(s) {
+		var t = parseFloat(v[s[0]]);
+		var ico = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + s[2] + '</svg>';
+		if (!fg360) {
+			var chip = E('span', { 'class': 'tg-tchip', 'title': s[1] + ': ' + v[s[0]] + ' °C' });
+			chip.innerHTML = ico;
+			chip.appendChild(E('span', { 'class': 'tg-tval' }, Math.round(t) + '°'));
+			box.appendChild(chip);
+		}
+		var row = E('div', { 'class': 'tg-tpop-row' });
+		row.innerHTML = ico;
+		row.appendChild(E('span', { 'class': 'tg-tpop-name' }, s[1]));
+		row.appendChild(E('span', { 'class': 'tg-tval' }, (isNaN(t) ? v[s[0]] : t.toFixed(1)) + ' °C'));
+		(fg360 ? box : pop).appendChild(row);
+	});
+	if (main) {
+		var old = main.querySelector('.tg-tpop');
+		if (old) { old.remove(); }
+		if (pop.childNodes.length) { main.appendChild(pop); }
+	}
+}
+
+var CONNECTION_ICONS = {
+	clock: '<svg width="12" height="12" viewBox="0 0 128 128" style="vertical-align:-1px" aria-hidden="true"><path fill="#B0BEC5" d="M64,0C28.656,0,0,28.656,0,64s28.656,64,64,64s64-28.656,64-64S99.344,0,64,0z M64,120C33.125,120,8,94.875,8,64S33.125,8,64,8s56,25.125,56,56S94.875,120,64,120z"/><path fill="#03A9F4" d="M92.281,80.969L72,60.688V40c0-4.422-3.578-8-8-8s-8,3.578-8,8v27.313l24.969,24.969c3.125,3.133,8.188,3.133,11.313,0C95.414,89.156,95.414,84.092,92.281,80.969z"/></svg>',
+	rx: '<svg width="11" height="11" viewBox="0 0 52 52" style="vertical-align:-1px" aria-hidden="true"><path fill="#009955" d="M8.3,14h35.4c1,0,1.7,1.3,0.9,2.2L27.3,37.4c-0.6,0.8-1.9,0.8-2.5,0L7.3,16.2C6.6,15.3,7.2,14,8.3,14z"/></svg>',
+	tx: '<svg width="11" height="11" viewBox="0 0 52 52" style="vertical-align:-1px" aria-hidden="true"><path fill="#0099ff" d="M43.7,38H8.3c-1,0-1.7-1.3-0.9-2.2l17.3-21.2c0.6-0.8,1.9-0.8,2.5,0l17.5,21.2C45.4,36.7,44.8,38,43.7,38z"/></svg>'
+};
+
+function paintConnection(E, box, seconds, rx, tx) {
+	var parts = box._connectionParts;
+	if (!parts || parts.clock.parentNode.parentNode !== box) {
+		parts = {};
+		var rows = [ 'clock', 'rx', 'tx' ].map(function(key) {
+			var group = E('span', { 'class': 'tg-conn-stat tg-conn-' + key });
+			group.innerHTML = CONNECTION_ICONS[key];
+			parts[key] = E('span', key === 'clock' ? { 'id': 'conndur' } : {});
+			group.appendChild(parts[key]);
+			return group;
+		});
+		box.textContent = '';
+		rows.forEach(function(row) { box.appendChild(row); });
+		box._connectionParts = parts;
+	}
+	parts.clock.textContent = formatDuration(seconds);
+	parts.rx.textContent = rx;
+	parts.tx.textContent = tx;
+}
+
+function updateIndicator(E, _, id) {
+	var time = E('b');
+	var bar = E('i');
+	var box = E('span', { 'id': id, 'class': 'tg-updbar', 'hidden': true,
+		'title': _('Time of the latest modem data; the bar runs until the next update') }, [
+		E('span', {}, _('Updated')), time, E('span', { 'class': 'tg-upd-cd' }, bar)
+	]);
+	return { box: box, time: time, bar: bar };
+}
+
+function paintUpdate(indicator, at, seconds) {
+	var d = new Date(at);
+	var p2 = function(n) { return (n < 10 ? '0' : '') + n; };
+	indicator.time.textContent = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+	indicator.box.hidden = false;
+	var bar = indicator.bar;
+	bar.style.transition = 'none';
+	bar.style.width = '100%';
+	void bar.offsetWidth;
+	bar.style.transition = 'width ' + seconds.toFixed(1) + 's linear';
+	bar.style.width = '0%';
+}
+
+function mobileLevelClass(lvl) {
+	return [ 'tg-mv-bad', 'tg-mv-warn', 'tg-mv-ok', 'tg-mv-good' ][lvl] || '';
+}
+
+function mobileSpark(a) {
+	if (a.length < 3) { return '<svg class="tg-mv-spark" aria-hidden="true"></svg>'; }
+	var mn = Math.min.apply(null, a), mx = Math.max.apply(null, a);
+	if (mx - mn < 1) { mx = mn + 1; }
+	var pts = a.map(function(x, i) {
+		return (i * 100 / (a.length - 1)).toFixed(1) + ',' + (16 - 14 * (x - mn) / (mx - mn)).toFixed(1);
+	}).join(' ');
+	return '<svg class="tg-mv-spark" viewBox="0 0 100 18" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + pts + '"/></svg>';
+}
+
+function mobileSignalTile(_, key, label, unit, v, rat, history, rsrq) {
+	var lvl = qualLevel(key, v, rat, rsrq);
+	var pct = qualPct(key, v, rat, rsrq);
+	var word = (lvl == null) ? '' : qualLabel(lvl, _);
+	var cls = (lvl == null) ? '' : mobileLevelClass(lvl);
+	return '<div class="tg-mv-tile ' + cls + '">' +
+		'<div class="tg-mv-k"><span>' + label + '</span><span class="tg-mv-w">' + word + '</span></div>' +
+		'<div class="tg-mv-v">' + (Math.round(v * 10) / 10) + ' <small>' + unit + '</small></div>' +
+		'<div class="tg-mv-meter"><i style="width:' + (pct == null ? 0 : pct) + '%"></i></div>' +
+		mobileSpark(history) + '</div>';
+}
+
+function mobileTechnology(mode, count) {
+	var m = String(mode || '').trim();
+	var k = ratFill(m);
+	var big = { sa: '5G', nsa: '5G', lte: '4G', umts: '3G', gsm: '2G' }[k] || '—';
+	var sub = '';
+	if (k === 'sa') { sub = 'SA'; }
+	else if (k === 'nsa') { sub = 'NSA'; }
+	else if (k === 'lte') { sub = /lte-a|4g\+/i.test(m) || count > 1 ? 'LTE-A' : 'LTE'; }
+	else if (k === 'umts') { sub = (/hspa\+?|hsdpa|hsupa/i.exec(m) || [ 'WCDMA' ])[0].toUpperCase(); }
+	else if (k === 'gsm') { sub = /edge/i.test(m) ? 'EDGE' : 'GSM'; }
+	if ((k === 'nsa' || k === 'lte' || k === 'sa') && count > 1) { sub += '\n' + count + 'CA'; }
+	return { generation: big, detail: sub };
+}
+
+return baseclass.extend({
+	operatorIcon: operatorIcon,
+	formatPhone: formatPhone,
+	formatDuration: formatDuration,
+	paintBattery: paintBattery,
+	paintConnection: paintConnection,
+	updateIndicator: updateIndicator,
+	paintUpdate: paintUpdate,
+	paintTemperatures: paintTemperatures,
+	signalSvg: signalSvg,
+	signalStep: signalStep,
+	signalColor: signalColor,
+	signalBars: signalBars,
+	signalSet: signalSet,
+	QUAL_T: QUAL_T,
+	QUAL_COLOR: QUAL_COLOR,
+	QUAL_GRAD: QUAL_GRAD,
+	ratFill: ratFill,
+	qualRat: qualRat,
+	qualThresholds: qualThresholds,
+	qualLevel: qualLevel,
+	qualRssiCap: qualRssiCap,
+	qualPct: qualPct,
+	qualLabel: qualLabel,
+	mobileTechnology: mobileTechnology,
+	mobileLevelClass: mobileLevelClass,
+	mobileSignalTile: mobileSignalTile,
+	metricBarEl: metricBarEl,
+	METRICS: METRICS,
+	paintMetric: paintMetric,
+	paintMetricCell: paintMetricCell,
+	CARRIER_METRICS: CARRIER_METRICS,
+	freshNeighbors: freshNeighbors,
+	carrierFromNeighbor: carrierFromNeighbor,
+	carrierMetricSource: carrierMetricSource,
+	paintCarrierMetric: paintCarrierMetric,
+	summary: summary,
+	paintSignal: paintSignal
+});

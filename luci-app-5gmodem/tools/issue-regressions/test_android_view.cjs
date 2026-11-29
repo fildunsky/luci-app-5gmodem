@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/5gdetail.js'), 'utf8');
+const sharedCard = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/networkcard.js'), 'utf8');
 const nodes = new Map();
 function element(tag, attributes, text) {
   attributes = Object.fromEntries(Object.entries(attributes || {}).filter(([, value]) => value != null).map(([key, value]) => [key, typeof value === 'function' ? value : String(value)]));
@@ -30,8 +31,10 @@ const context = { document: { getElementById: id => nodes.get(id), querySelector
   simSlotsSeen: false,
   sameRender(node, key) { const same = node.key === key; node.key = key; return same; } };
 vm.createContext(context);
+context.baseclass = { extend: value => value };
+context.networkcard = vm.runInContext('(function () {\n' + sharedCard + '\n})()', context);
 vm.runInContext(source.slice(source.indexOf('function renderSimSlots('), source.indexOf('var slotsInflight =')), context);
-vm.runInContext(source.slice(source.indexOf('var TEMP_SENSOR_ICONS ='), source.indexOf('function tempsOpen()')), context);
+vm.runInContext(source.slice(source.indexOf('function renderTemps('), source.indexOf('function tempsOpen()')), context);
 vm.runInContext(source.slice(source.indexOf('function renderBattery(json)'), source.indexOf('function chipBox(')), context);
 context.renderAndroidSlots({ backend: 'android', android_slot: '1', android_sims: [{ slot: '0', subscription_id: '1' }, { slot: '1', subscription_id: '5' }] });
 const box = nodes.get('simslotn');

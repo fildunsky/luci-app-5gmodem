@@ -10,93 +10,13 @@
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.fresh as fresh';
 'require view.modem5g.atexplain as atexplain';
+'require view.modem5g.workbench as workbench';
 
 /*
 	Copyright 2022-2026 Rafał Wabik - IceG - From eko.one.pl forum
 	
 	Licensed to the GNU General Public License v3.0.
 */
-
-function atChain(cmds) {
-	return cmds.map(function(c, i) {
-		c = String(c).trim();
-		return (i === 0) ? c : c.replace(/^at(?=[+^$*#])/i, '');
-	}).join(';');
-}
-
-function isAtLine(s) { return (/^at/i).test(String(s || '').trim()); }
-
-function parseLegacyLine(s) {
-	var m = s.match(/^(.*?)\s*(?:➜|→|->)\s*(.*)$/);
-	if (m) {
-		var name = m[1].trim();
-		var parts = m[2].split(';');
-		if (parts.length > 1 && parts[0].trim() === parts[1].trim()) { parts.shift(); }
-		var code = atChain(parts);
-		return code ? { name: (name || code), code: code } : null;
-	}
-	if (s.indexOf(';') >= 0 && !isAtLine(s)) {
-		var f = s.split(';');
-		var c2 = atChain(f.slice(1));
-		if (c2) { return { name: f[0].trim() || c2, code: c2 }; }
-	}
-	return null;
-}
-
-var DANGEROUS_AT = [
-	/\+QPCIE\s*=\s*"adb"/i,
-	/\+QCFG\s*=\s*"usbcfg"\s*,/i,
-	/\+QCFG\s*=\s*"data_interface"\s*,/i,
-	/\+QCFG\s*=\s*"pcie\/mode"\s*,/i,
-	/\+QFASTBOOT/i,
-	/\+QPRTPARA\s*=\s*3/i
-];
-
-function isDangerousAt(cmd) {
-	var s = String(cmd || '');
-	return DANGEROUS_AT.some(function(re) { return re.test(s); });
-}
-
-function tr(s) { return s ? _(s) : s; }
-
-function parseTemplates(content) {
-	var out = [], desc = null;
-	String(content || '').split('\n').forEach(function(raw) {
-		var s = raw.trim();
-		if (s === '') { desc = null; return; }
-		if (s.slice(0, 2) === '##') {
-			out.push({ type: 'section',
-				name: tr(s.replace(/^#+/, '').replace(/[═=─\-\s]+$/, '').trim()) });
-			desc = null; return;
-		}
-		if (s.charAt(0) === '#') { desc = s.replace(/^#+\s?/, '').trim(); return; }
-		var legacy = parseLegacyLine(s);
-		if (legacy) { out.push({ type: 'cmd', name: tr(legacy.name), code: legacy.code }); desc = null; return; }
-		var code = atChain(s.split(';'));
-		if (code) { out.push({ type: 'cmd', name: desc ? tr(desc) : code, code: code }); }
-		desc = null;
-	});
-	return out;
-}
-
-function atFamilyFor(vp, model) {
-	vp = String(vp || '').toLowerCase();
-	var m = String(model || '').toLowerCase();
-	if (/compal|vos_5g|rxm|sg500/.test(m)) { return 'compal'; }
-	if (/fm350/.test(m) || vp.indexOf('0e8d:712') === 0) { return 'fm350'; }
-	if (/l850|l860/.test(m) || vp === '8087:095a' || vp === '413c:81d9') { return 'xmm'; }
-	if (vp === '1199:a001' || /em7345/.test(m)) { return 'xmm7160'; }
-	if (vp === '05c6:90d6') { return 'compal'; }
-	if (vp === '1bc7:1910' || vp === '1bc7:1911') { return 'qualcomm'; }
-	if (vp.indexOf('1bc7:') === 0 || /telit|lm9/.test(m)) { return 'telit'; }
-	if (vp.indexOf('2c7c:') === 0 || /quectel|^e[gmp]\d|^r[gm]5/.test(m)) { return 'quectel'; }
-	if (vp.indexOf('1e0e:') === 0 || /simcom|sim7/.test(m)) { return 'simcom'; }
-	if (vp.indexOf('12d1:') === 0 || /huawei/.test(m)) { return 'huawei'; }
-	if (vp === '19d2:1485' || vp === '19d2:1432' || vp === '19d2:1489' || vp === '19d2:1275' || /mf28/.test(m)) { return 'zte'; }
-	if (vp === '413c:81d7' || vp === '413c:81e0' || vp === '413c:81e4' || vp === '413c:81e6' || vp === '413c:81d8' || vp === '0489:e0b5' || vp === '0489:e0b4' || vp === '05c6:9025'
-		|| vp === '05c6:90d5' || vp.indexOf('1e2d:00b') === 0 || /t99w|t77w|dw58|mv31/.test(m)) { return 'qualcomm'; }
-	return null;
-}
 
 function atFilePath(name) {
 	return (name === '__user__') ? '/etc/5gmodem/modem/atcmmds.user'
@@ -266,7 +186,7 @@ return view.extend({
 			ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info');
 			return false;
 		}
-		if (!confirmed && isDangerousAt(atcmd)) {
+		if (!confirmed && workbench.isDangerousAt(atcmd)) {
 			var self = this;
 			var m = ui.showModal(_('Dangerous AT command'), [
 				E('div', { 'class': 'tg-at-warnrow' }, [ icon('warn', 18),
@@ -320,7 +240,7 @@ return view.extend({
 		if (!fileName) { return; }
 		this.saveSettingsToLocalStorage(fileName);
 		return fs.read_direct(atFilePath(fileName)).then(function(content) {
-			self.fillList(parseTemplates(content));
+			self.fillList(workbench.parseTemplates(content, _));
 		}).catch(function(err) {
 			self.fillList([]);
 			ui.addNotification(null, E('p', [ _('Error loading AT commands file:') + ' ' + fileName ]), 'error');
@@ -543,7 +463,7 @@ return view.extend({
 		});
 		if (loadResults[0]) { userFiles.push({ type: 'file', name: '__user__' }); }
 
-		var fam = atFamilyFor(window._sendatLmVp, window._sendatLmModel);
+		var fam = workbench.atFamilyFor(window._sendatLmVp, window._sendatLmModel);
 		var famFile = fam ? fam + '.user' : null;
 		var start = null;
 		if (userFiles.length) {
@@ -584,7 +504,7 @@ return view.extend({
 		if (start) {
 			t.list.appendChild(E('div', { 'class': 'tg-at-none' }, E('span', { 'class': 'tg-at-spin' })));
 			L.resolveDefault(fs.read_direct(atFilePath(start)), '').then(function(content) {
-				self.fillList(parseTemplates(content));
+				self.fillList(workbench.parseTemplates(content, _));
 			});
 		} else {
 			this.fillList([]);

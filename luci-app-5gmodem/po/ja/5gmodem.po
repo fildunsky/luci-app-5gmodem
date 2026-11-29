@@ -7779,5 +7779,8 @@ msgstr "設定を読み込めませんでした。"
 msgid "Could not switch to the selected interface."
 msgstr "選択したインターフェースに切り替えられませんでした。"
 
+msgid "Neighbour cell measurement with matching PCI and EARFCN"
+msgstr "PCI と EARFCN が一致する隣接セルの測定値"
+
 msgid "Serving tower"
 msgstr "接続中の基地局"

@@ -666,6 +666,16 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
   height: 20px;
   margin: 0;
 }
+.tg-ca-neighbor-note { margin: .5em 0 0; font-size: .82em; color: var(--tg-muted); }
+.tg-ca-neighbor-note[hidden] { display: none; }
+#ca-table .tg-ca-neighbor-mark { position: relative; }
+#ca-table .tg-ca-neighbor-mark::after {
+  content: '*';
+  position: absolute;
+  right: .2em;
+  top: .2em;
+  pointer-events: none;
+}
 
 #pband {
   white-space: nowrap;
@@ -781,6 +791,21 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
   opacity: 0.7;
 }
 .tginfo-info .tginfo-connstatus { font-size: .92em; opacity: .8; }
+.tginfo-conn:has(> .tg-conn-stat) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .12em .45em;
+  font-variant-numeric: tabular-nums;
+}
+.tg-conn-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: .2em;
+  white-space: nowrap;
+}
+.tg-conn-stat svg { flex: none; }
+.tg-conn-clock { padding-right: .45em; border-right: 1px solid rgba(128,128,128,.4); }
 .tginfo-info .tginfo-band.btn {
   padding: .06em .45em !important;
   margin: 0 .12em !important;
@@ -1677,6 +1702,19 @@ pre.atcommand-output.has-output::after {
   font-weight: normal;
   line-height: 1.4;
   opacity: .5;
+  white-space: nowrap;
+}
+.tginfo-proto {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .72rem;
+  font-weight: normal;
+  line-height: 1.4;
+  border: 1px solid rgba(128,128,128,.35);
+  border-radius: 5px;
+  background: rgba(128,128,128,.1);
+  padding: .05em .45em;
+  opacity: .7;
   white-space: nowrap;
 }
 
@@ -2891,6 +2929,7 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-layerbutton { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: 0; background: var(--background-color-high, #fff); color: var(--text-color-high, var(--text-color, #26313f)); cursor: pointer; }
 .tg-gps-layerbutton[aria-expanded="true"] { color: var(--tg-accent); border-color: var(--tg-accent); }
 .tg-gps-layers { position: absolute; z-index: 1000; top: 50px; right: 10px; width: 300px; max-width: calc(100% - 20px); max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid #8885; border-radius: 8px; background: var(--background-color-high, #fff); color: var(--text-color-high, var(--text-color, #26313f)); box-shadow: 0 4px 18px #0003; font-size: 13px; }
+.tg-gps-layers > *, .tg-gps-external-layers > * { flex-shrink: 0; }
 .tg-gps-layerhead { display: flex; align-items: center; justify-content: space-between; }
 .tg-gps-layerclose { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 22px; cursor: pointer; }
 .tg-gps-layerclose:hover { background: #8882; }
@@ -2901,7 +2940,9 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-layers .tg-gps-style { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #8883; }
 .tg-gps-layers .tg-gps-style select { width: 100% !important; max-width: none !important; box-sizing: border-box; padding-right: 32px !important; }
 .tg-gps-layerfilters { align-items: center; flex-wrap: wrap; gap: 10px; }
-.tg-gps-layerfilters select { margin: 0 !important; min-width: 0; max-width: 220px; width: auto; }
+.tg-gps-layerfilters select { margin: 0 !important; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.tg-gps-layerfilters select:first-child { flex: 1 1 155px; width: 155px; }
+.tg-gps-layerfilters select:last-child { flex: 0 1 70px; width: 70px; }
 .tg-gps-layerstatus { flex-basis: 100%; color: var(--tg-muted); }
 .tg-gps-layerstatus:empty { display: none; }
 .tg-mapaccount { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(128,128,128,.2); }
@@ -2925,7 +2966,8 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-plate-speeds { display: flex; gap: 5px; justify-content: center; }
 .tg-gps-plate-speeds .dl { color: #16855c; }
 .tg-gps-plate-speeds .ul { color: #3975d5; }
-.tg-gps-layers label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
+.tg-gps-layers label { display: inline-flex; align-items: center; gap: 6px; margin: 0; min-width: 0; cursor: pointer; }
+.tg-gps-layers label > input[type="checkbox"] { flex: none; margin: 0; }
 .tg-gps-style select { margin: 0 !important; min-width: 0 !important; width: auto !important; max-width: 190px; height: auto; padding: 2px 6px; font-size: 13px; }
 
 .tg-gps-tilegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

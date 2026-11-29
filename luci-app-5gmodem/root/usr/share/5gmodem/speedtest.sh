@@ -8,9 +8,6 @@ URL_FALLBACK="https://speedtest.selectel.ru/1GB"
 UPURL_FALLBACK="https://speedtest.rt.ru/backend/empty.php"
 
 YA_PROBES_URL="https://yandex.ru/internet/api/v0/get-probes"
-YA_RE_HOST='https://[a-zA-Z0-9.-]+\.cdn\.yandex\.net/[A-Za-z0-9_-]+'
-YA_RE_DOWN="$YA_RE_HOST/probes/50mb\?[A-Za-z0-9._~%&=:/-]+"
-YA_RE_UP="$YA_RE_HOST/upload\?[A-Za-z0-9._~%&=:/-]+"
 
 _write() {
 	echo "$1" > "$CACHE.$$" 2>/dev/null && mv "$CACHE.$$" "$CACHE" 2>/dev/null
@@ -196,8 +193,9 @@ start)
 		if [ "$URL" = internetometer ] || [ "$UPURL" = internetometer ]; then
 			_yp=$(curl -A 5gmodem-speedtest -s --connect-timeout 5 --max-time 8 \
 				"$YA_PROBES_URL" 2>/dev/null)
-			_yd=$(printf '%s' "$_yp" | grep -oE "$YA_RE_DOWN" | head -1)
-			_yu=$(printf '%s' "$_yp" | grep -oE "$YA_RE_UP" | grep -v 'timeout=' | head -1)
+			_probes=$(printf '%s' "$_yp" | awk -f /usr/share/5gmodem/speedtest-probes.awk)
+			_yd=$(printf '%s\n' "$_probes" | sed -n '1p')
+			_yu=$(printf '%s\n' "$_probes" | sed -n '2p')
 			if [ -z "$_yd" ] || [ -z "$_yu" ]; then
 				logger -t 5gmodem "speedtest: Internetometer probes unavailable - falling back to $URL_FALLBACK"
 				_yd=""; _yu=""

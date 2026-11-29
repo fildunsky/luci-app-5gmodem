@@ -554,6 +554,8 @@ in `test_android_cells.py` and `test_android_metrics.py`.
 `CellProbe gnss <seconds> [last]` turns the GPS provider on for up to `<seconds>` (1-120) as the
 shell user and prints `{"enabled","gps_enabled","last":{...},"fix":{...},"ttff_ms","inview","used","sats":[...]}`
 with latitude, longitude, altitude, MSL altitude, speed (m/s), bearing, accuracy, time and age.
+For a fresh fix, the probe also reports HDOP when Android supplies a checksummed
+GGA sentence whose UTC time matches the fix.
 The GPS page uses it through `gps.sh` (see [gps.md](../subsystems/gps.md#android-phone)), including the
 location throttle whitelist needed while the screen is off. The `android.location` stubs in
 `tools/android-cells/stubs` are compile-time declarations only, like the telephony stub.

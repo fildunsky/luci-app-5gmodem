@@ -210,11 +210,12 @@ gnss_parse_android() {
 			echo "speedms=$(jsonfilter -s "$_pa" -e "$_pr.speed_ms" 2>/dev/null)"
 			echo "course=$(jsonfilter -s "$_pa" -e "$_pr.bearing" 2>/dev/null)"
 			echo "acc=$(jsonfilter -s "$_pa" -e "$_pr.accuracy_m" 2>/dev/null)"
+			echo "hdop=$(jsonfilter -s "$_pa" -e "$_pr.hdop" 2>/dev/null)"
 			echo "utcms=$(jsonfilter -s "$_pa" -e "$_pr.time_ms" 2>/dev/null)"
 		fi
 	} | awk -F= '
 		$1 == "speedms" { if ($2 ~ /^[0-9.]+$/) printf "speed=%.1f\n", $2 * 3.6; next }
-		$1 == "course" || $1 == "alt" || $1 == "acc" { if ($2 ~ /^-?[0-9.]+(E-?[0-9]+)?$/) printf "%s=%.1f\n", $1, $2; next }
+		$1 == "course" || $1 == "alt" || $1 == "acc" || $1 == "hdop" { if ($2 ~ /^-?[0-9.]+(E-?[0-9]+)?$/) printf "%s=%.1f\n", $1, $2; next }
 		$1 == "lat" || $1 == "lon" { if ($2 ~ /^-?[0-9.]+(E-?[0-9]+)?$/) printf "%s=%.6f\n", $1, $2; next }
 		$2 != "" { print }'
 }

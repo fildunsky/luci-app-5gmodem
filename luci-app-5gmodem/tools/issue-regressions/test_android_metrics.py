@@ -332,6 +332,7 @@ cmd() { [ "$*" = 'phone get-phone-number 5 1' ] && echo +15551234567; }
             root = Path(directory)
             (root / 'android.sh').write_text("""android_json() { [ "$AUTH" = ready ] || return 1; echo '{"backend":"android","earfcn":"1892"}'; }
 """)
+            (root / 'lte-earfcn.tsv').write_bytes((SHARE / 'lte-earfcn.tsv').read_bytes())
             prefix = function('earfcn2band', '5gmodem.sh') + r'''
 jsonfilter() { cat >/dev/null; case "$*" in *@.earfcn*) echo 1892 ;; esac; }
 json_esc() { printf '%s' "$1"; }

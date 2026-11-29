@@ -1,12 +1,21 @@
 #!/bin/sh
 # Account credentials never travel through command-line arguments or diagnostics.
-. /usr/share/libubox/jshn.sh
+. "${MODEM5G_MAP_JSHN:-/usr/share/libubox/jshn.sh}"
 umask 077
 
-ACCOUNT_DIR=/etc/5gmodem-private
+ACCOUNT_DIR=${MODEM5G_MAP_ACCOUNT_DIR:-/etc/5gmodem-private}
 ACCOUNT_FILE=$ACCOUNT_DIR/maps.json
-RUNTIME=/tmp/5gmodem-private/maps
+RUNTIME_DIR=${MODEM5G_MAP_RUNTIME_DIR:-/tmp/5gmodem-private}
+RUNTIME=$RUNTIME_DIR/maps
 FOURCELLS_UA=luci-app-5gmodem
+
+maps_json_file() {
+	if command -v json_load_file >/dev/null 2>&1; then
+		json_load_file "$1"
+	else
+		json_load "$(cat "$1")"
+	fi
+}
 
 cache_valid() {
 	local stamp key
@@ -92,7 +101,7 @@ reply_error() {
 read_account() {
 	stored_login= stored_password=
 	[ -f "$ACCOUNT_FILE" ] || return 0
-	json_load "$(cat "$ACCOUNT_FILE")" 2>/dev/null || return 1
+	maps_json_file "$ACCOUNT_FILE" 2>/dev/null || return 1
 	if [ -n "$1" ]; then json_select "$1" 2>/dev/null || :; fi
 	json_get_var stored_login login
 	json_get_var stored_password password
@@ -258,7 +267,7 @@ account_status() {
 	local login="$stored_login" configured=0 fourcells=not_checked speedmetrics=not_checked checked_at=0
 	[ -n "$stored_login" ] && [ -n "$stored_password" ] && configured=1
 	if [ -f "$RUNTIME/status.json" ]; then
-		json_load "$(cat "$RUNTIME/status.json")" 2>/dev/null && {
+		maps_json_file "$RUNTIME/status.json" 2>/dev/null && {
 			json_get_var fourcells fourcells
 			json_get_var speedmetrics speedmetrics
 			json_get_var checked_at checked_at
@@ -278,7 +287,7 @@ account_status() {
 
 acquire_lock() {
 	mkdir -p "$RUNTIME" || return 1
-	chmod 700 /tmp/5gmodem-private "$RUNTIME" || return 1
+	chmod 700 "$RUNTIME_DIR" "$RUNTIME" || return 1
 	if command -v flock >/dev/null 2>&1; then
 		exec 9>"$RUNTIME/account.lock" || return 1
 		case "$1" in
@@ -317,7 +326,8 @@ cleanup() {
 read_candidate() {
 	local input kind
 	IFS= read -r input
-	json_load "$input" 2>/dev/null || { reply_error invalid; return 1; }
+	printf '%s\n' "$input" > "$work/candidate.json" || { reply_error storage; return 1; }
+	maps_json_file "$work/candidate.json" 2>/dev/null || { reply_error invalid; return 1; }
 	json_get_type kind login
 	[ "$kind" = string ] || { reply_error invalid; return 1; }
 	json_get_var candidate_login login
@@ -348,7 +358,7 @@ authenticate() {
 		429) result=rate_limited ;;
 		200)
 			result=rejected
-			if json_load "$(cat "$work/$service.reply")" 2>/dev/null; then
+			if maps_json_file "$work/$service.reply" 2>/dev/null; then
 				if [ "$service" = speedmetrics ]; then
 					json_get_var token ok
 					if [ "$token" = 1 ] && grep -Eq '^#HttpOnly_|^[^#[:space:]]' "$work/$service.cookie"; then
@@ -373,9 +383,9 @@ authenticate() {
 
 login_account() {
 	local candidate_login candidate_password provider service services result tmp stored_login stored_password other other_login other_password
-	read_candidate || return 0
 	command -v curl >/dev/null 2>&1 || { reply_error curl_required; return; }
 	work=$(mktemp -d "$RUNTIME/login.XXXXXX") || { reply_error storage; return; }
+	read_candidate || return 0
 	json_init
 	json_add_string login "$candidate_login"
 	json_add_string password "$candidate_password"
@@ -432,7 +442,7 @@ login_account() {
 		rm -f "$RUNTIME/auth-rejected-$service"
 	done
 	json_init
-	[ ! -f "$RUNTIME/status.json" ] || json_load "$(cat "$RUNTIME/status.json")" 2>/dev/null || json_init
+	[ ! -f "$RUNTIME/status.json" ] || maps_json_file "$RUNTIME/status.json" 2>/dev/null || json_init
 	for service in $services; do json_add_string "$service" ok; done
 	json_add_int checked_at "$(date +%s)"
 	json_dump > "$work/status.json"

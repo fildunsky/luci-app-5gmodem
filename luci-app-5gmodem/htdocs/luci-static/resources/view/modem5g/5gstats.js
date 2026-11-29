@@ -8,6 +8,7 @@
 'require view.modem5g.modemtabs as modemtabs';
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.fresh as fresh';
+'require view.modem5g.workbench as workbench';
 
 (function() {
 	if (document.getElementById('tg-page-stats-css')) { return; }
@@ -279,14 +280,7 @@ function fillLegend(id, list, fmt) {
 	parts.forEach(function(p) { el.appendChild(legendItem(p.n, p.i, p.v)); });
 }
 
-function fmtBytes(n) {
-	n = Number(n) || 0;
-	var units = [ _('B'), _('KB'), _('MB'), _('GB'), _('TB') ];
-	var i = 0;
-	while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-	var d = (i === 0) ? 0 : (n < 10 ? 2 : (n < 100 ? 1 : 0));
-	return n.toFixed(d) + ' ' + units[i];
-}
+function fmtBytes(n) { return workbench.formatBytes(n, _); }
 
 // month names follow the LuCI interface language (<html lang>), not the browser's own locale:
 // an English browser showed "November, 2026" on a Russian interface. In a sentence the name keeps

@@ -7779,5 +7779,8 @@ msgstr "無法載入設定。"
 msgid "Could not switch to the selected interface."
 msgstr "無法切換至所選介面。"
 
+msgid "Neighbour cell measurement with matching PCI and EARFCN"
+msgstr "PCI 和 EARFCN 相同的鄰區量測值"
+
 msgid "Serving tower"
 msgstr "目前服務基地台"

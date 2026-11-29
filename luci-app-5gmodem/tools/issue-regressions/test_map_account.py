@@ -138,12 +138,14 @@ print(str(value).lower() if isinstance(value,bool) else value)
 """)
         jsonfilter.chmod(0o755)
         self.script = self.directory / 'rpc'
-        source = BACKEND.read_text().replace('/usr/share/libubox/jshn.sh', str(self.directory / 'jshn.sh'))
-        source = source.replace('ACCOUNT_DIR=/etc/5gmodem-private', 'ACCOUNT_DIR=' + str(self.account.parent))
-        source = source.replace('RUNTIME=/tmp/5gmodem-private/maps', 'RUNTIME=' + str(self.runtime))
-        source = source.replace('chmod 700 /tmp/5gmodem-private', 'chmod 700 ' + str(self.directory))
-        self.script.write_text(source)
-        self.env = dict(os.environ, PATH=str(self.directory / 'bin') + ':' + os.environ['PATH'], REQUEST_LOG=str(self.directory / 'requests'))
+        self.script.write_text(BACKEND.read_text())
+        self.env = dict(os.environ, PATH=str(self.directory / 'bin') + ':' + os.environ['PATH'],
+                        REQUEST_LOG=str(self.directory / 'requests'),
+                        MODEM5G_MAP_JSHN=str(self.directory / 'jshn.sh'),
+                        MODEM5G_MAP_ACCOUNT_DIR=str(self.account.parent),
+                        MODEM5G_MAP_RUNTIME_DIR=str(self.directory))
+        # The backend places its cache in a maps subdirectory of the private root.
+        self.runtime = self.directory / 'maps'
 
     def call(self, method, data=None, scenario='ok'):
         result = subprocess.run(['sh', str(self.script), 'call', method], input=json.dumps(data or {})+'\n',

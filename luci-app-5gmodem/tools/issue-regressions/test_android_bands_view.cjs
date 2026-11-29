@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const dir = path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/');
 const detail = fs.readFileSync(path.join(dir, '5gdetail.js'), 'utf8');
 const bands = fs.readFileSync(path.join(dir, 'bandsui.js'), 'utf8');
+const sharedCard = fs.readFileSync(path.join(dir, 'networkcard.js'), 'utf8');
 
 // The frequency block and its polling are no longer switched off for Android phones.
 assert.match(detail, /_freq\.style\.display = _remote \? 'none' : ''/);
@@ -25,6 +26,8 @@ const context = { document: { getElementById: id => nodes.get(id) }, E: element,
   mutil: { caSplitBand(value) { const p = String(value || '').split(' @'); return { band: p[0].trim(), bw: (p[1] || '').trim() }; },
     cellVal(value) { return value == null || value === '' || value === '-' ? '' : String(value); } } };
 vm.createContext(context);
+context.baseclass = { extend: value => value };
+context.networkcard = vm.runInContext('(function () {\n' + sharedCard + '\n})()', context);
 vm.runInContext(detail.slice(detail.indexOf('function renderBattery(json)'), detail.indexOf('function chipBox(')), context);
 vm.runInContext(detail.slice(detail.indexOf('function caSummary(json)'), detail.indexOf('function caTip(')), context);
 const start = detail.indexOf("{ id: 'volte',");

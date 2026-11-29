@@ -259,10 +259,16 @@ public class CellProbe {
 
     // GNSS of the phone: turn the GPS provider on for a few seconds as the shell user, which holds
     // ACCESS_FINE_LOCATION, and report the best fix and the satellites (docs/modems/android-phones.md#gnss)
-    public static class Gnss extends android.location.GnssStatus.Callback implements android.location.LocationListener {
+    public static class Gnss extends android.location.GnssStatus.Callback implements
+            android.location.LocationListener, android.location.OnNmeaMessageListener {
         volatile Object best; volatile Object status; volatile int ttff=-1, locs=0, stats=0, started=0;
         final java.util.concurrent.CountDownLatch fixed = new java.util.concurrent.CountDownLatch(1);
         volatile long since=0;
+        volatile double[] gga;
+        public void onNmeaMessage(String sentence, long timestamp) {
+            double[] sample = ggaHdop(sentence);
+            if (sample != null) gga = sample;
+        }
         public void onLocationChanged(android.location.Location location) {
             locs++;
             // the provider hands over its cached last fix on registration: only fixes made after the request count
@@ -277,6 +283,32 @@ public class CellProbe {
         public void onStarted() { started++; }
         public void onFirstFix(int ttffMillis) { ttff=ttffMillis; }
     }
+    static double[] ggaHdop(String sentence) {
+        if (sentence == null || sentence.length() > 200 || !sentence.matches("(?s)^\\$[A-Z]{2}GGA,.*")) return null;
+        int star = sentence.indexOf('*');
+        if (star < 0 || star+3 > sentence.length()) return null;
+        int sum = 0;
+        for (int i=1; i<star; i++) sum ^= sentence.charAt(i);
+        String[] field = sentence.substring(0,star).split(",",-1);
+        if (field.length < 9 || !field[1].matches("[0-9]{6}(\\.[0-9]+)?")) return null;
+        try {
+            if (sum != Integer.parseInt(sentence.substring(star+1,star+3),16) || Integer.parseInt(field[6]) <= 0) return null;
+            int h = Integer.parseInt(field[1].substring(0,2));
+            int m = Integer.parseInt(field[1].substring(2,4));
+            double seconds = Double.parseDouble(field[1].substring(4));
+            double hdop = Double.parseDouble(field[8]);
+            if (h>23 || m>59 || seconds>=60 || !Double.isFinite(hdop) || hdop<=0) return null;
+            return new double[]{h*3600+m*60+seconds, hdop};
+        } catch (NumberFormatException exception) { return null; }
+    }
+
+    static Double matchingHdop(Object fixTime, double[] gga) {
+        if (!(fixTime instanceof Number) || gga == null) return null;
+        double seconds = (((Number)fixTime).longValue() % 86400000L)/1000.0;
+        double difference = Math.abs(gga[0]-seconds);
+        return Math.min(difference,86400-difference) <= 2.5 ? gga[1] : null;
+    }
+
     static Map<String,Object> place(Object loc) {
         Map<String,Object> out=new LinkedHashMap<>();
         if(loc==null)return out;
@@ -306,6 +338,7 @@ public class CellProbe {
         g.since=((Number)Class.forName("android.os.SystemClock").getMethod("elapsedRealtimeNanos").invoke(null)).longValue();
         java.util.concurrent.Executor run=new java.util.concurrent.Executor(){public void execute(Runnable r){r.run();}};
         invoke(lm,"registerGnssStatusCallback",run,g);
+        optional(lm,"addNmeaListener",run,g);
         try {
             invoke(lm,"requestLocationUpdates","gps",1000L,0f,run,g);
             g.fixed.await(seconds,java.util.concurrent.TimeUnit.SECONDS);
@@ -315,8 +348,12 @@ public class CellProbe {
         } finally {
             optional(lm,"removeUpdates",g);
             optional(lm,"unregisterGnssStatusCallback",g);
+            optional(lm,"removeNmeaListener",g);
         }
-        out.put("fix",place(g.best));
+        Map<String,Object> fix = place(g.best);
+        Double hdop = matchingHdop(fix.get("time_ms"),g.gga);
+        if (hdop != null) fix.put("hdop",hdop);
+        out.put("fix",fix);
         out.put("events",new int[]{g.locs,g.stats,g.started});
         if(g.ttff>=0)out.put("ttff_ms",g.ttff);
         Object st=g.status;

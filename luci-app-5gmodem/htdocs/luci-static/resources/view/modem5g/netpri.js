@@ -3,6 +3,7 @@
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.extip as extip';
 'require view.modem5g.healthform as healthform';
+'require view.modem5g.workbench as workbench';
 'require fs';
 'require ui';
 'require uci';
@@ -38,24 +39,6 @@ function effectiveSvcs() { return _svcWidgets; }
 var _pingState = {};
 try { _pingState = JSON.parse(window.localStorage.getItem('netpri-pingstate') || '{}') || {}; } catch (e) {}
 var _svcState = {};
-
-var YT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-	'<rect x="2" y="4.5" width="20" height="15" rx="4.2" fill="#FF0000"/>' +
-	'<path d="M10 8.5l6 3.5-6 3.5z" fill="#fff"/></svg>';
-var PING_PRESETS = {
-	'youtube.com':    { name: 'YouTube',    svg: YT_ICON },
-	'api.telegram.org': { name: 'Telegram', img: 'tg.svg', plain: true },
-	'github.com':     { name: 'GitHub',     img: 'github.svg' },
-	'google.com':     { name: 'Google',     color: '#4285F4', glyph: 'G' },
-	'cloudflare.com': { name: 'Cloudflare', color: '#F38020', glyph: '☁' },
-	'yandex.ru':      { name: 'Yandex',     color: '#FF3B30', glyph: 'Я' }
-};
-function pingInfo(host) {
-	host = String(host || 'youtube.com').trim();
-	var p = PING_PRESETS[host.toLowerCase()];
-	if (p) { return { host: host, name: p.name, color: p.color, glyph: p.glyph, svg: p.svg, img: p.img, plain: p.plain, custom: false }; }
-	return { host: host, name: host, color: null, glyph: '⚡', custom: true };
-}
 
 var SPEEDBIN = '/usr/share/5gmodem/speedtest.sh';
 
@@ -546,7 +529,7 @@ function _pTip(st, info) {
 }
 function pingCard(w) {
 	var host = String(w.host || 'youtube.com').trim();
-	var info = pingInfo(host);
+	var info = workbench.pingInfo(host);
 	var st = _pingState[host];
 	var dot = E('span', { 'class': 'netpri-svcdot ' + _pDot(st), 'title': _pTip(st, info) });
 	var pic = pingBadge(info);
@@ -563,7 +546,7 @@ function pingCard(w) {
 	]);
 }
 function updatePingCard(host) {
-	var st = _pingState[host], info = pingInfo(host);
+	var st = _pingState[host], info = workbench.pingInfo(host);
 	var sel = '.netpri-status[data-host="' + _npCssEsc(host) + '"]';
 	document.querySelectorAll(sel + ' .netpri-svcdot').forEach(function(d) {
 		d.classList.remove('on', 'off', 'unknown'); d.classList.add(_pDot(st)); d.title = _pTip(st, info);

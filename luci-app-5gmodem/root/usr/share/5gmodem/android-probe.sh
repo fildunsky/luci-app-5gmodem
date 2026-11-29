@@ -7,10 +7,21 @@ getprop ro.build.version.incremental
 getprop gsm.version.baseband
 getprop ro.product.manufacturer
 printf "__5GM_REGISTRY__\n"
-dumpsys telephony.registry
+if [ "$1" = network ] || [ "$1" = signal ]; then
+	dumpsys telephony.registry | sed -n \
+		-e '/^  Phone Id=/p' -e '/^  mActiveDataSubId=/p' \
+		-e '/^    mServiceState=/p' -e '/^    mSignalStrength=/p' \
+		-e '/^    mPhysicalChannelConfigs=/p' -e '/^    mDataConnectionState=/p'
+else
+	dumpsys telephony.registry
+fi
 printf "__5GM_SUBS__\n"
 _subs=$(dumpsys isub | sed -n "/Logical SIM slot [0-9]/p")
 printf "%s\n" "$_subs"
+if [ "$1" = signal ]; then
+	printf "__5GM_END__\n"
+	exit 0
+fi
 printf "__5GM_NUMBERS__\n"
 printf "%s\n" "$_subs" | while IFS= read -r _line; do
 _sub=${_line##*subId=}

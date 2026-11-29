@@ -18,7 +18,8 @@ function load(file, deps) {
 	const fn = vm.runInThisContext('(function(' + names.join(',') + ') {' + src + '\n})', { filename: file });
 	return fn.apply(null, names.map(n => deps[n]));
 }
-const mutil = load('mutil.js', { baseclass, icons: { url: () => '' }, _ });
+const networkcard = load('networkcard.js', { baseclass });
+const mutil = load('mutil.js', { baseclass, networkcard, icons: { url: () => '' }, _ });
 const ax = load('atexplain.js', { baseclass, mutil, _ });
 
 function lines(cmd, out) {
