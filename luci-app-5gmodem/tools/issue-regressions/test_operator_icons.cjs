@@ -8,7 +8,12 @@ function extract(file, name) {
  const start = text.indexOf('function '+name+'(');
  return text.slice(start, text.indexOf('\n}', start)+2);
 }
-const icon = vm.runInNewContext('('+extract('mutil.js','operatorIcon')+')');
+function load(file, deps = {}) {
+ const source = fs.readFileSync(path.join(root, file), 'utf8');
+ return new Function('baseclass', ...Object.keys(deps), source)({extend: value => value}, ...Object.values(deps));
+}
+const networkcard = load('networkcard.js');
+const icon = load('mutil.js', { networkcard, icons: {}, workbench: {} }).operatorIcon;
 const tabBadge = vm.runInNewContext('('+extract('modemtabs.js','tabBadge')+')',{mutil:{operatorIcon:icon}});
 const cases = [
  ['CBN','op-china-broadnet'],['China Broadnet','op-china-broadnet'],['China Broadcasting Network','op-china-broadnet'],['中国广电','op-china-broadnet'],['中國廣電','op-china-broadnet'],['CHN-CBN','op-china-broadnet'],
