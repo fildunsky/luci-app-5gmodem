@@ -7751,3 +7751,27 @@ msgstr "Modem đang bận"
 
 msgid "Could not read GPS data."
 msgstr "Không thể đọc dữ liệu GPS."
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr "Thêm kho gói 5gmodem có chữ ký theo hướng dẫn trong README rồi thử lại."
+
+msgid "The update signature could not be verified."
+msgstr "Không thể xác minh chữ ký của bản cập nhật."
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr "Cài đặt gói từ kho 5gmodem có chữ ký rồi tải lại trang này."
+
+msgid "Installation guide"
+msgstr "Hướng dẫn cài đặt"
+
+msgid "Interface cards"
+msgstr "Thẻ giao diện mạng"
+
+msgid "Active interface is hidden: %s"
+msgstr "Giao diện đang hoạt động đã bị ẩn: %s"
+
+msgid "Could not load the settings."
+msgstr "Không thể tải cài đặt."
+
+msgid "Could not switch to the selected interface."
+msgstr "Không thể chuyển sang giao diện đã chọn."

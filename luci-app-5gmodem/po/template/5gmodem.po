@@ -2165,3 +2165,27 @@ msgstr ""
 
 msgid "Could not read GPS data."
 msgstr ""
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr ""
+
+msgid "The update signature could not be verified."
+msgstr ""
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr ""
+
+msgid "Installation guide"
+msgstr ""
+
+msgid "Interface cards"
+msgstr ""
+
+msgid "Active interface is hidden: %s"
+msgstr ""
+
+msgid "Could not load the settings."
+msgstr ""
+
+msgid "Could not switch to the selected interface."
+msgstr ""

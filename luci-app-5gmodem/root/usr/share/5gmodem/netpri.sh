@@ -742,10 +742,10 @@ _clash_ping() {
 }
 
 live_dev() {
-	ip -4 route show default 2>/dev/null | awk '
+	ip -4 route show default 2>/dev/null | awk -v field="$1" '
 		{ m=0; d=""; for(i=1;i<NF;i++){ if($i=="dev") d=$(i+1); if($i=="metric") m=$(i+1)+0 }
 		  if (d != "" && (best == "" || m < bm)) { bm = m; best = d } }
-		END { print best }'
+		END { if (field == "metric") print bm; else print best }'
 }
 
 _iface_by_dev() {
@@ -766,9 +766,206 @@ _iface_by_dev() {
 	printf '%s' "$_ibd_kid"
 }
 
+# Logical uplinks can share an L3 device. Keep its default route if any
+# eligible uplink still uses it.
+manual_uplink_prune() {
+	local target="$1" device="$2" selected="$3" manual="$4" iface
+	for iface in $(wan_nets); do
+		[ "$iface" != "$target" ] || continue
+		uplink_manual_blocked "$iface" "$selected" "$manual" && continue
+		[ "$(ifup_state "$iface" '@["l3_device"]')" != "$device" ] || return 0
+	done
+	uplink_drop_main_defaults "$device"
+}
+
+# Save the explicit selection independently of the configured route priorities.
+manual_uplink_select() {
+	_manual=$(uci -q get 5gmodem.health.manual)
+	_manual_selected=$(uci -q get 5gmodem.health.manual_selected)
+	local requested=""
+	if uplink_manual_blocked "$1" "" "$_manual"; then requested=$1; fi
+	[ "$requested" != "$_manual_selected" ] || return 0
+	if [ -n "$requested" ]; then
+		uci -q set "5gmodem.health.manual_selected=$requested" || return 1
+	else
+		uci -q delete 5gmodem.health.manual_selected || return 1
+	fi
+	uci -q commit 5gmodem || return 1
+	_manual_selected=$requested
+}
+
+netpri_hidden() { uplink_is_hidden "$1" "$_NP_HIDDEN"; }
+
+_NP_HIDDEN=$(uci -q get 5gmodem.health.hidden_uplinks)
+
+netpri_prepare_rank() {
+	_NP_RESERVED=""
+	_NP_FIXED_DEVS=""
+	_NP_FORCE_FIRST=""
+	[ -n "$_NP_HIDDEN" ] || return 0
+	ifdump_snapshot
+	ifmap_build
+	local active_dev n m dev hidden_best="" rank
+	active_dev=$(live_dev)
+	for n in $_NP_HIDDEN; do
+		dev=$(ifup_state "$n" '@["l3_device"]')
+		[ -n "$dev" ] || dev=$(ifup_state "${n}_4" '@["l3_device"]')
+		if [ -n "$dev" ]; then
+			_NP_FIXED_DEVS="$_NP_FIXED_DEVS $dev"
+			m=$(_default_metrics -4 "$dev" main | sort -n | head -1)
+			case "$m" in
+				''|*[!0-9]*) ;;
+				*) if [ -z "$hidden_best" ] || [ "$m" -lt "$hidden_best" ]; then hidden_best=$m; fi ;;
+			esac
+		fi
+		m=$(ucinet_get "$n" metric)
+		case "$m" in ''|*[!0-9]*) continue ;; esac
+		_NP_RESERVED="$_NP_RESERVED $m"
+	done
+	[ -n "$1" ] && [ -n "$hidden_best" ] || return 0
+	# A drag can preserve an already selected visible path, but it must not
+	# promote a visible route over a currently active hidden interface on its own.
+	[ "$2" = select ] || ! netpri_fixed_device "$active_dev" || return 0
+	rank=$(netpri_rank_slot "$(_metric_base)")
+	[ "$rank" -ge "$hidden_best" ] || return 0
+	dev=$(netpri_main_route_device "$1")
+	if [ -z "$dev" ] || netpri_fixed_device "$dev" || [ "$hidden_best" -eq 0 ]; then
+		echo '{"error":"cannot switch away from hidden interface"}'
+		return 1
+	fi
+	_NP_FORCE_FIRST=$((hidden_best - 1))
+}
+
+# Promote the new primary before changing persisted priorities or disarming a
+# manual uplink. If this fails, keep the previous main route.
+netpri_promote_before_commit() {
+	[ -n "$_NP_FORCE_FIRST" ] || return 0
+	local dev previous previous_iface previous_metric
+	dev=$(netpri_main_route_device "$1") || return 1
+	previous=$(live_dev)
+	previous_iface=$(_iface_by_dev "$previous")
+	previous_metric=$(live_dev metric)
+	_rerank_default_route "$1" "$_NP_FORCE_FIRST" "$dev" "$2"
+	[ "$(live_dev)" = "$dev" ] && return 0
+	if [ -n "$previous_iface" ] && [ -n "$previous_metric" ] && ! netpri_fixed_device "$previous"; then
+		_rerank_default_route "$previous_iface" "$previous_metric" "$previous" "$2"
+	fi
+	echo '{"error":"cannot switch away from hidden interface"}'
+	return 1
+}
+
+netpri_reorder_devices() {
+	local iface dev devices=""
+	for iface in $(wan_nets); do
+		netpri_hidden "$iface" && continue
+		dev=$(ifup_state "$iface" '@["l3_device"]')
+		[ -n "$dev" ] || continue
+		netpri_fixed_device "$dev" && continue
+		case " $devices " in *" $dev "*) continue ;; esac
+		devices="$devices $dev"
+	done
+	printf '%s\n' "$devices"
+}
+
+netpri_main_route_device() {
+	local dev
+	[ -z "$(ucinet_get "$1" ip4table)" ] || return 1
+	dev=$(ifup_state "$1" '@["l3_device"]')
+	[ -n "$dev" ] || dev=$(ifup_state "${1}_4" '@["l3_device"]')
+	[ -n "$dev" ] && [ -n "$(_default_metrics -4 "$dev" main)" ] || return 1
+	printf '%s\n' "$dev"
+}
+
+netpri_reselect_after_hide() {
+	local old_hidden="$1" active n dev next="" best="" metric state manual
+	ifdump_snapshot
+	ifmap_build
+	active=$(_iface_by_dev "$(live_dev)")
+	netpri_hidden "$active" && ! uplink_is_hidden "$active" "$old_hidden" || return 0
+	metric=$(ucinet_get "$active" metric)
+	case "$metric" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$metric" -gt 0 ] || return 0
+	manual=$(uci -q get 5gmodem.health.manual)
+	for n in $(wan_nets); do
+		netpri_hidden "$n" && continue
+		uplink_manual_blocked "$n" "" "$manual" && continue
+		state=""
+		[ ! -r "/tmp/5gmodem/health/$n" ] || read -r state _ < "/tmp/5gmodem/health/$n"
+		case "$state" in down|gone) continue ;; esac
+		dev=$(netpri_main_route_device "$n") || continue
+		metric=$(_default_metrics -4 "$dev" main | sort -n | head -1)
+		case "$metric" in ''|*[!0-9]*) continue ;; esac
+		if [ -z "$next" ] || [ "$metric" -lt "$best" ]; then next=$n; best=$metric; fi
+	done
+	[ -z "$next" ] || "$0" order --select "$next" >/dev/null
+}
+
+netpri_fixed_device() {
+	case " $_NP_FIXED_DEVS " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+netpri_clear_demoted() {
+	local file iface
+	for file in /tmp/5gmodem/health/*.demoted; do
+		[ -f "$file" ] || continue
+		iface=${file##*/}; iface=${iface%.demoted}
+		netpri_hidden "$iface" || rm -f "$file"
+	done
+}
+
+netpri_rank_slot() {
+	local rank="$1"
+	while :; do
+		case " $_NP_RESERVED " in
+			*" $rank "*) rank=$((rank + 10)) ;;
+			*) printf '%s\n' "$rank"; return ;;
+		esac
+	done
+}
+
 case "$1" in
+visibility)
+	ucinet_snapshot
+	wan_nets_cache
+	printf '['
+	sep=""
+	for n in $( { wan_nets; printf '%s\n' "$_NP_HIDDEN"; uci -q show wireless |
+		sed -n "s/^wireless\.\([^.]*\)\.mode='sta'$/\1/p" |
+		while read -r sta; do uci -q get "wireless.$sta.network"; done; } |
+		tr ' ' '\n' | sort -u); do
+		case "$n" in ''|lo|loopback|lan|*[!A-Za-z0-9._-]*) continue ;; esac
+		ucinet_has "$n" || netpri_hidden "$n" || continue
+		visible=true; netpri_hidden "$n" && visible=false
+		proto=$(ucinet_get "$n" proto)
+		printf '%s{"iface":"%s","proto":"%s","visible":%s}' "$sep" "$(json_esc "$n")" "$(json_esc "$proto")" "$visible"
+		sep=,
+	done
+	printf ']\n'
+	;;
+
+setvisibility)
+	shift
+	for n in "$@"; do
+		case "$n" in ''|*[!A-Za-z0-9._-]*) exit 1 ;; esac
+	done
+	uci -q get 5gmodem.health >/dev/null || uci -q set 5gmodem.health=health || exit 1
+	uci -q set "5gmodem.health.hidden_uplinks=$*" && uci -q commit 5gmodem || exit 1
+	new_hidden="$*"
+	for n in $_NP_HIDDEN "$@"; do
+		case "$n" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+		if ! uplink_is_hidden "$n" "$new_hidden" || ! netpri_hidden "$n"; then
+			rm -f "/tmp/5gmodem/stats/base.$n"
+		fi
+	done
+	rm -f /tmp/5gmodem/stats_ifaces
+	old_hidden=$_NP_HIDDEN
+	_NP_HIDDEN=$new_hidden
+	netpri_reselect_after_hide "$old_hidden" || logger -t 5gmodem "netpri: kept the current route while hiding a card"
+	;;
+
 adoptzone)
 	_az="$2"
+	netpri_hidden "$_az" && exit 1
 	[ -n "$_az" ] || exit 1
 	ucinet_has "$_az" || exit 1
 	_azs=$(uci -q show wireless 2>/dev/null \
@@ -803,6 +1000,7 @@ list)
 	_NOW_S=$(uptime_s)
 	_HEALTH_ON=$(uci5g_get health enabled)
 	_HEALTH_FO=$(uci5g_get health failover)
+	_manual=$(uci5g_get health manual)
 	ms_map_build
 	_LIVE_DEV=$(live_dev)
 	wan_nets_cache
@@ -812,6 +1010,7 @@ list)
 	PRESENT_PATHS=" $(_lm | jsonfilter -e '@[*].path' 2>/dev/null | tr '\n' ' ') "
 	for n in $(wan_nets | tr ' ' '\n' | sort | uniq); do
 		[ -n "$n" ] || continue
+		netpri_hidden "$n" && continue
 		ucinet_has "$n" || continue
 		_if_scan "$n"
 		case "$n" in
@@ -916,6 +1115,7 @@ list)
 			fi
 			_np_h="$_np_h,\"tether\":\"${_np_to:-phone}\""
 		fi
+		uplink_manual_blocked "$n" "" "$_manual" && _np_h="$_np_h,\"manual\":1"
 		[ "$first" = 1 ] || printf ','
 		first=0
 		printf '{"iface":"%s","type":"%s","sub":"%s","label":"%s","ip":"%s","metric":%s%s}' \
@@ -925,12 +1125,16 @@ list)
 		_np_ev=""
 		[ -s /tmp/5gmodem/health/.last_event ] && \
 			read -r _np_ev < /tmp/5gmodem/health/.last_event 2>/dev/null
+		for n in $_NP_HIDDEN; do
+			case "$_np_ev" in *"$n"*) _np_ev=""; break ;; esac
+		done
 		printf ',{"event":"%s","failover":%s}' "$(json_esc "$_np_ev")" \
 			"$([ "$_HEALTH_FO" = "1" ] && echo 1 || echo 0)"
 	fi
 	_wz=" $(wan_nets | tr '\n' ' ') "
 	for _oi in $(printf '%s' "$_IFDUMP" | jsonfilter -e '@.interface[*].interface' 2>/dev/null); do
 		case "$_oi" in loopback|lan|*_4|*_6) continue ;; esac
+		netpri_hidden "$_oi" && continue
 		case "$_wz" in *" $_oi "*) continue ;; esac
 		ucinet_has "$_oi" || continue
 		_osec=$(uci -q show wireless 2>/dev/null \
@@ -946,6 +1150,12 @@ list)
 		printf '{"iface":"%s","type":"wifi","sub":"%s","label":"%s","ip":"%s","metric":9999,"nozone":1}' \
 			"$(json_esc "$_oi")" "$(json_esc "$_oi")" "$(json_esc "${_ossid:-Wi-Fi}")" "$(json_esc "$_oip")"
 	done
+	if [ -n "$_NP_HIDDEN" ]; then
+		_np_active=$(_iface_by_dev "$_LIVE_DEV")
+		netpri_hidden "$_np_active" || _np_active=""
+		[ "$first" = 1 ] || printf ','
+		printf '{"event":"","visibility":true,"hidden_active":"%s"}' "$(json_esc "$_np_active")"
+	fi
 	printf ']\n'
 	if [ "$NEEDREFRESH" = 1 ]; then
 		stamp=/tmp/5gmodem/netpri_refresh
@@ -961,6 +1171,7 @@ status)
 	ifdump_snapshot
 	ifmap_build
 	_st_act=$(_iface_by_dev "$(live_dev)")
+	netpri_hidden "$_st_act" && _st_act=""
 	uci5g_sec_snapshot health
 	_st_en=$(uci5g_sec_get enabled); [ "$_st_en" = "1" ] || _st_en=0
 	_st_fo=$(uci5g_sec_get failover); [ "$_st_fo" = "1" ] || _st_fo=0
@@ -971,12 +1182,14 @@ status)
 refresh)
 	for n in $(wan_nets); do
 		[ -n "$n" ] || continue
+		netpri_hidden "$n" && continue
 		[ "$(iface_type "$n")" = modem ] && operator_probe "$n"
 	done
 	;;
 
 op)
 	I="${2:-$(uci -q get 5gmodem.@5gmodem[0].network)}"; [ -n "$I" ] || I=modem
+	netpri_hidden "$I" && exit 0
 	if [ "$3" = fresh ]; then
 		rm -f "/tmp/5gmodem/netpri_op_$I"
 		if [ "$I" = "$(uci -q get 5gmodem.@5gmodem[0].network)" ]; then
@@ -991,47 +1204,60 @@ op)
 
 set)
 	CH="$2"
+	netpri_hidden "$CH" && { echo '{"error":"hidden interface"}'; exit 1; }
 	[ -n "$CH" ] || { echo '{"error":"no interface"}'; exit 1; }
 	case " $(wan_nets) " in
 		*" $CH "*) ;;
 		*) echo '{"error":"not a wan uplink"}'; exit 1 ;;
 	esac
+	netpri_prepare_rank "$CH" select || exit 1
+	_devs=$(netpri_reorder_devices)
+	netpri_promote_before_commit "$CH" "$_devs" || exit 1
+	manual_uplink_select "$CH" || exit 1
 	note_foreign_uci network "netpri set"
 	CHANGED=0
-	_mb=$(_metric_base)
+	_mb=$(netpri_rank_slot "$(_metric_base)")
 	_mset=$((_mb + 10))
+	_mb=${_NP_FORCE_FIRST:-$_mb}
+	_np_plan=""
 	for n in $(wan_nets); do
 		[ -n "$n" ] || continue
+		netpri_hidden "$n" && continue
 		ucinet_has "$n" || continue
-		if [ "$n" = "$CH" ]; then NEW=$_mb; else NEW=$_mset; _mset=$((_mset + 10)); fi
+		if [ "$n" = "$CH" ]; then
+			NEW=$_mb
+		else
+			NEW=$(netpri_rank_slot "$_mset")
+			_mset=$((NEW + 10))
+			_np_plan="$_np_plan $n:$NEW"
+		fi
 		OLD=$(ucinet_get "$n" metric)
 		[ "x$OLD" = "x$NEW" ] && continue
 		uci -q set "network.$n.metric=$NEW"
 		CHANGED=1
 	done
-	rm -f /tmp/5gmodem/health/*.demoted 2>/dev/null
+	netpri_clear_demoted
 	_np_changed=false; [ "$CHANGED" = 1 ] && _np_changed=true
 	[ "$CHANGED" = 1 ] && uci -q commit network
-	_devs=""
-	for n in $(wan_nets); do
-		[ -n "$n" ] || continue
-		_d=$(ifup_state "$n" '@["l3_device"]'); [ -n "$_d" ] || continue
-		case " $_devs " in *" $_d "*) continue ;; esac
-		_devs="$_devs $_d"
-	done
 	_seen=""
 	_add_once() {
 		_dv=$(ifup_state "$1" '@["l3_device"]'); [ -n "$_dv" ] || return 1
+		netpri_fixed_device "$_dv" && return 1
 		case " $_seen " in *" $_dv "*) return 1 ;; esac
+		if uplink_manual_blocked "$1" "$_manual_selected" "$_manual"; then
+			manual_uplink_prune "$1" "$_dv" "$_manual_selected" "$_manual"
+			return 0
+		fi
 		_seen="$_seen $_dv"
-		_rerank_default_route "$1" "$2" "$_dv" "$_devs"
+		if [ "$1" != "$CH" ] || [ -z "$_NP_FORCE_FIRST" ]; then
+			_rerank_default_route "$1" "$2" "$_dv" "$_devs"
+		fi
 		_rerank_iface_routes "$_dv" "$2" "$1"
 		return 0
 	}
 	_add_once "$CH" "$_mb"
-	_m=$((_mb + 10))
-	for n in $(wan_nets); do
-		[ -n "$n" ] && [ "$n" != "$CH" ] && { _add_once "$n" "$_m" && _m=$((_m + 10)); }
+	for entry in $_np_plan; do
+		_add_once "${entry%:*}" "${entry##*:}"
 	done
 	uplink_notify netpri
 	echo '{"result":"ok","active":"'"$CH"'","changed":'"$_np_changed"',"mode":"live-route"}'
@@ -1042,8 +1268,15 @@ reapply)
 	[ -n "$_ra_n" ] || exit 0
 	_ra_en=$(uci -q get 5gmodem.health.enabled)
 	[ "$(uci -q get 5gmodem.@5gmodem[0].widget_netpri)" = "0" ] && _ra_en=0
-	[ "$_ra_en" = "1" ] && exit 0
 	case " $(wan_nets) " in *" $_ra_n "*) ;; *) exit 0 ;; esac
+	_ra_manual=$(uci -q get 5gmodem.health.manual)
+	_ra_selected=$(uci -q get 5gmodem.health.manual_selected)
+	if uplink_manual_blocked "$_ra_n" "$_ra_selected" "$_ra_manual"; then
+		_ra_d=$(ifup_state "$_ra_n" '@["l3_device"]')
+		[ -z "$_ra_d" ] || manual_uplink_prune "$_ra_n" "$_ra_d" "$_ra_selected" "$_ra_manual"
+		exit 0
+	fi
+	[ "$_ra_en" = "1" ] && exit 0
 	_ra_m=$(uci -q get "network.$_ra_n.metric")
 	case "$_ra_m" in ''|*[!0-9]*) exit 0 ;; esac
 	_ra_d=$(ifup_state "$_ra_n" '@["l3_device"]'); [ -n "$_ra_d" ] || exit 0
@@ -1129,46 +1362,68 @@ worder)
 
 order)
 	shift
+	_select=0
+	if [ "$1" = --select ]; then _select=1; shift; fi
 	[ -n "$1" ] || { echo '{"error":"no order"}'; exit 1; }
 	_ord=""
 	_wz=" $(wan_nets) "
 	for _oi in "$@"; do
+		netpri_hidden "$_oi" && { echo '{"error":"hidden interface"}'; exit 1; }
 		case "$_wz" in
 			*" $_oi "*) _ord="$_ord $_oi" ;;
 			*) logger -t 5gmodem "netpri order: '$_oi' is not a wan-zone uplink - skipping" ;;
 		esac
 	done
 	[ -n "$_ord" ] || { echo '{"error":"no valid interfaces"}'; exit 1; }
-	rm -f /tmp/5gmodem/health/*.demoted 2>/dev/null
+	_first_uplink=${_ord# }
+	_first_uplink=${_first_uplink%% *}
+	_action=drag
+	[ "$_select" = 0 ] || _action=select
+	netpri_prepare_rank "$_first_uplink" "$_action" || exit 1
+	_devs=$(netpri_reorder_devices)
+	netpri_promote_before_commit "$_first_uplink" "$_devs" || exit 1
+	_current_selection=$(uci -q get 5gmodem.health.manual_selected)
+	if [ "$_select" = 0 ] && netpri_hidden "$_current_selection"; then
+		manual_uplink_select "$_current_selection" || exit 1
+	elif [ "$_select" = 1 ] || [ "$_current_selection" = "$_first_uplink" ]; then
+		manual_uplink_select "$_first_uplink" || exit 1
+	else
+		manual_uplink_select "" || exit 1
+	fi
+	netpri_clear_demoted
 	note_foreign_uci network "netpri order"
 	_rank=$(_metric_base)
+	_np_plan=""
 	for n in $_ord $(wan_nets); do
 		[ -n "$n" ] || continue
 		case " $_seen_o " in *" $n "*) continue ;; esac
 		_seen_o="$_seen_o $n"
+		netpri_hidden "$n" && continue
 		ucinet_has "$n" || continue
-		uci -q set "network.$n.metric=$_rank"
+		_rank=$(netpri_rank_slot "$_rank")
+		target_rank=$_rank
+		[ "$n" != "$_first_uplink" ] || target_rank=${_NP_FORCE_FIRST:-$_rank}
+		_np_plan="$_np_plan $n:$target_rank"
+		uci -q set "network.$n.metric=$target_rank"
 		_rank=$((_rank + 10))
 	done
 	uci -q commit network
-	_devs=""
-	for n in $(wan_nets); do
-		[ -n "$n" ] || continue
-		_d=$(ifup_state "$n" '@["l3_device"]'); [ -n "$_d" ] || continue
-		case " $_devs " in *" $_d "*) continue ;; esac
-		_devs="$_devs $_d"
-	done
-	_seen=""; _rank=$(_metric_base)
-	for n in $_ord $(wan_nets); do
-		[ -n "$n" ] || continue
-		case " $_seen_r " in *" $n "*) continue ;; esac
-		_seen_r="$_seen_r $n"
+	_seen=""
+	for entry in $_np_plan; do
+		n=${entry%:*}
+		_rank=${entry##*:}
 		_dv=$(ifup_state "$n" '@["l3_device"]'); [ -n "$_dv" ] || continue
+		netpri_fixed_device "$_dv" && continue
 		case " $_seen " in *" $_dv "*) continue ;; esac
+		if uplink_manual_blocked "$n" "$_manual_selected" "$_manual"; then
+			manual_uplink_prune "$n" "$_dv" "$_manual_selected" "$_manual"
+			continue
+		fi
 		_seen="$_seen $_dv"
-		_rerank_default_route "$n" "$_rank" "$_dv" "$_devs"
+		if [ "$n" != "$_first_uplink" ] || [ -z "$_NP_FORCE_FIRST" ]; then
+			_rerank_default_route "$n" "$_rank" "$_dv" "$_devs"
+		fi
 		_rerank_iface_routes "$_dv" "$_rank" "$n"
-		_rank=$((_rank + 10))
 	done
 	uplink_notify netpri
 	echo '{"result":"ok","changed":true,"mode":"order"}'

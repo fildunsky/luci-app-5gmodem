@@ -1,0 +1,6 @@
+/etc/5gmodem/feed-apk/
+/etc/5gmodem/feed-usign.pub
+/etc/apk/keys/5gmodem.pem
+/etc/apk/repositories.d/5gmodem.list
+/etc/opkg/keys/6520e0d695a18964
+/etc/opkg/5gmodem.conf

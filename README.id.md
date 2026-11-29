@@ -7,49 +7,8 @@ Aplikasi LuCI untuk modem 4G/5G di OpenWrt. Aplikasi ini menggabungkan [`3ginfo-
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
 ## Instalasi
-Ambil tautan `.apk` (OpenWrt 25.12.x) atau `.ipk` (24.10.x) dari halaman [Releases](../../releases), lalu jalankan perintah berikut:
 
-### .apk (OpenWrt 25.12.x)
-```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
-```
-
-**Tampilan bahasa Indonesia**: pasang paket bahasa Indonesia untuk aplikasi ini. LuCI sendiri belum memiliki terjemahan bahasa Indonesia, jadi menu LuCI lainnya tetap berbahasa Inggris:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-id.apk > /tmp/luci-i18n-5gmodem-id.apk
-apk add /tmp/luci-i18n-5gmodem-id.apk --allow-untrusted
-```
-Setelah itu pilih bahasanya di LuCI: Sistem → Sistem → Bahasa dan Gaya → Bahasa Indonesia.
-
-Untuk **eSIM** (opsional), pasang juga `lpac` versi tambalan kami — **pilih build untuk platform Anda** dari [rilis lpac-build](https://github.com/fildunsky/lpac-build/releases/latest). Contoh untuk MediaTek Filogic (misalnya WH3000):
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
-
-Build Filogic yang sama juga dicerminkan di repositori ini, jadi Anda bisa mengganti URL-nya dengan
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`
-jika tidak ingin membuka rilis lpac-build. Platform lain hanya tersedia di
-rilis tersebut.
-
-### .ipk (OpenWrt 24.10.x)
-```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
-```
-
-**Tampilan bahasa Indonesia**:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-id.ipk > /tmp/luci-i18n-5gmodem-id.ipk
-opkg install /tmp/luci-i18n-5gmodem-id.ipk
-```
-
-Paket reguler menarik set lengkap (`sms-tool`, `comgt`, `qmi-utils`, `modemmanager`, protokol QMI/MBIM, kmod USB-serial) — paket ini bisa dipasang di atas versi sebelumnya mana pun tanpa ada yang terhapus.
-
-Untuk perangkat dengan flash kecil (board MT7628 dengan 8 MB, tempat set lengkap sama sekali tidak muat) tersedia **`-lite.apk`** terpisah di rilis: paket ini hanya membutuhkan `sms-tool`. Metrik, SMS, USSD, kontrol band, dan konsol AT semuanya berfungsi; yang hilang adalah protokol antarmuka QMI/MBIM dan pembacaan nomor telepon melalui `mmcli`. Jangan gunakan build lite sebagai pembaruan di router yang menjalankan modem QMI atau MBIM — manajer paket akan membuang paket-paket tersebut sebagai paket yatim.
+Tambahkan repositori sesuai [petunjuk instalasi dari repositori bertanda tangan](README.md#installation), lalu pasang atau perbarui melalui pengelola paket. Pengguna lama cukup menambahkan repositori sekali dan tetap memakai nama paket Full atau Lite yang terpasang. Paket bahasa Indonesia adalah `luci-i18n-5gmodem-id`.
 
 > **Ingin menarik data dari aplikasi ini ke layanan Anda sendiri?** Rumah pintar,
 > layar eksternal, dasbor milik orang lain, skrip buatan sendiri - semuanya ada
@@ -204,10 +163,7 @@ Unduh `.apk` **untuk platform Anda** dari [rilis lpac-build terbaru](https://git
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | router MIPS lama dengan USB |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | router mini-PC / VM |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<your-platform>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+Verifikasi paket lpac sesuai petunjuk penerbit sebelum memasangnya.
 
 ### Modem yang sudah diuji
 

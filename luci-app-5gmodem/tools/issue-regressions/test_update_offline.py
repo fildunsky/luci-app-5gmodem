@@ -24,7 +24,8 @@ class UpdateOffline(unittest.TestCase):
     def test_offline_install_first_then_lists(self):
         body = re.search(r'apk_install\(\) \{(.*?)\n\t\t\}', SRC, re.S).group(1)
         lines = [l.strip() for l in body.splitlines() if l.strip().startswith(('run_install', 'apk', 'echo deps'))]
-        self.assertTrue(lines[0].startswith('run_install apk add --no-network --allow-untrusted'), lines)
+        self.assertTrue(lines[0].startswith('run_install apk add --no-network'), lines)
+        self.assertNotIn('--allow-untrusted', SRC)
         self.assertEqual(lines[1], 'echo deps > "$STEP"')
         self.assertTrue(all(l.startswith(('apk_net', 'echo')) for l in lines[1:]), lines)
 

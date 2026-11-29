@@ -7751,3 +7751,27 @@ msgstr "Modem sedang sibuk"
 
 msgid "Could not read GPS data."
 msgstr "Gagal membaca data GPS."
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr "Hubungkan repositori paket 5gmodem bertanda tangan sesuai petunjuk di README, lalu coba lagi."
+
+msgid "The update signature could not be verified."
+msgstr "Tanda tangan pembaruan tidak dapat diverifikasi."
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr "Pasang paket dari repositori 5gmodem bertanda tangan, lalu muat ulang halaman ini."
+
+msgid "Installation guide"
+msgstr "Panduan instalasi"
+
+msgid "Interface cards"
+msgstr "Kartu antarmuka"
+
+msgid "Active interface is hidden: %s"
+msgstr "Antarmuka aktif disembunyikan: %s"
+
+msgid "Could not load the settings."
+msgstr "Pengaturan tidak dapat dimuat."
+
+msgid "Could not switch to the selected interface."
+msgstr "Tidak dapat beralih ke antarmuka yang dipilih."

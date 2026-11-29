@@ -735,14 +735,11 @@ function mtkPackagePrompt() {
 		' ',
 		E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function(ev) {
 			ev.preventDefault();
-			var url = 'https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/dist/5gmodem-mtk-at/5gmodem-mtk-at.';
+			var guide = 'https://github.com/fildunsky/luci-app-5gmodem#installation';
 			ui.showModal('5gmodem-mtk-at', [
-				E('p', {}, [ _('Download the package for your OpenWrt version, upload it in System → Software, then refresh this page.') ]),
-				E('p', {}, [
-					E('a', { 'class': 'btn', 'href': url + 'apk', 'target': '_blank', 'rel': 'noopener' }, [ _('Download') + ' .apk (OpenWrt 25.12+)' ]),
-					' ',
-					E('a', { 'class': 'btn', 'href': url + 'ipk', 'target': '_blank', 'rel': 'noopener' }, [ _('Download') + ' .ipk (OpenWrt 24.10)' ])
-				]),
+				E('p', {}, [ _('Install the package from the signed 5gmodem feed, then refresh this page.') ]),
+				E('pre', {}, [ 'apk add 5gmodem-mtk-at  # OpenWrt 25.12+\nopkg install 5gmodem-mtk-at  # OpenWrt 24.10' ]),
+				E('p', {}, [ E('a', { 'href': guide, 'target': '_blank', 'rel': 'noopener' }, [ _('Installation guide') ]) ]),
 				E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
 			]);
 		} }, [ _('Install…') ])
@@ -1322,7 +1319,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40102,
+	API: 40103,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

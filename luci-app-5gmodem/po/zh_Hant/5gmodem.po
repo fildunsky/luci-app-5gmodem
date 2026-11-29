@@ -7751,3 +7751,27 @@ msgstr "數據機忙碌中"
 
 msgid "Could not read GPS data."
 msgstr "無法讀取 GPS 資料。"
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr "依照 README 的說明新增已簽署的 5gmodem 軟體來源，然後重試。"
+
+msgid "The update signature could not be verified."
+msgstr "無法驗證更新的簽章。"
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr "從已簽署的 5gmodem 軟體來源安裝套件，然後重新整理此頁。"
+
+msgid "Installation guide"
+msgstr "安裝指南"
+
+msgid "Interface cards"
+msgstr "介面卡片"
+
+msgid "Active interface is hidden: %s"
+msgstr "目前介面已隱藏：%s"
+
+msgid "Could not load the settings."
+msgstr "無法載入設定。"
+
+msgid "Could not switch to the selected interface."
+msgstr "無法切換至所選介面。"

@@ -164,6 +164,7 @@ STFILE="/tmp/5gmodem/speedtest.json"
 NPFILE="$DATA.np"
 
 np_active_idx() {
+	[ -z "$(printf '%s' "$1" | jsonfilter -e '@[*].hidden_active' 2>/dev/null)" ] || return 0
 	_ai_best=""; _ai_bm=""; _ai_bip=0; _ai_n=0
 	while [ "$_ai_n" -lt 8 ]; do
 		_ai_if=$(printf '%s' "$1" | jsonfilter -e "@[$_ai_n].iface" 2>/dev/null)

@@ -19,8 +19,8 @@ let prevented = false;
 button.attrs.click({ preventDefault() { prevented = true; } });
 assert.equal(prevented, true);
 assert.equal(modal.title, '5gmodem-mtk-at');
-const links = modal.children[1].children.filter(n => n && n.tag === 'a');
-assert.deepEqual(links.map(a => a.attrs.href), ['apk', 'ipk'].map(ext =>
-    'https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/dist/5gmodem-mtk-at/5gmodem-mtk-at.' + ext));
-assert.match(modal.children[0].children[0], /System → Software/);
-console.log('MTK package download dialog: OK');
+assert.match(modal.children[0].children[0], /signed 5gmodem feed/);
+assert.match(modal.children[1].children[0], /apk add 5gmodem-mtk-at/);
+assert.match(modal.children[1].children[0], /opkg install 5gmodem-mtk-at/);
+assert.match(modal.children[2].children[0].attrs.href, /#installation$/);
+console.log('MTK package installation dialog: OK');

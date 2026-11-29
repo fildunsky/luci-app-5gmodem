@@ -7,51 +7,8 @@
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
 ## Cài đặt
-Lấy liên kết `.apk` (OpenWrt 25.12.x) hoặc `.ipk` (24.10.x) từ trang [Releases](../../releases), sau đó chạy lệnh:
 
-### .apk (OpenWrt 25.12.x)
-```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
-```
-
-**Giao diện tiếng Việt**: cài gói tiếng Việt của ứng dụng này và gói tiếng Việt của chính LuCI:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-vi.apk > /tmp/luci-i18n-5gmodem-vi.apk
-apk add /tmp/luci-i18n-5gmodem-vi.apk --allow-untrusted
-apk add luci-i18n-base-vi
-```
-Sau đó chọn ngôn ngữ trong LuCI: Hệ thống → Hệ thống → Ngôn ngữ và giao diện → Tiếng Việt.
-
-Để dùng **eSIM** (tùy chọn), hãy cài thêm bản `lpac` đã vá của chúng tôi — **chọn bản dựng cho nền tảng của bạn** từ [bản phát hành lpac-build](https://github.com/fildunsky/lpac-build/releases/latest). Ví dụ cho MediaTek Filogic (chẳng hạn WH3000):
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
-
-Bản dựng Filogic đó cũng được sao lưu trong kho này, nên bạn có thể thay URL bằng
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`
-nếu không muốn vào trang phát hành lpac-build. Các nền tảng khác chỉ có trong
-trang phát hành.
-
-### .ipk (OpenWrt 24.10.x)
-```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
-```
-
-**Giao diện tiếng Việt**:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-vi.ipk > /tmp/luci-i18n-5gmodem-vi.ipk
-opkg install /tmp/luci-i18n-5gmodem-vi.ipk
-opkg install luci-i18n-base-vi
-```
-
-Gói thông thường kéo theo trọn bộ (`sms-tool`, `comgt`, `qmi-utils`, `modemmanager`, các giao thức QMI/MBIM, kmod USB-serial) — có thể nâng cấp đè lên bất kỳ phiên bản cũ nào mà không bị gỡ bỏ thứ gì.
-
-Với thiết bị có bộ nhớ flash nhỏ (bo mạch MT7628 với 8 MB, nơi trọn bộ hoàn toàn không cài được) có một gói **`-lite.apk`** riêng trong bản phát hành: gói này chỉ yêu cầu `sms-tool`. Thông số, SMS, USSD, điều khiển băng tần và bảng điều khiển AT đều hoạt động; bạn mất các giao thức giao diện QMI/MBIM và việc đọc số điện thoại qua `mmcli`. Đừng dùng bản lite để nâng cấp trên router đang chạy modem QMI hoặc MBIM — trình quản lý gói sẽ gỡ các gói đó vì coi chúng là gói mồ côi.
+Hãy thêm kho theo [hướng dẫn cài đặt từ kho đã ký](README.md#installation), rồi cài hoặc nâng cấp bằng trình quản lý gói. Người dùng hiện tại chỉ cần thêm kho một lần và giữ nguyên tên gói Full hoặc Lite. Gói tiếng Việt là `luci-i18n-5gmodem-vi`.
 
 > **Muốn lấy dữ liệu từ ứng dụng cho dịch vụ của riêng bạn?** Nhà thông minh,
 > màn hình ngoài, bảng điều khiển của người khác, một script tự viết — tất cả
@@ -206,10 +163,7 @@ Tải `.apk` cho **nền tảng của bạn** từ [bản phát hành lpac-build
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | router MIPS cũ có USB |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | router mini-PC / VM |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<your-platform>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+Hãy xác minh gói lpac theo hướng dẫn của nhà phát hành trước khi cài đặt.
 
 ### Modem đã kiểm tra
 

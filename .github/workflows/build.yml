@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Publish an existing built release and refresh README links (skip builds)'
+        description: 'Publish a draft after its signed feed and assets are deployed'
         required: false
         type: string
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -59,7 +59,7 @@ jobs:
       - name: Build with OpenWrt SDK
         run: |
           mkdir -p built && chmod 777 built
-          docker run --rm -v "$PWD":/feed -v "$PWD/sdk":/sdk:ro -v "$PWD/built":/artifacts openwrt/sdk:${{ matrix.sdk }} bash /feed/.github/scripts/fast-build.sh
+          docker run --rm -v "$PWD":/feed -v "$PWD/sdk":/sdk:ro -v "$PWD/built":/artifacts openwrt/sdk:${{ matrix.sdk }} bash /feed/.github/scripts/release-build.sh
 
       - name: Show failing build log
         if: failure()
@@ -88,16 +88,10 @@ jobs:
         run: |
           mkdir -p out
           find built/ -type f \( -name '*5gmodem*.ipk' -o -name '*5gmodem*.apk' \) -exec cp -v {} out/ \;
-          for f in out/luci-i18n-5gmodem-*; do
-            [ -e "$f" ] || continue
-            base=$(basename "$f")
-            lang=$(echo "$base" | sed -n 's/^luci-i18n-5gmodem-\([a-z-]*\)[-_][0-9].*/\1/p')
-            [ -n "$lang" ] || continue
-            case "$base" in
-              *.apk) mv -v "$f" "out/luci-i18n-5gmodem-$lang.apk" ;;
-              *.ipk) mv -v "$f" "out/luci-i18n-5gmodem-$lang.ipk" ;;
-            esac
-          done
+          case "${{ matrix.slug }}" in
+            25.12-apk) cp built/apk-host.tar.gz out/ ;;
+            24.10-opkg) cp built/usign-host.tar.gz out/ ;;
+          esac
           echo "--- collected ---"; ls -l out/
 
       - name: Upload build artifacts
@@ -107,23 +101,125 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-      - name: Attach to draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+  sign:
+    name: Sign packages and feeds
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: package-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: luci-app-5gmodem-*
+          path: packages
+      - name: Check translated release notes
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check-release-notes.py "$GITHUB_REF_NAME"
+      - name: Sign and verify packages
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+          OPKG_SIGN_KEY: ${{ secrets.OPKG_SIGN_KEY }}
+          OPKG_PUBLIC_KEY: ${{ vars.OPKG_PUBLIC_KEY }}
+          APK_KEY_SHA256: ${{ vars.APK_KEY_SHA256 }}
+          OPKG_KEY_SHA256: ${{ vars.OPKG_KEY_SHA256 }}
+        run: |
+          set -eu
+          for readme in README.md README.ru.md; do
+            grep -Fx "  key_sha256=$APK_KEY_SHA256" "$readme"
+            grep -Fx "  key_sha256=$OPKG_KEY_SHA256" "$readme"
+          done
+          mkdir -p host-apk host-usign
+          tar -xzf packages/luci-app-5gmodem-25.12-apk/apk-host.tar.gz -C host-apk
+          tar -xzf packages/luci-app-5gmodem-24.10-opkg/usign-host.tar.gz -C host-usign
+          export PATH="$PWD/host-apk/bin:$PWD/host-usign/bin:$PATH"
+          .github/scripts/sign-feed.sh packages/luci-app-5gmodem-25.12-apk packages/luci-app-5gmodem-24.10-opkg signed
+      - name: Check signed artifact set
+        run: |
+          set -e
+          TAG="$GITHUB_REF_NAME"
+          V="${TAG#v}"
+          R=$(sed -n 's/^PKG_RELEASE:=//p' luci-app-5gmodem/Makefile)
+          [ -n "$R" ] || { echo "::error::PKG_RELEASE not found in $TAG"; exit 1; }
+          MISSING=0
+          for WANT in ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
+                      "luci-app-5gmodem_$V-r${R}_all.ipk" "luci-app-5gmodem-lite_$V-r${R}_all.ipk" \
+                      "luci-i18n-5gmodem-zh-cn.apk" "luci-i18n-5gmodem-zh-cn.ipk" \
+                      "luci-i18n-5gmodem-vi.apk" "luci-i18n-5gmodem-vi.ipk" \
+                      "luci-i18n-5gmodem-id.apk" "luci-i18n-5gmodem-id.ipk"; do
+            if [ -s "signed/release/$WANT" ]; then
+              echo "ok      $WANT"
+            else
+              echo "::error::missing asset $WANT"; MISSING=1
+            fi
+          done
+          [ "$MISSING" = 0 ]
+
+      - name: Upload signed release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: signed/release
+          if-no-files-found: error
+      - name: Upload signed Pages content
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: signed/feed
+
+  deploy:
+    name: Deploy signed package feeds
+    needs: [sign, attach]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: package-pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy signed feeds
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  attach:
+    name: Attach signed release files
+    permissions:
+      contents: write
+    needs: sign
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+          path: signed
+      - name: Attach to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           set -e
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "" \
-              || gh release view "$TAG" >/dev/null
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes ""
           fi
-          gh release upload "$TAG" out/* --clobber
+          if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then
+            echo "::error::refusing to replace assets of an already published release"
+            exit 1
+          fi
+          gh release upload "$TAG" signed/* --clobber
 
   publish:
-    name: Publish release, point README links
-    needs: build
-    if: ${{ always() && ((startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.publish_tag != '')) }}
+    name: Publish signed release
+    permissions:
+      contents: write
+    needs: [attach, deploy]
+    if: ${{ always() && ((startsWith(github.ref, 'refs/tags/v') && needs.attach.result == 'success' && needs.deploy.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.publish_tag != '')) }}
     runs-on: ubuntu-latest
     concurrency:
       group: publish-${{ inputs.publish_tag || github.ref_name }}
@@ -146,7 +242,7 @@ jobs:
           [ -n "$R" ] || { echo "::error::PKG_RELEASE not found in $TAG"; exit 1; }
           NAMES=$(gh release view "$TAG" --json assets -q '.assets[].name')
           MISSING=0
-          for WANT in "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
+          for WANT in ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
                       "luci-app-5gmodem_$V-r${R}_all.ipk" "luci-app-5gmodem-lite_$V-r${R}_all.ipk" \
                       "luci-i18n-5gmodem-zh-cn.apk" "luci-i18n-5gmodem-zh-cn.ipk" \
                       "luci-i18n-5gmodem-vi.apk" "luci-i18n-5gmodem-vi.ipk" \
@@ -158,29 +254,9 @@ jobs:
             fi
           done
           [ "$MISSING" = 0 ]
-          echo "PKG_V=$V" >> "$GITHUB_ENV"
-          echo "PKG_R=$R" >> "$GITHUB_ENV"
 
       - name: Check translated release notes
         run: python3 .github/scripts/check-release-notes.py "$TAG"
 
       - name: Publish release
         run: gh release edit "$TAG" --draft=false --latest
-
-      - name: Point README install links at the release
-        run: |
-          set -e
-          .github/scripts/readme-links.sh "$PKG_V" "$PKG_R"
-          .github/scripts/check-readme-links.sh
-          if git diff --quiet -- README.md README.ru.md README.zh-CN.md README.ja.md README.vi.md README.id.md; then
-            echo "README links already point at $TAG"
-            exit 0
-          fi
-          git config user.name "Fil Dunsky"
-          git config user.email "filipp.dunsky@gmail.com"
-          git commit -m "README: install links for $TAG" -- README.md README.ru.md README.zh-CN.md README.ja.md README.vi.md README.id.md
-          for TRY in 1 2 3; do
-            git push origin HEAD:master && exit 0
-            git pull --rebase origin master
-          done
-          echo "::error::could not push the README update"; exit 1

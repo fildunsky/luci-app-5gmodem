@@ -1929,6 +1929,27 @@ svc_running() {
 	return 1
 }
 
+uplink_is_hidden() {
+	[ -n "$1" ] || return 1
+	case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+# A manual uplink is armed only by an explicit selection in Internet priorities.
+uplink_manual_blocked() {
+	[ "$1" != "$2" ] || return 1
+	case " $3 " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+uplink_drop_main_defaults() {
+	local family count
+	for family in -4 -6; do
+		count=0
+		while [ "$count" -lt 16 ] && ip "$family" route del default dev "$1" table main 2>/dev/null; do
+			count=$((count + 1))
+		done
+	done
+}
+
 route_add_default() {
 	_rad_f="$1"; _rad_d="$2"; _rad_m="$3"; _rad_gw="$4"; _rad_t="$5"
 	RAD_METRIC=""

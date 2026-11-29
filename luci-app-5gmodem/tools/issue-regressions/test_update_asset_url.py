@@ -36,7 +36,8 @@ class UpdateAssetUrl(unittest.TestCase):
         self.assertIn("jsonfilter -e \"@.assets[@.name='$NAME'].url\"", src)
         self.assertIn('ACC="Accept: application/octet-stream"', src)
         self.assertIn('net_fetch 120 "$URL" "$F" "$ACC" download', src)
-        self.assertIn('net_fetch 60 "$MTK_URL" "$MTK_FILE" "" download', src)
+        self.assertIn('release_fetch "$MTK_NAME" 60 "$MTK_FILE"', src)
+        self.assertIn("net_fetch \"$timeout\" \"$url\" \"$file\" 'Accept: application/octet-stream' download", src)
         self.assertRegex(src, r"notes-\$2\.txt'\]\.url\"")
         self.assertIn('net_fetch 4 "$_nl_url" "" "Accept: application/octet-stream" check', src)
 

@@ -7,50 +7,8 @@ OpenWrt 上で 4G/5G モデムを扱うための LuCI アプリです。[`3ginfo
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
 ## インストール
-[Releases](../../releases) ページから `.apk`（OpenWrt 25.12.x）または `.ipk`（24.10.x）のリンクを取得し、次のコマンドを実行してください。
 
-### .apk（OpenWrt 25.12.x）
-```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
-```
-
-**日本語表示**: このアプリの日本語パッケージと、LuCI 本体の日本語パッケージをインストールしてください:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-ja.apk > /tmp/luci-i18n-5gmodem-ja.apk
-apk add /tmp/luci-i18n-5gmodem-ja.apk --allow-untrusted
-apk add luci-i18n-base-ja
-```
-そのあと LuCI で言語を選びます: システム → システム → 言語とスタイル → 日本語。
-
-**eSIM** を使う場合（任意）は、パッチ済みの `lpac` も併せてインストールしてください。[lpac-build のリリース](https://github.com/fildunsky/lpac-build/releases/latest)から**お使いのプラットフォーム向けのビルドを選んでください**。MediaTek Filogic（WH3000 など）の例:
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
-
-同じ Filogic 向けビルドはこのリポジトリにもミラーされています。lpac-build のリリースページを開きたくない場合は、URL を
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`
-に置き換えてください。他のプラットフォーム向けはリリースページにのみあります。
-
-### .ipk（OpenWrt 24.10.x）
-```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
-```
-
-**日本語表示**:
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-ja.ipk > /tmp/luci-i18n-5gmodem-ja.ipk
-opkg install /tmp/luci-i18n-5gmodem-ja.ipk
-opkg install luci-i18n-base-ja
-```
-
-通常のパッケージは一式（`sms-tool`、`comgt`、`qmi-utils`、`modemmanager`、QMI/MBIM プロトコル、USB シリアル kmod）を導入します。以前のどのバージョンからでも上書き更新でき、何かが削除されることはありません。
-
-フラッシュ容量の小さい機器（一式がまったく入らない 8 MB の MT7628 ボードなど）向けに、リリースには別途 **`-lite.apk`** があります。こちらが必要とするのは `sms-tool` だけです。メトリクス、SMS、USSD、バンド制御、AT コンソールはすべて動作しますが、QMI/MBIM のインターフェースプロトコルと `mmcli` 経由の電話番号取得は使えません。QMI または MBIM でモデムを動かしているルーターに、lite ビルドを上書き更新として使わないでください。パッケージマネージャーがそれらのパッケージを不要と判断して削除してしまいます。
+[署名付きリポジトリの手順](README.md#installation)に従ってリポジトリを追加し、パッケージマネージャーからインストールまたは更新します。既存の環境では一度だけ設定し、現在の Full または Lite のパッケージ名を使います。日本語パッケージは `luci-i18n-5gmodem-ja` です。
 
 > **自作のサービスからアプリのデータを取り出したい場合は?** スマートホーム、外部ディスプレイ、他人のダッシュボード、手書きのスクリプト — すべて 1 か所にまとまっています: [テレメトリ: メトリクスの取得方法](docs/telemetry.md)。フィールド形式、利用側との取り決め、そして 4 つの配信方法（ファイル、SSH、MQTT、HTTP）を説明しています。
 
@@ -180,10 +138,7 @@ eSIM タブ（プロファイルのダウンロード / 有効化 / 無効化 / 
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | USB 付きの古い MIPS ルーター |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | ミニ PC / 仮想マシンのルーター |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<your-platform>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+lpac の単体パッケージをインストールする前に、配布元の手順で検証してください。
 
 ### 動作確認済みのモデム
 

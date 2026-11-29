@@ -9,6 +9,17 @@ FLUSH_EVERY=3600
 
 . "$RES/lib.sh" 2>/dev/null
 
+_hidden_series() {
+	local iface
+	case "$1" in
+		ping.*) iface=${1#ping.}; iface=${iface%.label} ;;
+		base.*) iface=${1#base.} ;;
+		traffic.*) iface=${1#traffic.}; iface=${iface%.*} ;;
+		*) return 1 ;;
+	esac
+	uplink_is_hidden "$iface" "$_ST_HIDDEN"
+}
+
 _cfg() { uci -q get "$CFG.stats.$1" 2>/dev/null; }
 _enabled() { [ "$(uci -q get "$CFG.@5gmodem[0].show_stats" 2>/dev/null)" != "0" ]; }
 _persist() { [ "$(_cfg persist)" = "1" ]; }
@@ -110,6 +121,7 @@ _collect_ping() {
 		[ -f "$_cp_f" ] || continue
 		case "${_cp_f##*/}" in .*|*.*) continue ;; esac
 		_cp_if="${_cp_f##*/}"
+		uplink_is_hidden "$_cp_if" "$_ST_HIDDEN" && continue
 		read -r _cp_st _ _ _cp_ms _ 2>/dev/null < "$_cp_f" || continue
 		[ "$_cp_st" = up ] || _cp_ms=0
 		_push "ping.$_cp_if" "${_cp_ms:-0}"
@@ -358,6 +370,7 @@ _traffic_ifaces() {
 _collect_traffic() {
 	for _ct_if in $(_traffic_ifaces); do
 		[ -n "$_ct_if" ] || continue
+		uplink_is_hidden "$_ct_if" "$_ST_HIDDEN" && continue
 		_ct_dev=$(ubus call network.interface."$_ct_if" status 2>/dev/null \
 			| jsonfilter -e '@.l3_device' 2>/dev/null)
 		[ -n "$_ct_dev" ] && [ -d "/sys/class/net/$_ct_dev" ] || continue
@@ -487,10 +500,13 @@ _tick() {
 _list_json() {
 	_ls_p=""; _ls_s=""; _ls_t=""; _ls_m=""; _ls_rp=""; _ls_sn=""
 	for _ls_f in "$DIR"/ping.*;    do case "$_ls_f" in *.label) continue ;; esac
+		_hidden_series "${_ls_f##*/}" && continue
 		[ -f "$_ls_f" ] && _ls_p="$_ls_p,\"${_ls_f##*/ping.}\""; done
 	for _ls_f in "$DIR"/signal.*;  do case "$_ls_f" in *.label) continue ;; esac
 		[ -f "$_ls_f" ] && _ls_s="$_ls_s,\"${_ls_f##*/signal.}\""; done
-	for _ls_f in "$DIR"/traffic.*; do [ -f "$_ls_f" ] && _ls_t="$_ls_t,\"${_ls_f##*/traffic.}\""; done
+	for _ls_f in "$DIR"/traffic.*; do
+		_hidden_series "${_ls_f##*/}" && continue
+		[ -f "$_ls_f" ] && _ls_t="$_ls_t,\"${_ls_f##*/traffic.}\""; done
 	for _ls_f in "$DIR"/temp.*;    do case "$_ls_f" in *.label) continue ;; esac
 		[ -f "$_ls_f" ] && _ls_m="$_ls_m,\"${_ls_f##*/temp.}\""; done
 	for _ls_f in "$DIR"/rsrp.*;    do case "$_ls_f" in *.label) continue ;; esac
@@ -501,6 +517,7 @@ _list_json() {
 	for _ls_f in "$DIR"/*.label; do
 		[ -f "$_ls_f" ] || continue
 		_ls_k="${_ls_f##*/}"; _ls_k="${_ls_k%.label}"
+		_hidden_series "$_ls_k" && continue
 		read -r _ls_v 2>/dev/null < "$_ls_f"
 		[ -n "$_ls_v" ] && _ls_l="$_ls_l,\"$_ls_k\":\"$(json_esc_s "$_ls_v")\""
 	done
@@ -525,6 +542,7 @@ _traffic_json() {
 	_tr_first=1
 	for _tr_f in "$DIR"/traffic.*; do
 		[ -f "$_tr_f" ] || continue
+		_hidden_series "${_tr_f##*/}" && continue
 		_tr_n="${_tr_f##*/traffic.}"
 		_tr_if="${_tr_n%.*}"; _tr_m="${_tr_n##*.}"
 		read -r _tr_rx _tr_tx 2>/dev/null < "$_tr_f"
@@ -555,6 +573,7 @@ _bundle_json() {
 			[ -f "$_bj_f" ] || continue
 			case "$_bj_f" in *.label|*.tmp) continue ;; esac
 			_bj_k="${_bj_f##*/}"
+			_hidden_series "$_bj_k" && continue
 			case "$_bj_k" in *[!A-Za-z0-9._-]*) continue ;; esac
 			[ "$_bj_n" = 0 ] || printf ','
 			_bj_n=1
@@ -569,6 +588,8 @@ _bundle_json() {
 
 mkdir -p "$DIR" 2>/dev/null
 
+_ST_HIDDEN=$(uci -q get "$CFG.health.hidden_uplinks")
+
 case "$1" in
 tick)
 	_tick
@@ -579,6 +600,10 @@ list)
 series)
 	[ -n "$2" ] || { echo '{"error":"no series"}'; exit 1; }
 	case "$2" in *[!A-Za-z0-9._-]*) echo '{"error":"bad name"}'; exit 1 ;; esac
+	if _hidden_series "$2"; then
+		printf '{"name":"%s","series":[]}\n' "$2"
+		exit 0
+	fi
 	_series_json "$2"
 	echo
 	;;

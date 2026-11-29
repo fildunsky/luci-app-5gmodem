@@ -1,5 +1,16 @@
-[ "$ACTION" = ifup ] || exit 0
+case "$ACTION" in ifup|ifupdate) ;; *) exit 0 ;; esac
 [ -n "$INTERFACE" ] || exit 0
 [ -x /usr/share/5gmodem/netpri.sh ] || exit 0
+
+# Netifd can restore a default route on renew as well as on activation.
+case " $(uci -q get 5gmodem.health.manual) " in
+	*" $INTERFACE "*)
+		if [ "$INTERFACE" != "$(uci -q get 5gmodem.health.manual_selected)" ]; then
+			/usr/share/5gmodem/netpri.sh reapply "$INTERFACE"
+			exit 0
+		fi ;;
+esac
+
+[ "$ACTION" = ifup ] || exit 0
 ( exec >/dev/null 2>&1 </dev/null; sleep 3; /usr/share/5gmodem/netpri.sh reapply "$INTERFACE" ) &
 exit 0

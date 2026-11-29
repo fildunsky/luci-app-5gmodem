@@ -852,39 +852,40 @@ function stInit() {
 var _hfo = null;
 
 var _npEmptyStreak = 0;
+var _npLast = [];
+var _npRequest = 0, _npReply = 0;
 var _npRecheck = null;
 
 function loadList() {
+	var request = ++_npRequest;
 	return L.resolveDefault(fs.exec_direct(BIN, [ 'list' ]), '').then(function(out) {
+		if (request < _npReply) { return _npLast; }
+		_npReply = request;
 		var arr = [], ok = false;
 		try { arr = JSON.parse(out || ''); ok = Array.isArray(arr); } catch (e) {}
 		arr = Array.isArray(arr) ? arr : [];
+		var visibility = arr.find(function(o) { return o && o.visibility === true; });
 		arr = arr.filter(function(o) {
+			if (o && o.visibility === true) { return false; }
 			if (o && o.event != null) { _hfo = (String(o.failover) === '1'); return false; }
 			return true;
 		});
-		if (arr.length) {
+		arr._hiddenActive = visibility ? visibility.hidden_active : '';
+		arr._ok = ok;
+		if (arr.length || visibility) {
 			_npEmptyStreak = 0;
-			try { window.localStorage.setItem('netpri-last', JSON.stringify(arr)); } catch (e) {}
+			_npLast = arr;
 		} else if (ok) {
 			_npEmptyStreak++;
-			if (_npEmptyStreak >= 2) {
-				try { window.localStorage.removeItem('netpri-last'); } catch (e) {}
-			} else if (_npRecheck) {
-				window.setTimeout(_npRecheck, 3000);
-			}
+			if (_npEmptyStreak >= 2) { _npLast = arr; }
+			else if (_npRecheck) { window.setTimeout(_npRecheck, 3000); }
 		}
-		arr._ok = ok;
+		arr._visibility = !!visibility;
 		return arr;
 	});
 }
 
-function lastList() {
-	try {
-		var a = JSON.parse(window.localStorage.getItem('netpri-last') || '[]');
-		return Array.isArray(a) ? a : [];
-	} catch (e) { return []; }
-}
+function lastList() { return _npLast; }
 
 function activeIface(list) {
 	var lv = null;
@@ -892,6 +893,7 @@ function activeIface(list) {
 	if (lv) { return lv; }
 	var best = null, bm = Infinity, bip = false;
 	list.forEach(function(o) {
+		if (o.manual) { return; }
 		var m = parseInt(o.metric, 10); if (isNaN(m)) { m = 0; }
 		var hip = !!o.ip;
 		if (m < bm || (m === bm && hip && !bip)) { bm = m; best = o.iface; bip = hip; }
@@ -1125,12 +1127,19 @@ function _npTeardown() {
 	return d;
 }
 
-function _npEnd() {
+function _npEnd(ev) {
 	var d = _npDrag; if (!d) { return; }
 	var active = d.active, row = d.row, commit = d.commit, attr = d.attr || 'data-iface';
 	_npTeardown();
 	if (!active) { return; }
 	_npJustDragged = true;
+	if (ev && (ev.type === 'pointercancel' || ev.type === 'lostpointercapture')) {
+		if (d.card.parentNode === row) {
+			row.insertBefore(d.card, d.next && d.next.parentNode === row ? d.next : null);
+			_npFixRightStart(row);
+		}
+		return;
+	}
 	if (attr === 'data-wkey') {
 		var wkeys = _npWidgetCards(row).map(function(c) { return c.getAttribute('data-wkey'); });
 		_widgetOrder = wkeys.slice();
@@ -1142,8 +1151,6 @@ function _npEnd() {
 		return;
 	}
 	var _cards = _npIfaceCards(row);
-	_cards.forEach(function(c) { c.classList.remove('active'); });
-	if (_cards[0]) { _cards[0].classList.add('active'); }
 	var order = _cards.map(function(c) { return c.getAttribute('data-iface'); });
 	_npApplying = true;
 	var _npDone = function() { _npApplying = false; };
@@ -1159,7 +1166,7 @@ function _npEnableReorder(row, commit, attr) {
 		card.addEventListener('pointerdown', function(ev) {
 			if (ev.button !== 0) { return; }
 			if (_npDrag) { _npTeardown(); }
-			_npDrag = { card: card, row: row, startX: ev.clientX, startY: ev.clientY,
+			_npDrag = { card: card, row: row, startX: ev.clientX, startY: ev.clientY, next: card.nextSibling,
 			            active: false, commit: commit, pid: ev.pointerId, lastIndex: -1,
 			            attr: _attr };
 			try { card.setPointerCapture(ev.pointerId); } catch (e) {}
@@ -1167,22 +1174,70 @@ function _npEnableReorder(row, commit, attr) {
 			document.addEventListener('pointerup', _npEnd, true);
 			document.addEventListener('pointercancel', _npEnd, true);
 		});
-		card.addEventListener('lostpointercapture', function() {
-			if (_npDrag && _npDrag.card === card) { _npEnd(); }
+		card.addEventListener('lostpointercapture', function(ev) {
+			if (_npDrag && _npDrag.card === card) { _npEnd(ev); }
 		});
 	});
 }
 
-function healthModal() {
-	healthform.load().then(function(d) {
+function healthModal(redraw) {
+	Promise.all([ healthform.load(), fs.exec_direct(BIN, [ 'visibility' ]) ]).then(function(res) {
+		var d = res[0], choices = JSON.parse(res[1]);
 		var hf = healthform.build(d.conf, d.uplinks);
-		ui.showModal(_('Internet watchdog'), [
+		var watchdogDirty = false;
+		[ 'change', 'widget-change', 'cbi-dynlist-change' ].forEach(function(event) {
+			hf.node.addEventListener(event, function() { watchdogDirty = true; });
+		});
+		var knownProto = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', qmi: 'QMI', mbim: 'MBIM',
+			modemmanager: 'ModemManager', dhcp: 'DHCP', pppoe: 'PPPoE', ncm: 'NCM', ccmni: 'CCMNI' };
+		var cards = choices.map(function(o, idx) {
+			var live = d.uplinks.find(function(link) { return link.iface === o.iface; });
+			var type = live ? live.type : /^(qmi|mbim|ncm|modemmanager|ccmni|3g)$/.test(o.proto) ? 'modem'
+				: /^wwan/.test(o.iface) ? 'wifi' : /^wan/.test(o.iface) ? 'wan' : 'other';
+			var input = E('input', { 'type': 'checkbox', 'class': 'netpri-visibility-check',
+				'aria-label': o.iface });
+			input.checked = o.visible;
+			var proto = knownProto[o.proto] || o.proto;
+			var card = { iface: o.iface, type: type,
+				label: live && live.label && live.label !== o.iface ? live.label : (proto || o.iface) };
+			return { iface: o.iface, input: input, row: E('label', {
+				'class': 'btn cbi-button netpri-btn netpri-visibility-item' + (live && live.live ? ' active' : '')
+			}, [
+				rankEl(idx, card),
+				E('span', { 'class': 'netpri-visibility-preview' }, [
+					E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
+					nameEl(card)
+				]),
+				E('span', { 'class': 'netpri-visibility-control' }, [ input ])
+			]) };
+		});
+		ui.showModal(_('Internet priority'), [
+			cards.length ? E('fieldset', { 'class': 'netpribar netpri-visibility' + (isDarkUI(document.body) ? ' netpri-dark' : '') }, [
+				E('legend', {}, [ _('Interface cards') ]),
+				E('div', { 'class': 'netpri-visibility-list' }, cards.map(function(o) { return o.row; }))
+			]) : '',
 			hf.node,
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
 				' ',
-				E('button', { 'class': 'btn cbi-button cbi-button-action important', 'click': function() {
-					hf.save().then(function() { ui.hideModal(); });
+				E('button', { 'class': 'btn cbi-button cbi-button-action important', 'click': function(ev) {
+					var button = ev.currentTarget;
+					button.disabled = true;
+					var hidden = cards.filter(function(o) { return !o.input.checked; }).map(function(o) { return o.iface; });
+					(watchdogDirty ? hf.save() : Promise.resolve()).then(function() {
+						return fs.exec(BIN, [ 'setvisibility' ].concat(hidden));
+					}).then(function(reply) {
+						if (!reply || reply.code) { throw new Error(_('Could not save the settings.')); }
+						_npLast = [];
+						_npReply = ++_npRequest;
+						return loadList();
+					}).then(function(list) {
+						redraw(list);
+						ui.hideModal();
+					}).catch(function(e) {
+						ui.addNotification(null, E('p', [ String(e.message || e) ]), 'error');
+						button.disabled = false;
+					});
 				} }, _('Save'))
 			])
 		], 'hw-modal');
@@ -1193,11 +1248,13 @@ function healthModal() {
 			_hwMd.style.setProperty('max-width', _hwW, 'important');
 			_hwMd.style.setProperty('width', _hwW, 'important');
 		}
+	}).catch(function() {
+		ui.addNotification(null, E('p', [ _('Could not load the settings.') ]), 'error');
 	});
 }
 
 function buildBar(list, redraw) {
-	var active = activeIface(list);
+	var active = list._hiddenActive ? null : activeIface(list);
 	var _sorted = (_widgets.netpri ? list.slice() : []).sort(function(a, b) {
 		var da = (a.health === 'down' || a.health === 'gone') ? 1 : 0;
 		var db = (b.health === 'down' || b.health === 'gone') ? 1 : 0;
@@ -1230,6 +1287,7 @@ function buildBar(list, redraw) {
 					return;
 				}
 				if (ifc === active) { return; }
+				if (o.manual && !window.confirm(_('Use only manually') + ': ' + ifc + '?')) { return; }
 				var card = ev.currentTarget, row = card.parentNode;
 				if (row) { row.querySelectorAll('.netpri-btn.active').forEach(function(b) { b.classList.remove('active'); }); }
 				card.classList.add('active');
@@ -1237,7 +1295,12 @@ function buildBar(list, redraw) {
 				_npApplying = true;
 				var _done = function() { _npApplying = false; };
 				setTimeout(_done, 4000);
-				L.resolveDefault(fs.exec(BIN, [ 'order' ].concat(order)), {}).then(function() {
+				L.resolveDefault(fs.exec(BIN, [ 'order', '--select' ].concat(order)), {}).then(function(res) {
+					if (res.code) {
+						ui.addNotification(null, E('p', [
+							_('Could not switch to the selected interface.')
+						]), 'error');
+					}
 					loadList().then(function(l2) { redraw(l2); _done(); });
 				}, _done);
 			}
@@ -1348,10 +1411,20 @@ function buildBar(list, redraw) {
 			E('span', {
 				'class': 'netpri-gear',
 				'title': _('Internet watchdog settings'),
-				'click': function(ev) { ev.stopPropagation(); healthModal(); }
+				'click': function(ev) { ev.stopPropagation(); healthModal(redraw); }
 			}, '⚙'),
 			_('Internet priority')
 		]));
+		if (list._hiddenActive) {
+			kids.push(E('div', { 'class': 'netpri-hidden-active' }, [
+				_('Active interface is hidden: %s').format(list._hiddenActive),
+				' ',
+				E('a', { 'href': '#', 'click': function(ev) {
+					ev.preventDefault();
+					healthModal(redraw);
+				} }, [ _('Interface cards') ])
+			]));
+		}
 		var carrier = null;
 		list.forEach(function(o) { if (o.iface === active) { carrier = o; } });
 		if (_hfo === false && carrier && (carrier.health === 'down' || carrier.health === 'gone')) {
@@ -1361,7 +1434,7 @@ function buildBar(list, redraw) {
 				' ',
 				E('a', {
 					'href': '#',
-					'click': function(ev) { ev.preventDefault(); ev.stopPropagation(); healthModal(); }
+					'click': function(ev) { ev.preventDefault(); ev.stopPropagation(); healthModal(redraw); }
 				}, _('Turn switching on'))
 			]));
 		}
@@ -1433,9 +1506,10 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40102,
+	API: 40103,
 	mount: function() {
 		var wrap = E('div', { 'class': 'netpri-mount' });
+		try { window.localStorage.removeItem('netpri-last'); } catch (e) {}
 		var redraw = function(l2) {
 			var fresh = buildBar(l2, redraw);
 			if (wrap.firstChild) { wrap.replaceChild(fresh, wrap.firstChild); }
@@ -1444,7 +1518,7 @@ return baseclass.extend({
 		};
 		var apply = function(list) {
 			if (_npDrag || _npApplying) { return; }
-			if (list && (list.length || (list._ok && _npEmptyStreak >= 2))) { redraw(list); }
+			if (list && (list.length || list._visibility || (list._ok && _npEmptyStreak >= 2))) { redraw(list); }
 		};
 		extip.init().then(function(fl) {
 			if (!fl.inNetpri) { return; }

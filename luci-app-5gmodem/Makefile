@@ -19,10 +19,10 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+kmod-usb-net-huawei-cdc-ncm \
 	+usb-modeswitch +kmod-usb-acm \
 	+curl +adb \
-	+coreutils-stty \
+	+coreutils-stty +flock \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.2
+PKG_VERSION:=4.1.3
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
@@ -78,6 +78,7 @@ for _lmo in "$${IPKG_INSTROOT}"/usr/share/5gmodem/i18n/5gmodem.*.lmo; do
 	cp "$$_lmo" "$${IPKG_INSTROOT}/usr/lib/lua/luci/i18n/"
 done
 [ -n "$${IPKG_INSTROOT}" ] || {
+	/usr/share/5gmodem/feed-key.sh || logger -t 5gmodem "could not install the packaged feed key"
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache/
 	_5gm_step network
@@ -132,7 +133,7 @@ define Package/luci-app-5gmodem-lite
   TITLE:=$(LUCI_TITLE) (lite)
   URL:=$(LUCI_URL)
   MAINTAINER:=$(MAINTAINER)
-  DEPENDS:=+sms-tool +coreutils-stty
+  DEPENDS:=+sms-tool +coreutils-stty +flock
   PROVIDES:=$(PKG_PROVIDES)
   PKGARCH:=all
   CONFLICTS:=luci-app-5gmodem

@@ -8036,3 +8036,27 @@ msgstr "Назад"
 
 msgid "Could not read GPS data."
 msgstr "Не удалось получить данные GPS."
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr "Подключите подписанный репозиторий 5gmodem по инструкции в README и повторите попытку."
+
+msgid "The update signature could not be verified."
+msgstr "Не удалось проверить подпись обновления."
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr "Установите пакет из подписанного репозитория 5gmodem и обновите страницу."
+
+msgid "Installation guide"
+msgstr "Инструкция по установке"
+
+msgid "Interface cards"
+msgstr "Карточки интерфейсов"
+
+msgid "Active interface is hidden: %s"
+msgstr "Активный интерфейс скрыт: %s"
+
+msgid "Could not load the settings."
+msgstr "Не удалось загрузить настройки."
+
+msgid "Could not switch to the selected interface."
+msgstr "Не удалось переключиться на выбранный интерфейс."

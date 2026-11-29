@@ -7,51 +7,8 @@ OpenWrt 上的 4G/5G 调制解调器 LuCI 管理应用。它把 [`3ginfo-lite`](
 <img width="1960" height="1474" alt="截图" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
 ## 安装
-从 [Releases](../../releases) 页面获取 `.apk`（OpenWrt 25.12.x）或 `.ipk`（24.10.x）链接，然后执行：
 
-### .apk（OpenWrt 25.12.x）
-```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
-```
-
-**中文界面**：再安装本应用的简体中文语言包，并确保 LuCI 本身的中文包已安装：
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-zh-cn.apk > /tmp/luci-i18n-5gmodem-zh-cn.apk
-apk add /tmp/luci-i18n-5gmodem-zh-cn.apk --allow-untrusted
-apk add luci-i18n-base-zh-cn
-```
-然后在 LuCI 中选择语言：系统 → 系统 → 语言和界面 → 简体中文。
-
-如需 **eSIM**（可选），请同时安装我们打过补丁的 `lpac` —— 在 [lpac-build 发布页](https://github.com/fildunsky/lpac-build/releases/latest) 中**选择适合你平台的构建**。以 MediaTek Filogic（如 WH3000）为例：
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
-
-同一份 Filogic 构建也镜像在本仓库中，如果不想访问 lpac-build 发布页，可以把 URL 换成
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`。
-其他平台仅在发布页提供。
-
-### .ipk（OpenWrt 24.10.x）
-```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
-```
-
-**中文界面**：再安装本应用的简体中文语言包，并确保 LuCI 本身的中文包已安装：
-```sh
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-i18n-5gmodem-zh-cn.ipk > /tmp/luci-i18n-5gmodem-zh-cn.ipk
-opkg install /tmp/luci-i18n-5gmodem-zh-cn.ipk
-opkg install luci-i18n-base-zh-cn
-```
-然后在 LuCI 中选择语言：系统 → 系统 → 语言和界面 → 简体中文。
-
-标准包会拉取完整依赖（`sms-tool`、`comgt`、`qmi-utils`、`modemmanager`、QMI/MBIM 协议、USB 串口内核模块）——在任何旧版本之上升级都不会丢失组件。
-
-针对小容量闪存设备（8 MB 的 MT7628 主板，完整依赖根本装不下），发布页另有 **`-lite.apk`**：它只依赖 `sms-tool`。信号指标、短信、USSD、频段管理和 AT 控制台都可用；缺少的是 QMI/MBIM 接口协议和通过 `mmcli` 读取的手机号码。不要在运行 QMI 或 MBIM 调制解调器的路由器上用 lite 版覆盖完整版——包管理器会把这些协议包当作孤儿包删除。
+请按[签名软件源安装说明](README.md#installation)添加软件源，再使用软件包管理器安装或升级。已有用户只需添加一次软件源，并继续使用已安装的完整版或 Lite 包名。简体中文语言包为 `luci-i18n-5gmodem-zh-cn`。
 
 > **要用自己的服务从本应用取数据？** 智能家居、外接显示屏、第三方仪表盘、自写脚本，
 > 全部集中在一处说明：[遥测：如何获取指标](docs/telemetry.md)。
@@ -185,10 +142,7 @@ eSIM 标签页（下载 / 启用 / 停用 / 删除配置文件、通知）需要
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | 带 USB 的老款 MIPS 路由器 |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | 迷你主机 / 虚拟机路由器 |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<your-platform>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+安装独立的 lpac 软件包前，请按发布者的说明验证该软件包。
 
 ### 已测试的 eSIM 组合
 

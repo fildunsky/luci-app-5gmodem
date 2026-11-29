@@ -7,36 +7,59 @@ A LuCI app for 4G/5G modems on OpenWrt. It merges [`3ginfo-lite`](https://github
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
 ## Installation
-Grab the `.apk` (OpenWrt 25.12.x) or `.ipk` (24.10.x) link from the [Releases](../../releases) page then issue a command:
 
-### .apk (OpenWrt 25.12.x)
+Use the signed feed for a fresh installation or to verify your first upgrade from an older version. Keep the same package name to preserve your edition and settings. Use `luci-app-5gmodem-lite` in the commands if you already use Lite or want a fresh Lite installation.
+
+Copy the commands from this project’s README. They check the pinned SHA-256 fingerprint of the **public key** before importing it and enabling the feed.
+
+Older in-app updaters can find the new packages under their usual names. The old updater does not verify the publisher’s signature on that first update. Use the commands below if you want signature verification from the first upgrade.
+
+The 5gmodem package also carries the pinned public keys. If installed from a trusted downstream feed or included in firmware, it installs the update key automatically and keeps the firmware’s existing repositories.
+
+### APK · OpenWrt 25.12
+
 ```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
+(
+  set -eu
+  feed=https://fildunsky.github.io/luci-app-5gmodem
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  key_sha256=f9df764078e9b7a12e522591d502f7f1ccb66d3ef84803e92c18f756ad44c045
+  wget -O "$work/5gmodem.pem" "$feed/keys/5gmodem.pem"
+  printf '%s  %s\n' "$key_sha256" "$work/5gmodem.pem" | sha256sum -c -
+  mkdir -p /etc/apk/keys /etc/apk/repositories.d /etc/5gmodem/feed-apk
+  cp "$work/5gmodem.pem" /etc/5gmodem/feed-apk/5gmodem.pem
+  cp "$work/5gmodem.pem" /etc/apk/keys/5gmodem.pem
+  printf '%s\n' "$feed/apk/packages.adb" > /etc/apk/repositories.d/5gmodem.list
+  apk update
+  apk add --upgrade luci-app-5gmodem
+)
 ```
 
-For **eSIM** (optional) install our patched `lpac` too — **pick the build for your platform** from the [lpac-build release](https://github.com/fildunsky/lpac-build/releases/latest). Example for MediaTek Filogic (e.g. WH3000):
+### OPKG · OpenWrt 24.10
+
 ```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
+(
+  set -eu
+  feed=https://fildunsky.github.io/luci-app-5gmodem
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  key_sha256=fa14a4a77e6da0a81bc4a8ac21add85269222b342b9bcea9c7b41619cdfdda11
+  wget -O "$work/5gmodem.pub" "$feed/keys/5gmodem.pub"
+  printf '%s  %s\n' "$key_sha256" "$work/5gmodem.pub" | sha256sum -c -
+  grep -q '^option check_signature' /etc/opkg.conf
+  mkdir -p /etc/5gmodem
+  cp "$work/5gmodem.pub" /etc/5gmodem/feed-usign.pub
+  opkg-key add /etc/5gmodem/feed-usign.pub
+  printf 'src/gz 5gmodem %s/opkg\n' "$feed" > /etc/opkg/5gmodem.conf
+  opkg update
+  opkg install luci-app-5gmodem
+)
 ```
 
-That same Filogic build is mirrored in this repo, so you can swap the URL for
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`
-if you would rather not go to the lpac-build release. Other platforms are only in
-the release.
+Once the feed is connected, use the in-app updater or your package manager. The feed also supplies the available `luci-i18n-5gmodem-*` translation packages. For offline installation, use a local copy of the signed feed and import the same verified public key. The release also includes a signed `ipk-sha256sums` manifest for verifying individual IPK files before installation.
 
-### .ipk (OpenWrt 24.10.x)
-```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
-```
-
-The regular package pulls in the full set (`sms-tool`, `comgt`, `qmi-utils`, `modemmanager`, QMI/MBIM protocols, USB-serial kmods) — upgrade it over any earlier version and nothing gets removed.
-
-For low-flash devices (MT7628 boards with 8 MB, where the full set will not install at all) there is a separate **`-lite.apk`** in the release: it requires only `sms-tool`. Metrics, SMS, USSD, band control and the AT console all work; you lose the QMI/MBIM interface protocols and the phone number read through `mmcli`. Do not use the lite build as an upgrade on a router that runs a QMI or MBIM modem — the package manager would drop those packages as orphans.
+Full includes ModemManager and the QMI/MBIM packages. Lite is for devices with limited storage and uses the modem’s AT port for metrics, SMS and band control. Keep Full on routers that depend on its connection packages.
 
 > **Pulling data out of the app from your own service?** Smart home, an
 > external display, someone else's dashboard, a hand-written script - it is all
@@ -190,10 +213,7 @@ Download **your platform's** `.apk` from the [latest lpac-build release](https:/
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | older MIPS routers with USB |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | mini-PC / VM routers |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<your-platform>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+Use the publisher’s verification instructions before installing a standalone lpac build.
 
 ### Tested modems
 

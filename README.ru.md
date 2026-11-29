@@ -8,49 +8,58 @@
 
 ## Установка
 
-Возьмите ссылку на `.apk` (OpenWrt 25.12.x) или `.ipk` (24.10.x) со страницы
-[Releases](../../releases) и выполните команды:
+Подключите подписанный репозиторий по SSH для первой установки или для перехода со старой версии с проверкой подписи. Чтобы сохранить текущую редакцию и настройки, используйте имя установленного пакета. Для Lite укажите `luci-app-5gmodem-lite` вместо `luci-app-5gmodem`.
 
-### .apk (OpenWrt 25.12.x)
+Скопируйте команды из README проекта. Перед импортом **открытого ключа** и подключением репозитория они сверяют его с закреплённым отпечатком SHA-256.
 
-```sh
-apk update && apk add curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem-4.1.2-r1.apk > /tmp/luci-app-5gmodem.apk
-apk add /tmp/luci-app-5gmodem.apk --allow-untrusted
-```
+Старый обновлятор находит новые пакеты по привычным именам. При первом переходе он ещё не проверяет подпись издателя. Чтобы проверить подпись уже при первом обновлении, используйте команды ниже.
 
-Для **eSIM** (необязательно) поставьте заодно наш патченый `lpac` — **выберите
-сборку под свою платформу** в [релизе lpac-build](https://github.com/fildunsky/lpac-build/releases/latest).
-Пример для MediaTek Filogic (например, WH3000):
+Пакет 5gmodem также содержит проверенные открытые ключи. Если он установлен из доверенного стороннего репозитория или встроен в прошивку, после установки 5gmodem сам добавит ключ для своих обновлений. Источники пакетов прошивки при этом сохраняются.
+
+### APK · OpenWrt 25.12
 
 ```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-mediatek-filogic.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
+(
+  set -eu
+  feed=https://fildunsky.github.io/luci-app-5gmodem
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  key_sha256=f9df764078e9b7a12e522591d502f7f1ccb66d3ef84803e92c18f756ad44c045
+  wget -O "$work/5gmodem.pem" "$feed/keys/5gmodem.pem"
+  printf '%s  %s\n' "$key_sha256" "$work/5gmodem.pem" | sha256sum -c -
+  mkdir -p /etc/apk/keys /etc/apk/repositories.d /etc/5gmodem/feed-apk
+  cp "$work/5gmodem.pem" /etc/5gmodem/feed-apk/5gmodem.pem
+  cp "$work/5gmodem.pem" /etc/apk/keys/5gmodem.pem
+  printf '%s\n' "$feed/apk/packages.adb" > /etc/apk/repositories.d/5gmodem.list
+  apk update
+  apk add --upgrade luci-app-5gmodem
+)
 ```
 
-Эта же сборка для Filogic лежит и в нашем репозитории — если не хочется идти в
-релизы lpac-build, замените ссылку на
-`https://github.com/fildunsky/luci-app-5gmodem/raw/master/dist/lpac-25.12.5-mediatek-filogic.apk`.
-Сборки для остальных платформ есть только в релизе.
-
-### .ipk (OpenWrt 24.10.x)
+### OPKG · OpenWrt 24.10
 
 ```sh
-opkg update && opkg install curl
-curl -L https://github.com/fildunsky/luci-app-5gmodem/releases/download/v4.1.2/luci-app-5gmodem_4.1.2-r1_all.ipk > /tmp/luci-app-5gmodem.ipk
-opkg install /tmp/luci-app-5gmodem.ipk
+(
+  set -eu
+  feed=https://fildunsky.github.io/luci-app-5gmodem
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  key_sha256=fa14a4a77e6da0a81bc4a8ac21add85269222b342b9bcea9c7b41619cdfdda11
+  wget -O "$work/5gmodem.pub" "$feed/keys/5gmodem.pub"
+  printf '%s  %s\n' "$key_sha256" "$work/5gmodem.pub" | sha256sum -c -
+  grep -q '^option check_signature' /etc/opkg.conf
+  mkdir -p /etc/5gmodem
+  cp "$work/5gmodem.pub" /etc/5gmodem/feed-usign.pub
+  opkg-key add /etc/5gmodem/feed-usign.pub
+  printf 'src/gz 5gmodem %s/opkg\n' "$feed" > /etc/opkg/5gmodem.conf
+  opkg update
+  opkg install luci-app-5gmodem
+)
 ```
 
-Обычный пакет тянет за собой полный набор (`sms-tool`, `comgt`, `qmi-utils`,
-`modemmanager`, протоколы QMI/MBIM, kmod'ы USB-serial) — ставьте его поверх
-любой предыдущей версии, ничего не удалится.
+После подключения репозитория можно обновляться из 5gmodem или через менеджер пакетов. Подписанный репозиторий также содержит доступные пакеты переводов `luci-i18n-5gmodem-*`. Для офлайн-установки используйте локальную копию подписанного репозитория и тот же проверенный открытый ключ. Для проверки отдельных IPK перед установкой к релизу приложен подписанный файл `ipk-sha256sums`.
 
-Для устройств с малой флеш-памятью (платы MT7628 с 8 МБ, куда полный набор не
-влезет вообще) в релизе есть отдельный **`-lite.apk`**: ему нужен только
-`sms-tool`. Метрики, SMS, USSD, управление диапазонами и AT-консоль работают;
-теряются протоколы интерфейса QMI/MBIM и номер телефона, читаемый через `mmcli`.
-Не ставьте lite-сборку как обновление на роутер, где работает модем по QMI или
-MBIM: менеджер пакетов удалит эти пакеты как осиротевшие.
+Full включает ModemManager и пакеты QMI/MBIM. Lite подходит для устройств с малым объёмом памяти и использует AT-порт для метрик, SMS и управления диапазонами. Если дозвон зависит от пакетов Full, сохраняйте эту редакцию.
 
 > **Забираете данные из приложения своим сервисом?** Умный дом, внешний
 > дисплей, чужой дашборд, самописный скрипт - всё это описано в одном месте:
@@ -216,10 +225,7 @@ APDU-бэкендами (AT, QMI, uqmi, MBIM), поэтому приложени
 | `lpac-25.12.5-ath79-generic.apk` | mips_24kc | старые MIPS-роутеры с USB |
 | `lpac-25.12.5-x86-64.apk` | x86_64 | мини-ПК и роутеры-виртуалки |
 
-```sh
-curl -L https://github.com/fildunsky/lpac-build/releases/latest/download/lpac-25.12.5-<ваша-платформа>.apk > /tmp/lpac.apk
-apk add /tmp/lpac.apk --allow-untrusted
-```
+Перед установкой отдельной сборки lpac проверьте её по инструкции поставщика пакета.
 
 ### Проверенные модемы
 

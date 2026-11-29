@@ -100,6 +100,13 @@ installed_version() {
 	esac
 }
 
+installed_build_version() {
+	case "$1" in
+		apk) apk info -v 2>/dev/null | sed -n "s/^$PKG-\([0-9][0-9.]*-r[0-9][0-9]*\)$/\1/p" ;;
+		opkg) opkg list-installed "$PKG" 2>/dev/null | sed -n "s/^$PKG - \([0-9][0-9.]*-r[0-9][0-9]*\)$/\1/p" ;;
+	esac | head -n1
+}
+
 # version of the installed full or lite package straight from the apk/opkg database ("" if none)
 fast_version() {
 	_fv_db=""
@@ -123,7 +130,7 @@ api_json() {
 	if [ "$1" = fresh ]; then
 		_aj=$(net_fetch 10 "$API" "" "" check) || return 1
 	else
-		_aj=$(net_fetch 15 "$API") || return 1
+		_aj=$(net_fetch 15 "$API" 6>&-) || return 1
 	fi
 	printf '%s' "$_aj" | jsonfilter -e '@.tag_name' >/dev/null 2>&1 || return 1
 	printf '%s' "$_aj" > "$APIC.tmp" && mv "$APIC.tmp" "$APIC"
@@ -158,7 +165,7 @@ mtk_helper_version() {
 	esac
 }
 
-mtk_helper_newer() {
+package_version_newer() {
 	awk -v target="$1" -v current="$2" 'BEGIN {
 		split(target, t, "-r"); split(current, c, "-r")
 		n=split(t[1], a, "."); m=split(c[1], b, ".")
@@ -170,42 +177,58 @@ mtk_helper_newer() {
 	}'
 }
 
-mtk_helper_prepare() {
-	local current manifest target sum size base
-	MTK_FILE=""; MTK_TARGET=""; MTK_SIZE=0; MTK_SUM=""; MTK_URL=""
-	current=$(mtk_helper_version "$PM") || {
-		echo 'Could not read installed MediaTek helper status' >> "$LOG"; return 1
-	}
-	[ -n "$current" ] || return 0
-	base="https://raw.githubusercontent.com/$REPO/master/dist/5gmodem-mtk-at"
-	manifest=$(net_fetch 15 "$base/manifest.json") || {
-		echo 'Could not fetch the MediaTek helper manifest' >> "$LOG"; return 1
-	}
-	target=$(printf '%s' "$manifest" | jsonfilter -e '@.version' 2>/dev/null)
-	printf '%s\n' "$target" "$current" | grep -Eqv '^[0-9]+([.][0-9]+)*-r[0-9]+$' && {
-		echo 'Invalid MediaTek helper version metadata' >> "$LOG"; return 1
-	}
-	mtk_helper_newer "$target" "$current" || return 0
-	sum=$(printf '%s' "$manifest" | jsonfilter -e "@.packages[\"5gmodem-mtk-at.$EXT\"]" 2>/dev/null)
-	printf '%s\n' "$sum" | grep -Eq '^[0-9a-f]{64}$' || {
-		echo 'Missing MediaTek helper checksum' >> "$LOG"; return 1
-	}
-	size=$(printf '%s' "$manifest" | jsonfilter -e "@.sizes[\"5gmodem-mtk-at.$EXT\"]" 2>/dev/null)
-	case "$size" in ''|*[!0-9]*)
-		echo 'Missing MediaTek helper download size' >> "$LOG"; return 1 ;;
+release_fetch() {
+	local asset="$1" timeout="$2" file="$3" url
+	url=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$asset'].url" 2>/dev/null)
+	[ -n "$url" ] || return 1
+	net_fetch "$timeout" "$url" "$file" 'Accept: application/octet-stream' download 6>&-
+}
+
+ipk_manifest_verify() {
+	release_fetch ipk-sha256sums 20 "$WORK/ipk-sha256sums" &&
+		release_fetch ipk-sha256sums.sig 20 "$WORK/ipk-sha256sums.sig" &&
+		usign -V -p /etc/5gmodem/feed-usign.pub -m "$WORK/ipk-sha256sums" -x "$WORK/ipk-sha256sums.sig" >> "$LOG" 2>&1
+}
+
+package_verify() {
+	local file="$1" name="$2" expected identity
+	case "$PM" in
+		apk)
+			apk --keys-dir /etc/5gmodem/feed-apk verify "$file" >> "$LOG" 2>&1 || return 1
+			identity=$(apk adbdump "$file" 2>/dev/null | awk '
+				/^  name: / { pkg = $2 }
+				/^  version: / { print pkg "-" $2 ".apk"; exit }
+			')
+			[ "$identity" = "$name" ] ;;
+		opkg)
+			expected=$(awk -v name="$name" '$2 == name { print $1 }' "$WORK/ipk-sha256sums")
+			[ -n "$expected" ] && [ "$(sha256sum "$file" | cut -c1-64)" = "$expected" ] ;;
 	esac
-	[ "$size" -gt 0 ] || { echo 'Invalid MediaTek helper download size' >> "$LOG"; return 1; }
-	MTK_FILE="$TMP/5gmodem-mtk-at.$EXT"; MTK_TARGET="$target"
-	MTK_SIZE="$size"; MTK_SUM="$sum"; MTK_URL="$base/5gmodem-mtk-at.$EXT"
+}
+
+mtk_helper_prepare() {
+	local current target size
+	MTK_FILE=""; MTK_TARGET=""; MTK_SIZE=0; MTK_NAME=""
+	current=$(mtk_helper_version "$PM") || return 1
+	[ -n "$current" ] || return 0
+	MTK_NAME=$(asset_name "$J" 5gmodem-mtk-at "$EXT")
+	[ -n "$MTK_NAME" ] || return 1
+	target=$(printf '%s' "$MTK_NAME" | sed -n 's/^5gmodem-mtk-at[-_]\([0-9.]*-r[0-9]*\).*$/\1/p')
+	printf '%s\n' "$target" "$current" | grep -Eqv '^[0-9]+([.][0-9]+)*-r[0-9]+$' && return 1
+	package_version_newer "$target" "$current" || return 0
+	size=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$MTK_NAME'].size" 2>/dev/null)
+	case "$size" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$size" -gt 0 ] || return 1
+	MTK_FILE="$WORK/5gmodem-mtk-at.$EXT"; MTK_TARGET="$target"; MTK_SIZE="$size"
 	logger -t 5gmodem "update: including installed MediaTek helper update $current -> $target"
 }
 
 mtk_helper_download() {
-	local offset="$1" total="$2" pid actual
+	local offset="$1" total="$2" pid
 	[ -n "$MTK_FILE" ] || return 0
 	rm -f "$MTK_FILE" "$MTK_FILE.ok"
 	st download "$offset" "$total" mtk
-	( net_fetch 60 "$MTK_URL" "$MTK_FILE" "" download && : > "$MTK_FILE.ok" ) >/dev/null 2>&1 </dev/null &
+	( release_fetch "$MTK_NAME" 60 "$MTK_FILE" && : > "$MTK_FILE.ok" ) >/dev/null 2>&1 </dev/null &
 	pid=$!
 	while kill -0 "$pid" 2>/dev/null; do
 		st download "$((offset + $(fsize "$MTK_FILE")))" "$total" mtk
@@ -217,9 +240,8 @@ mtk_helper_download() {
 		echo 'MediaTek helper download failed or is incomplete' >> "$LOG"; return 1
 	fi
 	rm -f "$MTK_FILE.ok"
-	actual=$(sha256sum "$MTK_FILE" 2>/dev/null | cut -c1-64)
-	[ "$actual" = "$MTK_SUM" ] || {
-		rm -f "$MTK_FILE"; echo 'MediaTek helper checksum mismatch' >> "$LOG"; return 1
+	package_verify "$MTK_FILE" "$MTK_NAME" || {
+		rm -f "$MTK_FILE"; echo 'MediaTek helper signature verification failed' >> "$LOG"; return 1
 	}
 	st download "$((offset + MTK_SIZE))" "$total" mtk
 }
@@ -279,19 +301,24 @@ check)
 	;;
 
 install)
-	# mkdir is the atomic part: two calls at the same moment used to pass the pid test both and
-	# write the same package file. A directory left by a killed worker is taken over.
-	if ! mkdir "$LOCK.d" 2>/dev/null; then
-		if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK" 2>/dev/null)" 2>/dev/null; then
-			echo '{"started":true,"already":true}'
-			exit 0
-		fi
+	# Inherit the descriptor into the worker. The kernel releases the lock
+	# after a crash, so a stale PID file cannot allow concurrent installs.
+	exec 6>"$TMP/update.lock"
+	if ! flock -n 6; then
+		echo '{"started":true,"already":true}'
+		exit 0
 	fi
-	echo "$$" > "$LOCK" 2>/dev/null
+	WORK=$(mktemp -d "$TMP/update.XXXXXX") || {
+		echo '{"error":"no_space"}'
+		exit 1
+	}
 	rm -f "$STATUS" "$STATUS.tmp" "$LOG"
 	echo '{"running":true,"stage":"prepare"}' > "$STATUS"
 	echo '{"started":true}'
 	(
+		trap 'rm -rf "$WORK"; rm -f "$LOCK"' EXIT
+		read -r worker_pid _ </proc/self/stat
+		printf '%s\n' "$worker_pid" > "$LOCK"
 		fail() {
 			printf '{"success":false,"error":"%s","detail":"%s","current":"%s","target":"%s","pkgs":"%s"}\n' \
 				"$(json_esc "$1")" "$(json_esc "$(tail -n 4 "$LOG" 2>/dev/null)")" \
@@ -308,29 +335,40 @@ install)
 			# The file alone is enough when its dependencies are installed: no package lists, so
 			# no network. Without this apk fetched every list first, and on a link where only a
 			# VPN gets out the install hung at "unpacking" for minutes.
-			run_install apk add --no-network --allow-untrusted "$@" >"$LOG" 2>&1 && return 0
+			run_install apk add --no-network "$@" >"$LOG" 2>&1 && return 0
 			grep -q 'unable to select packages' "$LOG" 2>/dev/null || return 1
 			logger -t 5gmodem "update: the package needs something not installed - fetching package lists"
 			echo deps > "$STEP"
-			apk_net add --allow-untrusted "$@" >"$LOG" 2>&1 && return 0
+			apk_net add "$@" >"$LOG" 2>&1 && return 0
 			grep -q 'unable to select packages' "$LOG" 2>/dev/null || return 1
 			[ -z "$(apk_world_blockers)" ] || return 1
 			apk_net update >/dev/null 2>&1
-			apk_net add --allow-untrusted "$@" >"$LOG" 2>&1
+			apk_net add "$@" >"$LOG" 2>&1
 		}
 		do_install() {
-			TARGET=""; MTK_FILE=""; MTK_TARGET=""; MTK_SIZE=0; MTK_SUM=""; MTK_URL=""
+			TARGET=""; MTK_FILE=""; MTK_TARGET=""; MTK_SIZE=0; MTK_NAME=""
 			PM=$(pkgman)
 			[ -n "$PM" ] || { fail "No package manager found"; return; }
 			PKG=$(detect_pkg "$PM")
-			case "$PM" in apk) EXT=apk ;; opkg) EXT=ipk ;; esac
+			case "$PM" in
+				apk) EXT=apk; TRUST=/etc/5gmodem/feed-apk/5gmodem.pem ;;
+				opkg) EXT=ipk; TRUST=/etc/5gmodem/feed-usign.pub ;;
+			esac
+			[ -s "$TRUST" ] || { fail "feed_key_missing"; return; }
 			PREV=$(installed_version "$PM")
 
 			st prepare
 			J=$(api_json) || { fail "Could not reach GitHub"; return; }
 			NAME=$(asset_name "$J" "$PKG" "$EXT")
 			[ -n "$NAME" ] || { fail "asset_pending"; return; }
-			TARGET=$(printf '%s' "$NAME" | sed -n 's/^.*[-_]\([0-9][0-9.]*\)-r[0-9][0-9]*[-_.].*$/\1/p')
+			target_build=$(printf '%s' "$NAME" | sed -n "s/^$PKG[-_]\([0-9][0-9.]*-r[0-9][0-9]*\)[-_.].*$/\1/p")
+			TARGET=${target_build%-r*}
+			previous_build=$(installed_build_version "$PM")
+			if [ -z "$TARGET" ] ||
+			   { [ -n "$PREV" ] && [ "$(version_gt "$PREV" "$TARGET")" = 1 ]; } ||
+			   { [ -n "$previous_build" ] && package_version_newer "$previous_build" "$target_build"; }; then
+				fail "version_mismatch"; return
+			fi
 			# The API address of the asset, not browser_download_url: github.com answers the latter
 			# with a Content-Security-Policy line over 4 KB, and uclient-fetch (wget on OpenWrt) waits
 			# for the end of a header line longer than its 4 KB buffer until the timeout. The API
@@ -348,6 +386,10 @@ install)
 			case "$TOTAL" in ''|*[!0-9]*) TOTAL=0 ;; esac
 			[ -n "$URL" ] || { fail "asset_pending"; return; }
 
+			if [ "$PM" = opkg ]; then
+				rm -f "$WORK/ipk-sha256sums" "$WORK/ipk-sha256sums.sig"
+				ipk_manifest_verify || { fail "invalid_signature"; return; }
+			fi
 			mtk_helper_prepare || { fail "helper_update_failed"; return; }
 			DOWNLOAD_TOTAL=0
 			[ "$TOTAL" -eq 0 ] || DOWNLOAD_TOTAL=$((TOTAL + MTK_SIZE))
@@ -358,10 +400,10 @@ install)
 				fail "no_space"; return
 			fi
 
-			F="$TMP/$PKG.$EXT"
+			F="$WORK/$PKG.$EXT"
 			rm -f "$F" "$F.ok"
 			st download 0 "$DOWNLOAD_TOTAL"
-			( net_fetch 120 "$URL" "$F" "$ACC" download && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
+			( net_fetch 120 "$URL" "$F" "$ACC" download 6>&- && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
 			_dp=$!
 			while kill -0 "$_dp" 2>/dev/null; do
 				st download "$(fsize "$F")" "$DOWNLOAD_TOTAL"
@@ -384,6 +426,10 @@ install)
 				fi
 			fi
 
+			package_verify "$F" "$NAME" || {
+				rm -f "$F"; fail "invalid_signature"; return
+			}
+
 			mtk_helper_download "$_got" "$DOWNLOAD_TOTAL" || {
 				rm -f "$F"; fail "helper_update_failed"; return
 			}
@@ -391,6 +437,8 @@ install)
 			rm -f "$STEP" "$F.rc"
 			st install "$_downloaded" "$DOWNLOAD_TOTAL"
 			(
+				# Detached post-install hooks must not retain the updater lock.
+				exec 6>&-
 				if [ "$PM" = apk ]; then
 					apk_install
 				else
@@ -421,7 +469,7 @@ install)
 			rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
 
 			CUR=$(installed_version "$PM")
-			if [ -n "$TARGET" ] && [ "$CUR" = "$TARGET" ]; then
+			if [ "$(installed_build_version "$PM")" = "$target_build" ]; then
 				if [ -n "$MTK_TARGET" ] && [ "$(mtk_helper_version "$PM")" != "$MTK_TARGET" ]; then
 					echo "MediaTek helper $MTK_TARGET was not installed" >> "$LOG"
 					fail "helper_update_failed"; return
@@ -445,11 +493,10 @@ install)
 			fail "version_mismatch"
 		}
 		do_install > "$STATUS.res" 2>/dev/null
-		[ -z "$MTK_FILE" ] || rm -f "$MTK_FILE" "$MTK_FILE.ok"
+		rm -rf "$WORK"
 		mv "$STATUS.res" "$STATUS"
-		rm -f "$LOCK"; rmdir "$LOCK.d" 2>/dev/null
 	) >/dev/null 2>&1 </dev/null &
-	echo "$!" > "$LOCK" 2>/dev/null
+	exec 6>&-
 	sleep 1
 	exit 0
 	;;

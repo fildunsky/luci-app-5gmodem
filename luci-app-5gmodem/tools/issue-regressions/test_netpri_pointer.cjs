@@ -1,0 +1,40 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const source = fs.readFileSync(path.resolve(__dirname,
+    '../../htdocs/luci-static/resources/view/modem5g/netpri.js'), 'utf8');
+const body = source.slice(source.indexOf('function _npEnd('), source.indexOf('function _npEnableReorder('));
+
+for (const type of ['pointercancel', 'lostpointercapture']) {
+    const calls = [];
+    const row = { insertBefore: (...args) => calls.push(args) };
+    const card = { parentNode: row };
+    const next = { parentNode: row };
+    const drag = { active: true, row, card, next };
+    const end = new Function('_npDrag', '_npTeardown', '_npFixRightStart', 'fs',
+        'var _npJustDragged;\n' + body + '\nreturn _npEnd;')(
+        drag, () => {}, () => {}, { exec() { assert.fail('scroll changed the uplink order'); } });
+    end({ type });
+    assert.deepEqual(calls, [[card, next]]);
+}
+
+console.log('Cancelled mobile drags leave uplink order unchanged');
+
+async function checkStaleReply() {
+    const pending = [];
+    const fsMock = { exec_direct: () => new Promise(resolve => pending.push(resolve)) };
+    const loadList = new Function('fs', 'BIN', 'L', 'window',
+        source.slice(source.indexOf('var _hfo ='), source.indexOf('function activeIface('))
+        + '\nreturn loadList;')(
+        fsMock, '/netpri.sh', { resolveDefault: promise => promise }, { setTimeout() {} });
+    const oldRequest = loadList();
+    const newRequest = loadList();
+    pending[1](JSON.stringify([{ iface: 'wan' }, { event: '', visibility: true, hidden_active: 'wg0' }]));
+    const current = await newRequest;
+    pending[0](JSON.stringify([{ iface: 'wan' }, { iface: 'wg0', ip: '192.0.2.2' }]));
+    assert.equal(await oldRequest, current);
+    assert.deepEqual(current.map(row => row.iface), ['wan']);
+}
+
+checkStaleReply().catch(error => { console.error(error); process.exitCode = 1; });

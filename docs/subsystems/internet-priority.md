@@ -4,6 +4,14 @@
 
 Verbs: `list`, `status`, `set <iface>`, `order <if1> <if2> ...`, `worder <key> ...`, `refresh`, `op <iface> [fresh]`, `adoptzone <iface>`, `ping <host>`, `svcstatus <svc>`, `svcall <svcs> <kinds>`.
 
+The gear menu stores hidden interface names in `5gmodem.health.hidden_uplinks`.
+Hidden interfaces are omitted from the card API and per-interface ping and traffic
+statistics. Their saved history remains available if they are shown again. The
+watchdog's manual-only policy stays in effect. Hiding a ranked active interface
+promotes a visible uplink with an existing default route when available. The
+hidden interface's configured metric stays intact. A visible uplink can also be
+selected explicitly while a hidden uplink is active.
+
 ## Metrics and live re-ranking
 
 - Metric base is `_metric_base`: 100 by default (100, 110, 120 ...), so tunnels (WireGuard, ZeroTier, ...) keep the whole 1-99 range below the uplinks (issue #12). The "mwan3 compatibility" option returns the old base 10 (10, 20, 30 ...), the mwan3 convention. Step 10 leaves room to insert a link without renumbering. Old header comments that mention metric 1 are stale.

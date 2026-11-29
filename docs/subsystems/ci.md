@@ -11,8 +11,9 @@ In the matrix, `sdk` is the tag of the `openwrt/sdk` image and must exist (it be
 ## Independent MediaTek helper packages
 
 `5gmodem-mtk-at` has its own version and is distributed from
-`dist/5gmodem-mtk-at/5gmodem-mtk-at.apk` and `.ipk` on master. It is not
-built, attached or required by normal app releases. Do not add helper download
+`dist/5gmodem-mtk-at/5gmodem-mtk-at.apk` and `.ipk` on master. App
+releases sign that version and include it in the feed and release assets.
+The helper is optional and an in-app update only upgrades it if already installed. Do not add helper download
 instructions to README files or mention unchanged helper packages in release notes.
 The app offers the download and installation instructions only for matching MTK
 hardware when the executable helper is missing.
@@ -45,26 +46,43 @@ Bump `PKG_VERSION` in `luci-app-5gmodem/Makefile` and keep `PKG_RELEASE=1` for a
 
 Use an English release body and attach separate UTF-8 translations named `notes-ru.txt`, `notes-id.txt`, `notes-ja.txt`, `notes-vi.txt`, `notes-zh_Hans.txt` and `notes-zh_Hant.txt` to the draft. These names match `update.sh check <language>`; each translated file must fit its 8192-byte limit. Create the draft with notes and translations before pushing the `v<version>` tag. The publication job runs `.github/scripts/check-release-notes.py` and refuses to publish unless the English body is nonempty and every translated asset is uploaded, nonempty and at most 8192 bytes. The workflow reuses that draft and publishes it only after both package formats are ready. Do not update README install links before the packages have been published.
 
-After pushing the release tag, report that the release has been handed off to CI and finish the task. Do not wait for builds, poll their status, or monitor publication unless the user explicitly asks. CI builds the packages, publishes the release and updates README links automatically on the server.
+After pushing the release tag, report that the release has been handed off to CI and finish the task. Do not wait for builds, poll their status, or monitor publication unless the user explicitly asks. CI builds the packages, deploys the signed package feeds and publishes the release.
 
-## Release flow without a 404 window
+## Signed feeds and release assets
 
-On a `v*` tag each build attaches its packages to a **draft** release with `gh release upload`. Not `softprops/action-gh-release`: it publishes a reused draft after upload, so the first matrix job would make the release public while the other format is still building. If the draft does not exist yet, the job creates an empty one; `|| gh release view` covers the other job having just created it.
+The Pages project uses GitHub Actions as its deployment source. The production
+`package-signing` and `github-pages` environments are limited to release tags
+matching `v*`. Keep the following in the `package-signing` environment:
 
-The `publish` job runs after both builds, checks that every asset the READMEs and the in-app updater point at is attached, and only then publishes the release (`--latest`) and runs `.github/scripts/readme-links.sh <version> <pkg_release>`, which rewrites the install links in all six READMEs, validates every README download URL against the published release's asset metadata and commits. `.github/scripts/check-readme-links.sh` calls the Python validator, which reads `gh release view` metadata and requires the exact requested tag, a public release, exact asset URLs, completed uploads and nonzero asset sizes. Missing assets, wrong filenames and stale README versions fail the step. Download-CDN HEAD and range-GET probes repeatedly returned 504 in the 3.9.31 workflow despite existing uploaded assets and successful downloads elsewhere; transient download-gateway availability is therefore not a release-metadata validation gate.
+- Secrets `APK_SIGN_KEY` (P-256 private PEM) and `OPKG_SIGN_KEY` (usign secret key).
+- Variables `OPKG_PUBLIC_KEY` (the complete usign public key), `APK_KEY_SHA256`
+  and `OPKG_KEY_SHA256` (SHA-256 of the exact public key files).
 
- To recover only publication/README after packages are attached, run `gh workflow run build.yml -f publish_tag=v<version>`. This skips SDK builds, verifies all required attached packages and reruns the publish/link steps using the current master workflow. Re-running an old tag run uses that run's old workflow definition, so it cannot pick up later fixes to inline steps.
+Keep a secure offline copy of the private keys. Generate an APK key with
+`openssl ecparam -name prime256v1 -genkey -noout -out apk.sec` and derive its
+public key using `openssl pkey -in apk.sec -pubout -out apk.pem`. Generate
+the opkg pair with `usign -G -p usign.pub -s usign.sec`. Key rotation also
+requires updating the pinned public-key hashes in the English and Russian
+READMEs and the opkg key path in the sysupgrade keep file.
 
-Until publish, `releases/latest` keeps serving the previous complete release. A failed build leaves the draft unpublished.
+The signing job verifies the release notes, then uses the matching SDK host
+tools to sign and verify every APK, the APK index, and the opkg index. A
+separate usign-signed checksum manifest authenticates individual IPKs for
+the in-app updater and for offline verification. The attach job uploads the
+signed archives to the draft. The Pages job deploys the signed feed before
+the publish job promotes the draft to latest.
 
-Bumping the README links in the release commit by hand used to leave a 15-20 minute window in which the install command returned 404; that is why the links are moved by CI.
+Release assets keep the existing filenames so older updaters can find them.
+Translation release filenames are version-independent while the feed
+retains the versioned filenames expected by package managers. The package
+installs its bundled public key. The first update from a pre-signing
+updater uses its legacy verification rules. To verify the first update as
+well, use the signed feed instructions in the README.
 
-## Stable asset names
-
-Translation packages use the app version and release so a metadata-only fix can
-upgrade an installed translation. They depend on the UI provided by both Full
-and Lite. CI publishes one package per language and format under the stable name
-`luci-i18n-5gmodem-<lang>.apk/.ipk`, with the version in the package metadata.
+If the signed assets were attached and the feed deployed but release
+publication failed, retry publication with
+`gh workflow run build.yml -f publish_tag=v<version>`.
+Until publication, `releases/latest` still identifies the previous release.
 
 ## Failure logs
 

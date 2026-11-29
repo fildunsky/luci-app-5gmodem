@@ -7751,3 +7751,27 @@ msgstr "モデムはビジーです"
 
 msgid "Could not read GPS data."
 msgstr "GPS データを読み取れませんでした。"
+
+msgid "Connect the signed 5gmodem package feed using the README instructions, then try again."
+msgstr "README の手順に従って署名付き 5gmodem リポジトリを追加し、再試行してください。"
+
+msgid "The update signature could not be verified."
+msgstr "更新の署名を検証できませんでした。"
+
+msgid "Install the package from the signed 5gmodem feed, then refresh this page."
+msgstr "署名付き 5gmodem リポジトリからパッケージをインストールし、このページを再読み込みしてください。"
+
+msgid "Installation guide"
+msgstr "インストールガイド"
+
+msgid "Interface cards"
+msgstr "インターフェースカード"
+
+msgid "Active interface is hidden: %s"
+msgstr "アクティブなインターフェースは非表示です: %s"
+
+msgid "Could not load the settings."
+msgstr "設定を読み込めませんでした。"
+
+msgid "Could not switch to the selected interface."
+msgstr "選択したインターフェースに切り替えられませんでした。"

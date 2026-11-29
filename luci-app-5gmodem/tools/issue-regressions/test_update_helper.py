@@ -14,7 +14,7 @@ SOURCE = (SHARE / 'update.sh').read_text()
 
 
 class HelperUpdateTests(unittest.TestCase):
-    def update(self, pm, installed=None, target='1.4-r1', failure='', lite=False):
+    def update(self, pm, installed=None, target='1.4-r1', failure='', lite=False, previous='98.0-r1', concurrent=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / 'bin'
@@ -22,26 +22,35 @@ class HelperUpdateTests(unittest.TestCase):
             tmp = root / 'tmp'
             tmp.mkdir()
             main = 'luci-app-5gmodem-lite' if lite else 'luci-app-5gmodem'
-            (root / 'main_version').write_text('98.0-r1')
+            (root / 'main_version').write_text(previous)
             (root / 'helper_version').write_text(installed or '')
             (root / 'main_package').write_bytes(b'main-package')
             (root / 'helper_package').write_bytes(b'helper-package')
-            digest = hashlib.sha256(b'helper-package').hexdigest()
-            manifest = {'version': target, 'packages': {
-                '5gmodem-mtk-at.apk': digest, '5gmodem-mtk-at.ipk': digest}, 'sizes': {
-                '5gmodem-mtk-at.apk': len(b'helper-package'),
-                '5gmodem-mtk-at.ipk': len(b'helper-package')}}
-            if failure == 'checksum':
-                manifest['packages'] = {k: '0' * 64 for k in manifest['packages']}
-            if failure == 'size':
-                manifest['sizes'] = {k: v + 1 for k, v in manifest['sizes'].items()}
-            if failure == 'metadata':
-                del manifest['version']
-            (root / 'manifest').write_text(json.dumps(manifest))
             ext = 'apk' if pm == 'apk' else 'ipk'
             asset = f'{main}-99.0-r1.apk' if pm == 'apk' else f'{main}_99.0-r1_all.ipk'
-            (root / 'release').write_text(json.dumps({'tag_name': 'v99.0', 'assets': [{
-                'name': asset, 'url': 'https://api.example/main', 'size': len(b'main-package')}]}))
+            helper_asset = f'5gmodem-mtk-at-{target}.apk' if pm == 'apk' else f'5gmodem-mtk-at_{target}_all.ipk'
+            assets = [
+                {'name': asset, 'url': 'https://api.example/main', 'size': len(b'main-package')},
+                {'name': 'ipk-sha256sums', 'url': 'https://api.example/sums'},
+                {'name': 'ipk-sha256sums.sig', 'url': 'https://api.example/sig'},
+            ]
+            if failure not in ('manifest', 'metadata'):
+                assets.append({'name': helper_asset, 'url': f'https://api.example/helper.{ext}',
+                               'size': len(b'helper-package') + (failure == 'size')})
+            (root / 'release').write_text(json.dumps({'tag_name': 'v99.0', 'assets': assets}))
+            digest = hashlib.sha256(b'helper-package').hexdigest()
+            main_digest = hashlib.sha256(b'main-package').hexdigest()
+            if failure == 'checksum':
+                digest = '0' * 64
+            if failure == 'main_signature':
+                main_digest = '0' * 64
+            (root / 'sums').write_text(f'{main_digest}  {asset}\n{digest}  {helper_asset}\n')
+            (root / 'feed-apk').mkdir()
+            if failure != 'key_missing':
+                (root / 'feed-apk' / '5gmodem.pem').write_text('test key')
+                (root / 'feed-usign.pub').write_text('test key')
+            (binary / 'usign').write_text('#!/bin/sh\n[ "$FAILURE" != bad_manifest_signature ]\n')
+            (binary / 'usign').chmod(0o755)
             manager = r'''#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >> "$ROOT/calls"
 case "$1" in
@@ -51,6 +60,19 @@ case "$1" in
    echo "$MAIN-$(cat "$ROOT/main_version")"
    h=$(cat "$ROOT/helper_version"); [ -z "$h" ] || echo "5gmodem-mtk-at-$h"
   else echo "$MAIN"; fi ;;
+ --keys-dir)
+  case "$4:$FAILURE" in
+    */5gmodem-mtk-at.apk:checksum|*/luci-app-5gmodem*.apk:main_signature) exit 1 ;;
+  esac ;;
+ adbdump)
+  case "$2" in
+   */5gmodem-mtk-at.apk)
+     echo '  name: 5gmodem-mtk-at'
+     echo "  version: $HELPER_TARGET" ;;
+   *)
+     echo "  name: $MAIN"
+     if [ "$FAILURE" = wrong_identity ]; then echo '  version: 97.0-r1'; else echo '  version: 99.0-r1'; fi ;;
+  esac ;;
  list-installed)
   [ "$FAILURE" != read ] || exit 1
   echo "$MAIN - $(cat "$ROOT/main_version")"
@@ -99,15 +121,16 @@ net_fetch() {
  echo "$2" >> "$ROOT/fetches"
  case "$2" in
   *releases/latest) cat "$ROOT/release" ;;
-  */manifest.json)
-   [ "$FAILURE" != manifest ] || return 1
-   cat "$ROOT/manifest" ;;
-  */5gmodem-mtk-at.*)
+  https://api.example/sums) cp "$ROOT/sums" "$3" ;;
+  https://api.example/sig) echo 'test signature' > "$3" ;;
+  https://api.example/helper.*)
    [ "$FAILURE" != download ] || return 1
    head -c 6 "$ROOT/helper_package" > "$3"
    /bin/sleep 0.06
    tail -c +7 "$ROOT/helper_package" >> "$3" ;;
-  https://api.example/main) /bin/sleep 0.04; cp "$ROOT/main_package" "$3" ;;
+  https://api.example/main)
+   if [ "$SLOW_TRANSFER" = 1 ]; then /bin/sleep 0.4; else /bin/sleep 0.04; fi
+   cp "$ROOT/main_package" "$3" ;;
   *) return 1 ;;
  esac
 }
@@ -115,7 +138,7 @@ logger() { :; }
 sleep() { /bin/sleep 0.01; }
 ''')
             source = SOURCE.replace('. /usr/share/5gmodem/lib.sh 2>/dev/null', f'. "{root}/lib.sh"')
-            source = source.replace('/tmp/5gmodem', str(tmp))
+            source = source.replace('/tmp/5gmodem', str(tmp)).replace('/etc/5gmodem', str(root))
             source = source.replace('/tmp/luci-', str(root / 'luci-'))
             source = source.replace('/usr/share/5gmodem/i18n/', str(root / 'i18n') + '/')
             source = source.replace('/usr/lib/lua/luci/i18n/', str(root / 'luci-i18n') + '/')
@@ -123,10 +146,15 @@ sleep() { /bin/sleep 0.01; }
             updater = root / 'update.sh'
             updater.write_text(source)
             env = dict(os.environ, PATH=f'{binary}:{os.environ["PATH"]}', ROOT=str(root),
-                       MAIN=main, FAILURE=failure, HELPER_TARGET=target)
+                       MAIN=main, FAILURE=failure, HELPER_TARGET=target,
+                       SLOW_TRANSFER=str(int(concurrent)))
             result = subprocess.run(['busybox', 'ash', str(updater), 'install'], env=env,
                                     text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
+            if concurrent:
+                second = subprocess.run(['busybox', 'ash', str(updater), 'install'], env=env,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(json.loads(second.stdout), {'started': True, 'already': True})
             status = {}
             self.last_stages = set()
             self.last_progress = []
@@ -144,8 +172,8 @@ sleep() { /bin/sleep 0.01; }
                 time.sleep(0.01)
             self.assertIn('success', status, status)
             calls = (root / 'calls').read_text().splitlines()
-            fetches = (root / 'fetches').read_text().splitlines()
-            leftover = (tmp / f'5gmodem-mtk-at.{ext}').exists()
+            fetches = (root / 'fetches').read_text().splitlines() if (root / 'fetches').exists() else []
+            leftover = any(tmp.glob(f'update.*/5gmodem-mtk-at.{ext}'))
             return status, calls, fetches, (root / 'helper_version').read_text().strip(), leftover
 
     def test_absent_helper_is_not_fetched_or_installed(self):
@@ -154,7 +182,7 @@ sleep() { /bin/sleep 0.01; }
                 with self.subTest(pm=pm, lite=lite):
                     status, calls, fetches, version, leftover = self.update(pm, lite=lite)
                     self.assertTrue(status['success'], status)
-                    self.assertFalse(any('dist/5gmodem-mtk-at' in url for url in fetches), fetches)
+                    self.assertFalse(any('api.example/helper' in url for url in fetches), fetches)
                     self.assertFalse(any('/5gmodem-mtk-at.' in call for call in calls), calls)
                     self.assertEqual(version, '')
                     self.assertFalse(leftover)
@@ -172,6 +200,24 @@ sleep() { /bin/sleep 0.01; }
                         self.assertIn('--no-network', installs[0])
                     self.assertEqual(version, '1.4-r1')
                     self.assertFalse(leftover)
+
+    def test_second_installer_waits_for_existing_worker(self):
+        status, calls, _, _, _ = self.update('opkg', concurrent=True)
+        self.assertTrue(status['success'], status)
+        self.assertEqual(sum(line.startswith('opkg install ') for line in calls), 1)
+
+    def test_failed_same_version_reinstall_is_not_success(self):
+        for pm in ('apk', 'opkg'):
+            with self.subTest(pm=pm):
+                status, _, _, _, _ = self.update(pm, previous='99.0-r0', failure='main')
+                self.assertEqual(status.get('error'), 'install_failed')
+
+    def test_refuses_older_package_revision(self):
+        for pm in ('apk', 'opkg'):
+            with self.subTest(pm=pm):
+                status, calls, _, _, _ = self.update(pm, previous='99.0-r2')
+                self.assertEqual(status.get('error'), 'version_mismatch')
+                self.assertFalse(any(c.startswith(('apk add ', 'opkg install ')) for c in calls))
 
     def test_same_or_newer_helper_is_preserved(self):
         for pm in ('apk', 'opkg'):
@@ -199,6 +245,20 @@ sleep() { /bin/sleep 0.01; }
                         self.assertFalse(any(c.startswith(('apk add ', 'opkg install ')) for c in calls), calls)
                     self.assertEqual(version, '1.3-r1')
                     self.assertFalse(leftover)
+
+    def test_untrusted_or_wrong_package_never_installs(self):
+        for pm, failure, error in (
+            ('apk', 'key_missing', 'feed_key_missing'),
+            ('opkg', 'key_missing', 'feed_key_missing'),
+            ('apk', 'main_signature', 'invalid_signature'),
+            ('apk', 'wrong_identity', 'invalid_signature'),
+            ('opkg', 'main_signature', 'invalid_signature'),
+            ('opkg', 'bad_manifest_signature', 'invalid_signature'),
+        ):
+            with self.subTest(pm=pm, failure=failure):
+                status, calls, _, _, _ = self.update(pm, failure=failure)
+                self.assertEqual(status.get('error'), error, status)
+                self.assertFalse(any(c.startswith(('apk add ', 'opkg install ')) for c in calls), calls)
 
     def test_install_progress_and_postinstall_verification(self):
         for pm in ('apk', 'opkg'):

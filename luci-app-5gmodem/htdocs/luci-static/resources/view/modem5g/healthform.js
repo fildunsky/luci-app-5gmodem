@@ -8,7 +8,7 @@ var NBIN = '/usr/share/5gmodem/netpri.sh';
 var PBIN = '/usr/share/5gmodem/stapark.sh';
 
 return baseclass.extend({
-	API: 40102,
+	API: 40103,
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(fs.exec_direct(HBIN, [ 'getconf' ]), '{}'),
@@ -17,7 +17,7 @@ return baseclass.extend({
 			var c = {}; try { c = JSON.parse(res[0]) || {}; } catch (e) {}
 			var arr = []; try { arr = JSON.parse(res[1]) || []; } catch (e) {}
 			arr = (Array.isArray(arr) ? arr : []).filter(function(o) {
-				return o && o.event == null;
+				return o && o.iface && o.event == null;
 			});
 			return { conf: c, uplinks: arr };
 		});
@@ -59,6 +59,9 @@ return baseclass.extend({
 		var manChoices = {};
 		uplinks.forEach(function(o) {
 			manChoices[o.iface] = (o.sub && o.sub !== o.iface) ? (o.sub + ' (' + o.iface + ')') : o.iface;
+		});
+		manList.forEach(function(iface) {
+			if (!Object.prototype.hasOwnProperty.call(manChoices, iface)) { manChoices[iface] = iface; }
 		});
 		var wMan = Object.keys(manChoices).length ? new ui.Dropdown(manList, manChoices, {
 			id: 'hw-man', multiple: true, optional: true,

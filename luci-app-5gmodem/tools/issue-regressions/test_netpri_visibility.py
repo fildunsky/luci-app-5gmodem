@@ -1,0 +1,173 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from test_runtime_audit import SHARE, function, shell
+
+
+class NetpriVisibility(unittest.TestCase):
+    def run_command(self, source, command, hidden='wg0 awg0'):
+        guard = function('uplink_is_hidden', 'lib.sh')
+        script = '''
+uci() {
+	case "$*" in
+		*hidden_uplinks*) printf '%s\\n' "$HIDDEN" ;;
+		'-q set network.'*) printf 'uci %s\\n' "$*" >&2 ;;
+	esac
+}
+''' + guard + '\n' + source + '\n'
+        args = ' '.join(command)
+        return shell(f"set -- {args}\n{script}", dict(os.environ, HIDDEN=hidden))
+
+    def test_api_filters_before_sampling_and_rejects_direct_selection(self):
+        source = (SHARE / 'netpri.sh').read_text()
+        cases = source[source.index('\ncase "$1" in\nvisibility)'):]
+        stubs = '''
+ifdump_snapshot() { :; }
+ifmap_build() { :; }
+uci5g_snapshot() { :; }
+ucinet_snapshot() { :; }
+ucimap_build() { :; }
+lm_snapshot() { :; }
+uptime_s() { echo 10; }
+uci5g_get() { :; }
+uci5g_sec_snapshot() { :; }
+uci5g_sec_get() { :; }
+ms_map_build() { :; }
+live_dev() {
+	if [ "$1" = metric ]; then echo 10; else echo "${ACTIVE_DEV:-wg-device}"; fi
+}
+_iface_by_dev() { case "$1" in wg-device) echo wg0 ;; wan-device) echo wan ;; esac; }
+wan_nets() { echo 'wan wg0 awg0 wwan'; }
+wan_nets_cache() { :; }
+_lm() { :; }
+ucinet_has() { return 0; }
+_if_scan() { case "$1" in wan|wwan) : ;; *) echo "unexpected probe $1" ;; esac; }
+ucinet_get() {
+	case "$2:$1" in
+		proto:*) echo wireguard ;;
+		metric:wg0) echo 10 ;;
+		metric:awg0) echo 30 ;;
+	esac
+}
+iface_type() { echo other; }
+iface_ip() { echo 192.0.2.10; }
+ifup_state() {
+	case "$1" in wg0) echo wg-device ;; awg0) echo awg-device ;; *) echo "$1-device" ;; esac
+}
+_default_metrics() {
+	[ "$2" != "$NO_ROUTE" ] || return 1
+	case "$2" in
+		wg-device) echo "$HIDDEN_METRIC" ;;
+		*) echo 100 ;;
+	esac
+}
+manual_uplink_select() { :; }
+uplink_manual_blocked() { return 1; }
+note_foreign_uci() { :; }
+uplink_notify() { :; }
+_rerank_default_route() {
+	printf 'route %s %s %s %s\\n' "$1" "$2" "$3" "$4" >&2
+	[ "$FAIL_RERANK" = 1 ] && return 1
+	ACTIVE_DEV=$3
+}
+_rerank_iface_routes() { :; }
+netpri_clear_demoted() { :; }
+modem_section() { :; }
+label_for() { echo "$1"; }
+json_esc() { printf '%s' "$1"; }
+jsonfilter() { :; }
+_metric_base() { echo 10; }
+''' + "\nnetpri_hidden() { uplink_is_hidden \"$1\" \"$_NP_HIDDEN\"; }\n_NP_HIDDEN=$HIDDEN\n"
+        helpers = '\n'.join(function(name, 'netpri.sh') for name in (
+            'netpri_prepare_rank', 'netpri_promote_before_commit', 'netpri_reorder_devices',
+            'netpri_main_route_device', 'netpri_fixed_device', 'netpri_rank_slot'))
+        def run(*command, active='wg-device', hidden_metric=10, no_route='none', fail_rerank=0):
+            setup = f'ACTIVE_DEV={active} HIDDEN_METRIC={hidden_metric} NO_ROUTE={no_route} FAIL_RERANK={fail_rerank}\n'
+            return self.run_command(setup + stubs + helpers + cases, command)
+        rows = json.loads(run('list').stdout)
+        self.assertEqual([r['iface'] for r in rows if 'iface' in r], ['wan', 'wwan'])
+        self.assertEqual(rows[-1], {'event': '', 'visibility': True, 'hidden_active': 'wg0'})
+        self.assertEqual(json.loads(run('status').stdout)['active'], '')
+        choices = {r['iface']: r for r in json.loads(run('visibility').stdout)}
+        self.assertEqual(set(choices['wg0']), {'iface', 'proto', 'visible'})
+        self.assertFalse(choices['wg0']['visible'])
+        self.assertEqual(run('op', 'wg0', 'fresh').stdout, '')
+        for cmd in [('set', 'wg0'), ('order', '--select', 'wg0', 'wan'), ('adoptzone', 'wg0')]:
+            self.assertNotEqual(run(*cmd).returncode, 0)
+
+        for cmd in [('set', 'wan'), ('order', '--select', 'wan', 'wwan')]:
+            for options in ({'hidden_metric': 0}, {'no_route': 'wan-device'}):
+                blocked = run(*cmd, **options)
+                self.assertEqual(json.loads(blocked.stdout)['error'], 'cannot switch away from hidden interface')
+                self.assertEqual(blocked.stderr, '')
+            for active, first in [('wg-device', 9), ('wan-device', 9)]:
+                allowed = run(*cmd, active=active)
+                self.assertEqual(allowed.returncode, 0, allowed.stderr)
+                for iface, metric in [('wan', first), ('wwan', 40)]:
+                    self.assertIn(f'network.{iface}.metric={metric}', allowed.stderr)
+                    self.assertIn(f'route {iface} {metric} {iface}-device', allowed.stderr)
+                self.assertNotIn('wg0', allowed.stderr)
+                self.assertNotIn('awg-device', allowed.stderr)
+        drag = run('order', 'wwan', 'wan', active='wan-device')
+        self.assertEqual(drag.returncode, 0, drag.stderr)
+        self.assertIn('network.wwan.metric=9', drag.stderr)
+        self.assertNotIn('awg-device', drag.stderr)
+        failed = run('order', '--select', 'wan', 'wwan', fail_rerank=1)
+        self.assertEqual(json.loads(failed.stdout)['error'], 'cannot switch away from hidden interface')
+        self.assertNotIn('uci -q set network.', failed.stderr)
+
+
+
+    def test_hiding_active_link_uses_available_visible_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / 'wan').write_text('down 0 0 0 0\n')
+            setup = """
+ifdump_snapshot() { :; }
+ifmap_build() { :; }
+live_dev() { echo wg-dev; }
+_iface_by_dev() { echo wg0; }
+netpri_hidden() { [ "$1" = wg0 ]; }
+uci() { :; }
+ucinet_get() { echo "$CONFIGURED_METRIC"; }
+wan_nets() { echo 'wg0 wan wwan'; }
+uplink_manual_blocked() { return 1; }
+netpri_main_route_device() {
+	[ "$1" != wwan ] || [ "$HAS_ALTERNATE" = 1 ] || return 1
+	echo "$1-dev"
+}
+_default_metrics() { echo 20; }
+choose_next() { printf 'selected %s\\n' "$*" >&2; }
+"""
+            select = function('netpri_reselect_after_hide', 'netpri.sh')
+            select = select.replace('/tmp/5gmodem/health/', temp + '/')
+            select = select.replace('"$0" order --select', 'choose_next')
+            for metric, alternate, expected in [(10, 1, 'selected wwan'), (0, 1, ''), (10, 0, '')]:
+                with self.subTest(metric=metric, alternate=alternate):
+                    source = f'CONFIGURED_METRIC={metric} HAS_ALTERNATE={alternate}\n'
+                    result = self.run_command(source + setup + select + '\nnetpri_reselect_after_hide ""', [])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr.strip(), expected)
+
+    def test_history_excludes_hidden_interface_even_on_direct_request(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = Path(temp)
+            for iface in ['wg0', 'wan', 'wg01']:
+                (data / f'ping.{iface}').write_text('100 12\n')
+                (data / f'ping.{iface}.label').write_text(f'{iface}\n')
+                (data / f'traffic.{iface}.2026-11').write_text('20 30\n')
+            src = (SHARE / 'stats.sh').read_text()
+            src = src.replace('DIR=/tmp/5gmodem/stats', f'DIR={temp}').replace('. "$RES/lib.sh" 2>/dev/null', '')
+            result = self.run_command(src, ['bundle'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = json.loads(result.stdout)
+            self.assertEqual(set(bundle['list']['ping']), {'wan', 'wg01'})
+            self.assertEqual(set(bundle['list']['labels']), {'ping.wan', 'ping.wg01'})
+            self.assertEqual(set(bundle['series']), {'ping.wan', 'ping.wg01'})
+            self.assertEqual(set(bundle['traffic']), {'wan|2026-11', 'wg01|2026-11'})
+            result = self.run_command(src, ['series', 'ping.wg0'])
+            self.assertEqual(json.loads(result.stdout)['series'], [])
+            result = self.run_command(src, ['series', 'ping.wg0'], hidden='')
+            self.assertEqual(json.loads(result.stdout)['series'], [[100, 12]])

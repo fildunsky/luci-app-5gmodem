@@ -21,8 +21,6 @@ H_FAILN=$(conf fail_n);  case "$H_FAILN" in ''|*[!0-9]*) H_FAILN=3 ;; esac
 H_OKN=$(conf ok_n);      case "$H_OKN" in ''|*[!0-9]*) H_OKN=5 ;; esac
 H_FO=$(conf failover)
 H_FB=$(conf failback); [ "$H_FB" = "demote" ] || H_FB="restore"
-H_MAN=$(conf manual)
-is_manual() { case " $H_MAN " in *" $1 "*) return 0 ;; esac; return 1; }
 H_PG=$(conf proxy_guard); [ "$H_PG" = "0" ] || H_PG=1
 H_HEAL=$(conf healing); [ "$H_HEAL" = "0" ] || H_HEAL=1
 H_HEALWIFI=$(conf heal_wifi); [ "$H_HEALWIFI" = "0" ] || H_HEALWIFI=1
@@ -439,14 +437,20 @@ enforce() {
 	# re-read metrics: netpri set/order may have committed new ones while the
 	# probes ran, and the round's snapshot would move the routes back
 	ucinet_snapshot
-	_e_anyup=""; _e_cnt=0; _e_min=""; _e_dead=""
+	local selected devices="" name dev
+	selected=$(uci -q get "$CFG.health.manual_selected")
+	H_MAN=$(uci -q get "$CFG.health.manual")
+	_e_anyup=""; _e_cnt=0; _e_dead=""
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
 		read -r _e_st _ _ _ _ < "$_e_f" || continue
+		name=${_e_f##*/}
+		uplink_manual_blocked "$name" "$selected" "$H_MAN" && continue
 		_e_cnt=$((_e_cnt + 1))
 		[ "$_e_st" = up ] && _e_anyup=1
-		_e_mm=$(base_metric "${_e_f##*/}")
-		if [ -z "$_e_min" ] || [ "$_e_mm" -lt "$_e_min" ]; then _e_min="$_e_mm"; fi
+		[ -n "$H_MAN" ] || continue
+		dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
+		[ -z "$dev" ] || devices="$devices $dev"
 	done
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
@@ -455,6 +459,11 @@ enforce() {
 		mbim_dns_fix "$_e_if"
 		_e_dev=$(iface_dev "$_e_if"); [ -n "$_e_dev" ] || _e_dev=$(iface_dev "${_e_if}_4")
 		[ -n "$_e_dev" ] || continue
+		if uplink_manual_blocked "$_e_if" "$selected" "$H_MAN"; then
+			case "$devices " in *" $_e_dev "*) ;; *) uplink_drop_main_defaults "$_e_dev" ;; esac
+			_e_dead="$_e_dead $_e_if"
+			continue
+		fi
 		_e_base=$(base_metric "$_e_if")
 		if [ "$_e_st" = down ] && [ -n "$_e_anyup" ] && [ "$H_FO" = "1" ]; then
 			_e_want=$((_e_base + PEN))
@@ -472,7 +481,7 @@ enforce() {
 			_e_dead="$_e_dead $_e_if"
 			_e_target=$_e_want
 		elif [ "$_e_st" = up ] && [ "$H_FO" = "1" ] && [ "$_e_cnt" -gt 1 ] \
-		     && { [ -f "$_e_f.demoted" ] || { is_manual "$_e_if" && [ "$_e_base" -gt "$_e_min" ]; }; }; then
+		     && [ -f "$_e_f.demoted" ] && [ "$_e_if" != "$selected" ]; then
 			_e_target=$((_e_base + PEN))
 		else
 			if ip -4 route show default $(_rt4_args "$_e_if") 2>/dev/null | grep -E " dev $_e_dev( |$)" | grep -qE "metric $((_e_base + PEN))( |$)"; then
@@ -1162,7 +1171,9 @@ setconf)
 			manual)
 				# interface names separated by spaces
 				case "$_sc_v" in *[!A-Za-z0-9.\ _-]*) echo '{"error":"bad value"}'; exit 1 ;; esac
-				uci -q set "$CFG.health.$_sc_k=$_sc_v" ;;
+				uci -q set "$CFG.health.$_sc_k=$_sc_v"
+				_sc_selected=$(uci -q get "$CFG.health.manual_selected")
+				case " $_sc_v " in *" $_sc_selected "*) ;; *) uci -q delete "$CFG.health.manual_selected" ;; esac ;;
 			power_script)
 				case "$_sc_v" in
 					'') uci -q delete "$CFG.health.power_script" ;;

@@ -176,8 +176,11 @@ _sms_run 1 read_sms
                 (temp / 'health' / iface).write_text('up 0 1 10 0\n')
             (temp / 'netpri.sh').write_text('#!/bin/sh\necho call >> "$RES/calls"\necho "[]"\n')
             (temp / 'netpri.sh').chmod(0o755)
-            source = '\n'.join(function(name, 'stats.sh') for name in ('_collect_ping', '_iface_label'))
-            source = source.replace('/tmp/5gmodem', str(temp))
+            source = '\n'.join([
+                function('uplink_is_hidden', 'lib.sh'),
+                function('_collect_ping', 'stats.sh'),
+                function('_iface_label', 'stats.sh'),
+            ]).replace('/tmp/5gmodem', str(temp))
             source += '''
 _push() { :; }
 uci5g_get() { :; }
