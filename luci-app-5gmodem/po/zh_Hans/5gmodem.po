@@ -7784,3 +7784,6 @@ msgstr "PCI 和 EARFCN 相同的邻区测量值"
 
 msgid "Serving tower"
 msgstr "当前服务基站"
+
+msgid "No default route"
+msgstr "无默认路由"

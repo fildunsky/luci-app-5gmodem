@@ -8069,3 +8069,6 @@ msgstr "Замер соседней соты с совпадающими PCI и 
 
 msgid "Serving tower"
 msgstr "Текущая БС"
+
+msgid "No default route"
+msgstr "Нет маршрута по умолчанию"

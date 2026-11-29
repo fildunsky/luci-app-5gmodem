@@ -274,7 +274,7 @@ return view.extend({
 		// the style picked on the map is remembered in this browser and wins over the setting
 		var mapKey = tilesCfg;
 		try { var _mk = window.localStorage.getItem('5gmodem.gps.map'); if (_mk && (mapByKey(_mk) || (_mk === 'custom' && customMap))) { mapKey = _mk; } } catch (e) {}
-		var mapAuto = cfg('gps_map_auto', '1') !== '0';
+		var mapAuto = L.env.desktopMap || cfg('gps_map_auto', '1') !== '0';
 		var isPhone = !!(window.matchMedia && window.matchMedia(PHONE_MQ).matches);
 
 		var st = { last: null, track: [], timer: null, clockTimer: null, busy: false,
@@ -817,8 +817,8 @@ return view.extend({
 			unsup.style.display = sup ? 'none' : '';
 			head.style.display = sup ? '' : 'none';
 			updateRow.style.display = sup ? '' : 'none';
-			main.style.display = sup ? '' : 'none';
-			gpsSet.style.display = sup ? '' : 'none';
+			main.style.display = sup || L.env.desktopMap ? '' : 'none';
+			gpsSet.style.display = sup && !L.env.desktop ? '' : 'none';
 			if (!sup) { gpsClock.sample(null); drawMap(); return; }
 			paintUpdate(j);
 
@@ -1051,6 +1051,19 @@ return view.extend({
 		modemtabs.attach();
 		if (st.mapWanted) { window.setTimeout(openMap, 0); } else { mapMsg('ask'); }
 		window.setTimeout(tick, 0);
+		if (L.env.desktopMap && window.webkit && window.webkit.messageHandlers.desktopGpsPreferences) {
+			mp.layers.addEventListener('change', function() {
+				try {
+					var saved = {};
+					Object.keys(window.localStorage).forEach(function(key) {
+						if (/^5gmodem\.gps\.(map$|(?:layer|terrain|vector|external)\.)/.test(key)) {
+							saved[key] = window.localStorage.getItem(key);
+						}
+					});
+					window.webkit.messageHandlers.desktopGpsPreferences.postMessage(JSON.stringify(saved));
+				} catch (e) {}
+			});
+		}
 		return root;
 	},
 

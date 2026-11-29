@@ -1164,9 +1164,11 @@ function _npEnableReorder(row, commit, attr) {
 }
 
 function healthModal(redraw) {
+	var desktop = L.env.desktop && window.webkit && window.webkit.messageHandlers.desktopRouteSettings;
+	if (desktop) { desktop.postMessage('open'); return; }
 	Promise.all([ healthform.load(), fs.exec_direct(BIN, [ 'visibility' ]) ]).then(function(res) {
 		var d = res[0], choices = JSON.parse(res[1]);
-		var hf = healthform.build(d.conf, d.uplinks);
+		var hf = L.env.desktop ? { node: E('div') } : healthform.build(d.conf, d.uplinks);
 		var watchdogDirty = false;
 		[ 'change', 'widget-change', 'cbi-dynlist-change' ].forEach(function(event) {
 			hf.node.addEventListener(event, function() { watchdogDirty = true; });
@@ -1174,7 +1176,7 @@ function healthModal(redraw) {
 		var knownProto = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', qmi: 'QMI', mbim: 'MBIM',
 			modemmanager: 'ModemManager', dhcp: 'DHCP', pppoe: 'PPPoE', ncm: 'NCM', ccmni: 'CCMNI' };
 		var cards = choices.map(function(o, idx) {
-			var live = d.uplinks.find(function(link) { return link.iface === o.iface; });
+			var live = L.env.desktop ? o : d.uplinks.find(function(link) { return link.iface === o.iface; });
 			var type = live ? live.type : /^(qmi|mbim|ncm|modemmanager|ccmni|3g)$/.test(o.proto) ? 'modem'
 				: /^wwan/.test(o.iface) ? 'wifi' : /^wan/.test(o.iface) ? 'wan' : 'other';
 			var input = E('input', { 'type': 'checkbox', 'class': 'netpri-visibility-check',
@@ -1189,7 +1191,8 @@ function healthModal(redraw) {
 				rankEl(idx, card),
 				E('span', { 'class': 'netpri-visibility-preview' }, [
 					E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
-					nameEl(card)
+					nameEl(card),
+					L.env.desktop && !o.has_route ? E('span', { 'class': 'netpri-sub' }, _('No default route')) : null
 				]),
 				E('span', { 'class': 'netpri-visibility-control' }, [ input ])
 			]) };
@@ -1237,8 +1240,11 @@ function healthModal(redraw) {
 }
 
 function buildBar(list, redraw) {
-	var active = list._hiddenActive ? null : activeIface(list);
+	var active = list._hiddenActive ? null : activeIface(L.env.desktop ? list.filter(function(o) {
+		return o.has_route;
+	}) : list);
 	var _sorted = (_widgets.netpri ? list.slice() : []).sort(function(a, b) {
+		if (L.env.desktop && a.has_route !== b.has_route) { return a.has_route ? -1 : 1; }
 		var da = (a.health === 'down' || a.health === 'gone') ? 1 : 0;
 		var db = (b.health === 'down' || b.health === 'gone') ? 1 : 0;
 		if (da !== db) { return da - db; }
@@ -1251,14 +1257,16 @@ function buildBar(list, redraw) {
 		var isA = (o.iface === active);
 		var isGone = (o.health === 'gone');
 		var isOrphan = !!o.nozone;
+		var readOnly = L.env.desktop && !o.route_editable;
 		return E('button', {
 			'class': 'btn cbi-button netpri-btn' + (isGone ? ' netpri-slot netpri-gone' : (isOrphan ? ' netpri-slot' : (isA ? ' active' : ''))),
-			'data-iface': o.iface,
-			'data-tooltip': isOrphan
+			'data-iface': readOnly ? null : o.iface,
+			'aria-disabled': readOnly ? 'true' : null,
+			'data-tooltip': L.env.desktop && !o.has_route ? _('No default route') : isOrphan
 				? _('This Wi-Fi uplink is not in the wan firewall zone - click to add it and make it usable')
 				: (o.iface + (o.metric != null ? (' · metric ' + o.metric) : '')),
 			'click': function(ev) {
-				if (_npSwallowClick()) { return; }
+				if (readOnly || _npSwallowClick()) { return; }
 				var ifc = ev.currentTarget.getAttribute('data-iface');
 				if (isOrphan) {
 					_npApplying = true;
@@ -1274,7 +1282,7 @@ function buildBar(list, redraw) {
 				var card = ev.currentTarget, row = card.parentNode;
 				if (row) { row.querySelectorAll('.netpri-btn.active').forEach(function(b) { b.classList.remove('active'); }); }
 				card.classList.add('active');
-				var order = [ ifc ].concat(_sorted.filter(function(o) { return o.iface !== ifc; }).map(function(o) { return o.iface; }));
+				var order = [ ifc ].concat(_sorted.filter(function(o) { return o.iface !== ifc && (!L.env.desktop || o.route_editable); }).map(function(o) { return o.iface; }));
 				_npApplying = true;
 				var _done = function() { _npApplying = false; };
 				setTimeout(_done, 4000);
@@ -1361,6 +1369,7 @@ function buildBar(list, redraw) {
 						       : (o.health === 'gone') ? _('Device is gone')
 						       : _('Checking…')
 					}) : '',
+					L.env.desktop && !o.has_route ? _('No default route') :
 					extShown ? extip.withFlag(ex.ip, ex.cc) : (o.ip || '***.***.***.***')
 				]);
 			})()
@@ -1503,6 +1512,9 @@ return baseclass.extend({
 			if (_npDrag || _npApplying) { return; }
 			if (list && (list.length || list._visibility || (list._ok && _npEmptyStreak >= 2))) { redraw(list); }
 		};
+		if (L.env.desktop) {
+			window.desktopRefreshRoutes = function() { return loadList().then(apply); };
+		}
 		extip.init().then(function(fl) {
 			if (!fl.inNetpri) { return; }
 			extip.watch('');

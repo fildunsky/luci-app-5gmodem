@@ -1,0 +1,566 @@
+"""Desktop operations behind the view's platform-neutral action names."""
+
+import json
+import math
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+from subprocess import PIPE, Popen, TimeoutExpired, run
+from time import monotonic, time
+from urllib.parse import urlsplit
+
+from gi.repository import Gio, GLib
+
+from android_details import DEX_COMMAND, RES
+from modem import LOCATION, MESSAGING, MODEM, SMS, USSD
+
+PROPS = "org.freedesktop.DBus.Properties"
+NM = "org.freedesktop.NetworkManager"
+NM_ROOT = "/org/freedesktop/NetworkManager"
+GPS_RAW = 2
+GPS_NMEA = 4
+DOWNLOAD_DEFAULT = "https://speed.cloudflare.com/__down?bytes=1000000000"
+UPLOAD_DEFAULT = "https://speed.cloudflare.com/__up"
+TRANSFER_CAP = 25_000_000
+UPLOAD_SIZE = 4_000_000
+INTERNETOMETER = "https://yandex.ru/internet/api/v0/get-probes"
+
+
+def command(*args, timeout=5, **kwargs):
+    return run(args, capture_output=True, timeout=timeout, env={**os.environ, "LC_ALL": "C"}, **kwargs)
+
+
+def routes():
+    result = {}
+    for family in (4, 6):
+        reply = command("ip", "-j", f"-{family}", "route", "show", "table", "main", "default")
+        if reply.returncode:
+            continue
+        for route in json.loads(reply.stdout):
+            name = route.get("dev")
+            if not name:
+                continue
+            row = result.setdefault(name, {"name": name, "metrics": {}})
+            metric = route.get("metric", 0)
+            row["metrics"][str(family)] = min(metric, row["metrics"].get(str(family), metric))
+    rows = sorted(result.values(), key=lambda row: (row["metrics"].get("4", math.inf),
+                                                    row["metrics"].get("6", math.inf), row["name"]))
+    for row in rows:
+        row["preferred"] = [family for family, metric in row["metrics"].items()
+                            if all(metric <= other["metrics"].get(family, math.inf) for other in rows)]
+    return rows
+
+
+def network_inventory():
+    """Include physical devices and NetworkManager profiles even without a gateway."""
+    current = {row["name"]: row for row in routes()}
+    try:
+        result = command("ip", "-j", "address", "show", timeout=4, check=True)
+        addresses = {entry["ifname"]: entry for entry in json.loads(result.stdout)}
+    except (OSError, ValueError, TimeoutExpired):
+        addresses = {}
+    devices = {}
+    try:
+        result = command("nmcli", "-t", "--escape", "no", "-f", "DEVICE,TYPE,STATE", "device", "status",
+                         timeout=4, text=True)
+        for line in result.stdout.splitlines():
+            fields = line.rsplit(":", 2)
+            if len(fields) == 3:
+                name, kind, state = fields
+                if kind not in ("loopback", "wifi-p2p"):
+                    devices[name] = (kind, state)
+    except (OSError, TimeoutExpired):
+        pass
+    physical = {name for name in addresses if Path("/sys/class/net", name, "device").exists()}
+    names = dict.fromkeys([*current, *devices, *sorted(physical)])
+    rows = []
+    for name in names:
+        kind, state = devices.get(name, ("", ""))
+        row = current.get(name, {"name": name, "metrics": {}, "preferred": []})
+        link = addresses.get(name, {})
+        ip = next((entry["local"] for entry in link.get("addr_info", [])
+                   if entry.get("scope") == "global" and entry.get("family") == "inet"), "")
+        if not ip:
+            ip = next((entry["local"] for entry in link.get("addr_info", [])
+                       if entry.get("scope") == "global" and entry.get("family") == "inet6"), "")
+        rows.append({**row, "kind": kind, "address": ip,
+                     "editable": bool(row["metrics"] and state == "connected"),
+                     "physical": name in physical or kind in ("gsm", "cdma", "ethernet", "wifi")})
+    return rows
+
+
+def set_route_priority(name, order=None, explicit=None):
+    rows = routes()
+    if not any(row["name"] == name for row in rows):
+        raise ValueError("Интерфейс больше не имеет маршрута по умолчанию.")
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+    def nm(path, interface, method, variant):
+        return bus.call_sync(NM, path, interface, method, variant, None,
+                             Gio.DBusCallFlags.NONE, 7000, None)
+
+    def applied(path):
+        reply = nm(path, NM + ".Device", "GetAppliedConnection", GLib.Variant("(u)", (0,)))
+        return reply.get_child_value(0), reply.get_child_value(1)
+
+    def entries(variant):
+        for i in range(variant.n_children()):
+            entry = variant.get_child_value(i)
+            yield entry.get_child_value(0).unpack(), entry.get_child_value(1)
+
+    def reapply(path, settings, version):
+        nm(path, NM + ".Device", "Reapply",
+           GLib.Variant.new_tuple(settings, version, GLib.Variant("u", 0)))
+
+    selected = next(row for row in rows if row["name"] == name)
+    minima = {family: value for family, value in (("4", 0), ("6", 1))
+              if family in selected["metrics"]}
+    preferred_order = {}
+    if explicit is not None:
+        if not explicit or any(family not in minima or type(metric) is not int or
+                               not minima[family] <= metric <= 2_147_483_647 for family, metric in explicit.items()):
+            raise ValueError("Недопустимая метрика или отсутствует маршрут для этого семейства IP.")
+        minima = {}
+    if order:
+        order = list(dict.fromkeys(order))
+        for family in ("4", "6"):
+            preferred_order[family] = [
+                iface for iface in order if any(row["name"] == iface and family in row["metrics"] for row in rows)
+            ]
+    changes = []
+    for row in [selected, *(row for row in rows if row != selected)]:
+        metrics = {family: (value if row == selected else value + 10)
+                   for family, value in minima.items() if family in row["metrics"] and
+                   (row == selected or row["metrics"][family] <= value)}
+        if explicit is not None and row == selected:
+            metrics = explicit
+        if order:
+            for family, ifaces in preferred_order.items():
+                if row["name"] in ifaces:
+                    metrics[family] = (0 if family == "4" else 1) + 10 * ifaces.index(row["name"])
+        if not metrics:
+            continue
+        path, = nm(NM_ROOT, NM, "GetDeviceByIpIface", GLib.Variant("(s)", (row["name"],))).unpack()
+        original, version = applied(path)
+        settings = {key: {field: value.get_variant() for field, value in entries(section)}
+                    for key, section in entries(original)}
+        for family, metric in metrics.items():
+            if f"ipv{family}" not in settings:
+                raise ValueError(f"NetworkManager не может изменить маршрут IPv{family} для {row['name']}.")
+            settings[f"ipv{family}"]["route-metric"] = GLib.Variant("x", metric)
+        configuration = GLib.Variant("a{sa{sv}}", settings)
+        changes.append((path, original, version, configuration))
+
+    done = []
+    try:
+        for path, original, version, configuration in changes:
+            reapply(path, configuration, version)
+            done.append((path, original, configuration))
+        result = routes()
+        preferred = next((row for row in result if row["name"] == name), {})
+        peers = [row for row in result if row["name"] != name]
+        if not all(family in preferred.get("metrics", {}) and
+                   all(preferred["metrics"][family] < peer["metrics"].get(family, math.inf)
+                       for peer in peers) for family in minima):
+            raise ValueError("NetworkManager не смог сделать этот маршрут единственным приоритетным.")
+        applied_metrics = {row["name"]: row["metrics"] for row in result}
+        if explicit is not None and any(applied_metrics.get(name, {}).get(family) != metric
+                                        for family, metric in explicit.items()):
+            raise ValueError("NetworkManager не применил запрошенную метрику.")
+        for family, ifaces in preferred_order.items():
+            if any(applied_metrics.get(left, {}).get(family, math.inf) >=
+                   applied_metrics.get(right, {}).get(family, -math.inf)
+                   for left, right in zip(ifaces, ifaces[1:])):
+                raise ValueError("NetworkManager не смог сохранить порядок маршрутов.")
+    except (GLib.Error, ValueError, OSError) as error:
+        failed = False
+        for path, original, configuration in reversed(done):
+            try:
+                current, current_version = applied(path)
+                if current.unpack() == configuration.unpack():
+                    reapply(path, original, current_version)
+                else:
+                    failed = True
+            except GLib.Error:
+                failed = True
+        if failed:
+            raise ValueError("Маршруты изменились во время операции. Проверьте таблицу маршрутов.") from error
+        raise
+    return result
+
+
+def ping(host):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", host):
+        raise ValueError("Введите доменное имя или IPv4-адрес.")
+    data = command("ping", "-n", "-c", "1", "-W", "2", "--", host, timeout=5, text=True)
+    match = re.search(r"time[=<]([0-9.]+)\s*ms", data.stdout)
+    if match:
+        return {"ms": float(match[1]), "via": "icmp"}
+    result = command("curl", "-q", "--silent", "--head", "--output", "/dev/null",
+                     "--proto", "=https", "--connect-timeout", "3", "--max-time", "4",
+                     "--write-out", "%{http_code} %{time_starttransfer}", "https://" + host,
+                     timeout=5, text=True)
+    status, _, elapsed = result.stdout.partition(" ")
+    if not result.returncode and status.isdigit() and int(status) >= 100 and elapsed:
+        return {"ms": round(float(elapsed) * 1000), "via": "https", "status": int(status)}
+    return {"ms": None}
+
+
+def speed_url(value):
+    if value == "internetometer":
+        return value
+    if not isinstance(value, str) or len(value) > 2048 or any(c.isspace() or ord(c) < 32 for c in value):
+        raise ValueError("Укажите HTTP(S)-адрес сервера спидтеста.")
+    url = urlsplit(value)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
+        raise ValueError("Укажите HTTP(S)-адрес сервера спидтеста.")
+    return value
+
+
+def internetometer_probes():
+    try:
+        reply = command("curl", "-q", "--silent", "--fail", "--proto", "=https", "--connect-timeout", "4",
+                        "--max-time", "8", "--max-filesize", "250000", INTERNETOMETER, timeout=9)
+        if not reply.returncode:
+            parser = command("awk", "-f", str(RES / "speedtest-probes.awk"), input=reply.stdout)
+            first, second = parser.stdout.decode().splitlines()
+            return first or None, second or None
+    except (TimeoutExpired, ValueError):
+        pass
+    return None, None
+
+
+def speedtest(download_source=DOWNLOAD_DEFAULT, upload_endpoint=UPLOAD_DEFAULT):
+    source, endpoint = speed_url(download_source), speed_url(upload_endpoint)
+    down_url, up_url = source, endpoint
+    if "internetometer" in (source, endpoint):
+        down_probe, up_probe = internetometer_probes()
+        if source == "internetometer":
+            down_url = down_probe
+        if endpoint == "internetometer":
+            up_url = up_probe
+    down = None
+    if down_url:
+        url = urlsplit(down_url)
+        cloudflare = url.hostname == "speed.cloudflare.com" and url.path == "/__down"
+        cdn_probe = source == "internetometer"
+        if cloudflare:
+            down_url = f"https://speed.cloudflare.com/__down?bytes={TRANSFER_CAP}"
+        cap = 52_428_800 if cdn_probe else TRANSFER_CAP
+        args = [] if cloudflare or cdn_probe else ["--range", f"0-{cap - 1}"]
+        try:
+            result = command("curl", "-q", "--silent", "--globoff", "--output", "/dev/null",
+                             "--proto", "=http,https", "--connect-timeout", "5", "--max-time", "12",
+                             "--write-out", "%{http_code} %{size_download} %{time_total}",
+                             "--max-filesize", str(cap), *args, "--url", down_url, timeout=14, text=True)
+            status, size, elapsed = result.stdout.split()
+            if status in ("200", "206") and result.returncode in (0, 28) and int(size) and float(elapsed) > 0:
+                down = round(int(size) * 8 / float(elapsed) / 1_000_000, 1)
+        except (TimeoutExpired, ValueError):
+            pass
+    try:
+        up = upload_speed(up_url) if up_url else None
+    except TimeoutExpired:
+        up = None
+    # Service labels in LuCI refer to the download source; upload remains independent.
+    service = "Internetometer" if source == "internetometer" else urlsplit(source).hostname
+    return {"down": down, "up": up, "service": service}
+
+
+def upload_speed(url):
+    result = command("curl", "-q", "--silent", "--globoff", "--output", "/dev/null",
+                     "--proto", "=http,https", "--connect-timeout", "5", "--max-time", "12",
+                     "--header", "Expect:", "--data-binary", "@-",
+                     "--write-out", "%{http_code} %{size_upload} %{speed_upload}",
+                     "--url", url, input=bytes(UPLOAD_SIZE), timeout=14)
+    try:
+        status, size, rate = result.stdout.split()
+        if not result.returncode and status.startswith(b"2") and int(size) == UPLOAD_SIZE:
+            return round(float(rate) * 8 / 1_000_000, 1)
+    except ValueError:
+        pass
+    return None
+
+
+class Features:
+    def __init__(self, provider, directory):
+        self.provider = provider
+        self.directory = Path(directory)
+        self.settings = {"collect": False, "services": ["github.com", "google.com", "yandex.ru"]}
+        self.history = {}
+        self.gps_sources = {}
+        try:
+            saved = json.loads((self.directory / "settings.json").read_text())
+            self.set_settings(saved, save=False)
+        except (OSError, ValueError, TypeError):
+            pass
+        try:
+            history = json.loads((self.directory / "stats.json").read_text())
+            if isinstance(history, dict):
+                self.history = history
+        except (OSError, ValueError):
+            pass
+
+    def save(self, filename, contents):
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = self.directory / filename
+        with NamedTemporaryFile(mode="w", dir=self.directory, delete=False) as file:
+            temporary = Path(file.name)
+            try:
+                json.dump(contents, file, allow_nan=False)
+                file.flush()
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def set_settings(self, data, save=True):
+        services = data.get("services")
+        if not isinstance(services, list) or len(services) > 8 or any(
+                not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", host)
+                for host in services):
+            raise ValueError("Допустимо до восьми доменов или IPv4-адресов.")
+        settings = {"collect": data.get("collect") is True,
+                    "services": list(dict.fromkeys(host.lower() for host in services))}
+        if save:
+            self.save("settings.json", settings)
+        self.settings = settings
+        return settings
+
+    def record(self, modems):
+        if not self.settings["collect"]:
+            return
+        minute = int(time()) // 60 * 60
+        changed = False
+        for modem in modems:
+            key = modem["statistics_id"]
+            rows = self.history.setdefault(key, [])
+            if rows and rows[-1]["at"] >= minute:
+                continue
+            connection = modem.get("connection", {})
+            row = {"at": minute, "signal": modem.get("signal"),
+                   "rx": connection.get("rx_bytes"), "tx": connection.get("tx_bytes")}
+            rows.append(row)
+            del rows[:-1440]
+            changed = True
+        if changed:
+            if len(self.history) > 16:
+                oldest = sorted(self.history, key=lambda key: self.history[key][-1]["at"], reverse=True)
+                self.history = {key: self.history[key] for key in oldest[:16]}
+            self.save("stats.json", self.history)
+
+    def managed(self, modem_id):
+        manager = self.provider.modemmanager
+        path = modem_id.removeprefix("mm:")
+        objects = manager.objects()
+        item = objects.get(path, {})
+        if MODEM not in item:
+            raise ValueError("Модем отключён.")
+        return manager, path, item, objects
+
+    def dispatch(self, action, data, modem):
+        if action == "settings.get":
+            return self.settings
+        if action == "settings.save":
+            return self.set_settings(data)
+        if action == "routes.list":
+            return routes()
+        if action == "routes.prefer":
+            return set_route_priority(data["name"], data.get("order"), data.get("metrics"))
+        if action == "service.ping":
+            return ping(data["host"])
+        if action == "service.speed":
+            return speedtest(data.get("download", DOWNLOAD_DEFAULT), data.get("upload", UPLOAD_DEFAULT))
+        if not modem:
+            raise ValueError("Выберите подключённый модем.")
+        if action == "stats.get":
+            return self.history.get(modem["statistics_id"], [])
+        capability = {"gps.get": "gps", "gps.stop": "gps", "sms.list": "sms_read",
+                      "sms.send": "sms_write", "sms.delete": "sms_write",
+                      "ussd.start": "ussd", "ussd.reply": "ussd", "ussd.cancel": "ussd",
+                      "at.send": "at"}.get(action)
+        if capability not in modem.get("capabilities", []):
+            raise ValueError("Операция недоступна на выбранном модеме.")
+        modem_id = modem["id"]
+        if modem["transport"] == "adb":
+            _, port, transport = modem_id.split(":")
+            device = self.provider.android.get((port, transport))
+            if not device:
+                raise ValueError("Телефон отключён.")
+            return self.android_action(device, action, data)
+        return self.mm_action(modem_id, action, data)
+
+    def android_action(self, device, action, data):
+        if action == "gps.stop":
+            return {}
+        if action == "gps.get":
+            seconds = 10 if data.get("warm") else 45
+            cancel = data.get("cancel")
+            deadline = monotonic() + seconds + 10
+            with (RES / "android-cells.dex").open("rb") as probe:
+                with Popen([*device.adb, "shell", "-T", DEX_COMMAND + f"gnss {seconds}"],
+                           stdin=probe, stdout=PIPE, stderr=PIPE) as process:
+                    try:
+                        while monotonic() < deadline and not (cancel and cancel.is_set()):
+                            try:
+                                stdout, _ = process.communicate(timeout=0.4)
+                            except TimeoutExpired:
+                                continue
+                            if process.returncode:
+                                raise ValueError("Не удалось получить ответ GPS через ADB.")
+                            return android_fix(json.loads(stdout))
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+            return {}
+        messages = []
+        projection = "_id:sub_id:type:read:seen:date:hex(address) AS address_hex:hex(body) AS body_hex"
+        for kind in (1, 2):
+            result = command(*device.adb, "shell",
+                             f"content query --uri content://sms --projection '{projection}' "
+                             f"--where 'type={kind}'; printf '__5GM_SMS_END__\\n'", timeout=8)
+            result.check_returncode()
+            parsed = command("awk", "-f", str(RES / "android-sms.awk"), input=result.stdout)
+            if parsed.returncode:
+                raise ValueError("Android не разрешил чтение SMS.")
+            messages.extend({"id": str(row["index"]), "number": row["sender"], "text": row["content"],
+                             "time": row["timestamp"], "outgoing": kind == 2,
+                             "unseen": not row["android_seen"] and not row["android_read"]}
+                            for row in json.loads(parsed.stdout)["msg"])
+        return sorted(messages, key=lambda row: row["time"], reverse=True)
+
+    def mm_action(self, modem_id, action, data):
+        manager, path, item, objects = self.managed(modem_id)
+        call = manager.call
+        if action == "at.send":
+            cmd = data["command"].strip()
+            if not re.fullmatch(r"AT[ -~]{0,510}", cmd, re.IGNORECASE):
+                raise ValueError("Введите одну AT-команду.")
+            try:
+                result, = call(path, MODEM, "Command", GLib.Variant("(su)", (cmd, 10)), timeout=12000)
+            except GLib.Error as error:
+                if "debug" in error.message.lower():
+                    raise ValueError("ModemManager разрешает AT-команды только в режиме отладки.") from error
+                raise
+            return {"text": result}
+        if action.startswith("ussd."):
+            method = {"ussd.start": "Initiate", "ussd.reply": "Respond", "ussd.cancel": "Cancel"}[action]
+            args = None
+            if method != "Cancel":
+                code = data["code"].strip()
+                if not code or len(code) > 182 or any(ord(char) < 32 for char in code):
+                    raise ValueError("Введите USSD-запрос или ответ до 182 символов.")
+                args = GLib.Variant("(s)", (code,))
+            reply = call(path, USSD, method, args, timeout=45000)
+            state, = call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
+            return {"text": reply[0] if reply else "", "reply": state == 3}
+        if action.startswith("gps."):
+            return self.mm_gps(manager, path, item, action)
+        messages = item.get(MESSAGING, {}).get("Messages", [])
+        if action == "sms.list":
+            rows = []
+            for message in messages:
+                sms = objects.get(message, {}).get(SMS)
+                if sms and sms.get("State") != 2:
+                    rows.append({"id": message, "number": sms.get("Number", ""),
+                                 "text": sms.get("Text", ""), "time": sms.get("Timestamp", ""),
+                                 "outgoing": sms.get("PduType") in (2, 33, 34)})
+            return sorted(rows, key=lambda row: row["time"], reverse=True)
+        if action == "sms.delete":
+            if data["id"] not in messages:
+                raise ValueError("Сообщение отсутствует в списке этого модема.")
+            call(path, MESSAGING, "Delete", GLib.Variant("(o)", (data["id"],)))
+            return {}
+        number, text = data["number"].strip(), data["text"]
+        if not re.fullmatch(r"\+?[0-9]{1,20}", number) or not text.strip() or len(text) > 1600:
+            raise ValueError("Проверьте номер и текст SMS.")
+        args = {key: GLib.Variant("s", value) for key, value in {"number": number, "text": text}.items()}
+        message, = call(path, MESSAGING, "Create", GLib.Variant("(a{sv})", (args,)))
+        try:
+            call(message, SMS, "Send", timeout=45000)
+        except GLib.Error as error:
+            raise ValueError(f"Модем не подтвердил отправку SMS. Проверьте список перед повтором: {error.message}") from error
+        return {}
+
+    def mm_gps(self, manager, path, item, action):
+        props = item.get(LOCATION, {})
+        enabled = props.get("Enabled", 0)
+        old = self.gps_sources.get(path)
+        if action == "gps.stop":
+            if old and enabled == old[1] and props.get("SignalsLocation", False) == old[2]:
+                manager.call(path, LOCATION, "Setup", GLib.Variant("(ub)", (old[0], old[2])))
+            self.gps_sources.pop(path, None)
+            return {}
+        source = props.get("Capabilities", 0) & (GPS_RAW | GPS_NMEA)
+        if not source:
+            raise ValueError("Модем не отдаёт спутниковые координаты.")
+        source = GPS_RAW if source & GPS_RAW else GPS_NMEA
+        if not enabled & (GPS_RAW | GPS_NMEA):
+            signals = props.get("SignalsLocation", False)
+            manager.call(path, LOCATION, "Setup", GLib.Variant("(ub)", (enabled | source, signals)))
+            self.gps_sources[path] = (enabled, enabled | source, signals)
+        locations, = manager.call(path, LOCATION, "GetLocation")
+        if locations.get(GPS_RAW):
+            return valid_fix(locations[GPS_RAW])
+        if locations.get(GPS_NMEA):
+            result = command("sh", str(RES / "gps.sh"), "parse-nmea",
+                             input=locations[GPS_NMEA], text=True)
+            values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+            if values.get("fix") in ("2", "3"):
+                return valid_fix(values)
+        return {}
+
+    def close(self):
+        manager = self.provider.modemmanager
+        for path in list(self.gps_sources):
+            try:
+                objects = manager.objects()
+                self.mm_gps(manager, path, objects.get(path, {}), "gps.stop")
+            except GLib.Error:
+                pass
+
+
+def valid_fix(raw):
+    try:
+        lat = float(raw.get("latitude", raw.get("lat")))
+        lon = float(raw.get("longitude", raw.get("lon")))
+    except (ValueError, TypeError):
+        return {}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == lon == 0):
+        return {}
+    result = {"lat": lat, "lon": lon}
+    for key, names in {"alt": ("msl_alt", "altitude", "alt"), "accuracy": ("accuracy_m",),
+                       "used": ("used", "sats"), "inview": ("inview",), "at": ("time_ms",),
+                       "course": ("course", "bearing"), "speed": ("speed",), "hdop": ("hdop",)}.items():
+        for name in names:
+            try:
+                value = float(raw.get(name))
+            except (ValueError, TypeError):
+                continue
+            if math.isfinite(value):
+                result[key] = value
+                break
+    return result
+
+
+def android_fix(data):
+    if data.get("error"):
+        raise ValueError("Android не разрешил запрос спутниковых координат.")
+    fix = data.get("fix") or {}
+    if not valid_fix(fix):
+        last = data.get("last") or {}
+        age = last.get("age_s")
+        fix = last if isinstance(age, (int, float)) and 0 <= age <= 30 else {}
+    result = valid_fix(fix)
+    for key in ("used", "inview"):
+        value = data.get(key)
+        if isinstance(value, int) and value >= 0:
+            result[key] = value
+    if data.get("enabled") is False or data.get("gps_enabled") is False:
+        result["location_off"] = True
+    if "lat" in result:
+        for source, target, scale in (("speed_ms", "speed", 3.6), ("bearing", "course", 1)):
+            value = fix.get(source)
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                result[target] = value * scale
+    return result

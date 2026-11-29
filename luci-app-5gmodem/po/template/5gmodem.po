@@ -2198,3 +2198,6 @@ msgstr ""
 
 msgid "Serving tower"
 msgstr ""
+
+msgid "No default route"
+msgstr ""

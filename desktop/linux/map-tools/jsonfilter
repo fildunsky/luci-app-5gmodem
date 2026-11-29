@@ -1,0 +1,22 @@
+#!/usr/bin/python3
+"""The field lookups used by the shared 4Cells backend on desktop Linux."""
+import argparse
+import json
+import re
+
+parser = argparse.ArgumentParser()
+parser.add_argument("-i", required=True)
+parser.add_argument("-e", required=True)
+args = parser.parse_args()
+if not re.fullmatch(r"@(?:\.[A-Za-z0-9_]+)*", args.e):
+    raise SystemExit(1)
+try:
+    with open(args.i, encoding="utf-8") as file:
+        value = json.load(file)
+    for key in args.e.split(".")[1:]:
+        value = value[key]
+    if value is None:
+        raise SystemExit(1)
+    print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+except (OSError, ValueError, TypeError, KeyError):
+    raise SystemExit(1)

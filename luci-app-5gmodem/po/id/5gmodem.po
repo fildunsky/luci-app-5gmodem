@@ -7784,3 +7784,6 @@ msgstr "Pengukuran sel tetangga dengan PCI dan EARFCN yang sama"
 
 msgid "Serving tower"
 msgstr "Menara yang melayani"
+
+msgid "No default route"
+msgstr "Tidak ada rute default"

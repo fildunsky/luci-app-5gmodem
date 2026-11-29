@@ -113,9 +113,9 @@ async function main() {
  const removed=[], receiverPositions=[], head={style:{}}, hd={reg:{}};
  const state={last:{supported:1,fix:3,lat:1,lon:2},lastPollAt:1000,map:{removeLayer:x=>removed.push(x)},marker:'marker',ring:'ring'};
  let clock=2000;
- const gps=new Function('st','performance','hd','head','unsup','updateRow','main','gpsSet','gpsClock','_','externalLayers',
+ const gps=new Function('st','performance','hd','head','unsup','updateRow','main','gpsSet','gpsClock','_','externalLayers','L',
   drawBody+'}'+showBody+'} return {show,drawMap};')(
-  state,{now:()=>clock},hd,head,{style:{}},{style:{}},{style:{}},{style:{}},{sample(){}},s=>s,{setReceiverPosition:pos=>receiverPositions.push(pos)});
+  state,{now:()=>clock},hd,head,{style:{}},{style:{}},{style:{}},{style:{}},{sample(){}},s=>s,{setReceiverPosition:pos=>receiverPositions.push(pos)},{env:{}});
  for(const reply of [null, {}, {supported:0,busy:1}])gps.show(reply);
  assert.equal(head.style.display,undefined,'failed reads leave the current GPS view visible');
  assert.equal(state.last.fix,3);
