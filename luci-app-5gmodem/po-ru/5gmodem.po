@@ -6272,6 +6272,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr "Пакет установлен, но версия не изменилась. Похоже, файл релиза собран неправильно."
 
 
+msgid "Connecting to GitHub…"
+msgstr "Подключение к GitHub…"
+
 msgid "Downloading: %d of %d KB"
 msgstr "Скачивание: %d из %d КБ"
 

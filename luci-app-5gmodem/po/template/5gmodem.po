@@ -350,6 +350,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr ""
 
 
+msgid "Connecting to GitHub…"
+msgstr ""
+
 msgid "Downloading: %d of %d KB"
 msgstr ""
 

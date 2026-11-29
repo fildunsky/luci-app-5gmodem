@@ -455,12 +455,17 @@ function updProgress(d) {
 		[ 'cache', 90, _('Refreshing the page cache…') ]
 	];
 	var floor = 2, cap = 5, txt = _('Preparing: reading the release…');
-	if (d.stage === 'download' && +d.total > 0) {
-		floor = cap = 5 + 20 * Math.min(+d.done || 0, +d.total) / +d.total;
-		txt = _('Downloading: %d of %d KB').format(updKB(d.done), updKB(d.total));
-	} else if (d.stage === 'download') {
-		floor = 5; cap = 24;
-		txt = _('Downloading: %d KB').format(updKB(d.done));
+	if (d.stage === 'download') {
+		var done = +d.done || 0, total = +d.total || 0;
+		var downloadedKB = updKB(done);
+		if (total > 0) {
+			floor = cap = 5 + 20 * Math.min(done, total) / total;
+		} else {
+			floor = 5; cap = 24;
+		}
+		txt = downloadedKB <= 0 ? _('Connecting to GitHub…')
+			: total > 0 ? _('Downloading: %d of %d KB').format(downloadedKB, updKB(total))
+			: _('Downloading: %d KB').format(downloadedKB);
 	} else if (d.stage === 'install') {
 		var i = steps.length - 1;
 		while (i > 0 && steps[i][0] !== (d.step || '')) { i--; }

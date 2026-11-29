@@ -5960,6 +5960,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr "Paket terpasang, tetapi versinya tidak berubah. Berkas rilis tampaknya rusak."
 
 
+msgid "Connecting to GitHub…"
+msgstr "Menghubungkan ke GitHub…"
+
 msgid "Downloading: %d of %d KB"
 msgstr "Mengunduh: %d dari %d KB"
 

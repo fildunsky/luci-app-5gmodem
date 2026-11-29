@@ -5960,6 +5960,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr "软件包已安装，但版本没有变化。发布文件可能有问题。"
 
 
+msgid "Connecting to GitHub…"
+msgstr "正在连接 GitHub…"
+
 msgid "Downloading: %d of %d KB"
 msgstr "正在下载：%d / %d KB"
 

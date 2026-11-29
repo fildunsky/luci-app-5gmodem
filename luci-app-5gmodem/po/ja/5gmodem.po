@@ -5960,6 +5960,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr "パッケージはインストールされましたが、バージョンが変わりません。リリースファイルが壊れているようです。"
 
 
+msgid "Connecting to GitHub…"
+msgstr "GitHub に接続中…"
+
 msgid "Downloading: %d of %d KB"
 msgstr "ダウンロード中: %d / %d KB"
 

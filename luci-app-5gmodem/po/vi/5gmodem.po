@@ -5960,6 +5960,9 @@ msgid "The package was installed, but the version did not change. The release fi
 msgstr "Gói đã được cài nhưng phiên bản không đổi. Có vẻ tệp phát hành bị lỗi."
 
 
+msgid "Connecting to GitHub…"
+msgstr "Đang kết nối với GitHub…"
+
 msgid "Downloading: %d of %d KB"
 msgstr "Đang tải: %d / %d KB"
 
