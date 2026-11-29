@@ -7778,3 +7778,6 @@ msgstr "无法加载设置。"
 
 msgid "Could not switch to the selected interface."
 msgstr "无法切换到选定的接口。"
+
+msgid "Serving tower"
+msgstr "当前服务基站"

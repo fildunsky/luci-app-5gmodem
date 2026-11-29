@@ -351,9 +351,9 @@ return view.extend({
 			else if (st.map.hasLayer(st[key])) { st.map.removeLayer(st[key]); }
 		}
 		st.measurements=measurementlayers.build({fetch:maplayers.tile,report:function(code,retryAfter){externalLayers.measurementStatus(code,retryAfter);}});
-		var externalLayers = maplayers.build({ measurements:st.measurements,onExplore: function() { setFollow(false); }, getOperator: function() {
+		var externalLayers = maplayers.build({ measurements:st.measurements,onExplore: function() { setFollow(false); }, getServingCell: function() {
 			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args(['cached', '10'])), '{}').then(function(out) {
-				try { return JSON.parse(out || '{}'); } catch (e) { return {}; }
+				return mutil.fourcellsServingCell(JSON.parse(out || '{}'));
 			});
 		} });
 		st.terrain = terrainlayers.build();
@@ -732,12 +732,14 @@ return view.extend({
 		function drawMap() {
 			var j = st.positionUnavailable ? {} : (st.last || {});
 			if (!st.map) { return; }
-			if (j.lat == null || !(+j.fix > 0)) {
+			if (j.lat == null || j.lon == null || !Number.isFinite(+j.lat) || !Number.isFinite(+j.lon) || !(+j.fix > 0)) {
+				externalLayers.setReceiverPosition(null);
 				if (st.marker) { st.map.removeLayer(st.marker); st.marker = null; }
 				if (st.ring) { st.map.removeLayer(st.ring); st.ring = null; }
 				return;
 			}
 			var lf = st.lf, ll = [ +j.lat, +j.lon ];
+			externalLayers.setReceiverPosition(ll);
 			var h = num(j.hdop, 1);
 			if (h !== null && +h > 0) {
 				if (!st.ring) {
@@ -956,6 +958,7 @@ return view.extend({
 			if (document.hidden || st.busy) { next(); return; }
 			// an answer for the modem shown before an in-place switch must not paint over the new one
 			var forPath = pageModemPath;
+			externalLayers.updateServingCell();
 			run([ 'status' ]).then(function(j) { if (forPath === pageModemPath) { return show(j); } }).finally(next);
 		}
 

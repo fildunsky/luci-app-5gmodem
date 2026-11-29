@@ -77,7 +77,7 @@ function layerPreference(key, value) {
 }
 
 function decode(data) {
-	if (Array.isArray(data.data)) { return data.data.map(function(p) { return { lat: p.lat, lon: p.lon, enb: p.num, band: p.bands, locType:p.locType, bsType:p.bsType }; }); }
+	if (Array.isArray(data.data)) { return data.data.map(function(p) { return { lat: p.lat, lon: p.lon, enb: p.num, band: p.bands, lac:p.lac, locType:p.locType, bsType:p.bsType }; }); }
 	if (!Array.isArray(data.cols)) { return Array.isArray(data.items) ? data.items : []; }
 	var dicts = data.dicts || {};
 	return (data.rows || []).slice(0, 1500).map(function(row) {
@@ -174,16 +174,18 @@ return baseclass.extend({
 		options = options || {};
 		var map, lf, timer, running = false, disposed = false, revision = 0, credited = false;
 		var enabled = {}, groups = {}, cache = {}, paused = {}, drawn = {}, trailStatus='', speedZoom=null, popupActive=false, labels = { fourcells: _('Towers (4Cells)'), towers: _('Towers (Speedmetrics)'), speed: _('Speed measurements (Speedmetrics)'), trails: _('Measurements (4Cells)') };
-		var operatorsReady = false, operatorsLoading = false, operatorTouched = false, operatorGeneration = 0, operatorCodes = [];
+		var operatorsReady = false, operatorsLoading = false, operatorTouched = false, cellGeneration = 0, operatorCodes = [];
 		var operatorRetry, operatorAttempts=0, operatorError='';
 		var speedPoints = [];
 		var pointStatus = [];
 		var storedOperator=layerPreference('operator')||'', towerLabels=[];
 		operatorTouched=!!storedOperator;
 		var operator = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Operator'), 'focus': function(){loadOperators();}, 'change': function() { operatorTouched = true; storedOperator=operator.value;layerPreference('operator',operator.value);invalidate('fourcells'); schedule(); } }, [ E('option', { 'value': '' }, _('Select operator')) ]);
-		var technology = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Network type'), 'change': function(){layerPreference('technology',technology.value);invalidate('fourcells');schedule();} },
+		var technology = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Network type'), 'change': function(){storedTechnology=technology.value;layerPreference('technology',storedTechnology);invalidate('fourcells');schedule();} },
 			[ ['gsm', '2G'], ['wcdma', '3G'], ['lte', '4G'], ['nr', '5G'] ].map(function(p) { return E('option', { 'value': p[0] }, p[1]); }));
 		var storedTechnology=layerPreference('technology');
+		var servingCell, servingKey, receiverPosition, servingPosition, servingLine;
+		var cellRequest = false, nextCellRead = 0;
 		technology.value = ['gsm','wcdma','lte','nr'].indexOf(storedTechnology)!==-1 ? storedTechnology : 'lte';
 		var filters = E('span', { 'style': 'display:none', 'class': 'tg-gps-layerfilters' }, [ operator, technology ]);
 		var hint = E('small', { 'role': 'status', 'aria-live': 'polite', 'class': 'tg-gps-layerstatus' });
@@ -195,7 +197,7 @@ return baseclass.extend({
 				enabled[kind] = input.checked;
 				layerPreference(kind,input.checked?'1':'0');
 				invalidate(kind);
-				if (kind === 'fourcells' || kind==='trails') { filters.style.display = enabled.fourcells||enabled.trails ? 'inline-flex' : 'none'; if (enabled[kind]) { loadOperators(); } }
+				if (kind === 'fourcells' || kind==='trails') { filters.style.display = enabled.fourcells||enabled.trails ? 'inline-flex' : 'none'; if (enabled[kind]) { loadOperators(); updateServingCell(); } }
 				if(kind==='trails' && !enabled.trails){trailStatus='';}
 				credit(); schedule();
 			} });
@@ -211,7 +213,7 @@ return baseclass.extend({
 		node.appendChild(E('a', { 'href': L.url('admin/modem/5gmodem/settings') + '#tele' }, _('4Cells login')));
 		node.appendChild(hint);
 		function active() { return enabled.fourcells || enabled.towers || enabled.speed || enabled.trails; }
-		function invalidate(kind){delete drawn[kind];if(kind==='speed'){speedZoom=null;}if(kind==='fourcells'){towerLabels=[];}if(groups[kind]){groups[kind].clearLayers();}}
+		function invalidate(kind){delete drawn[kind];if(kind==='speed'){speedZoom=null;}if(kind==='fourcells'){towerLabels=[];servingPosition=null;syncServingLine();}if(groups[kind]){groups[kind].clearLayers();}}
 		function pauseProvider(service, code, retryAfter) {
 			if (disposed || paused[service]) { return; }
 			var delay = Math.min(1800, Math.max(1, +retryAfter || (code === 'provider_paused' ? 60 : 1800)));
@@ -253,7 +255,7 @@ return baseclass.extend({
 				operatorsReady = true;
 				if(storedOperator && operatorCodes.indexOf(storedOperator)!==-1){operator.value=storedOperator;schedule();}
 				else if(storedOperator){storedOperator='';operatorTouched=false;layerPreference('operator','');}
-				selectCurrentOperator();
+				updateServingCell();
 			}).catch(function(e) {
 				if(disposed){return;}
 				operatorError=e.message||errorText();
@@ -262,16 +264,50 @@ return baseclass.extend({
 				}
 			}).finally(function() { operatorsLoading = false;if(!disposed){showStatus();} });
 		}
-		function selectCurrentOperator() {
-			if (!operatorsReady || operatorTouched || !options.getOperator) { return; }
-			var generation = ++operatorGeneration;
-			Promise.resolve().then(options.getOperator).then(function(j) {
-				if (disposed || generation !== operatorGeneration || operatorTouched) { return; }
-				var mcc = String(j.operator_mcc || ''), mnc = String(j.operator_mnc || '');
-				if (!/^\d{3}$/.test(mcc) || !/^\d{1,3}$/.test(mnc)) { return; }
-				var code = mcc + ('000' + mnc).slice(-3);
-				if (operatorCodes.indexOf(code) >= 0) { operator.value = code; schedule(); }
-			}).catch(function() {});
+		function updateServingCell() {
+			if (disposed || !operatorsReady || !(enabled.fourcells || enabled.trails) ||
+				!options.getServingCell || cellRequest || Date.now() < nextCellRead) { return; }
+			var generation = cellGeneration;
+			cellRequest = true;
+			nextCellRead = Date.now() + 15000;
+			Promise.resolve().then(options.getServingCell).catch(function() { return {}; }).then(function(cell) {
+				if (disposed || generation !== cellGeneration) { return; }
+				var key = [cell.plmn, cell.technology, cell.number, cell.lac].join('/');
+				var previousOperator = operator.value, previousTechnology = technology.value;
+				if (!operatorTouched && cell.plmn) {
+					operator.value = operatorCodes.indexOf(cell.plmn) >= 0 ? cell.plmn : '';
+				}
+				if (!storedTechnology && cell.technology) { technology.value = cell.technology; }
+				if (key !== servingKey || operator.value !== previousOperator || technology.value !== previousTechnology) {
+					servingCell = cell;
+					servingKey = key;
+					invalidate('fourcells');
+					schedule();
+				}
+			}).finally(function() {
+				cellRequest = false;
+				if (generation !== cellGeneration) { updateServingCell(); }
+			});
+		}
+		function syncServingLine() {
+			if (map && servingPosition && receiverPosition) {
+				var points = [receiverPosition, servingPosition];
+				if (servingLine) { servingLine.setLatLngs(points); }
+				else { servingLine = lf.polyline(points, { color: '#1976d2', weight: 2, dashArray: '5 5', interactive: false }).addTo(map); }
+			} else if (servingLine) {
+				map.removeLayer(servingLine);
+				servingLine = null;
+			}
+		}
+		function currentTower(points) {
+			if (!servingCell || !servingCell.url || servingCell.plmn !== operator.value ||
+				servingCell.technology !== technology.value) { return null; }
+			var matches = points.filter(function(p) {
+				return /^\d+$/.test(String(p.enb)) && +p.enb === servingCell.number &&
+					(technology.value === 'lte' || (servingCell.lac !== null &&
+						/^\d+$/.test(String(p.lac)) && +p.lac === servingCell.lac));
+			});
+			return matches.length === 1 ? matches[0] : null;
 		}
 		function credit() {
 			if (!map || !map.attributionControl) { return; }
@@ -300,7 +336,7 @@ return baseclass.extend({
 				unexpected_response: _('The service returned an unexpected page. Layer requests are paused.'),
 				curl_required: _('Install curl to connect to these services.') })[code] || _('Could not load the external layer.');
 		}
-		function pointDetails(p, kind) {
+		function pointDetails(p, kind, current) {
 			var details = [ E('b', {}, String(p.op || p.operator || p.net || '').slice(0, 100)) ];
 			if (kind !== 'speed') { details.push(E('div', {}, _('Cell ID') + ': ' + String(p.enb == null ? '—' : p.enb).slice(0, 30))); }
 			[ ['dl', '↓', _('Mbit/s')], ['ul', '↑', _('Mbit/s')], ['ping', 'RTT', _('ms')] ].forEach(function(field) {
@@ -309,7 +345,12 @@ return baseclass.extend({
 			});
 			if (p.band) { details.push(E('div', {}, String(p.band).slice(0, 100))); }
 			if (kind==='fourcells') {
-				var positions={1:_('Calculated position'),2:_('Manually set position'),3:_('Verified position'),4:_('Position inherited from site')};
+				if (current) {
+					details.push(E('div', {}, [ E('strong', {}, _('Serving tower')) ]));
+					details.push(E('a', { href: servingCell.url, target: '_blank', rel: 'noopener' },
+						_('View the tower on the 4cells.ru map')));
+				}
+				var positions={0:_('Calculated position'),1:_('Calculated position'),2:_('Manually set position'),3:_('Verified position'),4:_('Position inherited from site')};
 				if(positions[p.locType]){details.push(E('div',{},positions[p.locType]));}
 				if(+p.bsType===6){details.push(E('div',{},_('Position needs clarification')));}
 			}
@@ -359,10 +400,15 @@ return baseclass.extend({
 			drawn[kind]={data:data,count:points.length};
 			group.clearLayers();
 			if (kind === 'speed') { speedPoints = points; drawSpeed(true); return points.length; }
+			var current = kind === 'fourcells' ? currentTower(points) : null;
+			if (kind === 'fourcells') {
+				servingPosition = current ? [+current.lat, +current.lon] : null;
+				syncServingLine();
+			}
 			points.forEach(function(p) {
-				var marker = kind === 'fourcells' ? lf.circleMarker([+p.lat,+p.lon], {radius:7,color:'#fff',weight:1,fillColor:towerColor(p),fillOpacity:.9,pane:'5gm-external'}) :
+				var marker = kind === 'fourcells' ? lf.circleMarker([+p.lat,+p.lon], {radius:p===current?10:7,color:p===current?'#1976d2':'#fff',weight:p===current?3:1,fillColor:towerColor(p),fillOpacity:.9,pane:'5gm-external'}) :
 					lf.marker([+p.lat,+p.lon], {icon:serviceIcon(lf,kind,p),pane:'5gm-external',title:String(p.op||'').slice(0,100),alt:labels.towers});
-				marker.bindPopup(pointDetails(p, kind)).addTo(group);
+				marker.bindPopup(pointDetails(p, kind, p === current)).addTo(group);
 				if(kind==='fourcells' && (p.enb!=null || p.band)){
 					var caption=E('div',{'class':'tg-gps-fourcells-caption'});
 					if(p.enb!=null){caption.appendChild(E('b',{},String(p.enb).slice(0,30)));}
@@ -434,11 +480,22 @@ return baseclass.extend({
 				showStatus();
 			});
 		}
-		return { node: node, measurementStatus:function(code, retryAfter){
+		return { node: node, updateServingCell: updateServingCell, setReceiverPosition: function(position) {
+			receiverPosition = position;
+			syncServingLine();
+		}, measurementStatus:function(code, retryAfter){
 			trailStatus=code === 'loading' ? _('Loading…') : code ? errorText(code) : '✓';
 			if(providerSuspended(code)){pauseProvider('fourcells', code, retryAfter);}
 			showStatus();
-		}, modemChanged: function() { operatorGeneration++; operatorTouched = false; storedOperator='';layerPreference('operator','');operator.value = ''; invalidate('fourcells'); selectCurrentOperator();schedule(); }, attach: function(m, leaflet) {
+		}, modemChanged: function() {
+			cellGeneration++;
+			nextCellRead = 0;
+			servingCell = servingKey = receiverPosition = null;
+			if (!operatorTouched) { operator.value = ''; }
+			invalidate('fourcells');
+			updateServingCell();
+			schedule();
+		}, attach: function(m, leaflet) {
 			map = m; lf = leaflet;
 			map.createPane('5gm-external').style.zIndex = '410';
 			Object.keys(labels).filter(function(k){return k!=='trails';}).forEach(function(k) { groups[k] = lf.layerGroup().addTo(map); });
@@ -452,7 +509,7 @@ return baseclass.extend({
 			Object.keys(paused).forEach(function(service) { window.clearTimeout(paused[service].timer); });
 			if (map) { map.off('moveend', onMapMove); }
 			if (map) { map.off('popupopen',onPopupOpen);map.off('popupclose',onPopupClose); }
-			Object.keys(groups).forEach(function(k) { groups[k].clearLayers(); });
+			Object.keys(groups).forEach(invalidate);
 		} };
 	}
 });

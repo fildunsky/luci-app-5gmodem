@@ -2,6 +2,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/maplayers.js'), 'utf8');
+const mutil = new Function('baseclass', 'icons', 'networkcard',
+ fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/mutil.js'), 'utf8'))(
+ {extend: x => x}, {}, {});
 function element(tag, attrs = {}, children = []) {
  const e = { tag, ...attrs, attributes: attrs, style: {}, children: Array.isArray(children) ? children : [children], value: '',
   appendChild(c) { this.children.push(c); }, replaceChildren(...kids) { this.children = kids; } };
@@ -15,13 +18,14 @@ function fixture(response, options, stored = {}) {
  const widget = new Function('baseclass', 'rpc', 'window', 'E', 'L', '_', source)(
   {extend: x => x}, {declare: () => (...args) => { calls.push(args); return Promise.resolve(response(...args)); }},
   win, element, {url: x => '/' + x}, s => s).build(options);
- const map = {zoom: 14, bounds: [1, 2, 1.1, 2.1], getZoom() {return this.zoom;}, getMaxZoom(){return 20;}, fitBounds(b,o){this.fitted={b,o};},
+ const map = {lines: new Set(), removeLayer(layer) {this.lines.delete(layer);}, zoom: 14, bounds: [1, 2, 1.1, 2.1], getZoom() {return this.zoom;}, getMaxZoom(){return 20;}, fitBounds(b,o){this.fitted={b,o};},
   latLngToLayerPoint(ll){const k=100000*2**(this.zoom-14);return {x:ll[1]*k,y:ll[0]*k};},
   layerPointToLatLng(p){const k=100000*2**(this.zoom-14);return {lat:p.y/k,lng:p.x/k};},
   getBounds() {const b = this.bounds; return {getSouth: () => b[0], getWest: () => b[1], getNorth: () => b[2], getEast: () => b[3]};},
   createPane: () => ({style:{}}), on: (name, fn) => {listeners[name] = fn;}, off: name => delete listeners[name],
   attributionControl: {addAttribution: s => credits.add(s), removeAttribution: s => credits.delete(s)} };
  const lf = {layerGroup() { const g = {points: [], addTo() {return this;}, clearLayers() {this.points = [];}}; groups.push(g); return g;},
+  polyline(points) {return {points, setLatLngs(ll){this.points=ll;}, addTo(m){m.lines.add(this);return this;}};},
   divIcon(opts) {return opts;}, marker(ll, opts) {return this.circleMarker(ll, opts);},
   circleMarker(ll, opts) {const m = {ll, opts, on(event, fn){(this.events||(this.events={}))[event]=fn;return this;}, bindTooltip(p,opts){this.tooltip=p;this.tooltipOptions=opts;return this;},openTooltip(){this.tooltipOpen=true;return this;},closeTooltip(){this.tooltipOpen=false;return this;},bindPopup(p) {this.popup = p; return this;}, addTo(g) {g.points.push(this); markers.push(this); return this;}}; return m;} };
  const allChecks = widget.node.children.filter(c=>c.class==='tg-gps-layergroup').flatMap(c=>c.children.filter(x=>x.tag==='label')).map(c=>c.children[0]);
@@ -93,14 +97,37 @@ async function main() {
  f.map.zoom=18;f.listeners.moveend();assert.equal(f.groups[2].points.length,3,'zoom redraws cached points without waiting for the network');
 
  f=fixture(kind=>({ok:true,data:kind==='operators'?[{operators:[{internalCode:'001001',name:'Example'}]}]:{success:true,data:[]}}),
-  {getOperator:()=>Promise.resolve({operator_mcc:'001',operator_mnc:'01'})});
+  {getServingCell:()=>Promise.resolve({plmn:'001001'})});
  f.attach();f.enable(0);await f.flush();await f.flush();
  assert.equal(f.filters.children[0].value,'001001');assert.equal(f.calls.at(-1)[6],'001001');
+ const snapshot = {operator_mcc:'001', operator_mnc:'01', cid_dec:'65792', lac_dec:'123'};
+ const servingCell = mode => mutil.fourcellsServingCell({...snapshot, mode, earfcn:'10600'});
+ assert.match(servingCell('WCDMA').url, /tech=2&num=256&lac=123$/);
+ assert.equal(servingCell('5G SA').url, undefined);
+ assert.equal(servingCell('-').url, undefined);
+ assert.match(servingCell('5G NSA | B3 / n78').url, /tech=3&num=257$/);
+ assert.match(mutil.fourcellsServingCell({...snapshot, mode:'LTE', enbid:'999', cid_dec:'-'}).url, /num=999$/);
+ assert.equal(mutil.fourcellsServingCell({...snapshot, operator_mnc:'', mode:'LTE'}).url, undefined);
+
+ f=fixture(kind=>({ok:true,data:kind==='operators'?[{operators:[{internalCode:'001001',name:'Example'}]}]:
+  {success:true,data:[{lat:1.01,lon:2.01,num:256,lac:456,locType:2},{lat:1.02,lon:2.02,num:256,lac:123,locType:0}]}}),
+  {getServingCell:()=>servingCell('WCDMA')});
+ f.attach();f.enable(0);f.widget.setReceiverPosition([1.05,2.05]);await f.flush();await f.flush();
+ assert.equal(f.filters.children[1].value,'wcdma');
+ assert.deepEqual(f.groups[0].points.map(m=>m.opts.radius),[7,10]);
+ assert.equal(f.groups[0].points[1].opts.fillColor,'#f30000');
+ assert.deepEqual([...f.map.lines][0].points,[[1.05,2.05],[1.02,2.02]]);
+ f.widget.setReceiverPosition(null);
+ assert.equal(f.map.lines.size,0);
+ f.widget.setReceiverPosition([1.05,2.05]);
+ f.enable(0,false);
+ assert.equal(f.map.lines.size,0);
+
  let operatorReply;
  f=fixture(()=>({ok:true,data:[{operators:[{internalCode:'001001',name:'A'},{internalCode:'001002',name:'B'}]}]}),
-  {getOperator:()=>new Promise(resolve=>{operatorReply=resolve;})});
+  {getServingCell:()=>new Promise(resolve=>{operatorReply=resolve;})});
  f.attach();f.enable(0);await f.flush();f.filters.children[0].value='001002';f.filters.children[0].change();
- operatorReply({operator_mcc:'001',operator_mnc:'01'});await settle();
+ operatorReply({plmn:'001001'});await settle();
  assert.equal(f.filters.children[0].value,'001002','late operator detection must not overwrite a manual choice');
 
  f=fixture(()=>({ok:true,data:compact}));f.attach();f.enable(2);await f.flush();

@@ -431,7 +431,7 @@ var CELL_ROWS = [
 		return (p && e) ? (b + ' | ' + p + ' ' + e) : b; } },
 	{ id: 'enbid', render: function(j, el, c4) {
 		var val = mutil.cellVal(j.enbid);
-		if (!val && c4 && c4.tech === 3) { val = String(c4.num); }
+		if (c4 && c4.tech === 3) { val = String(c4.number); }
 		setRowVisible(el, !!val);
 		if (!val) { el.textContent = '-'; return; }
 		if (c4 && c4.tech === 3) {
@@ -456,7 +456,8 @@ var CELL_ROWS = [
 		} } }
 ];
 function renderCellRows(json) {
-	var c4 = cell4cellsUrl(json);
+	var cell = mutil.fourcellsServingCell(json);
+	var c4 = cell.url ? cell : null;
 	CELL_ROWS.forEach(function(r) {
 		var el = document.getElementById(r.id);
 		if (!el) { return; }
@@ -829,7 +830,6 @@ function resetStickyForModem() {
 			if (r.getAttribute('data-cc') !== 'PCC') { r.style.display = 'none'; }
 		});
 	}
-	_c4Last = null;
 	_connBase = null;
 	_advSticky = false;
 	_lastJson = null;
@@ -1527,47 +1527,6 @@ function reloadWhenDebugReady(tries) {
 		if (ready || tries >= 18) { window.location.reload(); }
 		else { window.setTimeout(function() { reloadWhenDebugReady(tries + 1); }, 3000); }
 	});
-}
-
-var _c4Last = null;
-function cell4cellsUrl(json) {
-	var mcc = parseInt(json.operator_mcc, 10);
-	var mnc = parseInt(json.operator_mnc, 10);
-	var cid = parseInt(json.cid_dec, 10);
-	if ((isNaN(mcc) || isNaN(mnc)) && _c4Last && _c4Last.cid === cid && cid > 0) {
-		return _c4Last.res;
-	}
-	if (isNaN(mcc) || isNaN(mnc) || isNaN(cid) || cid <= 0) { return null; }
-
-	var lac = parseInt((json.tac_d && String(json.tac_d).length ? json.tac_d : (json.tac_dec || '')), 10);
-	if (isNaN(lac)) { lac = parseInt(json.lac_dec || '', 10); }
-
-	var mode = String(json.mode || '').toUpperCase();
-	var lteFact = !!(mutil.cellVal(json.earfcn) || mutil.cellVal(json.pband) || mutil.cellVal(json.enbid));
-	var tech, num, needLac = true;
-	if (lteFact) { mode = 'LTE'; }
-	if (mode.indexOf('GSM') >= 0 || mode.indexOf('EDGE') >= 0 || mode.indexOf('GPRS') >= 0 || mode.indexOf('2G') >= 0) {
-		tech = 1; num = cid; needLac = false;
-	} else if (mode.indexOf('WCDMA') >= 0 || mode.indexOf('UMTS') >= 0 || mode.indexOf('HSPA') >= 0 || mode.indexOf('3G') >= 0) {
-		tech = 2; num = (cid % 65536);
-		var lac3 = parseInt(json.lac_dec, 10);
-		if (!isNaN(lac3) && lac3 > 0) { lac = lac3; }
-	} else if (mode.indexOf('5G SA') >= 0) {
-		return null;
-	} else {
-		tech = 3; num = Math.floor(cid / 256);
-		needLac = false;
-	}
-
-	var p3 = function(x) { x = String(x); while (x.length < 3) { x = '0' + x; } return x; };
-	var url = 'https://4cells.ru/?plmn=' + p3(mcc) + p3(mnc) + '&tech=' + tech + '&num=' + num;
-	if (needLac) {
-		if (isNaN(lac)) { return null; }
-		url += '&lac=' + lac;
-	}
-	var _c4res = { url: url, tech: tech, num: num };
-	_c4Last = { cid: cid, res: _c4res };
-	return _c4res;
 }
 
 function mapPinButton(c4, label) {

@@ -407,14 +407,13 @@ the QMI LOC service. Foxconn-specific AT GPS controls are not selected for them.
 
 ### Optional authenticated map layers
 
-The bottom of Settings → Telemetry has one 4Cells / Speedmetrics account block
-with login, password and a single Sign in button. It is independent of the form
-autosave. Sign in verifies both services before saving the credentials or replacing
-sessions; a failed candidate leaves the previous account and sessions intact. An
-empty password retains the saved password only for the same login. There are no
-separate save/check/remove buttons or permanent per-service status lines. 4Cells
-uses access/refresh tokens and Speedmetrics uses a cookie session. These actions
-send no modem measurements.
+Settings → Telemetry has separate sign-in forms for 4Cells and Speedmetrics.
+Each form sends credentials to its own service and saves them only after
+successful authentication. An empty password reuses the saved password for
+the same login and service. Existing shared credentials remain usable for both
+services and migrate to separate entries on the next successful sign-in. A
+failed sign-in keeps the saved credentials and sessions. 4Cells uses
+access/refresh tokens and Speedmetrics uses a cookie session.
 
 Before authenticated 4Cells map requests, the backend checks the access token's
 expiry and renews it one minute early through `/api/auth/refresh`. Older saved
@@ -438,7 +437,12 @@ Lite needs curl installed to use these optional services.
 
 GPS offers independent, initially disabled overlays for 4Cells towers, Speedmetrics
 towers and Speedmetrics speed measurements. The 4Cells layer has an operator picker
-from its public handbook and GSM/WCDMA/LTE/NR selection. Speed points use rounded badges with a colored dot and download speed (upload when
+from its public handbook and GSM/WCDMA/LTE/NR selection. It selects the modem's
+operator and radio technology when those filters have no manual selection.
+The serving station is outlined when exactly one downloaded point matches the
+operator, technology and station number. GSM and WCDMA also require matching
+LAC. A valid GNSS fix adds a dashed line to the matched station, and the popup
+links to the station in 4Cells. Speed points use rounded badges with a colored dot and download speed (upload when
 download is unknown). Speedmetrics towers use small plates with their number, 5G
 indicator when available and available download/upload speeds. Missing values are
 not replaced with zero. Popups show available download/upload, RTT and bands. The

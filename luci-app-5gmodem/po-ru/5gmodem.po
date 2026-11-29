@@ -8063,3 +8063,6 @@ msgstr "Не удалось загрузить настройки."
 
 msgid "Could not switch to the selected interface."
 msgstr "Не удалось переключиться на выбранный интерфейс."
+
+msgid "Serving tower"
+msgstr "Текущая БС"
