@@ -115,10 +115,6 @@ jobs:
         with:
           pattern: luci-app-5gmodem-*
           path: packages
-      - name: Check translated release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/check-release-notes.py "$GITHUB_REF_NAME"
       - name: Sign and verify packages
         env:
           APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
@@ -194,6 +190,13 @@ jobs:
     needs: sign
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check translated release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check-release-notes.py "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v4
         with:
           name: signed-release
@@ -205,9 +208,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -e
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes ""
-          fi
           if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then
             echo "::error::refusing to replace assets of an already published release"
             exit 1

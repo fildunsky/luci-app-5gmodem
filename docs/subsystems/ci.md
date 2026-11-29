@@ -65,11 +65,12 @@ the opkg pair with `usign -G -p usign.pub -s usign.sec`. Key rotation also
 requires updating the pinned public-key hashes in the English and Russian
 READMEs and the opkg key path in the sysupgrade keep file.
 
-The signing job verifies the release notes, then uses the matching SDK host
-tools to sign and verify every APK, the APK index, and the opkg index. A
+The signing job uses the matching SDK host tools to sign and verify every APK,
+the APK index, and the opkg index. A
 separate usign-signed checksum manifest authenticates individual IPKs for
-the in-app updater and for offline verification. The attach job uploads the
-signed archives to the draft. The Pages job deploys the signed feed before
+the in-app updater and for offline verification. The attach job uses a
+write-scoped token to validate the draft release notes before uploading the
+signed archives. The Pages job deploys the signed feed before
 the publish job promotes the draft to latest.
 
 Release assets keep the existing filenames so older updaters can find them.
