@@ -2192,3 +2192,6 @@ msgstr ""
 
 msgid "Could not switch to the selected interface."
 msgstr ""
+
+msgid "Serving tower"
+msgstr ""

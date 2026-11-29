@@ -7778,3 +7778,6 @@ msgstr "Không thể tải cài đặt."
 
 msgid "Could not switch to the selected interface."
 msgstr "Không thể chuyển sang giao diện đã chọn."
+
+msgid "Serving tower"
+msgstr "Trạm đang phục vụ"

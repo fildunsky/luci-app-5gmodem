@@ -12,7 +12,7 @@ BACKEND = ROOT / 'root/usr/libexec/rpcd/5gmodem_maps'
 # A small jshn stand-in for host tests; native jshn is checked on the router too.
 JSHN = r'''
 json_init() { export J_OUTPUT='{}'; }
-json_load() { export J_INPUT="$1"; python3 -c 'import json,os; json.loads(os.environ["J_INPUT"])' >/dev/null 2>&1; }
+json_load() { export J_INPUT="$1" J_OUTPUT="$1"; python3 -c 'import json,os; json.loads(os.environ["J_INPUT"])' >/dev/null 2>&1; }
 json_get_var() {
  local v
  v=$(python3 -c 'import json,os,sys; v=json.loads(os.environ["J_INPUT"]).get(sys.argv[1], ""); print(int(v) if isinstance(v,bool) else v)' "$2")
@@ -29,8 +29,10 @@ json_select() {
  export J_INPUT="$v"
 }
 _add() {
- export J_OUTPUT=$(python3 -c 'import json,os,sys; j=json.loads(os.environ["J_OUTPUT"]); k,v,t=sys.argv[1:]; j[k]=bool(int(v)) if t=="bool" else int(v) if t=="int" else v; print(json.dumps(j))' "$1" "$2" "$3")
+ export J_OUTPUT=$(python3 -c 'import json,os,sys; j=json.loads(os.environ["J_OUTPUT"]); k,v,t=sys.argv[1:]; j[k]=bool(int(v)) if t=="bool" else int(v) if t=="int" else json.loads(v) if t=="object" else v; print(json.dumps(j))' "$1" "$2" "$3")
 }
+json_add_object() { J_PARENT=$J_OUTPUT; J_KEY=$1; json_init; }
+json_close_object() { local child=$J_OUTPUT; J_OUTPUT=$J_PARENT; _add "$J_KEY" "$child" object; }
 json_add_string() { _add "$1" "$2" str; }
 json_add_boolean() { _add "$1" "$2" bool; }
 json_add_int() { _add "$1" "$2" int; }
@@ -188,6 +190,34 @@ print(str(value).lower() if isinstance(value,bool) else value)
         self.assertFalse((self.runtime / 'lock').exists())
         self.assertTrue(self.login(password='fixture-secret-new')['ok'])
         self.assertEqual(json.loads(self.account.read_text())['password'], 'fixture-secret-new')
+
+    def test_provider_login_is_independent_and_preserves_legacy_accounts(self):
+        self.assertTrue(self.login()['ok'])
+        speed_session = self.runtime / 'speedmetrics.cookie'
+        before = speed_session.read_bytes()
+        log = self.directory / 'requests'
+        log.write_text('')
+        reply = self.call('login', dict(service='fourcells', login='new@example.invalid',
+                                        password='fixture-secret-new'), scenario='speedmetrics')
+        self.assertTrue(reply['ok'])
+        self.assertEqual(reply['login'], 'new@example.invalid')
+        self.assertEqual(reply['speedmetrics_login'], 'fixture@example.invalid')
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        self.assertEqual(speed_session.read_bytes(), before)
+        account = self.account.read_bytes()
+        self.assertFalse(self.call('login', dict(service='speedmetrics', login='other@example.invalid',
+                                                 password='fixture-secret-other'), scenario='speedmetrics')['ok'])
+        self.assertEqual(self.account.read_bytes(), account)
+        self.assertEqual(speed_session.read_bytes(), before)
+        self.assertTrue(self.call('login', dict(service='speedmetrics', login='fixture@example.invalid',
+                                                password=''), scenario='fourcells')['ok'])
+        self.assertEqual(self.call('status')['login'], 'new@example.invalid')
+
+    def test_new_fourcells_account_needs_no_speedmetrics_credentials(self):
+        data = dict(service='fourcells', login='fixture@example.invalid', password='fixture-secret')
+        self.assertTrue(self.call('login', data, scenario='speedmetrics')['ok'])
+        self.assertFalse(self.call('status')['speedmetrics_configured'])
+        self.assertFalse((self.runtime / 'speedmetrics.cookie').exists())
 
     def test_failed_first_login_does_not_save_credentials(self):
         for scenario, expected in [('network', 'network'), ('rate', 'rate_limited'), ('fourcells', 'rejected')]:

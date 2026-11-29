@@ -7778,3 +7778,6 @@ msgstr "設定を読み込めませんでした。"
 
 msgid "Could not switch to the selected interface."
 msgstr "選択したインターフェースに切り替えられませんでした。"
+
+msgid "Serving tower"
+msgstr "接続中の基地局"

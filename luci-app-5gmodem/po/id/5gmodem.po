@@ -7778,3 +7778,6 @@ msgstr "Pengaturan tidak dapat dimuat."
 
 msgid "Could not switch to the selected interface."
 msgstr "Tidak dapat beralih ke antarmuka yang dipilih."
+
+msgid "Serving tower"
+msgstr "Menara yang melayani"

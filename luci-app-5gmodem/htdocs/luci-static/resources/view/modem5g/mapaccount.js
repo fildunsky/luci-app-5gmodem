@@ -3,7 +3,7 @@
 'require rpc';
 
 var status = rpc.declare({ object: '5gmodem_maps', method: 'status', expect: { '': {} } });
-var signIn = rpc.declare({ object: '5gmodem_maps', method: 'login', params: [ 'login', 'password' ], expect: { '': {} } });
+var signIn = rpc.declare({ object: '5gmodem_maps', method: 'login', params: [ 'login', 'password', 'service' ], expect: { '': {} } });
 
 function message(code) {
 	return ({
@@ -18,59 +18,66 @@ function message(code) {
 
 return baseclass.extend({
 	build: function() {
-		var login = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'autocomplete': 'username', 'maxlength': '254', 'id': 'maps-login' });
-		var password = E('input', { 'class': 'cbi-input-text', 'type': 'password', 'autocomplete': 'new-password', 'maxlength': '1024', 'id': 'maps-password' });
-		var hint = E('div', { 'class': 'cbi-value-description' });
-		var result = E('p', { 'role': 'status', 'aria-live': 'polite' });
-		var buttons = [], configured = false;
-		function row(label, widget, id, description) {
-			return E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title', 'for': id }, label),
-				E('div', { 'class': 'cbi-value-field' }, description ? [ widget, description ] : [ widget ])
+		var forms = [];
+		function account(service, title) {
+			var loginId = service + '-login', passwordId = service + '-password';
+			var login = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'autocomplete': 'username', 'maxlength': '254', 'id': loginId });
+			var password = E('input', { 'class': 'cbi-input-text', 'type': 'password', 'autocomplete': 'current-password', 'maxlength': '1024', 'id': passwordId });
+			var hint = E('div', { 'class': 'cbi-value-description' });
+			var result = E('p', { 'role': 'status', 'aria-live': 'polite' });
+			var button = E('button', { 'class': 'cbi-button cbi-button-action', 'type': 'button', 'click': signInHere }, _('Sign in'));
+
+			function row(label, widget, id, description) {
+				return E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title', 'for': id }, label),
+					E('div', { 'class': 'cbi-value-field' }, description ? [ widget, description ] : [ widget ])
+				]);
+			}
+			function lock(disabled) {
+				login.disabled = password.disabled = button.disabled = disabled;
+			}
+			function paint(j) {
+				if (!j.ok) { throw new Error(message(j.error)); }
+				var speed = service === 'speedmetrics';
+				login.value = (speed ? j.speedmetrics_login : j.login) || '';
+				hint.textContent = (speed ? j.speedmetrics_configured : j.configured) ?
+					_('A password is saved. Leave this field empty to keep it.') : '';
+			}
+			function error(e) { result.textContent = e.message || message('network'); }
+			function signInHere() {
+				forms.forEach(function(form) { form.lock(true); });
+				result.textContent = _('Checking…');
+				return signIn(login.value.trim(), password.value, service).then(function(j) {
+					paint(j);
+					result.textContent = _('Signed in');
+				}).catch(error).finally(function() {
+					password.value = '';
+					forms.forEach(function(form) { form.lock(false); });
+				});
+			}
+			forms.push({ paint: paint, lock: lock, error: error });
+			return E('div', {}, [
+				E('h4', {}, title),
+				row(_('Login'), login, loginId),
+				row(_('Password'), password, passwordId, hint),
+				E('div', { 'class': 'cbi-value' }, [ E('div', { 'class': 'cbi-value-field' }, button) ]),
+				result
 			]);
 		}
-		function paint(j) {
-			if (!j.ok) { throw new Error((j.service ? (j.service === 'fourcells' ? '4Cells' : 'Speedmetrics') + ': ' : '') + message(j.error)); }
-			configured = !!j.configured;
-			login.value = j.login || '';
-			password.value = '';
-			hint.textContent = configured ? _('A password is saved. Leave this field empty to keep it.') : '';
-		}
-		function run(action) {
-			buttons.forEach(function(b) { b.disabled = true; });
-			login.disabled = password.disabled = true;
-			result.textContent = _('Checking…');
-			return Promise.resolve().then(action).then(function(j) {
-				paint(j);
-				result.textContent = _('Signed in');
-			}).catch(function(e) {
-				password.value = '';
-				result.textContent = e.message || message('network');
-			}).finally(function() {
-				buttons.forEach(function(b) { b.disabled = false; });
-				login.disabled = password.disabled = false;
-			});
-		}
-		function button(label, action) {
-			var b = E('button', { 'class': 'cbi-button cbi-button-action', 'type': 'button', 'click': function() { return run(action); } }, label);
-			buttons.push(b);
-			return b;
-		}
+
 		var node = E('div', { 'class': 'tg-mapaccount' }, [
 			E('h3', {}, '4Cells / Speedmetrics'),
 			E('p', {}, _('Sign in to use the map layers. No measurements are sent.')),
-			row(_('Login'), login, 'maps-login'),
-			row(_('Password'), password, 'maps-password', hint),
-			row('', E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px' }, [
-				button(_('Sign in'), function() { return signIn(login.value.trim(), password.value); })
-			])),
-			result
+			account('fourcells', '4Cells'),
+			account('speedmetrics', 'Speedmetrics')
 		]);
-		buttons.forEach(function(b) { b.disabled = true; });
-		login.disabled = password.disabled = true;
-		status().then(paint).catch(function() { result.textContent = message('network'); }).finally(function() {
-			buttons.forEach(function(b) { b.disabled = false; });
-			login.disabled = password.disabled = false;
+		forms.forEach(function(form) { form.lock(true); });
+		status().then(function(j) {
+			forms.forEach(function(form) { form.paint(j); });
+		}).catch(function(e) {
+			forms.forEach(function(form) { form.error(e); });
+		}).finally(function() {
+			forms.forEach(function(form) { form.lock(false); });
 		});
 		return node;
 	}

@@ -65,6 +65,44 @@ function cellVal(v) {
 	return (v === '' || v === '-') ? '' : v;
 }
 
+function fourcellsServingCell(j) {
+	if (!j || j.error || +j.age > 30) { return {}; }
+	var mode = String(j.mode || '').toUpperCase().split('|')[0].trim();
+	var technology = /^(?:5G|NR5G|NR)[ _-]*NSA\b/.test(mode) ? 'lte' :
+		/^(?:5G|NR5G|NR)(?:\b|_)/.test(mode) ? 'nr' :
+		/^(?:LTE|4G)(?:\b|_)/.test(mode) ? 'lte' :
+		/^(?:WCDMA|UMTS|HSPA|HSDPA|HSUPA|DC-HSPA|3G)\b/.test(mode) ? 'wcdma' :
+		/^(?:GSM|EDGE|GPRS|2G)\b/.test(mode) ? 'gsm' : '';
+	var mcc = String(j.operator_mcc || '').trim(), mnc = String(j.operator_mnc || '').trim();
+	var plmn = /^\d{3}$/.test(mcc) && /^\d{1,3}$/.test(mnc) ? mcc + mnc.padStart(3, '0') : '';
+	var cell = { technology: technology, plmn: plmn };
+	if (!plmn || !technology || technology === 'nr') { return cell; }
+
+	var cid = unsignedDecimal(j.cid_dec, technology === 'gsm' ? 65535 : 268435455);
+	var lac = unsignedDecimal(j.lac_dec, 65535);
+	var tech, number;
+	if (technology === 'lte') {
+		tech = 3;
+		number = unsignedDecimal(j.enbid, 1048575) || (cid !== null ? Math.floor(cid / 256) : null);
+		if (!number) { return cell; }
+	} else {
+		tech = technology === 'gsm' ? 1 : 2;
+		if (!cid || (tech === 2 && lac === null)) { return cell; }
+		number = tech === 2 ? cid % 65536 : cid;
+	}
+	cell.number = number;
+	cell.lac = lac;
+	cell.tech = tech;
+	cell.url = 'https://4cells.ru/?plmn=' + plmn + '&tech=' + tech + '&num=' + number +
+		(tech === 2 ? '&lac=' + lac : '');
+	return cell;
+}
+
+function unsignedDecimal(value, max) {
+	var digits = String(value == null ? '' : value).trim();
+	return /^\d+$/.test(digits) && +digits <= max ? +digits : null;
+}
+
 function decHexPair(d, h) {
 	d = cellVal(d); h = cellVal(h);
 	return (d && h) ? (d + ' (' + h + ')') : (d || h);
@@ -506,6 +544,7 @@ return baseclass.extend({
 	ratLabel: ratLabel,
 	formatModeDisplay: formatModeDisplay,
 	cellVal: cellVal,
+	fourcellsServingCell: fourcellsServingCell,
 	decHexPair: decHexPair,
 	caSplitBand: caSplitBand,
 	bandLabel: bandLabel,
