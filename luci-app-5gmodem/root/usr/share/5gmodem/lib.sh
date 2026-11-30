@@ -815,8 +815,7 @@ mbim_lost_dns() {
 	_mld_c="/tmp/5gmodem/mbimdns.$_mld_if"
 	if [ -s "$_mld_c" ]; then
 		read -r _mld_ck _mld_cv < "$_mld_c"
-		if [ "$_mld_ck" = "$_mld_key" ]; then
-			[ "$_mld_cv" = - ] && return 1
+		if [ "$_mld_ck" = "$_mld_key" ] && [ -n "$_mld_cv" ] && [ "$_mld_cv" != - ]; then
 			printf '%s' "$_mld_cv"
 			return 0
 		fi
@@ -844,9 +843,11 @@ mbim_lost_dns() {
 		esac
 	done | awk '!seen[$0]++' | head -4 | tr '\n' ' ')
 	_mld_v=${_mld_v% }
-	mkdir -p /tmp/5gmodem
-	printf '%s %s\n' "$_mld_key" "${_mld_v:--}" > "$_mld_c"
+	# The ifup event can precede usable diagnostics or an available AT port.
+	# Cache successful lookups only so the child ifup or next watchdog round can retry.
 	[ -n "$_mld_v" ] || return 1
+	mkdir -p /tmp/5gmodem
+	printf '%s %s\n' "$_mld_key" "$_mld_v" > "$_mld_c"
 	printf '%s' "$_mld_v"
 }
 
@@ -861,9 +862,15 @@ mbim_dns_fix() {
 
 _mbim_dns_fix_l() {
 	_mdf_f=/tmp/resolv.conf.d/resolv.conf.auto
-	[ -f "$_mdf_f" ] || return 1
-	grep -qE "^# Interface $1(_[46])?\$" "$_mdf_f" && return 0
+	# netifd can leave the file absent when all interfaces lack DNS.
+	if [ -s "$_mdf_f" ] && awk -v iface="$1" '
+		$1 == "#" && $2 == "Interface" { match_iface = ($3 == iface || $3 == iface "_4" || $3 == iface "_6") }
+		match_iface && $1 == "nameserver" && NF >= 2 { found = 1; exit }
+		END { exit !found }' "$_mdf_f"; then
+		return 0
+	fi
 	_mdf_ns=$(mbim_lost_dns "$1") || return 1
+	mkdir -p "${_mdf_f%/*}" || return 1
 	{ printf '# Interface %s_4\n' "$1"; printf 'nameserver %s\n' $_mdf_ns; } >> "$_mdf_f" 2>/dev/null || return 1
 	killall -HUP dnsmasq 2>/dev/null
 	_mdf_m="/tmp/5gmodem/mbimdns.$1.logged"

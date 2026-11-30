@@ -33,12 +33,26 @@ const cases = [
  ["VinaPhone", "op-vinaphone"],["VN VINAPHONE", "op-vinaphone"],["VNP", "op-vinaphone"],
  ["MobiFone", "op-mobifone"],["VN MOBIFONE", "op-mobifone"],["VMS", "op-mobifone"],
  ['Austria',null],['Axis Bank',null],['Three UK',null],['XL Energy',null],
- ['N-Vu5O',null],['RT-Mobile','op-rostelecom'],['KT','op-kt'],['Yota','op-yota']
+ ['N-Vu5O',null],['RT-Mobile','op-rostelecom'],['KT','op-kt'],['Yota','op-yota'],
+ ['Kcell','op-kcell'],['KCell 5G','op-kcell'],['Кселл','op-kcell'],['activ','op-activ'],
+ ['Актив 5G','op-activ'],['izi','op-izi'],['IZI KZ','op-izi'],['ALTEL','op-altel'],['Алтел 5G','op-altel'],
+ ['Beeline KZ','op-beeline'],['Билайн Казахстан','op-beeline'],['KaR-Tel','op-beeline'],['Tele2.kz','op-t2'],
+ ['Теле2 Казахстан','op-t2'],['40101','op-beeline'],['401 02','op-kcell'],
+ ['40107','op-altel'],['401-77','op-t2'],
+ ['Tele2','op-t2'],['T2 RUS','op-t2'],['Beeline','op-beeline'],['Beeline RU','op-beeline'],['IZI Networks',null]
 ];
 for (const [name, expected] of cases) {
  assert.equal(icon(name),expected,name);
  if (expected) assert.ok(fs.existsSync(path.resolve(root, '../../icons/5gmodem', expected+'.svg')), expected+' asset');
  assert.equal(tabBadge({operator:name}),expected,name+' tab');
+}
+for (const [operator, operator_plmn, expected] of [
+ ['Tele2','40177','op-t2'],['Tele2','25020','op-t2'],['Beeline','40101','op-beeline'],
+ ['Beeline','25099','op-beeline'],['','401002','op-kcell'],['-','40107','op-altel'],
+ ['activ','40102','op-activ'],['izi','40101','op-izi'],['Unrelated brand','40102',null]
+]) {
+ assert.equal(icon(operator, operator_plmn),expected,operator+' '+operator_plmn);
+ assert.equal(tabBadge({operator, operator_plmn}),expected,operator+' tab '+operator_plmn);
 }
 assert.equal(tabBadge({sim_icon:true,operator:'China Mobile'}),'op-china-mobile');
 assert.equal(tabBadge({sim_icon:true,operator:'Unknown operator'}),'op-sim');

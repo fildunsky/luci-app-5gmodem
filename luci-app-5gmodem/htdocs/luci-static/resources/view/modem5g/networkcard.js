@@ -325,9 +325,20 @@ function paintSignal(E, container, percent) {
 	}
 }
 
-function operatorIcon(name) {
-	var n = (name || '').toLowerCase();
+function operatorIcon(name, plmn) {
+	var n = String(name || '').toLowerCase();
 	var compact = n.replace(/[\s_-]+/g, '');
+	var kzCode = /^4010?(01|02|07|77)$/.exec(compact) || /^4010?(01|02|07|77)$/.exec(plmn);
+	var kzName = compact.replace(/\./g, '').replace(/^(?:kz|kazakhstan|казахстан)|(?:kz|kazakhstan|казахстан)$/g, '');
+	if (/^(?:activ|актив)(?:4g|5g)?$/.test(kzName)) { return 'op-activ'; }
+	if (/^(?:izi|изи)(?:4g|5g)?$/.test(kzName)) { return 'op-izi'; }
+	if (/^(?:kcell|кселл|кейселл)(?:4g|5g)?$/.test(kzName)) { return 'op-kcell'; }
+	if (/^(?:altel|алтел)(?:4g|5g)?$/.test(kzName)) { return 'op-altel'; }
+	if (/^(?:kartel|картел)$/.test(kzName)) { return 'op-beeline'; }
+	if (/^(?:tele2|теле2)(?:4g|5g)?$/.test(kzName)) { return 'op-t2'; }
+	if (kzCode && (!compact || /^4010?(01|02|07|77)$/.test(compact))) {
+		return { '01': 'op-beeline', '02': 'op-kcell', '07': 'op-altel', '77': 'op-t2' }[kzCode[1]];
+	}
 	if (compact.indexOf('chinabroadnet') >= 0 || compact.indexOf('chinabroadcastingnetwork') >= 0 || compact.indexOf('chinabroadcastnetwork') >= 0 || compact == 'cbn' || compact == 'chncbn' || compact == 'cbn5g' || /中国广电|中國廣電/.test(n)) { return 'op-china-broadnet'; }
 	if (compact.indexOf('chinatelecom') >= 0 || compact == 'chnct' || compact == 'ctcc' || /中国电信|中國電信/.test(n)) { return 'op-china-telecom'; }
 	if (compact.indexOf('chinaunicom') >= 0 || compact == 'chnunicom' || compact == 'cucc' || /中国联通|中國聯通/.test(n)) { return 'op-china-unicom'; }
