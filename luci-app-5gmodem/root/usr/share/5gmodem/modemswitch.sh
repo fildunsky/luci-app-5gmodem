@@ -236,6 +236,18 @@ _esim_state() {
 	if grep -q '"available":1' "$_ec" 2>/dev/null; then echo "yes"; else echo "no"; fi
 }
 
+_autoapn_ip4() {
+	local iface address
+	for iface in "$1" "${1}_4"; do
+		address=$(ubus call "network.interface.$iface" status 2>/dev/null \
+			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+		[ -n "$address" ] || continue
+		printf '%s\n' "$address"
+		return 0
+	done
+	return 1
+}
+
 case "$1" in
 active)
 	active_path
@@ -590,8 +602,7 @@ autoapn)
 	_w=0; _ip=""
 	if [ ${#_imsi_hint} -lt 6 ]; then
 		while [ "$_w" -lt 60 ]; do
-			_ip=$(ubus call network.interface."$IFACE" status 2>/dev/null \
-				| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+			_ip=$(_autoapn_ip4 "$IFACE")
 			[ -n "$_ip" ] && break
 			sleep 5; _w=$((_w + 5))
 		done
@@ -657,10 +668,7 @@ autoapn)
 	_am_cur=$(uci -q get "network.$IFACE.apn")
 	if [ -n "$_am_sec" ] && [ -n "$_am_cur" ] && [ ${#_imsi} -ge 6 ] \
 	   && [ -z "$(uci -q get "$CFG.$_am_sec.apn_imsi")" ]; then
-		_am_ip=$(ubus call network.interface."$IFACE" status 2>/dev/null \
-			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
-		[ -n "$_am_ip" ] || _am_ip=$(ubus call network.interface."${IFACE}_4" status 2>/dev/null \
-			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+		_am_ip=$(_autoapn_ip4 "$IFACE")
 		if [ -n "$_am_ip" ]; then
 			[ -n "$_plmn" ] && uci -q set "$CFG.$_am_sec.apn_plmn=$_plmn"
 			uci -q set "$CFG.$_am_sec.apn_imsi=$_imsi"

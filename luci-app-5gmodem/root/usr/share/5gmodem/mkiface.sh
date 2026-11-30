@@ -172,6 +172,7 @@ kernel_proto_prepare() {
 	fi
 
 	for _p in $(pgrep -f "uqmi .*$_wdm" 2>/dev/null); do
+		iface_up_or_dialing "$IF" && return 0
 		echo "prepare: killing wedged uqmi (pid $_p) holding $_wdm" >&2
 		kill -9 "$_p" 2>/dev/null
 	done
@@ -181,6 +182,7 @@ kernel_proto_prepare() {
 
 	_atp=$(at_port_of "$_path")
 	[ -n "$_atp" ] || { echo "prepare: QMI wedged and no AT port to reset the modem" >&2; return 1; }
+	iface_up_or_dialing "$IF" && return 0
 	echo "prepare: QMI is wedged - resetting the modem via AT+CFUN=1,1 on $_atp" >&2
 	( at_query "$_atp" "AT+CFUN=1,1" 6 ) >/dev/null 2>&1 </dev/null 7>&- 8>&- 9>&- &
 
@@ -788,13 +790,14 @@ if [ "$PROTO" = "modemmanager" ]; then
 			mmcli -L 2>/dev/null | grep -q "/Modem/" && break
 			sleep 2; _n=$((_n + 2))
 		done
-		ifup "$IF"
+		iface_up_or_dialing "$IF" || ifup "$IF"
 	) >/dev/null 2>&1 </dev/null 7>&- 8>&- 9>&- &
 elif proto_in direct "$PROTO"; then
 	(
+		iface_up_or_dialing "$IF" && exit 0
 		kernel_proto_prepare "$IDEV" "$AMP" || logger -t 5gmodem-mkiface \
 			"kernel_proto_prepare failed for $IF ($PROTO) - bringing it up anyway"
-		ifup "$IF"
+		iface_up_or_dialing "$IF" || ifup "$IF"
 	) >/dev/null 2>&1 </dev/null 7>&- 8>&- 9>&- &
 elif [ "$PROTO" = xmm ] || [ "$PROTO" = atc ]; then
 	(
@@ -818,10 +821,10 @@ elif [ "$PROTO" = xmm ] || [ "$PROTO" = atc ]; then
 			[ "$_xr_n" -ge 90 ] && logger -t 5gmodem-mkiface \
 				"$IF ($PROTO): no registration in 90 s, bringing the interface up anyway"
 		fi
-		ifup "$IF"
+		iface_up_or_dialing "$IF" || ifup "$IF"
 	) >/dev/null 2>&1 </dev/null 7>&- 8>&- 9>&- &
 else
-	ifup "$IF" >/dev/null 2>&1
+	iface_up_or_dialing "$IF" || ifup "$IF" >/dev/null 2>&1
 fi
 
 json created "$PROTO" "$IDEV"

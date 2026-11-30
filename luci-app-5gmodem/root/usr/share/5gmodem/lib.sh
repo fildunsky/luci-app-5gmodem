@@ -750,6 +750,16 @@ iface_hw_mac() {
 	return 1
 }
 
+iface_dialing() {
+	[ "$(ubus call "network.interface.$1" status 2>/dev/null \
+		| jsonfilter -e '@.pending' 2>/dev/null)" = true ]
+}
+
+iface_up_or_dialing() {
+	ubus call "network.interface.$1" status 2>/dev/null \
+		| jsonfilter -e '@.up' -e '@.pending' 2>/dev/null | grep -qx true
+}
+
 iface_up() {
 	[ -n "$1" ] || return 1
 	printf '%s' "$(date +%s 2>/dev/null)" > "/tmp/5gmodem/fibo_cold_$1" 2>/dev/null
