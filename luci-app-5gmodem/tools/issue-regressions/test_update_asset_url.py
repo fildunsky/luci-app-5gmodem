@@ -39,7 +39,7 @@ class UpdateAssetUrl(unittest.TestCase):
         self.assertIn('release_fetch "$MTK_NAME" 60 "$MTK_FILE"', src)
         self.assertIn("net_fetch \"$timeout\" \"$url\" \"$file\" 'Accept: application/octet-stream' download", src)
         self.assertRegex(src, r"notes-\$2\.txt'\]\.url\"")
-        self.assertIn('net_fetch 4 "$_nl_url" "" "Accept: application/octet-stream" check', src)
+        self.assertIn('net_fetch 7 "$_nl_url" "" "Accept: application/octet-stream" check', src)
 
     def run_fetch(self, mode, out, header='Accept: application/octet-stream', transfer=''):
         with tempfile.TemporaryDirectory() as d:

@@ -12,6 +12,7 @@ LUCI_TITLE:=LuCI support for 5G modems (info, SMS, USSD, AT)
 MAINTAINER:=Fil Dunsky <filipp.dunsky@gmail.com>
 LUCI_DESCRIPTION:=LuCI interface for modems: connection info, diagnostics, SMS, USSD codes and AT commands. \
 	Optional eSIM (eUICC) profile management when the lpac package is installed.
+# OpenWrt's base BusyBox provides the flock applet used by the modem scripts.
 LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+kmod-usb-serial-qualcomm +qmi-utils +modemmanager \
 	+luci-proto-mbim +luci-proto-qmi +luci-proto-modemmanager \
@@ -19,10 +20,10 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+kmod-usb-net-huawei-cdc-ncm \
 	+usb-modeswitch +kmod-usb-acm \
 	+curl +adb \
-	+coreutils-stty +flock \
+	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.4
+PKG_VERSION:=4.1.5
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
@@ -133,7 +134,7 @@ define Package/luci-app-5gmodem-lite
   TITLE:=$(LUCI_TITLE) (lite)
   URL:=$(LUCI_URL)
   MAINTAINER:=$(MAINTAINER)
-  DEPENDS:=+sms-tool +coreutils-stty +flock
+  DEPENDS:=+sms-tool +coreutils-stty
   PROVIDES:=$(PKG_PROVIDES)
   PKGARCH:=all
   CONFLICTS:=luci-app-5gmodem
