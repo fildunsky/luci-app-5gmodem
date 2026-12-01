@@ -3,6 +3,15 @@ O=$(sms_tool -d $DEVICE at "at+temp" | tr -d '\r')
 T=$(echo "$O" | awk -F: '/xo_therm_buf:/ {print $2}' | tr -cd '0-9-')
 if [ -n "$T" ]; then
 	TEMP="$T &deg;C"
+	_pa_temp=$(printf '%s\n' "$O" | awk -F: '
+		/^[[:space:]"]*pa_therm[0-9]+:/ {
+			v = $2; gsub(/[[:space:]",]/, "", v)
+			if (v ~ /^-?[0-9]+$/ && v+0 > -40 && v+0 < 125 && (!seen || v+0 > max)) {
+				max = v+0; seen = 1
+			}
+		}
+		END { if (seen) print max }')
+	[ -n "$_pa_temp" ] && TEMPS="modem=$T pa=$_pa_temp"
 else
 	O=$(sms_tool -d $DEVICE at "at^temp?" | tr -d '\r')
 	T=$(echo "$O" | awk -F': *' '/^(PA|TSENS|XO|MODEM)[A-Z_0-9]*:/ {gsub(/[^0-9-]/,"",$2); print $2}' | sort -nr | head -n 1)
@@ -210,6 +219,45 @@ if [ -n "$T" ]; then
 fi
 
 MODE=$(echo $MODE | sed 's,/,+,' | sed 's, / \(B[0-9]\), + \1,g' | sed 's,LTE_A,LTE-A | ,' | sed 's,LTE B,LTE | B,')
+
+case "$MODE" in
+	LTE*)
+		if [ -z "$NEIGHBORS" ]; then
+			_vzw_rsrp=$(sms_tool -d "$DEVICE" at "AT+VZWRSRP?" 2>/dev/null | tr -d '\r')
+			case "$_vzw_rsrp" in
+				*+VZWRSRP:*)
+					_vzw_rsrq=$(sms_tool -d "$DEVICE" at "AT+VZWRSRQ?" 2>/dev/null | tr -d '\r')
+					NEIGHBORS=$(printf '%s\n' "$_vzw_rsrp" "$_vzw_rsrq" |
+						LC_ALL=C awk -v pci="$PCI" -v channel="$EARFCN" '
+						FILENAME != "-" { lo[++nb]=$1; hi[nb]=$2; band[nb]=$3; next }
+						/^\+VZWRSRP:/ { metric="rsrp"; sub(/^[^:]+:/,"") }
+						/^\+VZWRSRQ:/ { metric="rsrq"; sub(/^[^:]+:/,"") }
+						{
+							gsub(/[[:space:]"]/, "")
+							n=split($0,a,",")
+							for (i=1; metric != "" && i+2<=n; i+=3) {
+								p=a[i]; ch=a[i+1]; v=a[i+2]
+								if (p !~ /^[0-9]+$/ || p+0 > 503 || ch !~ /^[0-9]+$/ || ch+0 > 262143 || v !~ /^-?[0-9]+$/) continue
+								if (metric=="rsrp" ? (v+0 < -1600 || v+0 > -200) : (v+0 < -500 || v+0 > 0)) continue
+								key=(p+0) ":" (ch+0)
+								if (!(key in seen)) { order[++count]=key; seen[key]=1 }
+								level[key,metric]=sprintf("%.1f", v/10)
+							}
+						}
+						END {
+							for (i=1; i<=count; i++) {
+								key=order[i]; split(key,c,":"); b=""
+								for (j=1; j<=nb; j++) if (c[2]+0>=lo[j] && c[2]+0<=hi[j]) { b=band[j]; break }
+								main=(pci!="" && channel!="" && c[1]+0==pci+0 && c[2]+0==channel+0)
+								printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"serving\":%s}",
+									(i==1 ? "" : ","), b, c[2], c[1], level[key,"rsrp"], level[key,"rsrq"], (main ? "true" : "false")
+							}
+						}' "$RES/lte-earfcn.tsv" -)
+					;;
+			esac
+		fi
+		;;
+esac
 
 LAC_HEX=$(printf "%X" $LAC_DEC 2>/dev/null)
 if [ -z "$TAC_HEX" ] && [ -n "$LAC_HEX" ]; then

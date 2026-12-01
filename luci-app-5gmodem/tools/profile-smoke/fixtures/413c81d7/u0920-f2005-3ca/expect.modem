@@ -10,3 +10,6 @@ RSRQ=-4.1
 SINR=19
 RI=1
 CQI=15
+TEMP=31 &deg;C
+TEMPS=modem=31 pa=35
+NEIGHBORS={"band":"3","earfcn":"1550","pci":"123","rsrp":"-109.9","rsrq":"-15.9","serving":false},{"band":"1","earfcn":"550","pci":"7","rsrp":"-101.4","rsrq":"-12.3","serving":true},{"band":"3","earfcn":"1600","pci":"8","rsrp":"","rsrq":"-15.7","serving":false}

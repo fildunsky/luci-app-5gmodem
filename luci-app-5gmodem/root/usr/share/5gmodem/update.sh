@@ -445,7 +445,8 @@ install)
 				else
 					set -- "$F"
 					[ -z "$MTK_FILE" ] || set -- "$@" "$MTK_FILE"
-					run_install opkg install --force-reinstall "$@" >"$LOG" 2>&1
+					# Forced reinstall removes the old package before opkg checks the new one.
+					run_install opkg install "$@" >"$LOG" 2>&1
 				fi
 				echo $? > "$F.rc"
 			) >/dev/null 2>&1 </dev/null &
@@ -478,7 +479,7 @@ install)
 				[ "$_rc" = 0 ] || logger -t 5gmodem "update: $PM returned $_rc, but $PKG $TARGET is installed - treating as success"
 				printf '{"success":true,"current":"%s","previous":"%s","target":"%s"%s}\n' \
 					"$(json_esc "$CUR")" "$(json_esc "$PREV")" "$(json_esc "$TARGET")" \
-					"$([ "$PREV" = "$CUR" ] && echo ',"reinstalled":1')"
+					"$([ "$PM" = apk ] && [ "$PREV" = "$CUR" ] && echo ',"reinstalled":1')"
 				return
 			fi
 			if [ "$_rc" != 0 ]; then
