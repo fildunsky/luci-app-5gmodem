@@ -450,6 +450,11 @@ function renderNeighbors(json) {
 	}
 	wrap.style.display = '';
 	wrap.setAttribute('data-hadata', '1');
+	var channelHead = document.getElementById('nb-channel-title');
+	var hasNr = list.some(function(c) { return c.rat === 'nr'; });
+	if (channelHead && !sameRender(channelHead, hasNr ? 'mixed' : 'lte')) {
+		dom.content(channelHead, hasNr ? [ gl('EARFCN'), ' / NR-ARFCN' ] : [ gl('EARFCN') ]);
+	}
 	var dash = function(v) { return (v === undefined || v === null || v === '') ? '-' : String(v); };
 
 	var have = tbl.querySelectorAll('.nb-row').length;
@@ -472,17 +477,22 @@ function renderNeighbors(json) {
 		var row = rows[k];
 		var td = row.querySelectorAll('td');
 		var c = list[k];
+		var isNr = c.rat === 'nr';
+		var rat = isNr ? 'nr' : _qualRat;
 		var serving = (String(c.serving) === '1' || c.serving === true);
+		row.style.display = '';
 		row.className = 'tr nb-row' + (serving ? ' nb-serving' : '');
 		td[0].textContent = serving ? _('serving') : _('neighbour');
-		td[1].textContent = c.band ? (/^[Bn]\d+$/.test(c.band) ? c.band : 'B' + c.band) : '-';
+		td[1].textContent = c.band ? (/^[Bn]\d+$/.test(c.band) ? c.band : 'B' + c.band) : (isNr ? '5G' : '-');
 		td[2].textContent = dash(c.pci);
+		td[3].setAttribute('data-l', isNr ? 'NR-ARFCN' : 'EARFCN');
 		td[3].textContent = dash(c.earfcn);
-		paintMetricCell(td[4], 'rsrp', c.rsrp);
-		paintMetricCell(td[5], 'rsrq', c.rsrq);
-		paintMetricCell(td[6], 'rssi', c.rssi, null, undefined, c.rsrq);
+		paintMetricCell(td[4], 'rsrp', c.rsrp, null, rat);
+		paintMetricCell(td[5], 'rsrq', c.rsrq, null, rat);
+		paintMetricCell(td[6], 'rssi', c.rssi, null, rat, c.rsrq);
 		if (td[7]) { nbLockCell(td[7], c, serving); }
 	}
+	for (; k < rows.length; k++) { rows[k].style.display = 'none'; }
 	nbLockNote(json);
 }
 
@@ -527,7 +537,7 @@ function nbLockNote(json) {
 
 function nbLockCell(td, c, serving) {
 	var ear = c.earfcn, pci = c.pci;
-	var ok = ear && ear !== '-' && pci != null && pci !== '' && pci !== '-';
+	var ok = c.rat !== 'nr' && ear && ear !== '-' && pci != null && pci !== '' && pci !== '-';
 	var here = ok && _nbSame(bandsui.lockedCell && bandsui.lockedCell(), ear, pci);
 	var can = ok && bandsui.cellLockWritable && bandsui.cellLockWritable();
 	if (!can && !here) {
@@ -2669,7 +2679,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40107, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40108, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -3182,7 +3192,7 @@ simDialog: baseclass.extend({
 							E('th', { 'class': 'th left' }, [ _('Cell') ]),
 							E('th', { 'class': 'th left' }, [ gl('Band') ]),
 							E('th', { 'class': 'th' }, [ gl('PCI') ]),
-							E('th', { 'class': 'th' }, [ gl('EARFCN') ]),
+							E('th', { 'class': 'th', 'id': 'nb-channel-title' }, [ gl('EARFCN') ]),
 							E('th', { 'class': 'th' }, [ gl('RSRP') ]),
 							E('th', { 'class': 'th' }, [ gl('RSRQ') ]),
 							E('th', { 'class': 'th' }, [ gl('RSSI') ]),

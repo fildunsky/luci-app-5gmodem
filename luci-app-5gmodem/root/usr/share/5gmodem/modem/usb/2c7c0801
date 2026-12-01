@@ -9,6 +9,7 @@ fi
 if [ "$REGOK" = "1" ]; then
 
 O=$(sms_tool -d $DEVICE at "at+qnwinfo;+qcainfo;+qeng=\"servingcell\";+qspn")
+_rm_serving="$O"
 
 _qc_spn2
 
@@ -70,3 +71,114 @@ fi
                                                                                                                                                                                                                                          
 _QA_READ_RSRQ=1
 . "$RES/modem/usb/_quectel_qrsrp"
+
+_rm520_qnwcfg() {
+	sms_tool -d "$DEVICE" at "AT+QNWCFG=\"$1\"" 2>/dev/null | tr -d '\r'
+}
+
+_rm520_ambr() {
+	local query
+	[ -n "$1" ] || return 0
+	case "$MODE" in
+		*"5G SA"*) query=nr5g_ambr ;;
+		*LTE*|*"5G NSA"*) query=lte_ambr ;;
+		*) return 0 ;;
+	esac
+	_rm520_qnwcfg "$query" | LC_ALL=C awk -F, -v query="$query" -v apn="$1" '
+		BEGIN { split("1 4 16 64 256 1000 4000 16000 64000 256000 1000000 4000000 16000000 64000000 256000000", unit, " ") }
+		function mbps(kbps, result) {
+			result = sprintf("%.3f", kbps / 1000)
+			sub(/\.?0+$/, "", result)
+			return result
+		}
+		/^\+QNWCFG:/ {
+			gsub(/[[:space:]"]/, "")
+			if ($1 != "+QNWCFG:" query || tolower($2) != tolower(apn)) next
+			dl = ul = 0
+			if (query == "lte_ambr" && NF == 4 && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/) {
+				dl = $3; ul = $4
+			} else if (query == "nr5g_ambr" && NF == 6 &&
+				$3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ &&
+				$5 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ && ($3+0) in unit && ($5+0) in unit) {
+				dl = unit[$3+0] * $4; ul = unit[$5+0] * $6
+			}
+			if (dl > 0 && ul > 0 && dl < 100000000 && ul < 100000000) {
+				print mbps(dl), mbps(ul)
+				exit
+			}
+		}'
+}
+
+if [ "$REGOK" = 1 ]; then
+	case "$MODEL" in
+		*RM520N*)
+			_RM520=1
+			# The LTE leg of EN-DC omits the cell type and state fields.
+			IFS=' ' read -r _rm_cqi _rm_tx <<-EOF
+			$(printf '%s\n' "$_rm_serving" | LC_ALL=C awk -F, '
+				/^\+QENG: *"LTE",/ && NF == 18 { offset = 0 }
+				/^\+QENG: *"servingcell",[^,]+,"LTE",/ && NF == 20 { offset = 2 }
+				{
+					if (offset == "") next
+					cqi = $(16+offset); tx = $(17+offset)
+					if (cqi !~ /^[0-9]+$/ || cqi < 1 || cqi > 30) cqi = "-"
+					if (tx ~ /^-?[0-9]+$/ && tx >= -500 && tx <= 330) tx = sprintf("%.1f dBm", tx / 10)
+					else tx = "-"
+					print cqi, tx
+					exit
+				}')
+			EOF
+			[ -n "$_rm_cqi" ] && [ "$_rm_cqi" != "-" ] && CQI="$_rm_cqi"
+			[ -n "$_rm_tx" ] && [ "$_rm_tx" != "-" ] && TXPOWER="$_rm_tx"
+			case "$MODE" in
+				*"5G SA"*) _rm_mimo=nr5g_mimo_layers ;;
+				*LTE*|*"5G NSA"*) _rm_mimo=lte_mimo_layers ;;
+				*) _rm_mimo="" ;;
+			esac
+			if [ -n "$_rm_mimo" ]; then
+				# This command reports UL and DL layers of the serving carrier. PMIMO is its DL rank.
+				_rm_rank=$(_rm520_qnwcfg "$_rm_mimo" | awk -F, -v query="$_rm_mimo" '
+					/^\+QNWCFG:/ {
+						gsub(/[[:space:]"]/, "")
+						if ($1 == "+QNWCFG:" query && NF == 3 && $3 ~ /^[1-8]$/) { print $3; exit }
+					}')
+				[ -n "$_rm_rank" ] && PMIMO="$_rm_rank"
+			fi
+			case "$MODE" in
+				*"5G NSA"*)
+					_rm_mimo_info=$(_rm520_qnwcfg nr5g_mimo_info)
+					for _rm_i in 1 2 3 4; do
+						eval "_rm_band=\$S${_rm_i}BAND; _rm_channel=\$S${_rm_i}EARFCN; _rm_pci=\$S${_rm_i}PCI"
+						case "$_rm_band" in n[0-9]*) ;; *) continue ;; esac
+						[ -n "$_rm_channel" ] || continue
+						_rm_rank=$(printf '%s\n' "$_rm_mimo_info" | awk -F, -v channel="$_rm_channel" -v pci="$_rm_pci" '
+							/^\+QNWCFG:/ {
+								gsub(/[[:space:]"]/, "")
+								if ($1 != "+QNWCFG:nr5g_mimo_info") next
+								if (NF == 5 && pci != "" && $2 == pci && $3 == channel && $4 ~ /^[1-4]$/) { print $4; exit }
+								if (NF == 4 && $2 == channel && $3 ~ /^[1-4]$/) { print $3; exit }
+							}')
+						[ -n "$_rm_rank" ] && _qc_s "$_rm_i" MIMO "$_rm_rank"
+					done
+					;;
+			esac
+			case "$MODE" in
+				*5G*)
+					_rm_nr_neighbors=$(_rm520_qnwcfg nr5g_meas_info | awk -F, '
+						/^\+QNWCFG:/ {
+							gsub(/[[:space:]"]/, "")
+							if ($1 != "+QNWCFG:nr5g_meas_info" || $2 != "1" || NF < 7 ||
+								$3 !~ /^[0-9]+$/ || $3 < 1 || $3 > 3279165 ||
+								$4 !~ /^[0-9]+$/ || $4 > 1007 ||
+								$5 !~ /^-[0-9]+$/ || $5 < -156 || $5 > -20) next
+							if (seen[$3, $4]++) next
+							rsrq = ($6 ~ /^-?[0-9]+$/ && $6 >= -43 && $6 <= 20) ? $6 : ""
+							if (n++) printf ","
+							printf "{\"rat\":\"nr\",\"earfcn\":\"%d\",\"pci\":\"%d\",\"rsrp\":\"%d\",\"rsrq\":\"%s\",\"serving\":false}", $3, $4, $5, rsrq
+						}')
+					[ -n "$_rm_nr_neighbors" ] && NEIGHBORS="${NEIGHBORS:+$NEIGHBORS,}$_rm_nr_neighbors"
+					;;
+			esac
+			;;
+	esac
+fi
