@@ -76,7 +76,9 @@ the publish job promotes the draft to latest.
 Release assets keep the existing filenames so older updaters can find them.
 Translation release filenames are version-independent while the feed
 retains the versioned filenames expected by package managers. The package
-installs its bundled public key. The first update from a pre-signing
+installs its bundled public key and registers the corresponding feed without
+overriding existing repository entries. Automatic registration requires signature
+checking to be enabled on opkg. The first update from a pre-signing
 updater uses its legacy verification rules. To verify the first update as
 well, use the signed feed instructions in the README.
 

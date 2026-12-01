@@ -23,7 +23,7 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.9
+PKG_VERSION:=4.1.10
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
@@ -79,7 +79,7 @@ for _lmo in "$${IPKG_INSTROOT}"/usr/share/5gmodem/i18n/5gmodem.*.lmo; do
 	cp "$$_lmo" "$${IPKG_INSTROOT}/usr/lib/lua/luci/i18n/"
 done
 [ -n "$${IPKG_INSTROOT}" ] || {
-	/usr/share/5gmodem/feed-key.sh || logger -t 5gmodem "could not install the packaged feed key"
+	/usr/share/5gmodem/feed-key.sh || logger -t 5gmodem "could not configure the signed package feed"
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache/
 	_5gm_step network

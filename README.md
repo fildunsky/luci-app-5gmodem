@@ -14,7 +14,7 @@ Copy the commands from this project’s README. They check the pinned SHA-256 fi
 
 Older in-app updaters can find the new packages under their usual names. The old updater does not verify the publisher’s signature on that first update. Use the commands below if you want signature verification from the first upgrade.
 
-The 5gmodem package also carries the pinned public keys. If installed from a trusted downstream feed or included in firmware, it installs the update key automatically and keeps the firmware’s existing repositories.
+Installation and upgrades add the bundled public key and register the signed 5gmodem feed with the system package manager. On opkg, automatic feed registration requires signature checking to be enabled. Existing repository entries are preserved.
 
 ### APK · OpenWrt 25.12
 
