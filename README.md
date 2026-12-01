@@ -30,7 +30,9 @@ Installation and upgrades add the bundled public key and register the signed 5gm
   mkdir -p /etc/apk/keys /etc/apk/repositories.d /etc/5gmodem/feed-apk
   cp "$work/5gmodem.pem" /etc/5gmodem/feed-apk/5gmodem.pem
   cp "$work/5gmodem.pem" /etc/apk/keys/5gmodem.pem
-  printf '%s\n' "$feed/apk/packages.adb" > /etc/apk/repositories.d/5gmodem.list
+  config=/etc/apk/repositories.d/customfeeds.list
+  grep -Fxqs "$feed/apk/packages.adb" "$config" ||
+    printf '\n%s\n' "$feed/apk/packages.adb" >> "$config"
   apk update
   apk add --upgrade luci-app-5gmodem
 )

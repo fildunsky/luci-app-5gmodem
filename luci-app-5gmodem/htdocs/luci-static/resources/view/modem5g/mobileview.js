@@ -208,7 +208,7 @@ function clearSig() {
 }
 
 return baseclass.extend({
-	API: 40110,
+	API: 40111,
 
 	prepare: function(root) {
 		st = null;
