@@ -575,7 +575,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40111,
+	API: 40112,
 	renderBar: function() {
 		pageFadeIn();
 		return loadModems().then(function(st) {

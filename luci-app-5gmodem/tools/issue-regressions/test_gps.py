@@ -349,6 +349,15 @@ class StatusWithStubs(unittest.TestCase):
                 j = json.loads(r.stdout)
                 self.assertEqual((j['supported'], j['pending'], sent), (0, True, [cmd]))
 
+    def test_telit_status_reports_unanswered_probe_as_busy(self):
+        cmd = 'AT$GPSP?'
+        for answer, busy in (('No response from modem.', 1), ('ERROR', None)):
+            with self.subTest(answer=answer):
+                r, sent = self.run_gps('1bc7:1040', {cmd: (answer,)}, 'status')
+                self.assertEqual(r.returncode, 0)
+                j = json.loads(r.stdout)
+                self.assertEqual((j['supported'], j.get('busy'), sent), (0, busy, [cmd]))
+
     def test_sierra_echo_is_pending(self):
         cmd = 'AT!GPSSTATUS?'
         r, _ = self.run_gps('1199:9071', {cmd: (cmd,)}, 'caps')

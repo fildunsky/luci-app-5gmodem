@@ -14,7 +14,36 @@ if [ -n "$T" ]; then
 	[ -n "$_pa_temp" ] && TEMPS="modem=$T pa=$_pa_temp"
 else
 	O=$(sms_tool -d $DEVICE at "at^temp?" | tr -d '\r')
-	T=$(echo "$O" | awk -F': *' '/^(PA|TSENS|XO|MODEM)[A-Z_0-9]*:/ {gsub(/[^0-9-]/,"",$2); print $2}' | sort -nr | head -n 1)
+	_temp_fw=""
+	case "$VIDPID" in
+		usb/413c81e4|usb/413c81e6)
+			_temp_fw=$(sms_tool -d "$DEVICE" at "AT+CGMR" | awk '
+				{ sub(/^[[:space:]]*\+CGMR:[[:space:]]*/, "") }
+				$1 == "T77W968.F2.0.0.1.0.VF.001" { print $1; exit }')
+			;;
+	esac
+	T=$(printf '%s\n' "$O" | awk -F: -v affected="$_temp_fw" '
+		/^[[:space:]]*(PA|TSENS|XO|MODEM)[A-Z_0-9]*:/ {
+			sensor = $1; v = $2
+			gsub(/[[:space:]]/, "", sensor)
+			sub(/^[[:space:]]*/, "", v)
+			sub(/[[:space:]]*C?[[:space:]]*$/, "", v)
+			if (v ~ /^-?[0-9]+(\.[0-9]+)?$/) values[sensor] = v
+		}
+		END {
+			has_pa = ("PA" in values)
+			if (has_pa) pa = values["PA"] + 0
+			for (sensor in values) {
+				v = values[sensor] + 0
+				# This firmware sometimes omits the decimal point below 10 C.
+				# Require a cold PA reading within two degrees of the scaled TSENS.
+				if (affected && has_pa && pa >= 0 && pa < 10 && sensor == "TSENS" \
+				    && values[sensor] ~ /^[0-9][0-9]$/ && v >= 50 \
+				    && v/10 - pa <= 2 && pa - v/10 <= 2) v /= 10
+				if (!seen || v > max) { max = v; seen = 1 }
+			}
+			if (seen) print max
+		}')
 	[ -n "$T" ] && TEMP="$T &deg;C"
 fi
 

@@ -790,10 +790,15 @@ _str() { printf '"%s"' "$(printf '%s' "$1" | tr -cd 'A-Za-z0-9 :._/-')"; }
 
 _json() {
 	# $1 caps, $2 key=value data, $3 state, $4 source, $5 port
+	local _probe_pending=""
+	if [ "$4" != ugps ] && [ "$(_kv "$1" pending)" = 1 ]; then
+		_probe_pending='"busy":1,'
+	fi
 	printf '{"supported":%s,"family":%s,"state":%s,"source":%s,"port":%s,"modes":%s,"reboot":%s,"outport":%s,' \
 		"$(_num "$(_kv "$1" sup)")" "$(_str "$(_kv "$1" fam)")" "$(_str "$3")" "$(_str "$4")" \
 		"$(_str "$5")" "$(_str "$(_kv "$1" modes)")" "$(_num "$(_kv "$1" reboot)")" "$(_str "$(_kv "$1" outport)")"
-	printf '"fix":%s,"lat":%s,"lon":%s,"alt":%s,"speed":%s,"course":%s,"sats":%s,"inview":%s,"hdop":%s,"utc":%s,"ts":%s}\n' \
+	printf '%s"fix":%s,"lat":%s,"lon":%s,"alt":%s,"speed":%s,"course":%s,"sats":%s,"inview":%s,"hdop":%s,"utc":%s,"ts":%s}\n' \
+		"$_probe_pending" \
 		"$(_num "$(_kv "$2" fix)")" "$(_num "$(_kv "$2" lat)")" "$(_num "$(_kv "$2" lon)")" \
 		"$(_num "$(_kv "$2" alt)")" "$(_num "$(_kv "$2" speed)")" "$(_num "$(_kv "$2" course)")" \
 		"$(_num "$(_kv "$2" sats)")" "$(_num "$(_kv "$2" inview)")" "$(_num "$(_kv "$2" hdop)")" \

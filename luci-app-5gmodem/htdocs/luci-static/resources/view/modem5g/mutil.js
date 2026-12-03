@@ -343,7 +343,7 @@ function flagEmoji(cc) {
 
 return baseclass.extend({
 	icon: function(p) { return icons.url(p); },
-	API: 40111,
+	API: 40112,
 	signalSvg: networkcard.signalSvg,
 	signalSet: networkcard.signalSet,
 	QUAL_T: networkcard.QUAL_T,
