@@ -7784,3 +7784,15 @@ msgstr "PCI と EARFCN が一致する隣接セルの測定値"
 
 msgid "Serving tower"
 msgstr "接続中の基地局"
+
+msgid "Map proxy"
+msgstr "地図用プロキシ"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "4Cells と Speedmetrics 用の HTTP、HTTPS、または SOCKS プロキシ。既定の接続を使う場合は空欄にしてください。"
+
+msgid "Could not connect through the map proxy."
+msgstr "地図用プロキシ経由で接続できませんでした。"
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "ポートを含み、認証情報を含まないプロキシ URL を入力してください。"

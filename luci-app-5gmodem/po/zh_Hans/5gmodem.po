@@ -7784,3 +7784,15 @@ msgstr "PCI 和 EARFCN 相同的邻区测量值"
 
 msgid "Serving tower"
 msgstr "当前服务基站"
+
+msgid "Map proxy"
+msgstr "地图代理"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "用于 4Cells 和 Speedmetrics 的 HTTP、HTTPS 或 SOCKS 代理。留空以使用默认连接。"
+
+msgid "Could not connect through the map proxy."
+msgstr "无法通过地图代理连接。"
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "请输入包含端口且不含凭据的代理 URL。"

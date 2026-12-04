@@ -158,7 +158,7 @@
 			"ubus": {
 				"file": [ "read", "write", "remove", "exec" ],
 				"5gmodem_sms_forward": [ "forward" ],
-				"5gmodem_maps": [ "login", "layers", "tile", "tiles" ],
+				"5gmodem_maps": [ "login", "set_proxy", "layers", "tile", "tiles" ],
 				"uci": [ "commit" ]
 			}
 		}

@@ -415,8 +415,9 @@ services and migrate to separate entries on the next successful sign-in. A
 failed sign-in keeps the saved credentials and sessions. 4Cells uses
 access/refresh tokens and Speedmetrics uses a cookie session.
 
-When direct HTTPS from the router is unavailable, configure an outbound proxy for
-both map services:
+When direct HTTPS from the router is unavailable, set **Map proxy** under
+**Settings → Telemetry → 4Cells / Speedmetrics** and save it. The same setting
+can be entered using UCI:
 
 ```sh
 uci set '5gmodem.@5gmodem[0].maps_proxy=http://127.0.0.1:7895'
@@ -432,10 +433,11 @@ measurement tiles. An explicit setting overrides inherited HTTPS proxy and
 environment-based behavior. Transparent proxy rules for LAN clients may exclude
 router-originated traffic, including root processes.
 
-To remove the override, run `uci -q delete '5gmodem.@5gmodem[0].maps_proxy'` and
-`uci commit 5gmodem`. Keep proxy credentials out of this UCI value: ordinary
-configuration backups and diagnostics may include it. A failed proxy connection
-returns the existing network error; it does not fall back to a direct connection.
+To remove the override, clear the field and save, or delete the UCI option and
+commit. Enter an explicit port and omit proxy credentials, since ordinary
+configuration backups may contain this setting. A failed connection through an
+explicit proxy is reported without a direct fallback. The system log contains
+only the request stage, curl exit code and HTTP status.
 
 Before authenticated 4Cells map requests, the backend checks the access token's
 expiry and renews it one minute early through `/api/auth/refresh`. Older saved
