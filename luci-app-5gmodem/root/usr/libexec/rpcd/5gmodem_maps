@@ -9,6 +9,12 @@ RUNTIME_DIR=${MODEM5G_MAP_RUNTIME_DIR:-/tmp/5gmodem-private}
 RUNTIME=$RUNTIME_DIR/maps
 FOURCELLS_UA=luci-app-5gmodem
 
+maps_proxy=$(uci -q get '5gmodem.@5gmodem[0].maps_proxy' 2>/dev/null)
+if [ -n "$maps_proxy" ]; then
+	export https_proxy="$maps_proxy" HTTPS_PROXY="$maps_proxy"
+	export no_proxy= NO_PROXY=
+fi
+
 maps_json_file() {
 	if command -v json_load_file >/dev/null 2>&1; then
 		json_load_file "$1"
