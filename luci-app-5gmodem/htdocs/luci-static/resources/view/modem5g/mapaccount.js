@@ -4,6 +4,7 @@
 
 var status = rpc.declare({ object: '5gmodem_maps', method: 'status', expect: { '': {} } });
 var signIn = rpc.declare({ object: '5gmodem_maps', method: 'login', params: [ 'login', 'password', 'service' ], expect: { '': {} } });
+var signOut = rpc.declare({ object: '5gmodem_maps', method: 'logout', params: [ 'service' ], expect: { '': {} } });
 var setProxy = rpc.declare({ object: '5gmodem_maps', method: 'set_proxy', params: [ 'proxy' ], expect: { '': {} } });
 
 function message(code) {
@@ -22,6 +23,9 @@ function message(code) {
 return baseclass.extend({
 	build: function() {
 		var forms = [];
+		var logoutButtons = [];
+		var sessions = E('div');
+		var sessionResult = E('div', { 'class': 'cbi-value-description', 'role': 'status', 'aria-live': 'polite' });
 		var proxy = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'autocomplete': 'off',
 			'maxlength': '280', 'id': 'maps-proxy', 'placeholder': 'http://127.0.0.1:7895' });
 		var proxyResult = E('div', { 'class': 'cbi-value-description', 'role': 'status', 'aria-live': 'polite' });
@@ -29,6 +33,33 @@ return baseclass.extend({
 		function lockAll(disabled) {
 			proxy.disabled = proxySave.disabled = disabled;
 			forms.forEach(function(form) { form.lock(disabled); });
+			logoutButtons.forEach(function(button) { button.disabled = disabled; });
+		}
+		function paintSessions(j) {
+			logoutButtons = [];
+			var rows = [
+				[ 'fourcells', '4Cells', j.configured ],
+				[ 'speedmetrics', 'Speedmetrics', j.speedmetrics_configured ]
+			].filter(function(service) { return service[2]; }).map(function(service) {
+				var button = E('button', { 'class': 'cbi-button cbi-button-action', 'type': 'button',
+					'aria-label': _('Log out') + ' ' + service[1], 'click': function() {
+						lockAll(true);
+						sessionResult.textContent = '';
+						return signOut(service[0]).then(function(reply) {
+							if (!reply.ok) { throw new Error(message(reply.error)); }
+							paintSessions(reply);
+							forms.forEach(function(form) { form.paint(reply); });
+						}).catch(function(e) {
+							sessionResult.textContent = e.message || message('storage');
+						}).finally(function() { lockAll(false); });
+					} }, _('Log out'));
+				logoutButtons.push(button);
+				return E('div', { 'class': 'cbi-value' }, [
+					E('span', { 'class': 'cbi-value-title' }, service[1]),
+					E('div', { 'class': 'cbi-value-field' }, button)
+				]);
+			});
+			sessions.replaceChildren.apply(sessions, rows);
 		}
 		function saveProxy() {
 			lockAll(true);
@@ -71,6 +102,7 @@ return baseclass.extend({
 				result.textContent = _('Checking…');
 				return signIn(login.value.trim(), password.value, service).then(function(j) {
 					paint(j);
+					paintSessions(j);
 					result.textContent = _('Signed in');
 				}).catch(error).finally(function() {
 					password.value = '';
@@ -89,19 +121,22 @@ return baseclass.extend({
 
 		var node = E('div', { 'class': 'tg-mapaccount' }, [
 			E('h3', {}, '4Cells / Speedmetrics'),
-			E('p', {}, _('Sign in to use the map layers. No measurements are sent.')),
 			E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title', 'for': 'maps-proxy' }, _('Map proxy')),
 				E('div', { 'class': 'cbi-value-field' }, [ proxy, ' ', proxySave,
 					E('div', { 'class': 'cbi-value-description' }, _('HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection.')),
 					proxyResult ])
-			]),
-			account('fourcells', '4Cells'),
-			account('speedmetrics', 'Speedmetrics')
+			]), sessions, sessionResult
 		]);
 		lockAll(true);
 		status().then(function(j) {
 			proxy.value = j.proxy || '';
+			paintSessions(j);
+			if (j.sign_in_enabled) {
+				node.appendChild(E('p', {}, _('Sign in to use the map layers. No measurements are sent.')));
+				node.appendChild(account('fourcells', '4Cells'));
+				node.appendChild(account('speedmetrics', 'Speedmetrics'));
+			}
 			forms.forEach(function(form) { form.paint(j); });
 		}).catch(function(e) {
 			forms.forEach(function(form) { form.error(e); });

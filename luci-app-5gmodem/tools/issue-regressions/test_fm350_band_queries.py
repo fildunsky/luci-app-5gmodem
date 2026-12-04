@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_runtime_audit import SHARE, shell
+from test_runtime_audit import ROOT, SHARE, shell
 
 
 class Fm350BandQueries(unittest.TestCase):
@@ -106,3 +106,80 @@ _DEVICE=/dev/ttyUSB3
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(commands, ['AT+GTACT?', 'AT+GTACT=20,6,3,103', 'AT+GTACT?'])
+
+
+class Fm350BootRestore(unittest.TestCase):
+    def test_prepare_distinguishes_unverified_already_set_and_changed_masks(self):
+        bands = (SHARE / 'bands.sh').read_text()
+        body = bands.split('\t"restorebands")\n', 1)[1].split('\n\t\t;;\n', 1)[0]
+        stub = r'''
+set -- restorebands prepare-fm350
+active_modem() { echo 2-1; }
+uci() {
+    case "$3" in
+        *.save_band) echo '1 3' ;;
+        *.save_band5gnsa) echo 78 ;;
+    esac
+}
+getbands() { echo "$LTE"; }
+getbands5gnsa() { echo "$NR"; }
+setbands() { [ "$LTE_WRITE" = ok ]; }
+setbands5gnsa() { [ "$NR_WRITE" = ok ]; }
+logger() { :; }
+sleep() { exit 90; }
+'''
+        for lte, nr, lte_write, nr_write, expected in (
+            ('1 3', '78', '', '', 3),
+            ('1 3 7', '41 78', 'ok', 'ok', 0),
+            ('', '78', '', '', 4),
+            ('1 3', '41 78', '', '', 4),
+            ('1 3 7', '41 78', 'ok', '', 5),
+        ):
+            with self.subTest(lte=lte, nr=nr, expected=expected):
+                result = shell(stub + body, env=dict(os.environ, LTE=lte, NR=nr,
+                                                     LTE_WRITE=lte_write, NR_WRITE=nr_write))
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_ifup_retries_only_unconfirmed_fm350_prepare(self):
+        proto = (ROOT / 'root/lib/netifd/proto/fibocom.sh').read_text()
+        prepare = proto[proto.index('\tlocal bands_changed=0'):proto.index('\n\tlocal ip="" try')]
+        hook = (ROOT / 'root/etc/hotplug.d/iface/31-5gmodem-bands').read_text()
+        prepare = prepare.replace('/tmp/5gmodem', '$T').replace('/usr/share/5gmodem/bands.sh', 'restore_bands')
+        hook = hook.replace('/tmp/5gmodem', '$T').replace('/usr/share/5gmodem/bands.sh', 'restore_bands')
+        stub = r'''
+uci() {
+    case "$*" in
+        '-q show 5gmodem') echo "5gmodem.m_2_1.network='modem'" ;;
+        *m_2_1.network) echo modem ;;
+        *m_2_1.path) echo 2-1 ;;
+        *m_2_1.vidpid) echo "$VIDPID" ;;
+        *m_2_1.at_port) echo /dev/ttyUSB1 ;;
+        *m_2_1.save_band) echo '1 3' ;;
+        *m_2_1.save_band5gnsa) echo 78 ;;
+    esac
+}
+cat() {
+    case "$1" in */devnum) echo 2 ;; *) command cat "$@" ;; esac
+}
+restore_bands() {
+    echo "$2 ${_AT_LOCK_HELD:-unlocked}" >> "$T/calls"
+    case "$2" in prepare*) return "$PREPARE_RC" ;; esac
+}
+interface=modem; INTERFACE=modem; ACTION=ifup; usbpath=2-1
+export _AT_LOCK_HELD=ttyUSB3
+'''
+        for vidpid, prepare_rc, expected in (
+            ('0e8d:7127', 0, 'prepare-fm350 unlocked\ncold=1 lock=ttyUSB3\n'),
+            ('0e8d:7127', 3, 'prepare-fm350 unlocked\ncold=0 lock=ttyUSB3\n'),
+            ('0e8d:7127', 4, 'prepare-fm350 unlocked\ncold=0 lock=ttyUSB3\nretry-fm350 unlocked\n'),
+            ('0e8d:7127', 5, 'prepare-fm350 unlocked\ncold=1 lock=ttyUSB3\nretry-fm350 unlocked\n'),
+            ('2cd2:0001', 1, 'prepare ttyUSB3\ncold=0 lock=ttyUSB3\n'),
+        ):
+            with self.subTest(vidpid=vidpid, prepare_rc=prepare_rc), tempfile.TemporaryDirectory() as temp:
+                # The hook writes its generation marker before scheduling the asynchronous restore.
+                body = stub + 'dial_prepare() {\n' + prepare
+                body += '\necho "cold=$bands_changed lock=$_AT_LOCK_HELD" >> "$T/calls"\n}\ndial_prepare\n'
+                body += '(\n' + hook + '\nwait\n)\n(\n' + hook + '\nwait\n)\n'
+                result = shell(body, env=dict(os.environ, T=temp, VIDPID=vidpid, PREPARE_RC=str(prepare_rc)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((Path(temp) / 'calls').read_text(), expected)

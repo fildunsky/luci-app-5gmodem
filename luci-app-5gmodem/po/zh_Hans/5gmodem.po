@@ -7796,3 +7796,6 @@ msgstr "无法通过地图代理连接。"
 
 msgid "Enter a proxy URL with a port and no credentials."
 msgstr "请输入包含端口且不含凭据的代理 URL。"
+
+msgid "Log out"
+msgstr "退出登录"

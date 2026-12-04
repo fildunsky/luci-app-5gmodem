@@ -405,9 +405,14 @@ Compal devices sharing Qualcomm USB IDs with Foxconn are identified through thei
 USB product descriptor. Their GNSS support is discovered through ModemManager or
 the QMI LOC service. Foxconn-specific AT GPS controls are not selected for them.
 
-### Optional authenticated map layers
+### Optional external map layers
 
-Settings → Telemetry has separate sign-in forms for 4Cells and Speedmetrics.
+The 4Cells and Speedmetrics layers and sign-in are paused. Settings → Telemetry
+still offers logout for each saved account. Logout removes that service's
+locally saved credentials and session without contacting the provider.
+
+The preserved sign-in implementation has separate forms under Settings →
+Telemetry for 4Cells and Speedmetrics when enabled.
 Each form sends credentials to its own service and saves them only after
 successful authentication. An empty password reuses the saved password for
 the same login and service. Existing shared credentials remain usable for both
@@ -426,9 +431,9 @@ uci commit 5gmodem
 
 Use the address and port of a working HTTP CONNECT or SOCKS proxy (for example,
 `socks5h://127.0.0.1:1080`); the package does not start a proxy. The setting is read
-on each RPC invocation, so no service restart is needed. It applies to sign-in,
-token refresh, request signing, operator lists, layers and individual or batched
-measurement tiles. An explicit setting overrides inherited HTTPS proxy and
+on each RPC invocation, so no service restart is needed. It applies to the
+anonymous 4Cells requests and, when enabled, to the account-based requests.
+An explicit setting overrides inherited HTTPS proxy and
 `no_proxy` values only within the map backend. Without it, curl retains its normal
 environment-based behavior. Transparent proxy rules for LAN clients may exclude
 router-originated traffic, including root processes.
@@ -459,8 +464,8 @@ uses private request/header files, fixed HTTPS endpoints and certificate checks;
 passwords and tokens are absent from command-line arguments and returned errors.
 Lite needs curl installed to use these optional services.
 
-GPS offers independent, initially disabled overlays for 4Cells towers, Speedmetrics
-towers and Speedmetrics speed measurements. The 4Cells layer has an operator picker
+The full integration supports independent, initially disabled overlays for
+4Cells towers, Speedmetrics towers and Speedmetrics speed measurements. The 4Cells layer has an operator picker
 from its public handbook and GSM/WCDMA/LTE/NR selection. It selects the modem's
 operator and radio technology when those filters have no manual selection.
 The serving station is outlined when exactly one downloaded point matches the

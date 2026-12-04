@@ -8081,3 +8081,6 @@ msgstr "Не удалось подключиться через прокси д�
 
 msgid "Enter a proxy URL with a port and no credentials."
 msgstr "Укажите URL прокси с портом без логина и пароля."
+
+msgid "Log out"
+msgstr "Выйти"

@@ -7796,3 +7796,6 @@ msgstr "Tidak dapat terhubung melalui proksi peta."
 
 msgid "Enter a proxy URL with a port and no credentials."
 msgstr "Masukkan URL proksi dengan port tanpa kredensial."
+
+msgid "Log out"
+msgstr "Keluar"

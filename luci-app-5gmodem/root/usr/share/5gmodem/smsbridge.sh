@@ -128,6 +128,16 @@ _via_mm() {
 		&& [ -x /usr/share/5gmodem/sms_tool_mm ] && _active_is_mm
 }
 
+if [ "$1" = storage-options ]; then
+	# Read-only probe for the settings; the rest of the SMS page renders independently.
+	PORT="${2:-$(uci -q get "$CFG.sms.readport")}"
+	if [ "$(_active_kind)" != hilink ] && ! _active_is_android && ! _active_is_fg360_sms &&
+	   ! _via_mm && ! _port_proxy_mm "$PORT" && sms_sim_only_storage "$PORT" probe; then
+		printf '%s\n' SM
+	fi
+	exit 0
+fi
+
 if [ "$1" = archive-run ] && [ "$(_active_kind)" != hilink ] && _via_mm \
    && [ "$(uci -q get "$CFG.sms.archive")" != "1" ]; then
 	echo '{"result":"mm"}'
@@ -1220,6 +1230,12 @@ fi
 [ -n "$PORT" ] || PORT=$("$RES/detect.sh" 2>/dev/null)
 [ -n "$PORT" ] || [ "$BOX" = delete-run ] || { echo "[]"; exit 0; }
 
+_SMS_SIM_ONLY=""
+case "$BOX" in
+	recv|unseen|sent|dump|status|archive-run|archive-why|delete|delete-start|delete-run)
+		if sms_sim_only_storage "$PORT" && ! _via_mm && ! _port_proxy_mm "$PORT"; then STORE=SM; _SMS_SIM_ONLY=1; fi ;;
+esac
+
 if [ "$BOX" = "queue-run" ]; then
 	_qr_any=0
 	for _qr_f in "$SMSQ_DIR"/*.sms; do
@@ -1868,18 +1884,19 @@ _fwd_purge() {
 
 case "$BOX" in
 recv|unseen|sent|status|dump|archive-run|archive-why)
-	if [ -z "$_BG_SKIP" ] && [ -z "$_LIVE_HIT" ] && ! _via_mm && [ "$_TGT_PATH" = "$(uci -q get "$CFG.@5gmodem[0].active_modem")" ]; then
+	if [ -z "$_BG_SKIP" ] && [ -z "$_LIVE_HIT" ] && ! _via_mm && ! _port_proxy_mm "$PORT" && [ "$_TGT_PATH" = "$(uci -q get "$CFG.@5gmodem[0].active_modem")" ]; then
 		_cs_mark="/tmp/5gmodem/cpms_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')"
 		_cs_st=$(cat "$_cs_mark" 2>/dev/null)
 		if [ "$_cs_st" != ok ] && [ "${#_cs_st}" -lt 3 ] && ! at_long_busy "$PORT" && ! mm_assembling "$_TGT_PATH"; then
 			if set_sms_storage "$PORT" 2>/dev/null; then
 				printf 'ok' > "$_cs_mark"
 				_cs_eff=$(uci -q get "$CFG.sms.storage")
-				[ -n "$_cs_eff" ] && [ -n "$STORE" ] && STORE="$_cs_eff"
+				[ -n "$_cs_eff" ] && [ -n "$STORE" ] && [ -z "$_SMS_SIM_ONLY" ] && STORE="$_cs_eff"
 			else
 				printf '.' >> "$_cs_mark"
 			fi
 		fi
+		if [ -z "$_SMS_SIM_ONLY" ] && sms_sim_only_storage "$PORT"; then STORE=SM; _SMS_SIM_ONLY=1; fi
 	fi ;;
 esac
 
@@ -1923,14 +1940,16 @@ case "$BOX" in
 			_arch_merge "$(_arch_live_json)"
 			_st_l="MT"
 			_via_mm || { _st_l=${STORE:-SM}; _st_l=$(printf '%.2s' "$_st_l"); }
-			printf 'Storage type: %s, used: %d, total: %d\n' \
-				"$_st_l" "$(_arch_count)" "$ARCH_MAX" | tee "$_ST_CACHE.tmp"
+			printf 'Storage type: %s, used: %d, total: %d%s\n' \
+				"$_st_l" "$(_arch_count)" "$ARCH_MAX" "${_SMS_SIM_ONLY:+, sim-only}" | tee "$_ST_CACHE.tmp"
 			mv "$_ST_CACHE.tmp" "$_ST_CACHE" 2>/dev/null
 			exit 0
 		fi
 		_st_out=$(_sms_run 20 $(_smstool) -d "$PORT" $_STORE_ARG status); _st_rc=$?
 		case "$_st_out" in
-			*used:*) printf '%s\n' "$_st_out" > "$_ST_CACHE.tmp" && mv "$_ST_CACHE.tmp" "$_ST_CACHE" 2>/dev/null ;;
+			*used:*)
+				_st_out="$_st_out${_SMS_SIM_ONLY:+, sim-only}"
+				printf '%s\n' "$_st_out" > "$_ST_CACHE.tmp" && mv "$_ST_CACHE.tmp" "$_ST_CACHE" 2>/dev/null ;;
 		esac
 		[ -n "$_st_out" ] && printf '%s\n' "$_st_out"
 		exit $_st_rc ;;

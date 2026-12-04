@@ -44,6 +44,7 @@ var smsReadOnly = false;
 // what the backend actually read: a web-API stick keeps SMS in its own memory whatever
 // sms.storage says (that choice is for AT modems), so its store comes from the status line
 var smsWeb = false, smsStoreSeen = null;
+var smsSimOnly = false, smsStoragePending = false;
 var smsBook = [];
 
 var ICONS = {
@@ -89,13 +90,17 @@ function msg_bar(v, m) {
 	if (smsPaintMem) { smsPaintMem(v, m); }
 }
 
+function sms_storage() {
+	return smsSimOnly ? 'SM' : (uci.get('5gmodem', 'sms', 'storage') || 'ME');
+}
+
 // Say whose memory the bar counts: with the router archive on (always on over ModemManager)
 // the numbers are the archive's, otherwise the SIM's or the modem's, as picked above the bar.
 function sms_mem_label(v, m) {
 	if (uci.get('5gmodem', 'sms', 'archive') == '1' || uci.get('5gmodem', 'sms', 'sms_via_mm') == '1') {
 		return _('Router memory: %s/%s').format(v, m);
 	}
-	if ((smsStoreSeen || uci.get('5gmodem', 'sms', 'storage') || 'ME') === 'SM') {
+	if ((smsStoreSeen || sms_storage()) === 'SM') {
 		return _('SIM memory: %s/%s').format(v, m);
 	}
 	return _('Modem memory: %s/%s').format(v, m);
@@ -114,7 +119,7 @@ function sms_parse_status(res) {
 }
 
 function sms_cache_key() {
-	var s = uci.get('5gmodem', 'sms', 'storage') || 'ME';
+	var s = sms_storage();
 	var p = uci.get('5gmodem', 'sms', 'readport') || '';
 	return 'sms-last:' + s + ':' + p + ':' + (uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
 }
@@ -763,7 +768,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40112, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40113, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -779,19 +784,35 @@ return view.extend({
 
 	render: function(data) {
 		var self = this;
-		var main = this.renderMain(data);
+		smsSimOnly = false;
 		// the settings form loads its own lists from the router: the block is drawn at once with
 		// placeholders and the form goes in when ready, so it never holds the page back
 		var holder = E('div', {}, [ E('span', { 'class': 'tg-skel blk', 'style': 'width:60%;margin:10px 0' }),
 			E('span', { 'class': 'tg-skel blk', 'style': 'width:40%;margin:10px 0' }) ]);
 		var sec = self.renderSettings(holder);
-		smssettings.tabbedPanel().then(function(panel) {
-			while (holder.firstChild) { holder.removeChild(holder.firstChild); }
-			holder.appendChild(panel);
-		}, function() {
-			var blk = holder.closest ? holder.closest('.tg-sms-set') : null;
-			if (blk && blk.parentNode) { blk.parentNode.removeChild(blk); }
-		});
+		var revision = 0;
+		self._loadSmsStorage = function(confirmed) {
+			var load = ++revision;
+			var port = uci.get('5gmodem', 'sms', 'readport') || '';
+			smsStoragePending = true;
+			if (self._paintStore) { self._paintStore(); }
+			dom.content(holder, E('span', { 'class': 'tg-skel blk', 'style': 'width:60%;margin:10px 0' }));
+			var policy = confirmed ? Promise.resolve(true) : smssettings.storageIsSimOnly(port);
+			return policy.then(function(simOnly) {
+				if (load !== revision) { return; }
+				smsSimOnly = simOnly;
+				smsStoragePending = false;
+				if (self._paintStore) { self._paintStore(); }
+				smssettings.tabbedPanel(simOnly).then(function(panel) {
+					if (load !== revision) { return; }
+					dom.content(holder, panel);
+				}, function() {
+					if (load === revision) { dom.content(holder, null); }
+				});
+			});
+		};
+		self._smsStorageP = self._loadSmsStorage(false);
+		var main = this.renderMain(data);
 		return E([], [ main, sec ]);
 	},
 
@@ -889,21 +910,21 @@ return view.extend({
 		var viaMM = (uci.get('5gmodem', 'sms', 'sms_via_mm') == '1');
 		var stores = [];
 		var storeSeg = function() {
-			var stg = uci.get('5gmodem', 'sms', 'storage') || 'ME';
+			var stg = sms_storage();
 			var mk = function(val, label) {
 				return E('button', { 'type': 'button', 'data-v': val, 'class': (val === 'SM') === (stg === 'SM') ? 'on' : '',
 					'title': _('Any change in the area from which SMS messages will be read requires refreshing the messages'),
 					'click': function() { self.handleSWarea(val); } }, [ label ]);
 			};
-			var el = E('div', { 'class': 'tg-sms-seg', 'role': 'group', 'style': viaMM ? 'display:none' : null },
+			var el = E('div', { 'class': 'tg-sms-seg', 'role': 'group', 'style': (viaMM || smsStoragePending) ? 'display:none' : null },
 				[ mk('SM', _('SIM card')), mk('ME', _('Modem memory')) ]);
 			stores.push(el);
 			return el;
 		};
 		self._paintStore = function() {
-			var stg = uci.get('5gmodem', 'sms', 'storage') || 'ME';
+			var stg = sms_storage();
 			stores.forEach(function(el) {
-				el.style.display = (viaMM || smsWeb) ? 'none' : '';
+				el.style.display = (viaMM || smsWeb || smsSimOnly || smsStoragePending) ? 'none' : '';
 				Array.prototype.forEach.call(el.children, function(b) {
 					b.classList.toggle('on', (b.getAttribute('data-v') === 'SM') === (stg === 'SM'));
 				});
@@ -1754,8 +1775,9 @@ return view.extend({
 		}
 
 		function doRefreshInner(updateCount) {
+			if (smsStoragePending) { return Promise.resolve(); }
 			var source = sms_cache_key();
-			var storeL = uci.get('5gmodem', 'sms', 'storage') || 'ME';
+			var storeL = sms_storage();
 			var portR = uci.get('5gmodem', 'sms', 'readport');
 			var _mv = uci.get('5gmodem', 'sms', 'mergesms');
 			var smsM = (_mv == null || _mv === '') ? '1' : (_mv == '1' ? '1' : '0');
@@ -1773,6 +1795,9 @@ return view.extend({
 			var readArgs = portR ? [ storeL, portR ] : [ storeL ];
 			return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'status' ].concat(readArgs))).then(function(res) {
 				if (!res || S.deleting || source !== sms_cache_key()) { return; }
+				if (!smsSimOnly && /,\s*sim-only\s*$/i.test(res)) {
+					return self._loadSmsStorage(true).then(function() { return doRefreshInner(updateCount); });
+				}
 				var st = sms_parse_status(res);
 				var t = st.t, u = st.u;
 				S.u = u; S.t = t;
@@ -1895,7 +1920,7 @@ return view.extend({
 		modemtabs.attach();
 		// the list needs the read marks to tell new messages apart; the placeholders show meanwhile
 		S.loading = true; renderAll();
-		Promise.resolve(self._seenP).then(function() { doRefresh(true, true); });
+		Promise.all([ self._seenP, self._smsStorageP ]).then(function() { doRefresh(true, true); });
 		// not while a deletion runs: a stick busy deleting answers the list with nothing, and the
 		// page showed "No messages" until the job ended; finish() refreshes anyway
 		poll.add(function() { return (document.hidden || S.deleting) ? Promise.resolve() : doRefresh(false); }, 15);
@@ -1923,7 +1948,7 @@ return view.extend({
 			self._S.msgSource = null;
 			self._S.open = null;
 			self._S.autoOpen = true;
-			return sms_seen_load().then(function() {
+			return Promise.all([ sms_seen_load(), self._loadSmsStorage(false) ]).then(function() {
 				window._smsForceRender = true;
 				return self._doRefresh(false, true);
 			});
@@ -1932,7 +1957,7 @@ return view.extend({
 
 	handleSWarea: function(stg) {
 		var self = this;
-		if (this._S.deleting) { return; }
+		if (this._S.deleting || smsSimOnly || smsStoragePending) { return; }
 		return sms_persist({ 'storage': stg }).then(function() {
 			self._paintStore();
 			if (self._renderAll) { self._renderAll(); }
@@ -2070,7 +2095,7 @@ return view.extend({
 		if (this._S.deleting) { return; }
 		return uci.load('5gmodem').then(function() {
 			if (self._S.deleting || (source && source !== sms_cache_key())) { return; }
-			var storeL = uci.get('5gmodem', 'sms', 'storage') || 'ME';
+			var storeL = sms_storage();
 			var portR = uci.get('5gmodem', 'sms', 'readport') || '';
 
 			var picked = [], idx = [];

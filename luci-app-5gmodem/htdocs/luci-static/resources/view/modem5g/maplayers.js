@@ -63,7 +63,8 @@ function fetchLayers() {
 	args[5] = String(args[5]);
 	return enqueueRequest(function(){return requestLayers.apply(null,args);},0);
 }
-var CREDIT = '<a href="https://speedmetrics.ru/" target="_blank" rel="noopener">Speedmetrics</a> / <a href="https://4cells.ru/" target="_blank" rel="noopener">4Cells</a>';
+var FOURCELLS_CREDIT = '<a href="https://4cells.ru/" target="_blank" rel="noopener">4Cells</a>';
+var CREDIT = '<a href="https://speedmetrics.ru/" target="_blank" rel="noopener">Speedmetrics</a> / ' + FOURCELLS_CREDIT;
 
 function providerSuspended(code) {
 	return ['rate_limited','access_denied','provider_paused','unexpected_response'].indexOf(code)!==-1;
@@ -169,9 +170,12 @@ function serviceIcon(lf, kind, point) {
 }
 
 return baseclass.extend({
+	enabled: false,
 	tile:fetchTile,
 	build: function(options) {
 		options = options || {};
+		var accountLayers = options.accountLayers === true;
+		var attribution = accountLayers ? CREDIT : FOURCELLS_CREDIT;
 		var map, lf, timer, running = false, disposed = false, revision = 0, credited = false;
 		var enabled = {}, groups = {}, cache = {}, paused = {}, drawn = {}, trailStatus='', speedZoom=null, popupActive=false, labels = { fourcells: _('Towers (4Cells)'), towers: _('Towers (Speedmetrics)'), speed: _('Speed measurements (Speedmetrics)'), trails: _('Measurements (4Cells)') };
 		var operatorsReady = false, operatorsLoading = false, operatorTouched = false, cellGeneration = 0, operatorCodes = [];
@@ -192,6 +196,7 @@ return baseclass.extend({
 		var shortLabels = {fourcells: _('Towers'), towers: _('Towers'), speed: _('Speed'),trails:_('Measurements')};
 		var checks = {};
 		Object.keys(labels).forEach(function(kind) {
+			if (!accountLayers && (kind === 'speed' || kind === 'towers')) { return; }
 			enabled[kind]=layerPreference(kind)==='1';
 			var input = E('input', { 'type': 'checkbox', 'aria-label': labels[kind], 'change': function() {
 				enabled[kind] = input.checked;
@@ -205,12 +210,15 @@ return baseclass.extend({
 			checks[kind] = E('label', {}, [ input, ' ', shortLabels[kind] ]);
 		});
 		filters.style.display=enabled.fourcells||enabled.trails?'inline-flex':'none';
-		var node = E('span', { 'class': 'tg-gps-external-layers' }, [
-			E('span', { 'class': 'tg-gps-layergroup' }, [ E('b', {}, '4Cells:'), checks.fourcells,checks.trails ]),
-			E('span', { 'class': 'tg-gps-layergroup' }, [ E('b', {}, 'Speedmetrics:'), checks.towers, checks.speed ])
-		]);
+		var node = E('span', { 'class': 'tg-gps-external-layers' });
+		node.appendChild(E('span', { 'class': 'tg-gps-layergroup' }, [ E('b', {}, '4Cells:'), checks.fourcells, checks.trails ]));
+		if (accountLayers) {
+			node.appendChild(E('span', { 'class': 'tg-gps-layergroup' }, [ E('b', {}, 'Speedmetrics:'), checks.towers, checks.speed ]));
+		}
 		node.appendChild(filters);
-		node.appendChild(E('a', { 'href': L.url('admin/modem/5gmodem/settings') + '#tele' }, _('4Cells login')));
+		if (accountLayers) {
+			node.appendChild(E('a', { 'href': L.url('admin/modem/5gmodem/settings') + '#tele' }, _('4Cells login')));
+		}
 		node.appendChild(hint);
 		function active() { return enabled.fourcells || enabled.towers || enabled.speed || enabled.trails; }
 		function invalidate(kind){delete drawn[kind];if(kind==='speed'){speedZoom=null;}if(kind==='fourcells'){towerLabels=[];servingPosition=null;syncServingLine();}if(groups[kind]){groups[kind].clearLayers();}}
@@ -311,8 +319,8 @@ return baseclass.extend({
 		}
 		function credit() {
 			if (!map || !map.attributionControl) { return; }
-			if (active() && !credited) { map.attributionControl.addAttribution(CREDIT); credited = true; }
-			if (!active() && credited) { map.attributionControl.removeAttribution(CREDIT); credited = false; }
+			if (active() && !credited) { map.attributionControl.addAttribution(attribution); credited = true; }
+			if (!active() && credited) { map.attributionControl.removeAttribution(attribution); credited = false; }
 		}
 		function schedule() {
 			if(options.measurements){options.measurements.configure({enabled:!!enabled.trails,operator:operator.value,technology:technology.value});}
@@ -329,7 +337,7 @@ return baseclass.extend({
 			hint.textContent = pointStatus.concat(trails).join(' · ');
 		}
 		function errorText(code) {
-			return ({ zoom_in: _('Zoom in to load external layers.'), sign_in_required: _('Sign in under Settings → Telemetry.'),
+			return ({ zoom_in: _('Zoom in to load external layers.'), sign_in_required: accountLayers ? _('Sign in under Settings → Telemetry.') : null,
 				busy: _('An account operation is already running.'), rate_limited: _('Too many requests. Try again later.'),
 				access_denied: _('The service denied access. Layer requests are paused.'),
 				proxy_failed: _('Could not connect through the map proxy.'),

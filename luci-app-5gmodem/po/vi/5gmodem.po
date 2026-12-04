@@ -7796,3 +7796,6 @@ msgstr "Không thể kết nối qua proxy bản đồ."
 
 msgid "Enter a proxy URL with a port and no credentials."
 msgstr "Nhập URL proxy có cổng và không chứa thông tin xác thực."
+
+msgid "Log out"
+msgstr "Đăng xuất"

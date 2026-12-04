@@ -8,6 +8,9 @@ ACCOUNT_FILE=$ACCOUNT_DIR/maps.json
 RUNTIME_DIR=${MODEM5G_MAP_RUNTIME_DIR:-/tmp/5gmodem-private}
 RUNTIME=$RUNTIME_DIR/maps
 FOURCELLS_UA=luci-app-5gmodem
+# Sign-in and external layers are paused at the providers' request.
+MAP_SIGN_IN_ENABLED=0
+MAP_LAYERS_ENABLED=0
 
 maps_proxy=$(uci -q get '5gmodem.@5gmodem[0].maps_proxy' 2>/dev/null)
 if [ -n "$maps_proxy" ]; then
@@ -18,8 +21,8 @@ fi
 maps_curl() {
 	local stage="$1" output rc=0 http log_rc
 	shift
-	# Disable curlrc for an explicit proxy so its per-request rules cannot bypass it.
-	[ -z "$maps_proxy" ] || set -- -q "$@"
+	# Public requests must stay anonymous. Curlrc can also override the configured proxy.
+	if [ "$MAP_SIGN_IN_ENABLED" = 0 ] || [ -n "$maps_proxy" ]; then set -- -q "$@"; fi
 	output=$(curl "$@" 2>/dev/null) || rc=$?
 	log_rc=$rc
 	if [ "$stage" = tiles ]; then
@@ -333,6 +336,15 @@ account_status() {
 	read_account fourcells
 	local login="$stored_login" configured=0 fourcells=not_checked speedmetrics=not_checked checked_at=0
 	[ -n "$stored_login" ] && [ -n "$stored_password" ] && configured=1
+	if [ "$MAP_SIGN_IN_ENABLED" = 0 ]; then
+		json_init
+		json_add_boolean ok 1
+		json_add_string proxy "$maps_proxy"
+		[ "$configured" = 0 ] && [ ! -s "$RUNTIME/fourcells.json" ] || json_add_boolean configured 1
+		[ "$speed_configured" = 0 ] && [ ! -s "$RUNTIME/speedmetrics.cookie" ] || json_add_boolean speedmetrics_configured 1
+		json_dump
+		return
+	fi
 	if [ -f "$RUNTIME/status.json" ]; then
 		maps_json_file "$RUNTIME/status.json" 2>/dev/null && {
 			json_get_var fourcells fourcells
@@ -342,6 +354,7 @@ account_status() {
 	fi
 	json_init
 	json_add_boolean ok 1
+	json_add_boolean sign_in_enabled 1
 	json_add_string proxy "$maps_proxy"
 	json_add_boolean configured "$configured"
 	json_add_string login "$login"
@@ -450,8 +463,55 @@ authenticate() {
 	printf '%s' "$result" > "$work/$service.result"
 }
 
+install_map_account() {
+	local tmp
+	mkdir -p "$ACCOUNT_DIR" && chmod 700 "$ACCOUNT_DIR" || return 1
+	tmp=$(mktemp "$ACCOUNT_DIR/.maps.XXXXXX") || return 1
+	if ! cat "$1" > "$tmp" || ! mv -f "$tmp" "$ACCOUNT_FILE"; then
+		rm -f "$tmp"
+		return 1
+	fi
+}
+
+logout_account() {
+	local input service other stored_login stored_password
+	IFS= read -r input
+	json_load "$input" 2>/dev/null || { reply_error invalid; return; }
+	json_get_var service service
+	case "$service" in
+		fourcells) other=speedmetrics ;;
+		speedmetrics) other=fourcells ;;
+		*) reply_error invalid; return ;;
+	esac
+	read_account "$other" || { reply_error storage; return; }
+	if [ -n "$stored_login" ] && [ -n "$stored_password" ]; then
+		# Rewrite a legacy shared account as a provider-specific account.
+		work=$(mktemp -d "$RUNTIME/logout.XXXXXX") || { reply_error storage; return; }
+		json_init
+		json_add_object "$other"
+		json_add_string login "$stored_login"
+		json_add_string password "$stored_password"
+		json_close_object
+		if ! json_dump > "$work/account.json" || ! install_map_account "$work/account.json"; then
+			reply_error storage; return
+		fi
+	else
+		rm -f "$ACCOUNT_FILE" || { reply_error storage; return; }
+	fi
+	case "$service" in
+		fourcells)
+			rm -f "$RUNTIME/fourcells.json" "$RUNTIME/fourcells-sign.json" "$RUNTIME/refresh-retry" \
+				"$RUNTIME"/cache_fourcells-* "$RUNTIME"/tile-* ;;
+		speedmetrics)
+			rm -f "$RUNTIME/speedmetrics.cookie" "$RUNTIME/speedmetrics-retry" "$RUNTIME"/cache_speed-* "$RUNTIME"/cache_towers-* ;;
+	esac
+	if [ "$?" -ne 0 ] || ! rm -f "$RUNTIME/auth-rejected-$service"; then reply_error storage; return; fi
+	account_status
+}
+
 login_account() {
-	local candidate_login candidate_password provider service services result tmp stored_login stored_password other other_login other_password
+	[ "$MAP_SIGN_IN_ENABLED" = 1 ] || { reply_error unavailable; return; }
+	local candidate_login candidate_password provider service services result stored_login stored_password other other_login other_password
 	command -v curl >/dev/null 2>&1 || { reply_error curl_required; return; }
 	work=$(mktemp -d "$RUNTIME/login.XXXXXX") || { reply_error storage; return; }
 	read_candidate || return 0
@@ -490,13 +550,7 @@ login_account() {
 		json_close_object
 		json_dump > "$work/request.json" || { reply_error storage; return; }
 	fi
-	mkdir -p "$ACCOUNT_DIR" && chmod 700 "$ACCOUNT_DIR" || { reply_error storage; return; }
-	tmp=$(mktemp "$ACCOUNT_DIR/.maps.XXXXXX") || { reply_error storage; return; }
-	if ! cat "$work/request.json" > "$tmp" || ! mv -f "$tmp" "$ACCOUNT_FILE"; then
-		rm -f "$tmp"
-		reply_error storage
-		return
-	fi
+	install_map_account "$work/request.json" || { reply_error storage; return; }
 	for service in $services; do
 		case "$service" in
 			fourcells)
@@ -532,6 +586,9 @@ map_layers() {
 	json_get_var operator operator
 	json_get_var technology technology
 	case "$kind" in towers|speed|fourcells|operators) ;; *) reply_error invalid; return ;; esac
+	case "$kind" in
+		towers|speed) [ "$MAP_SIGN_IN_ENABLED" = 1 ] || { reply_error unavailable; return; } ;;
+	esac
 	if [ "$kind" != operators ]; then
 		for value in "$south" "$west" "$north" "$east"; do
 			[ "${#value}" -le 16 ] && printf '%s\n' "$value" | grep -Eq '^-?[0-9]+([.][0-9]+)?$' || { reply_error invalid; return; }
@@ -560,7 +617,7 @@ map_layers() {
 			*) pause_remaining=$((until-now)) reply_error provider_paused; return ;;
 		esac
 	fi
-	if [ "$kind" = fourcells ]; then
+	if [ "$MAP_SIGN_IN_ENABLED" = 1 ] && [ "$kind" = fourcells ]; then
 		work=$(mktemp -d "$RUNTIME/layers.XXXXXX") || { reply_error storage; return; }
 		ensure_fourcells_session || { reply_error "$session_error"; return; }
 	elif [ "$service" = speedmetrics ]; then
@@ -577,32 +634,37 @@ map_layers() {
 		operators) url='https://4cells.ru:4444/api/Handbooks/countries?loadOperators=true' ;;
 	esac
 	binding=public
-	case "$kind" in
-		fourcells) binding=$(sha256sum "$RUNTIME/fourcells.json" | awk '{print $1}') ;;
-		towers|speed) binding=$(sha256sum "$work/speedmetrics.cookie" | awk '{print $1}') ;;
-	esac
+	if [ "$MAP_SIGN_IN_ENABLED" = 1 ]; then
+		case "$kind" in
+			fourcells) binding=$(sha256sum "$RUNTIME/fourcells.json" | awk '{print $1}') ;;
+			towers|speed) binding=$(sha256sum "$work/speedmetrics.cookie" | awk '{print $1}') ;;
+		esac
+	fi
 	cache_key=$(printf '%s\n%s' "$url" "$binding" | sha256sum | awk '{print $1}')
 	cache_prefix="$RUNTIME/cache_$kind-$cache_key"
 	cache_valid "$cache_prefix" "$cache_key" && { emit_map_data "$cache_prefix.body"; return; }
 	[ -n "$work" ] || work=$(mktemp -d "$RUNTIME/layers.XXXXXX") || { reply_error storage; return; }
 	set -- --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 2097152
 	case "$kind" in
-		fourcells)
-			token=$(jsonfilter -i "$RUNTIME/fourcells.json" -e '@.accessToken' 2>/dev/null)
-			[ -n "$token" ] || { reply_error sign_in_required; return; }
-			printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
-			fourcells_sign_headers "${url#https://4cells.ru:4444}" || {
-				[ "$lock_mode" != flock ] || flock -u 8
-				[ "$sign_error" != sign_in_required ] || { failed_token=$token; return 41; }
-				reply_error "$sign_error"; return
-			}
-			set -- "$@" --user-agent "$FOURCELLS_UA" --header "@$work/header" ;;
+		fourcells) set -- "$@" --user-agent "$FOURCELLS_UA" ;;
 		towers|speed) set -- "$@" --cookie "$work/speedmetrics.cookie" ;;
 	esac
+	if [ "$kind" = fourcells ] && [ "$MAP_SIGN_IN_ENABLED" = 1 ]; then
+		token=$(jsonfilter -i "$RUNTIME/fourcells.json" -e '@.accessToken' 2>/dev/null)
+		[ -n "$token" ] || { reply_error sign_in_required; return; }
+		printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
+		fourcells_sign_headers "${url#https://4cells.ru:4444}" || {
+			[ "$lock_mode" != flock ] || flock -u 8
+			[ "$sign_error" != sign_in_required ] || { failed_token=$token; return 41; }
+			reply_error "$sign_error"; return
+		}
+		set -- "$@" --header "@$work/header"
+	fi
 	http=$(maps_curl "layers-$kind" "$@" --output "$work/data.json" --write-out '%{http_code}' "$url" 2>/dev/null) || http=000
 	rm -f "$RUNTIME/pause_reason_$service"
 	case "$http" in
 		401)
+			[ "$MAP_SIGN_IN_ENABLED" = 1 ] || { reply_error unavailable; return; }
 			case "$service:$kind" in fourcells:fourcells) failed_token=$token; return 41 ;; speedmetrics:*) failed_cookie=$binding; return 41 ;; esac
 			reply_error sign_in_required ;;
 		403) printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_$service"; reply_error access_denied ;;
@@ -610,6 +672,7 @@ map_layers() {
 		200)
 			if [ "$(wc -c < "$work/data.json")" -le 2097152 ] && jsonfilter -i "$work/data.json" -e '@' >/dev/null 2>&1; then
 				if [ "$(jsonfilter -i "$work/data.json" -e '@.needLogin' 2>/dev/null)" = true ]; then
+					[ "$MAP_SIGN_IN_ENABLED" = 1 ] || { reply_error unavailable; return; }
 					case "$kind" in fourcells) failed_token=$token; return 41 ;; towers|speed) failed_cookie=$binding; return 41 ;; esac
 					reply_error sign_in_required; return
 				fi
@@ -623,6 +686,17 @@ map_layers() {
 			else printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_$service"; reply_error unexpected_response; fi ;;
 		*) reply_error "$(network_error "$http")" ;;
 	esac
+}
+
+# Set the cache identity and, only in account mode, prepare a private header.
+fourcells_tile_session() {
+	binding=public
+	[ "$MAP_SIGN_IN_ENABLED" = 1 ] || return 0
+	ensure_fourcells_session || return 1
+	token=$(jsonfilter -i "$RUNTIME/fourcells.json" -e '@.accessToken' 2>/dev/null)
+	[ -n "$token" ] || { session_error=sign_in_required; return 1; }
+	printf 'Authorization: Bearer %s\n' "$token" > "$work/header" || { session_error=storage; return 1; }
+	binding=$(sha256sum "$RUNTIME/fourcells.json" | awk '{print $1}')
 }
 
 map_tile() {
@@ -646,18 +720,15 @@ map_tile() {
 	[ "$now" -lt "$until" ] && { pause_remaining=$((until-now)) reply_error provider_paused; return; }
 	command -v curl >/dev/null 2>&1 || { reply_error curl_required; return; }
 	work=$(mktemp -d "$RUNTIME/tile.XXXXXX") || { reply_error storage; return; }
-	ensure_fourcells_session || { reply_error "$session_error"; return; }
+	fourcells_tile_session || { reply_error "$session_error"; return; }
 	url="https://4cells.ru/api/Map/v2/measurements/$technology/$operator?x=$x&y=$y&size=$zoom&metrics=0"
-	binding=$(sha256sum "$RUNTIME/fourcells.json" | awk '{print $1}')
 	cache_key=$(printf '%s\n%s' "$url" "$binding" | sha256sum | awk '{print $1}')
 	cache_prefix="$RUNTIME/tile-$cache_key"
 	cache_valid "$cache_prefix" "$cache_key" && { emit_map_tile "$cache_prefix.body"; return; }
-	token=$(jsonfilter -i "$RUNTIME/fourcells.json" -e '@.accessToken' 2>/dev/null)
-	[ -n "$token" ] || { reply_error sign_in_required; return; }
-	printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
-	# The web client's image fetch uses Bearer auth on the main origin.
+	set --
+	[ "$MAP_SIGN_IN_ENABLED" = 0 ] || set -- --header "@$work/header"
 	http=$(maps_curl tile --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 524288 \
-		--user-agent "$FOURCELLS_UA" --header "@$work/header" --output "$work/tile.png" \
+		--user-agent "$FOURCELLS_UA" "$@" --output "$work/tile.png" \
 		--write-out '%{http_code}' "$url" 2>/dev/null) || http=000
 	case "$http" in
 		200)
@@ -668,7 +739,9 @@ map_tile() {
 				rm -f "$old" "${old%.body}.key" "${old%.body}.t"
 			done
 			emit_map_tile "$work/tile.png" ;;
-		401) failed_token=$token; return 41 ;;
+		401)
+			[ "$MAP_SIGN_IN_ENABLED" = 1 ] || { reply_error unavailable; return; }
+			failed_token=$token; return 41 ;;
 		403|429)
 			printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_fourcells"
 			[ "$http" = 429 ] && reply_error rate_limited || reply_error access_denied ;;
@@ -705,11 +778,7 @@ map_tiles() {
 	[ "$now" -lt "$until" ] && { pause_remaining=$((until-now)) reply_error provider_paused; return; }
 	command -v curl >/dev/null 2>&1 || { reply_error curl_required; return; }
 	work=$(mktemp -d "$RUNTIME/tiles.XXXXXX") || { reply_error storage; return; }
-	ensure_fourcells_session || { reply_error "$session_error"; return; }
-	token=$(jsonfilter -i "$RUNTIME/fourcells.json" -e '@.accessToken' 2>/dev/null)
-	[ -n "$token" ] || { reply_error sign_in_required; return; }
-	printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
-	binding=$(sha256sum "$RUNTIME/fourcells.json" | awk '{print $1}')
+	fourcells_tile_session || { reply_error "$session_error"; return; }
 	http2=$(cat "$RUNTIME/curl-http2" 2>/dev/null)
 	if [ -z "$http2" ]; then
 		http2=0; curl --version 2>/dev/null | grep -q 'Features:.*HTTP2' && http2=1
@@ -729,10 +798,10 @@ map_tiles() {
 			[ ! -s "$work/curl.conf" ] || printf 'next\n' >> "$work/curl.conf"
 			[ "$http2" != 1 ] || printf 'http2\n' >> "$work/curl.conf"
 			# Config contains validated URLs and private file paths, never credentials.
+			if [ "$MAP_SIGN_IN_ENABLED" = 1 ]; then printf 'header = "@%s/header"\n' "$work" >> "$work/curl.conf"; fi
 			cat >> "$work/curl.conf" <<EOF
 url = "$url"
 output = "$work/$i.png"
-header = "@$work/header"
 user-agent = "$FOURCELLS_UA"
 proto = "=https"
 connect-timeout = 5
@@ -767,7 +836,10 @@ EOF
 		# A failed tile does not discard other completed transfers in the batch.
 		if awk '$2==429 {found=1} END {exit !found}' "$work/status"; then error=rate_limited
 		elif awk '$2==403 {found=1} END {exit !found}' "$work/status"; then error=access_denied
-		elif awk '$2==401 {found=1} END {exit !found}' "$work/status"; then failed_token=$token; return 41; fi
+		elif awk '$2==401 {found=1} END {exit !found}' "$work/status"; then
+			if [ "$MAP_SIGN_IN_ENABLED" = 1 ]; then failed_token=$token; return 41; fi
+			error=unavailable
+		fi
 		case "$error" in rate_limited|access_denied) printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_fourcells" ;; esac
 		[ -z "$error" ] || { reply_error "$error"; return; }
 	fi
@@ -803,6 +875,7 @@ EOF
 # Retry an authenticated read once, using the identity rejected by the provider.
 # The session locks let a concurrent request reuse an already renewed session.
 map_request() {
+	[ "$MAP_LAYERS_ENABLED" = 1 ] || { reply_error unavailable; return; }
 	local handler="$1" input failed_token='' failed_cookie='' rejected_token='' rejected_cookie='' rc service now until
 	IFS= read -r input
 	"$handler" <<EOF
@@ -830,14 +903,15 @@ EOF
 }
 
 case "$1" in
-	list) echo '{"status":{},"login":{"login":"str","password":"str","service":"str"},"set_proxy":{"proxy":"str"},"layers":{"kind":"str","south":"str","west":"str","north":"str","east":"str","zoom":"str","operator":"str","technology":"str"},"tile":{"x":"str","y":"str","zoom":"str","operator":"str","technology":"str"},"tiles":{"tiles":"str","zoom":"str","operator":"str","technology":"str"}}' ;;
+	list) echo '{"status":{},"login":{"login":"str","password":"str","service":"str"},"logout":{"service":"str"},"set_proxy":{"proxy":"str"},"layers":{"kind":"str","south":"str","west":"str","north":"str","east":"str","zoom":"str","operator":"str","technology":"str"},"tile":{"x":"str","y":"str","zoom":"str","operator":"str","technology":"str"},"tiles":{"tiles":"str","zoom":"str","operator":"str","technology":"str"}}' ;;
 	call)
 		case "$2" in
 			status) account_status ;;
-			login|set_proxy|layers|tile|tiles)
+			login|logout|set_proxy|layers|tile|tiles)
 				acquire_lock "$2" || { reply_error busy; exit 0; }
 				case "$2" in
 					login) login_account ;;
+					logout) logout_account ;;
 					set_proxy) save_proxy ;;
 					layers) map_request map_layers ;;
 					tile) map_request map_tile ;;

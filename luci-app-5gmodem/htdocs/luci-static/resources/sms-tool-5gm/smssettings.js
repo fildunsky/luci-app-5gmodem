@@ -132,21 +132,27 @@ var emailProviders = {
 	'interia':    { name: 'interia.pl',                    smtp: 'poczta.interia.pl',    port: '465', security: 'ssl' }
 };
 
-function addReceiveIncoming(s) {
+function addReceiveIncoming(s, simOnly) {
 	var o;
 
 	o = s.option(form.Flag, 'sms_via_mm', _('Read and send SMS via ModemManager (mmcli)'),
 		_('For modems managed by ModemManager over MBIM/QMI (e.g. Compal RXM-G1 / Tri Cascade VOS_5G): incoming messages are captured by ModemManager and never appear in AT storages, so sms_tool cannot see them. In this mode port and storage settings are not used. Requires the modemmanager package.'));
 	o.rmempty = false;
 
-	o = s.option(form.ListValue, 'storage', _('Message storage area'),
+	o = s.option(form.ListValue, 'storage', _('Message storage area'), simOnly ? null :
 		_('Both reading and receiving: the modem is told to put new incoming messages here as well. A modem that cannot receive into the chosen storage keeps its own, and this setting is corrected to match - the list always shows the box the messages actually land in. SIM cards hold only two or three dozen messages - once full, the operator stops delivering. Until you pick a value here, the app selects the larger storage of the two on its own.'));
 	o.value('SM', _('SIM card'));
-	o.value('ME', _('Modem memory'));
-	o.value('MT', _('SIM card and modem memory (MT)'));
+	if (simOnly) {
+		o.readonly = true;
+		o.cfgvalue = function() { return 'SM'; };
+	} else {
+		o.value('ME', _('Modem memory'));
+		o.value('MT', _('SIM card and modem memory (MT)'));
+	}
 	o.default = 'SM';
 	o.rmempty = false;
 	o.write = function(section_id, value) {
+		if (simOnly) { return; }
 		uci.set('5gmodem', 'sms', 'storage_touched', '1');
 		return form.ListValue.prototype.write.apply(this, [section_id, value]);
 	};
@@ -909,9 +915,14 @@ function injectStyle() {
 }
 
 return baseclass.extend({
-	API: 40112,
+	API: 40113,
 	// Resolves to the rendered form node (no wrapper); the caller adds its own collapsible block.
-	tabbedPanel: function() {
+	storageIsSimOnly: function(port) {
+		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh',
+			port ? [ 'storage-options', port ] : [ 'storage-options' ]), '')
+			.then(function(output) { return String(output).trim() === 'SM'; });
+	},
+	tabbedPanel: function(simOnly) {
 		return ext.load().then(function() {
 			var m = new form.Map('5gmodem');
 			var s = m.section(form.NamedSection, 'sms', 'sms', '', null);
@@ -919,7 +930,7 @@ return baseclass.extend({
 			SMS_TABS.forEach(function(t) {
 				s.tab(t[0], t[1]);
 				var px = tabProxy(s, t[0]);
-				t[2].forEach(function(build) { build(px); });
+				t[2].forEach(function(build) { build(px, simOnly); });
 			});
 			ext.call('sms', 'receive', tabProxy(s, 'notify'));
 			ext.call('sms', 'send', tabProxy(s, 'send'));

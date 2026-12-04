@@ -1590,6 +1590,49 @@ sms_cpms_state() {
 	printf '%s|%s|%s\n' "$_cs_1" "$_cs_2" "$_cs_3"
 }
 
+# Limit selection only when an AT modem confirms SIM-only reception. Bind
+# the cached answer to the live tty node, which may be replaced on replug.
+sms_sim_only_storage() {
+	local port="$1" action="${2:-}" path identity cache old reply
+	is_devpath "$port" && [ -c "$port" ] || return 1
+	case "$port" in
+		/dev/wwan*at*) ;;
+		/dev/cdc-wdm*|/dev/wwan*) return 1 ;;
+	esac
+	cache="/tmp/5gmodem/sms-cpms-${port##*/}"
+	[ -f "$cache" ] || [ -n "$action" ] || return 1
+	identity=$(stat -Lc '%t:%T:%i' "$port" 2>/dev/null) || return 1
+	if [ -f "$cache" ] && read -r old < "$cache" && [ "$old" = "$identity" ]; then
+		return 0
+	fi
+	path=$(tty_usbpath "$port") || path=""
+	case "$action" in
+	learn)
+		# Only FM350 has a confirmed case of advertising ME but ignoring it
+		# after a full CPMS write. Other models require an explicit capability reply.
+		case "$(cat "/sys/bus/usb/devices/$path/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$path/idProduct" 2>/dev/null)" in
+			0e8d:7126|0e8d:7127) ;;
+			*) return 1 ;;
+		esac ;;
+	probe)
+		hl_web_port "$port" && return 1
+		[ -z "$path" ] || ! mm_assembling "$path" || return 1
+		command -v at_long_busy >/dev/null 2>&1 || . /usr/share/5gmodem/atlock.sh
+		at_long_busy "$port" && return 1
+		reply=$(at_query "$port" 'AT+CPMS=?' 4 2) || return 1
+		printf '%s\n' "$reply" | awk '
+			/^[[:space:]]*\+CPMS:/ {
+				sub(/^[[:space:]]*\+CPMS:/, ""); gsub(/[[:space:]]/, "")
+				if ($0 !~ /^\("[A-Z][A-Z]"(,"[A-Z][A-Z]")*\),\("[A-Z][A-Z]"(,"[A-Z][A-Z]")*\),\("SM"\)$/) next
+				split($0, groups, /\),\(/)
+				if (groups[1] ~ /"SM"/) supported = 1
+			}
+			END { exit !supported }' || return 1 ;;
+	*) return 1 ;;
+	esac
+	( umask 077; mkdir -p /tmp/5gmodem && printf '%s\n' "$identity" > "$cache.$$" && mv -f "$cache.$$" "$cache" ) 2>/dev/null
+}
+
 sms_apply_cpms() {
 	hl_web_port "$1" && return 1
 	_cp_p="$1"; _cp_s="$2"
@@ -1614,6 +1657,9 @@ sms_apply_cpms() {
 
 	_cp_st=$(sms_cpms_state "$_cp_p") || return 1
 	_cp_m1=${_cp_st%%|*}; _cp_m3=${_cp_st##*|}
+	if [ "$_cp_s:$_cp_m3" = ME:SM ]; then
+		case "$_cp_o" in *+CPMS:*) sms_sim_only_storage "$_cp_p" learn ;; esac
+	fi
 	if [ "$_cp_m1" != "$_cp_s" ]; then
 		logger -t 5gmodem "sms: modem rejected storage $_cp_s (still $_cp_st)"
 		return 1
@@ -1663,7 +1709,11 @@ set_sms_storage() {
 	_ss_stg=$(uci -q get 5gmodem.sms.storage)
 	_ss_alt=""
 
-	if [ "$(uci -q get 5gmodem.sms.storage_touched)" != 1 ]; then
+	if sms_sim_only_storage "$_ss_at" probe; then
+		# The configured preference is shared by other modems.
+		[ "$(sms_apply_cpms "$_ss_at" SM)" = 'SM|SM' ]
+		return $?
+	elif [ "$(uci -q get 5gmodem.sms.storage_touched)" != 1 ]; then
 		_ss_me=$(sms_storage_capacity "$_ss_at" ME) || return $?
 		_ss_sm=$(sms_storage_capacity "$_ss_at" SM) || return $?
 		_ss_try=0
@@ -1707,6 +1757,10 @@ set_sms_storage() {
 	fi
 	_ss_m3=${_ss_st##*|}
 	if [ -n "$_ss_m3" ] && [ "$_ss_m3" != "$_ss_stg" ]; then
+		if [ "$_ss_m3" = SM ] && sms_sim_only_storage "$_ss_at"; then
+			[ "$(sms_apply_cpms "$_ss_at" SM)" = 'SM|SM' ]
+			return $?
+		fi
 		uci -q set "5gmodem.sms.storage=$_ss_m3"
 		uci -q commit 5gmodem
 		logger -t 5gmodem \

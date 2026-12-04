@@ -252,7 +252,7 @@ function createGPSClock(now) {
 
 return view.extend({
 	load: function() {
-		return fresh.check(40112, [ modemtabs, mutil ]).then(function() {
+		return fresh.check(40113, [ modemtabs, mutil ]).then(function() {
 			return L.resolveDefault(uci.load('5gmodem'));
 		});
 	},
@@ -351,12 +351,15 @@ return view.extend({
 			if (overlaysOn[key]) { if (!st.map.hasLayer(st[key])) { st[key].addTo(st.map); } }
 			else if (st.map.hasLayer(st[key])) { st.map.removeLayer(st[key]); }
 		}
-		st.measurements=measurementlayers.build({fetch:maplayers.tile,report:function(code,retryAfter){externalLayers.measurementStatus(code,retryAfter);}});
-		var externalLayers = maplayers.build({ measurements:st.measurements,onExplore: function() { setFollow(false); }, getServingCell: function() {
-			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args(['cached', '10'])), '{}').then(function(out) {
-				return mutil.fourcellsServingCell(JSON.parse(out || '{}'));
-			});
-		} });
+		var externalLayers = null;
+		if (maplayers.enabled) {
+			st.measurements = measurementlayers.build({ fetch: maplayers.tile, report: function(code, retryAfter) { externalLayers.measurementStatus(code, retryAfter); } });
+			externalLayers = maplayers.build({ measurements: st.measurements, onExplore: function() { setFollow(false); }, getServingCell: function() {
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args(['cached', '10'])), '{}').then(function(out) {
+					return mutil.fourcellsServingCell(JSON.parse(out || '{}'));
+				});
+			} });
+		}
 		st.terrain = terrainlayers.build();
 		st.vector = vectorlayers.build();
 		st.externalLayers = externalLayers;
@@ -375,8 +378,9 @@ return view.extend({
 				} });
 				input.checked = overlaysOn[o.key];
 				return E('label', {}, [ input, ' ', o.label ]);
-			}))), st.vector.node, st.terrain.node, externalLayers.node
+			}))), st.vector.node, st.terrain.node
 		]);
+		if (externalLayers) { mp.layers.appendChild(externalLayers.node); }
 		mp.layersButton = E('button', { 'type': 'button', 'class': 'tg-gps-layerbutton', 'title': _('Layers'), 'aria-label': _('Layers'), 'aria-expanded': 'false', 'aria-controls': '5gm-gps-layers',
 			'click': function() { setLayersOpen(mp.layersButton.getAttribute('aria-expanded') !== 'true'); } }, [
 			icon('layers', 18) ]);
@@ -695,8 +699,10 @@ return view.extend({
 				setMapStyle(mapKey, false);
 				st.line = lf.polyline(st.track, { 'color': '#1e88e5', 'weight': 3 }).addTo(st.map);
 				syncOverlay('line');
-				externalLayers.attach(st.map, lf);
-				st.measurements.attach(st.map,lf);
+				if (externalLayers) {
+					externalLayers.attach(st.map, lf);
+					st.measurements.attach(st.map, lf);
+				}
 				st.terrain.attach(st.map, lf);
 				var Ctl = lf.Control.extend({
 					options: { position: 'topright' },
@@ -733,13 +739,13 @@ return view.extend({
 			var j = st.positionUnavailable ? {} : (st.last || {});
 			if (!st.map) { return; }
 			if (j.lat == null || j.lon == null || !Number.isFinite(+j.lat) || !Number.isFinite(+j.lon) || !(+j.fix > 0)) {
-				externalLayers.setReceiverPosition(null);
+				if (externalLayers) { externalLayers.setReceiverPosition(null); }
 				if (st.marker) { st.map.removeLayer(st.marker); st.marker = null; }
 				if (st.ring) { st.map.removeLayer(st.ring); st.ring = null; }
 				return;
 			}
 			var lf = st.lf, ll = [ +j.lat, +j.lon ];
-			externalLayers.setReceiverPosition(ll);
+			if (externalLayers) { externalLayers.setReceiverPosition(ll); }
 			var h = num(j.hdop, 1);
 			if (h !== null && +h > 0) {
 				if (!st.ring) {
@@ -943,10 +949,12 @@ return view.extend({
 				if (st.clockTimer) { window.clearInterval(st.clockTimer); st.clockTimer = null; }
 				st.styleSerial = (st.styleSerial || 0) + 1;
 				if (st.resizeObserver) { st.resizeObserver.disconnect(); st.resizeObserver = null; }
-				externalLayers.destroy();
+				if (externalLayers) {
+					externalLayers.destroy();
+					st.measurements.destroy();
+				}
 				st.terrain.destroy();
 				st.vector.destroy();
-				st.measurements.destroy();
 				if (st.map) { st.map.remove(); st.map = null; }
 				return;
 			}
@@ -954,13 +962,13 @@ return view.extend({
 			if (document.hidden || st.busy) { next(); return; }
 			// an answer for the modem shown before an in-place switch must not paint over the new one
 			var forPath = pageModemPath;
-			externalLayers.updateServingCell();
+			if (externalLayers) { externalLayers.updateServingCell(); }
 			run([ 'status' ]).then(function(j) { if (forPath === pageModemPath) { return show(j); } }).finally(next);
 		}
 
 		window.__5gmInPlaceSwitch = function(path) {
 			pageModemPath = String(path || '');
-			externalLayers.modemChanged();
+			if (externalLayers) { externalLayers.modemChanged(); }
 			st.track = []; st.last = null; st.centered = false;
 			updateAt = 0; updatePeriod = 0; updateBox.hidden = true;
 			gpsClock.sample(null);paintClock();

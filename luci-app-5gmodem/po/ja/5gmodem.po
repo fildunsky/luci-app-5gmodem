@@ -7796,3 +7796,6 @@ msgstr "地図用プロキシ経由で接続できませんでした。"
 
 msgid "Enter a proxy URL with a port and no credentials."
 msgstr "ポートを含み、認証情報を含まないプロキシ URL を入力してください。"
+
+msgid "Log out"
+msgstr "ログアウト"
