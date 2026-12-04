@@ -7784,3 +7784,15 @@ msgstr "Pengukuran sel tetangga dengan PCI dan EARFCN yang sama"
 
 msgid "Serving tower"
 msgstr "Menara yang melayani"
+
+msgid "Map proxy"
+msgstr "Proksi peta"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "Proksi HTTP, HTTPS, atau SOCKS untuk 4Cells dan Speedmetrics. Kosongkan untuk menggunakan koneksi bawaan."
+
+msgid "Could not connect through the map proxy."
+msgstr "Tidak dapat terhubung melalui proksi peta."
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "Masukkan URL proksi dengan port tanpa kredensial."

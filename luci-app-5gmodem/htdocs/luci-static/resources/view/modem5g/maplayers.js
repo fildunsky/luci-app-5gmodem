@@ -332,6 +332,7 @@ return baseclass.extend({
 			return ({ zoom_in: _('Zoom in to load external layers.'), sign_in_required: _('Sign in under Settings → Telemetry.'),
 				busy: _('An account operation is already running.'), rate_limited: _('Too many requests. Try again later.'),
 				access_denied: _('The service denied access. Layer requests are paused.'),
+				proxy_failed: _('Could not connect through the map proxy.'),
 				provider_paused: _('Layer requests are temporarily paused after a service error.'),
 				unexpected_response: _('The service returned an unexpected page. Layer requests are paused.'),
 				curl_required: _('Install curl to connect to these services.') })[code] || _('Could not load the external layer.');

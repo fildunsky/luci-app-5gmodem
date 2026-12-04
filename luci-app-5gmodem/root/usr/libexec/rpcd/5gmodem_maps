@@ -9,6 +9,73 @@ RUNTIME_DIR=${MODEM5G_MAP_RUNTIME_DIR:-/tmp/5gmodem-private}
 RUNTIME=$RUNTIME_DIR/maps
 FOURCELLS_UA=luci-app-5gmodem
 
+maps_proxy=$(uci -q get '5gmodem.@5gmodem[0].maps_proxy' 2>/dev/null)
+if [ -n "$maps_proxy" ]; then
+	export https_proxy="$maps_proxy" HTTPS_PROXY="$maps_proxy"
+	export no_proxy= NO_PROXY=
+fi
+
+maps_curl() {
+	local stage="$1" output rc=0 http log_rc
+	shift
+	# Disable curlrc for an explicit proxy so its per-request rules cannot bypass it.
+	[ -z "$maps_proxy" ] || set -- -q "$@"
+	output=$(curl "$@" 2>/dev/null) || rc=$?
+	log_rc=$rc
+	if [ "$stage" = tiles ]; then
+		# Batch write-out reports the status of each transfer, even when curl exits zero.
+		set -- $(printf '%s\n' "$output" | awk 'NF == 3 && $2 ~ /^[0-9][0-9][0-9]$/ &&
+			$3 ~ /^[0-9]+$/ && ($2 != 200 || $3 != 0) { print $2, $3; exit }')
+		http=${1:-200}; log_rc=${2:-$rc}
+		[ "$#" -ne 0 ] || [ "$rc" = 0 ] || http=000
+	else
+		case "$output" in [0-9][0-9][0-9]) http=$output ;; *) http=000 ;; esac
+	fi
+	case "$log_rc:$http" in 0:2??) ;; *) logger -t 5gmodem "maps: $stage curl=$log_rc http=$http" 2>/dev/null ;; esac
+	printf '%s\n' "$output"
+	return "$rc"
+}
+
+network_error() {
+	case "$maps_proxy:${1:-000}" in
+		?*:000|?*:407) printf '%s' proxy_failed ;;
+		*) printf '%s' network ;;
+	esac
+}
+
+save_proxy() {
+	local input kind proxy section
+	IFS= read -r input
+	work=$(mktemp -d "$RUNTIME/proxy.XXXXXX") || { reply_error storage; return; }
+	printf '%s\n' "$input" > "$work/request.json" || { reply_error storage; return; }
+	maps_json_file "$work/request.json" 2>/dev/null || { reply_error proxy_invalid; return; }
+	json_get_type kind proxy
+	[ "$kind" = string ] || { reply_error proxy_invalid; return; }
+	json_get_var proxy proxy
+	if [ -n "$proxy" ]; then
+		# Only endpoints are accepted. This option is included in ordinary UCI backups.
+		case "$proxy" in *[!A-Za-z0-9.:_/-\[\]]*) reply_error proxy_invalid; return ;; esac
+		[ "${#proxy}" -le 280 ] && printf '%s\n' "$proxy" | awk '
+			/^(https?|socks4a?|socks5h?):\/\/([A-Za-z0-9_.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]+$/ {
+				port = $0; sub(/^.*:/, "", port)
+				ok = length(port) <= 5 && port+0 >= 1 && port+0 <= 65535
+			}
+			END { exit !ok }' || { reply_error proxy_invalid; return; }
+	fi
+	[ "$maps_proxy" != "$proxy" ] || { account_status; return; }
+	section='5gmodem.@5gmodem[0].maps_proxy'
+	if [ -n "$proxy" ]; then
+		uci -q -P "$work" set "$section=$proxy" || { reply_error storage; return; }
+	else
+		uci -q -P "$work" delete "$section" || { reply_error storage; return; }
+	fi
+	# -P stages the change and disables commits. Read that delta with -p to commit it.
+	uci -q -p "$work" commit 5gmodem || { reply_error storage; return; }
+	rm -f "$RUNTIME/refresh-retry" "$RUNTIME/speedmetrics-retry"
+	maps_proxy=$proxy
+	account_status
+}
+
 maps_json_file() {
 	if command -v json_load_file >/dev/null 2>&1; then
 		json_load_file "$1"
@@ -59,7 +126,7 @@ fourcells_sign_headers() {
 	case "$expiry" in ''|*[!0-9]*) expiry=0 ;; esac
 	if [ "$binding" != "$cached_binding" ] || [ "$now" -ge "$expiry" ] \
 	   || ! printf '%s\n' "$seed" | grep -Eq '^[a-f0-9]{64}$'; then
-		http=$(curl --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 2097152 \
+		http=$(maps_curl sign --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 2097152 \
 			--user-agent "$FOURCELLS_UA" --header "@$work/header" --header 'Content-Type: application/json' \
 			--data '{}' --dump-header "$work/sign.headers" --output "$work/sign.json" \
 			--write-out '%{http_code}' https://4cells.ru:4444/api/security/sign 2>/dev/null) || http=000
@@ -70,7 +137,7 @@ fourcells_sign_headers() {
 				printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_fourcells"
 				sign_error=access_denied; [ "$http" = 429 ] && sign_error=rate_limited
 				return 1 ;;
-			*) return 1 ;;
+			*) sign_error=$(network_error "$http"); return 1 ;;
 		esac
 		[ "$(jsonfilter -i "$work/sign.json" -e '@.success' 2>/dev/null)" = true ] \
 			|| { sign_error=unexpected_response; return 1; }
@@ -220,7 +287,7 @@ ensure_fourcells_session() {
 	json_add_string userName "$username"
 	json_add_string refreshToken "$refresh"
 	json_dump > "$work/refresh.request"
-	http=$(curl --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \
+	http=$(maps_curl refresh --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \
 		--user-agent "$FOURCELLS_UA" --header 'Content-Type: application/json' \
 		--data-binary "@$work/refresh.request" --output "$work/refresh.reply" \
 		--write-out '%{http_code}' https://4cells.ru:4444/api/auth/refresh 2>/dev/null) || http=000
@@ -252,7 +319,7 @@ ensure_fourcells_session() {
 				return 0
 			fi ;;
 		429) session_error=rate_limited; printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_fourcells" ;;
-		*) session_error=network ;;
+		*) session_error=$(network_error "$http") ;;
 	esac
 	printf '%s %s\n' "$((now+60))" "$session_error" > "$RUNTIME/refresh-retry"
 	return 1
@@ -275,6 +342,7 @@ account_status() {
 	fi
 	json_init
 	json_add_boolean ok 1
+	json_add_string proxy "$maps_proxy"
 	json_add_boolean configured "$configured"
 	json_add_string login "$login"
 	json_add_string speedmetrics_login "$speed_login"
@@ -349,10 +417,11 @@ authenticate() {
 		speedmetrics) url=https://speedmetrics.ru/api/v1/speed_web/login ;;
 	esac
 	# Body and replies are private files; curl's argv contains no credentials/tokens.
-	http=$(curl --silent --proto '=https' --connect-timeout 6 --max-time 18 \
+	http=$(maps_curl login-$service --silent --proto '=https' --connect-timeout 6 --max-time 18 \
 		--header 'Content-Type: application/json' --data-binary "@$work/request.json" \
 		--cookie-jar "$work/$service.cookie" --output "$work/$service.reply" \
 		--write-out '%{http_code}' "$url" 2>/dev/null) || http=000
+	result=$(network_error "$http")
 	case "$http" in
 		401|403) result=rejected ;;
 		429) result=rate_limited ;;
@@ -530,7 +599,7 @@ map_layers() {
 			set -- "$@" --user-agent "$FOURCELLS_UA" --header "@$work/header" ;;
 		towers|speed) set -- "$@" --cookie "$work/speedmetrics.cookie" ;;
 	esac
-	http=$(curl "$@" --output "$work/data.json" --write-out '%{http_code}' "$url" 2>/dev/null) || http=000
+	http=$(maps_curl "layers-$kind" "$@" --output "$work/data.json" --write-out '%{http_code}' "$url" 2>/dev/null) || http=000
 	rm -f "$RUNTIME/pause_reason_$service"
 	case "$http" in
 		401)
@@ -552,7 +621,7 @@ map_layers() {
 				done
 				emit_map_data "$work/data.json"
 			else printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_$service"; reply_error unexpected_response; fi ;;
-		*) reply_error network ;;
+		*) reply_error "$(network_error "$http")" ;;
 	esac
 }
 
@@ -587,7 +656,7 @@ map_tile() {
 	[ -n "$token" ] || { reply_error sign_in_required; return; }
 	printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
 	# The web client's image fetch uses Bearer auth on the main origin.
-	http=$(curl --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 524288 \
+	http=$(maps_curl tile --silent --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 524288 \
 		--user-agent "$FOURCELLS_UA" --header "@$work/header" --output "$work/tile.png" \
 		--write-out '%{http_code}' "$url" 2>/dev/null) || http=000
 	case "$http" in
@@ -603,7 +672,7 @@ map_tile() {
 		403|429)
 			printf '%s\n' "$((now+1800))" > "$RUNTIME/pause_fourcells"
 			[ "$http" = 429 ] && reply_error rate_limited || reply_error access_denied ;;
-		*) reply_error network ;;
+		*) reply_error "$(network_error "$http")" ;;
 	esac
 }
 
@@ -694,7 +763,7 @@ EOF
 			# Older curl also keeps one TLS session by running its URL list serially.
 			[ "$single_host" != 1 ] || set -- "$@" --parallel --parallel-max 3 --parallel-max-host 1
 		fi
-		curl "$@" --config "$work/curl.conf" > "$work/status" 2>/dev/null || :
+		maps_curl tiles "$@" --config "$work/curl.conf" > "$work/status" 2>/dev/null || :
 		# A failed tile does not discard other completed transfers in the batch.
 		if awk '$2==429 {found=1} END {exit !found}' "$work/status"; then error=rate_limited
 		elif awk '$2==403 {found=1} END {exit !found}' "$work/status"; then error=access_denied
@@ -713,7 +782,7 @@ EOF
 				cache_store "$RUNTIME/tile-$key" "$work/$i.png" "$key"
 				emit_map_tile "$work/$i.png" > "$work/$i.result"
 			else
-				error=network; [ "$code" != 200 ] || [ "$transfer_exit" != 0 ] || error=unexpected_response
+				error=$(network_error "$code"); [ "$code" != 200 ] || [ "$transfer_exit" != 0 ] || error=unexpected_response
 				reply_error "$error" > "$work/$i.result"
 			fi
 		fi
@@ -761,14 +830,15 @@ EOF
 }
 
 case "$1" in
-	list) echo '{"status":{},"login":{"login":"str","password":"str","service":"str"},"layers":{"kind":"str","south":"str","west":"str","north":"str","east":"str","zoom":"str","operator":"str","technology":"str"},"tile":{"x":"str","y":"str","zoom":"str","operator":"str","technology":"str"},"tiles":{"tiles":"str","zoom":"str","operator":"str","technology":"str"}}' ;;
+	list) echo '{"status":{},"login":{"login":"str","password":"str","service":"str"},"set_proxy":{"proxy":"str"},"layers":{"kind":"str","south":"str","west":"str","north":"str","east":"str","zoom":"str","operator":"str","technology":"str"},"tile":{"x":"str","y":"str","zoom":"str","operator":"str","technology":"str"},"tiles":{"tiles":"str","zoom":"str","operator":"str","technology":"str"}}' ;;
 	call)
 		case "$2" in
 			status) account_status ;;
-			login|layers|tile|tiles)
+			login|set_proxy|layers|tile|tiles)
 				acquire_lock "$2" || { reply_error busy; exit 0; }
 				case "$2" in
 					login) login_account ;;
+					set_proxy) save_proxy ;;
 					layers) map_request map_layers ;;
 					tile) map_request map_tile ;;
 					tiles) map_request map_tiles ;;

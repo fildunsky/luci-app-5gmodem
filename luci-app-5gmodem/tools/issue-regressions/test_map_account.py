@@ -46,6 +46,10 @@ if a==['--help','all']:
 if a==['--version']:
     print('Features: HTTP2'); sys.exit(0)
 with open(os.environ['REQUEST_LOG'], 'a') as f: f.write(json.dumps(a)+'\n')
+if 'EXPECTED_PROXY' in os.environ:
+    assert os.environ.get('https_proxy') == os.environ.get('HTTPS_PROXY') == os.environ['EXPECTED_PROXY']
+    assert os.environ.get('no_proxy') == os.environ.get('NO_PROXY') == os.environ['EXPECTED_NO_PROXY']
+    assert (a[0] == '-q') == (os.environ['EXPECTED_NO_PROXY'] == '')
 assert not any('fixture-secret' in x for x in a), 'password in curl argv'
 service='fourcells' if '4cells.ru:' in a[-1] else 'speedmetrics'
 mode=os.environ.get('SCENARIO','ok')
@@ -125,6 +129,24 @@ class MapAccountTests(unittest.TestCase):
         curl = self.directory / 'bin/curl'
         curl.write_text(CURL)
         curl.chmod(0o755)
+        uci = self.directory / 'bin/uci'
+        uci.write_text("""#!/bin/sh
+[ "$1" = -q ] || exit 1
+shift
+mode=$1
+case "$mode" in -P|-p) delta=$2; shift 2 ;; esac
+case "$1" in
+    get) cat "$PROXY_CONFIG" ;;
+    set) printf '%s\\n' "${2#*=}" > "$delta/proxy" ;;
+    delete) : > "$delta/proxy" ;;
+    commit) [ "$mode" = -p ] && cp "$delta/proxy" "$PROXY_CONFIG" ;;
+    *) exit 1 ;;
+esac
+""")
+        uci.chmod(0o755)
+        logger = self.directory / 'bin/logger'
+        logger.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MAP_LOG"\n')
+        logger.chmod(0o755)
         jsonfilter = self.directory / 'bin/jsonfilter'
         jsonfilter.write_text("""#!/usr/bin/env python3
 import json,sys
@@ -141,6 +163,8 @@ print(str(value).lower() if isinstance(value,bool) else value)
         self.script.write_text(BACKEND.read_text())
         self.env = dict(os.environ, PATH=str(self.directory / 'bin') + ':' + os.environ['PATH'],
                         REQUEST_LOG=str(self.directory / 'requests'),
+                        PROXY_CONFIG=str(self.directory / 'proxy-config'),
+                        MAP_LOG=str(self.directory / 'map-log'),
                         MODEM5G_MAP_JSHN=str(self.directory / 'jshn.sh'),
                         MODEM5G_MAP_ACCOUNT_DIR=str(self.account.parent),
                         MODEM5G_MAP_RUNTIME_DIR=str(self.directory))
@@ -155,6 +179,45 @@ print(str(value).lower() if isinstance(value,bool) else value)
 
     def login(self, login='fixture@example.invalid', password='fixture-secret', scenario='ok'):
         return self.call('login', dict(login=login, password=password), scenario=scenario)
+
+    def test_explicit_proxy_covers_all_map_requests_and_can_be_cleared(self):
+        inherited = 'http://inherited.invalid:8080'
+        proxy = 'socks5h://[::1]:1081'
+        self.env.update(https_proxy=inherited, HTTPS_PROXY=inherited, no_proxy='*', NO_PROXY='*',
+                        EXPECTED_PROXY=proxy, EXPECTED_NO_PROXY='')
+        saved = self.call('set_proxy', {'proxy': proxy})
+        self.assertTrue(saved['ok'], saved)
+        self.assertEqual(self.call('status')['proxy'], proxy)
+        self.assertTrue(self.login()['ok'])
+        self.expire_session()
+        viewport = dict(south='1', west='2', north='1.1', east='2.1', zoom='16')
+        cell = dict(operator='001001', technology='lte')
+        self.assertTrue(self.call('layers', dict(viewport, **cell, kind='fourcells'))['ok'])
+        self.assertTrue(self.call('layers', dict(viewport, kind='speed'))['ok'])
+        self.assertTrue(self.call('layers', {'kind': 'operators'})['ok'])
+        self.assertTrue(self.call('tile', dict(cell, x='1', y='2', zoom='16'))['ok'])
+        self.assertTrue(self.call('tiles', dict(cell, tiles='2:2,3:2', zoom='16'))['tiles']['3:2']['ok'])
+        self.assertTrue(self.call('set_proxy', {'proxy': ''})['ok'])
+        self.assertEqual(self.call('status')['proxy'], '')
+        self.env.update(EXPECTED_PROXY=inherited, EXPECTED_NO_PROXY='*')
+        self.assertTrue(self.login()['ok'])
+
+    def test_invalid_proxy_keeps_configuration_and_unreachable_proxy_is_reported(self):
+        proxy = 'http://router.invalid:8789'
+        self.assertTrue(self.call('set_proxy', {'proxy': proxy})['ok'])
+        for invalid in ('http://user:pass@router.invalid:7895', 'file:///tmp/test',
+                        'http://router.invalid:65536', proxy + '\nhttps://else.invalid:443'):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.call('set_proxy', {'proxy': invalid})['error'], 'proxy_invalid')
+        self.assertEqual(self.call('status')['proxy'], proxy)
+        self.assertEqual(self.login(scenario='network')['error'], 'proxy_failed')
+        requests = [json.loads(line) for line in (self.directory / 'requests').read_text().splitlines()]
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(argv[0] == '-q' for argv in requests))
+        logs = (self.directory / 'map-log').read_text()
+        self.assertIn('maps: login-fourcells curl=28 http=000', logs)
+        self.assertNotIn(proxy, logs)
+        self.assertNotIn('fixture-secret', logs)
 
     def expire_session(self):
         import base64,time
@@ -280,7 +343,7 @@ print(str(value).lower() if isinstance(value,bool) else value)
     def test_only_admin_acl_and_preserved_configuration(self):
         acl = json.loads((ROOT / 'root/usr/share/rpcd/acl.d/luci-app-5gmodem.json').read_text())['luci-app-5gmodem']
         self.assertEqual(acl['read']['ubus']['5gmodem_maps'], ['status'])
-        self.assertEqual(acl['write']['ubus']['5gmodem_maps'], ['login', 'layers', 'tile', 'tiles'])
+        self.assertEqual(acl['write']['ubus']['5gmodem_maps'], ['login', 'set_proxy', 'layers', 'tile', 'tiles'])
         public = (ROOT / 'root/usr/share/rpcd/acl.d/luci-app-5gmodem-api.json').read_text()
         self.assertNotIn('5gmodem_maps', public)
         self.assertIn('/etc/5gmodem-private/maps.json', (ROOT / 'Makefile').read_text())

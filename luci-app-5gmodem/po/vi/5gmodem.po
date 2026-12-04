@@ -7784,3 +7784,15 @@ msgstr "Kết quả đo từ ô lân cận có cùng PCI và EARFCN"
 
 msgid "Serving tower"
 msgstr "Trạm đang phục vụ"
+
+msgid "Map proxy"
+msgstr "Proxy bản đồ"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "Proxy HTTP, HTTPS hoặc SOCKS cho 4Cells và Speedmetrics. Để trống để dùng kết nối mặc định."
+
+msgid "Could not connect through the map proxy."
+msgstr "Không thể kết nối qua proxy bản đồ."
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "Nhập URL proxy có cổng và không chứa thông tin xác thực."

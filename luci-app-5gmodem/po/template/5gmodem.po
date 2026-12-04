@@ -2198,3 +2198,15 @@ msgstr ""
 
 msgid "Serving tower"
 msgstr ""
+
+msgid "Map proxy"
+msgstr ""
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr ""
+
+msgid "Could not connect through the map proxy."
+msgstr ""
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr ""
