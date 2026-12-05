@@ -23,6 +23,7 @@ USSD = THREE_GPP + ".Ussd"
 LOCATION = MODEM + ".Location"
 SMS = BUS_NAME + ".Sms"
 BEARER = BUS_NAME + ".Bearer"
+SIM_MISSING = 2  # MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
 ANDROID = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
 
 LTE = (1 << 14) | (1 << 16) | (1 << 17)
@@ -114,6 +115,23 @@ class ModemManager:
         objects, = self.call(ROOT, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
         return objects
 
+    def properties(self, path, interface):
+        props, = self.call(path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (interface,)))
+        return props
+
+    def read_sms(self, path, limit=30):
+        messages, = self.call(path, MESSAGING, "List")
+        rows = []
+        for message in messages[-limit:]:
+            try:
+                sms = self.properties(message, SMS)
+            except GLib.Error:
+                continue
+            if sms.get("State") == 2:
+                continue
+            rows.append({"number": sms.get("Number", ""), "text": sms.get("Text", ""), "time": sms.get("Timestamp", "")})
+        return sorted(rows, key=lambda row: row["time"], reverse=True)
+
     def read(self, *, configure_signal=False, signal_only=False):
         objects = self.objects()
         self.polling_paths.intersection_update(objects)
@@ -137,6 +155,13 @@ class ModemManager:
             item.update(id="mm:" + path, transport="mm",
                         statistics_id="mm:" + str(modem.get("DeviceIdentifier") or path))
             if not signal_only:
+                item["primary_port"] = modem.get("PrimaryPort")
+                item["sim_state"] = (
+                    "absent" if modem.get("StateFailedReason") == SIM_MISSING else
+                    "locked" if modem.get("State") == 2 else
+                    "ready" if modem.get("Sim") not in (None, "/") and modem.get("State", 0) >= 3 else
+                    "unknown"
+                )
                 port = Path(modem.get("Physdev") or modem["Device"]).resolve()
                 try:
                     usb_id = ":".join((port / key).read_text().strip()
@@ -144,6 +169,9 @@ class ModemManager:
                 except OSError:
                     usb_id = None
                 sim = objects.get(modem.get("Sim"), {}).get(BUS_NAME + ".Sim", {})
+                item["home_plmn"] = sim.get("OperatorIdentifier")
+                item["operator_code"] = interfaces.get(THREE_GPP, {}).get("OperatorCode")
+                item["roaming"] = interfaces.get(THREE_GPP, {}).get("RegistrationState") == 5
                 checks = {
                     "gps": interfaces.get(LOCATION, {}).get("Capabilities", 0) & 6,
                     "sms_read": MESSAGING in interfaces, "sms_write": MESSAGING in interfaces,
@@ -159,13 +187,19 @@ class ModemManager:
                     "slots": [slot for slot, value in enumerate(modem.get("SimSlots", []), 1) if value != "/"],
                 }
                 for path_bearer in modem.get("Bearers", []):
-                    bearer = objects.get(path_bearer, {}).get(BEARER, {})
+                    bearer = objects.get(path_bearer, {}).get(BEARER)
+                    if bearer is None:
+                        try:
+                            bearer = self.properties(path_bearer, BEARER)
+                        except GLib.Error:
+                            continue
                     if bearer.get("Connected") and bearer.get("Interface"):
                         try:
                             network = interface_network(bearer["Interface"])
                         except (OSError, SubprocessError, ValueError):
                             continue
                         if network:
+                            network["bearer"] = path_bearer
                             stats = bearer.get("Stats", {})
                             if "duration" in stats:
                                 network["seconds"] = stats["duration"]

@@ -98,3 +98,32 @@ unguessable per-process path. The adapter translates a fixed set of LuCI and
 native operations to the platform services. The Linux provider returns snapshots
 with modems, capabilities, normalized radio values, optional telemetry and
 per-interface counters.
+
+## Almond+ LCD on Debian
+
+The installed LCD opens the 5gmodem widget grid from the **Modem** menu tile.
+Its status bar, pager, back button and screen saver belong to the Almond LCD
+shell. `almond-integrate.py` wires `almond-modem-page.uc` into that shell.
+Build the optional operator sprites from the project's SVGs with
+`almond-operator-icons.py`. The standalone `almond-lcd.py --windowed` is still
+available for testing away from the native screen.
+
+The SysV service `5gmodem-lcd-watchdog` runs the backend independently of the
+display. Its launcher can start PolicyKit and ModemManager on the Debian
+image. NetworkManager owns the mobile profile, APN and route metrics.
+The backend uses 5gmodem's APN files first, and leaves the wired route alone
+while both uplinks are healthy. A mobile metric or APN change may require
+one mobile-only reconnect on MBIM devices. The initial watchdog supports
+one USB modem, a wired WAN and IPv4 failover. It does not reboot hardware.
+
+On the Almond+ Debian test image, the HP lt4120 (03f0:9d1d) can enumerate as
+USB Ethernet. For a ModemManager test with this model, install
+`89-almond-lcd-lt4120.rules` under `/etc/udev/rules.d/`, reload the rules and
+reconnect the modem. The rule selects the modem's built-in MBIM USB
+configuration for this identifier only.
+
+The service replaces `/tmp/5gmodem/tele.json` atomically for the existing LCD
+widgets. A confirmed unplug writes an empty object. Display-only state and
+local SMS are kept separately under `/run/5gmodem-lcd`.
+Only reported values from the shared telemetry format are published. Traffic
+rates are bytes per second, derived from two samples of the same bearer link.

@@ -1,0 +1,27 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          5gmodem-lcd-watchdog
+# Required-Start:    $local_fs dbus
+# Required-Stop:     $local_fs dbus
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Maintain the mobile connection for the Almond LCD
+### END INIT INFO
+
+pid=/run/5gmodem-lcd-watchdog.pid
+case "$1" in
+    start)
+        start-stop-daemon --start --quiet --oknodo --background --make-pidfile \
+            --pidfile "$pid" --startas /usr/local/libexec/almond-5gmodem -- --watchdog
+        ;;
+    stop)
+        start-stop-daemon --stop --quiet --oknodo --pidfile "$pid" --retry TERM/10/KILL/2
+        rm -f "$pid"
+        ;;
+    restart|force-reload)
+        "$0" stop && "$0" start
+        ;;
+    *)
+        exit 2
+        ;;
+esac

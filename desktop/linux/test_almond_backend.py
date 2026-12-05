@@ -1,0 +1,118 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from almond_backend import AlmondBackend, NetworkError, Telemetry, automatic_apn
+from modem import MODEM, ModemManager
+
+
+MODEM_PATH = "/org/freedesktop/ModemManager1/Modem/1"
+ACTIVE_PATH = "/org/freedesktop/NetworkManager/ActiveConnection/1"
+MODEM_ID = "mm:" + MODEM_PATH
+MODEM_ROW = {"id": MODEM_ID, "primary_port": "cdc-wdm0", "sim_state": "ready", "state": "registered"}
+
+
+class AlmondBackendTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "tele.json"
+        self.backend = AlmondBackend(self.path)
+
+    def test_only_a_usb_modem_becomes_a_candidate_and_can_reappear(self):
+        manager = ModemManager()
+        unrelated = {"org.freedesktop.UDisks2.Block": {}}
+        cellular = {MODEM: {"Model": "Test modem", "Device": "/sys/usb", "PrimaryPort": "cdc-wdm0", "State": 8}}
+        states = [{}, {"/storage": unrelated}, {MODEM_PATH: cellular}, {}, {MODEM_PATH: cellular}]
+        with patch.object(manager, "objects", side_effect=states), patch("modem.usb_device", return_value=True):
+            self.assertEqual(manager.read(), [])
+            self.assertEqual(manager.read(), [])
+            self.assertEqual(manager.read()[0]["primary_port"], "cdc-wdm0")
+            self.assertEqual(manager.read(), [])
+            self.assertEqual(manager.read()[0]["id"], MODEM_ID)
+
+    def test_bearer_details_can_live_outside_the_modem_object_snapshot(self):
+        manager = ModemManager()
+        bearer = "/org/freedesktop/ModemManager1/Bearer/1"
+        objects = {MODEM_PATH: {MODEM: {"Device": "/sys/usb", "State": 11, "Bearers": [bearer]}}}
+        bearer_data = {"Connected": True, "Interface": "wwan0", "Stats": {"duration": 120}}
+        with (
+            patch.object(manager, "objects", return_value=objects),
+            patch.object(manager, "call", return_value=(bearer_data,)),
+            patch("modem.usb_device", return_value=True),
+            patch("modem.interface_network", return_value={"interface": "wwan0", "ipv4": "192.0.2.1"}),
+        ):
+            connection = manager.read()[0]["connection"]
+        self.assertEqual(connection["ipv4"], "192.0.2.1")
+        self.assertEqual(connection["seconds"], 120)
+
+    def test_telemetry_removes_stale_values_and_keeps_counters_in_bytes_per_second(self):
+        tele = Telemetry(self.path)
+        model = {**MODEM_ROW, "name": "Test modem", "mode": "5G | 4G", "signal": 0, "state": "connected",
+                 "phone": "000000000000000", "metrics": {"values": {"rsrp": -92.4, "sinr": 11.1}},
+                 "connection": {"interface": "wwan0", "rx_bytes": 100, "tx_bytes": 200}}
+        with patch("almond_backend.monotonic", side_effect=[10, 15, 20]):
+            tele.publish(model)
+            self.assertEqual(json.loads(self.path.read_text()),
+                             {"model": "Test modem", "sig": 0, "mode": "5G NSA", "sim_state": "ready",
+                              "rsrp": -92, "sinr": 11})
+            model["connection"].update(rx_bytes=200, tx_bytes=200)
+            tele.publish(model)
+            current = json.loads(self.path.read_text())
+            self.assertEqual((current["rx"], current["tx"]), (20, 0))
+            tele.publish(None)
+            self.assertEqual(json.loads(self.path.read_text()), {})
+            tele.publish(model)
+            self.assertNotIn("rx", json.loads(self.path.read_text()))
+
+    def test_connect_applies_metric_only_to_the_mobile_profile(self):
+        with patch.object(self.backend.mm, "read", return_value=[MODEM_ROW]), \
+                patch("almond_backend.nmcli", side_effect=[f"gsm\n{MODEM_PATH}\n", "", "", "", ""]) as nm:
+            self.backend.change_connection(MODEM_ID, True, "internet", 850)
+        create = nm.call_args_list[2].args
+        self.assertEqual(create[:8], ("connection", "add", "save", "yes", "type", "gsm", "ifname", "cdc-wdm0"))
+        self.assertEqual(create[-8:], ("gsm.apn", "internet", "gsm.auto-config", "no",
+                                       "ipv4.route-metric", "850", "ipv6.route-metric", "850"))
+        self.assertEqual(nm.call_args_list[3].args[-2:], ("ifname", "cdc-wdm0"))
+        self.assertEqual(nm.call_args.args[-2:], ("connection.autoconnect", "yes"))
+
+    def test_disconnect_targets_only_the_lcd_active_connection(self):
+        active = f"gsm\n{MODEM_PATH}\n{ACTIVE_PATH}"
+        with patch.object(self.backend.mm, "read", return_value=[MODEM_ROW]), \
+                patch("almond_backend.nmcli", side_effect=[active, "other-uuid"]) as nm:
+            with self.assertRaises(NetworkError):
+                self.backend.change_connection(MODEM_ID, False, "", 700)
+            self.assertEqual(nm.call_count, 2)
+        with patch.object(self.backend.mm, "read", return_value=[MODEM_ROW]), \
+                patch("almond_backend.cellular_device", return_value=("cdc-wdm0", ACTIVE_PATH, "ours", "ours")), \
+                patch("almond_backend.nmcli") as nm:
+            self.backend.change_connection(MODEM_ID, False, "", 700)
+            self.assertEqual(nm.call_args_list[0].args, ("connection", "modify", "uuid", "ours",
+                                                          "connection.autoconnect", "no"))
+            self.assertEqual(nm.call_args.args, ("connection", "down", "apath", ACTIVE_PATH))
+
+    def test_auto_apn_prefers_home_plmn_and_uses_project_override(self):
+        self.assertEqual(automatic_apn({"home_plmn": "25002", "operator_code": "25099", "roaming": True}), "internet")
+        self.assertEqual(automatic_apn({"operator_code": "25002", "roaming": True}), "")
+
+    def test_idle_modem_enables_radio_without_dialing_and_respects_wwan_switch(self):
+        state = {**MODEM_ROW, "state": "disabled"}
+        with patch("almond_backend.nmcli", side_effect=["disabled", "enabled"]) as nm, \
+                patch.object(self.backend.mm, "call") as call:
+            blocked = dict(state)
+            self.backend.prepare_radio(blocked)
+            self.assertTrue(blocked["radio_blocked"])
+            call.assert_not_called()
+            self.backend.prepare_radio(state)
+            self.assertEqual(state["state"], "enabling")
+            self.assertEqual(call.call_args.args[:3], (MODEM_PATH, MODEM, "Enable"))
+            self.assertEqual(call.call_args.args[3].unpack(), (True,))
+            self.backend.prepare_radio(state)
+            call.assert_called_once()
+            self.assertEqual([entry.args for entry in nm.call_args_list], [("radio", "wwan")] * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
