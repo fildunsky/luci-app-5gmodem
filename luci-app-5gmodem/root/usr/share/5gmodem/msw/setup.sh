@@ -124,7 +124,6 @@ setup_one_modem() {
 		fi
 		uci -q commit "$CFG"
 		"$RES/ensureports.sh" >/dev/null 2>&1
-		[ -n "$_made" ] && { ubus call network reload >/dev/null 2>&1; ifup "$_made" >/dev/null 2>&1; }
 		logger -t 5gmodem "autosetup: $P -> want_proto=$_wp port=${_mp:-?} -> ${_made:-fail}"
 		[ -n "$_made" ] && ( "$RES/modemswitch.sh" autoapn "$_made" ) >/dev/null 2>&1 </dev/null 8>&- 9>&- &
 		return 0
@@ -165,14 +164,11 @@ setup_one_modem() {
 		uci -q commit "$CFG"
 		"$RES/ensureports.sh" >/dev/null 2>&1
 		_fp_now="$(uci -q get "network.$_ex.proto")|$(uci -q get "network.$_ex.device")|$(uci -q get "network.$_ex.devpath")"
-		_fp_up=0
 		if [ "$_fp_was" != "$_fp_now" ] \
 		   || ! ubus -S call "network.interface.$_ex" status >/dev/null 2>&1; then
 			ubus call network reload >/dev/null 2>&1
-		elif [ "$(ubus -S call "network.interface.$_ex" status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]; then
-			_fp_up=1
 		fi
-		[ "$_fp_up" = 1 ] || ifup "$_ex" >/dev/null 2>&1
+		iface_up_or_dialing "$_ex" || ifup "$_ex" >/dev/null 2>&1
 		logger -t 5gmodem "autosetup: $P -> adopted existing $_ex"
 		( "$RES/modemswitch.sh" autoapn "$_ex" ) >/dev/null 2>&1 </dev/null 8>&- 9>&- &
 		return 0

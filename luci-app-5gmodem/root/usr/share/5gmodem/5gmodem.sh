@@ -2655,21 +2655,29 @@ if [ -n "$DEVICE" ] && [ "$REGOK" = 1 ]; then
 	case "$_AM_T" in ''|*[!0-9]*) _AM_T=0 ;; esac
 	if [ "$_AM_IP" != "${IPADDR:--}" ] || [ $(( $(uptime_s) - _AM_T )) -ge 300 ]; then
 		AMBRDL=""; AMBRUL=""; QCI=""
-		for _AM_C in $(sms_tool -d "$DEVICE" at "AT+CGACT?" 2>/dev/null | tr -d '\r' \
-			| sed -n 's/^+CGACT: *\([0-9]*\), *1.*/\1/p' | head -3); do
-			_AM_R=$(sms_tool -d "$DEVICE" at "AT+CGEQOSRDP=$_AM_C" 2>/dev/null | tr -d '\r' \
-				| sed -n 's/^+CGEQOSRDP: *//p' | head -1)
-			_AM_V=$(printf '%s' "$_AM_R" | awk -F, '{ gsub(/[ "]/, "")
-				if ($7 ~ /^[0-9]+$/ && $8 ~ /^[0-9]+$/ && $7 > 0 && $7 < 100000000)
-					printf "%.0f %.0f %s", $7 / 1000, $8 / 1000, $2 }')
-			[ -n "$_AM_V" ] || continue
-			read -r _AM_D _AM_U _AM_Q <<-EOF
-			$_AM_V
+		if [ "${_RM520:-0}" = 1 ]; then
+			_AM_APN=$(uci -q get "network.$SEC.apn")
+			read -r AMBRDL AMBRUL <<-EOF
+			$(_rm520_ambr "$_AM_APN")
 			EOF
-			if [ -z "$AMBRDL" ] || [ "$_AM_D" -gt "$AMBRDL" ]; then
-				AMBRDL="$_AM_D"; AMBRUL="$_AM_U"; QCI="$_AM_Q"
-			fi
-		done
+		fi
+		if [ -z "$AMBRDL" ]; then
+			for _AM_C in $(sms_tool -d "$DEVICE" at "AT+CGACT?" 2>/dev/null | tr -d '\r' \
+				| sed -n 's/^+CGACT: *\([0-9]*\), *1.*/\1/p' | head -3); do
+				_AM_R=$(sms_tool -d "$DEVICE" at "AT+CGEQOSRDP=$_AM_C" 2>/dev/null | tr -d '\r' \
+					| sed -n 's/^+CGEQOSRDP: *//p' | head -1)
+				_AM_V=$(printf '%s' "$_AM_R" | awk -F, '{ gsub(/[ "]/, "")
+					if ($7 ~ /^[0-9]+$/ && $8 ~ /^[0-9]+$/ && $7 > 0 && $7 < 100000000)
+						printf "%.0f %.0f %s", $7 / 1000, $8 / 1000, $2 }')
+				[ -n "$_AM_V" ] || continue
+				read -r _AM_D _AM_U _AM_Q <<-EOF
+				$_AM_V
+				EOF
+				if [ -z "$AMBRDL" ] || [ "$_AM_D" -gt "$AMBRDL" ]; then
+					AMBRDL="$_AM_D"; AMBRUL="$_AM_U"; QCI="$_AM_Q"
+				fi
+			done
+		fi
 		printf '%s %s %s %s %s\n' "$(uptime_s)" "${IPADDR:--}" "${AMBRDL:--}" "${AMBRUL:--}" "${QCI:--}" > "$_AM_F" 2>/dev/null
 	fi
 	[ "$AMBRDL" = "-" ] && AMBRDL=""

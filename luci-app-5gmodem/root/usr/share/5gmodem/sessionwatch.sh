@@ -57,6 +57,7 @@ _kill_stuck_uqmi() {
 		case "$_ku_st" in ''|*[!0-9]*) continue ;; esac
 		[ $((_ku_up - _ku_st / 100)) -ge 15 ] || continue
 		standby_active && return 0
+		_sw_iface_stopped "$2" || return 0
 		_ku_pid="${_ku_p#/proc/}"
 		_log "killing stuck uqmi $_ku_pid on $1 - it is holding the channel of a down interface"
 		kill -9 "$_ku_pid" 2>/dev/null
@@ -130,20 +131,81 @@ _revive() {
 	_rv_now=$(_now)
 	_rv_prev=$(cat "$_rv_f" 2>/dev/null)
 	case "$_rv_prev" in
-		''|*[!0-9]*) _rv_prev=0 ;;
+		''|*[!0-9]*) ;;
+		*)
+			if [ "$_rv_now" -ge "$_rv_prev" ] && [ $((_rv_now - _rv_prev)) -lt "$COOLDOWN" ]; then
+				_log "$1: $2 - last bring-up was $((_rv_now - _rv_prev))s ago, waiting"
+				return 0
+			fi ;;
 	esac
-	if [ $((_rv_now - _rv_prev)) -lt "$COOLDOWN" ]; then
-		_log "$1: $2 - last bring-up was $((_rv_now - _rv_prev))s ago, waiting"
-		return 0
-	fi
+	[ "$3" != start ] || _sw_iface_stopped "$1" || return 0
+	standby_active && return 0
+	iface_dialing "$1" && return 0
 	printf '%s' "$_rv_now" > "$_rv_f" 2>/dev/null
 	_log "$1: $2 - restarting"
-	standby_active || iface_up "$1"
+	if [ "$3" = start ]; then
+		ubus call network.interface up "{\"interface\":\"$1\"}" >/dev/null 2>&1
+	else
+		iface_up "$1"
+	fi
+}
+
+_sw_iface_stopped() {
+	local status
+	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
+	status=$(ifstatus "$1" 2>/dev/null) || return 1
+	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' 2>/dev/null)" = "false
+false" ]
+}
+
+_stray_iface_down() {
+	local status
+	status=$(ubus call "network.interface.$1" status 2>/dev/null) || return 1
+	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)" = "false
+false
+true" ]
 }
 
 _stray_redial() {
 	sleep 2
-	standby_active || [ -f "/tmp/5gmodem/simwait/$1" ] || ifup "$1"
+	if ! standby_active && [ ! -f "/tmp/5gmodem/simwait/$1" ] && _stray_iface_down "$1"; then
+		ifup "$1"
+	fi
+}
+
+_stray_ok() {
+	local stamp=/tmp/5gmodem/straykill now last
+	now=$(_now)
+	last=$(cat "$stamp" 2>/dev/null)
+	case "$last" in
+		''|*[!0-9]*) ;;
+		*) [ "$now" -lt "$last" ] || [ $((now - last)) -ge 120 ] || return 1 ;;
+	esac
+	printf '%s\n' "$now" > "$stamp"
+}
+
+_recover_stray_proxy() {
+	local iface client
+	standby_active && return 0
+	pidof ModemManager >/dev/null 2>&1 && return 0
+	pidof mbim-proxy qmi-proxy >/dev/null 2>&1 || return 0
+	uci -q show network 2>/dev/null | grep -qE "\.proto='?($(proto_re proxy))'?\$" && return 0
+	iface=$(uci -q get 5gmodem.@5gmodem[0].network)
+	[ -n "$iface" ] && [ ! -f "/tmp/5gmodem/simwait/$iface" ] || return 0
+	proto_in direct "$(uci -q get "network.$iface.proto" 2>/dev/null)" || return 0
+	# A proxy can remain after an earlier client exit. Only recover a stopped dial.
+	for client in lpac qmicli mbimcli umbim uqmi; do
+		pgrep -x "$client" >/dev/null 2>&1 && return 0
+	done
+	pgrep -f '[m]bim\.sh' >/dev/null 2>&1 && return 0
+	pgrep -f '[q]mi\.sh' >/dev/null 2>&1 && return 0
+	_stray_iface_down "$iface" && ! standby_active && _stray_ok || return 0
+	_log "a stray proxy is blocking the dial ($iface is down) - killing mbim/qmi-proxy"
+	killall mbim-proxy 2>/dev/null
+	killall qmi-proxy 2>/dev/null
+	if [ ! -f "/tmp/5gmodem/simwait/$iface" ] && _sw_sim_ready "$iface"; then
+		_stray_redial "$iface" >/dev/null 2>&1 </dev/null &
+	fi
 }
 
 _restart_interface() {
@@ -160,6 +222,11 @@ check_one() {
 	[ ! -f "/tmp/5gmodem/simwait/$_if" ] || return 0
 	if [ -f "/tmp/5gmodem/simwait/$_if.resume" ] && "$RES/simwait.sh" recovering "$_if"; then return 0; fi
 	_sw_st=$(ifstatus "$_if" 2>/dev/null)
+	case "$_sw_st" in
+		*'"pending": true'*)
+			rm -f "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_noip_$_if"
+			return 0 ;;
+	esac
 	case "$_sw_st" in
 		*'"up": true'*) : ;;
 		*)
@@ -185,8 +252,6 @@ check_one() {
 			fi
 			rm -f "/tmp/5gmodem/sw_noproto_$_if"
 			standby_active && return 0
-			proto_in uqmi "$_proto" && _kill_stuck_uqmi "$(uci -q get "network.$_if.device")"
-			case "$_sw_st" in *'"pending": true'*) return 0 ;; esac
 			if [ "$_proto" = modemmanager ] && case "$_sw_st" in *DISCONNECT_FAILED*) true ;; *) false ;; esac; then
 				standby_active && return 0
 				mm_ghost_bearer "$_if" "$("$RES/modemswitch.sh" mmindex "$_path" 2>/dev/null)"
@@ -195,6 +260,11 @@ check_one() {
 			_dflag="/tmp/5gmodem/sw_down_$_if"
 			if [ -f "$_dflag" ]; then
 				rm -f "$_dflag"
+				_sw_iface_stopped "$_if" || return 0
+				_sw_start=""
+				if proto_in direct "$_proto"; then
+					_sw_start=start
+				fi
 				if [ -n "$_port" ] && ! at_dialer_busy "$_port"; then
 					if proto_in at "$_proto"; then
 						_swcf="/tmp/5gmodem/sw_cops_$_if"
@@ -205,7 +275,8 @@ check_one() {
 							_swc=$(at_query "$_port" "AT+COPS?" 6 4 2>/dev/null 									| tr -d '\r' \
 								| sed -n 's/^+COPS: *\([0-9]*\).*/\1/p' | head -1)
 							if [ "$_swc" = "2" ]; then
-						standby_active && return 0
+									standby_active && return 0
+									_sw_iface_stopped "$_if" || return 0
 								_log "modem on $_if was deregistered by command (+COPS: 2) - re-enabling network search"
 								at_query "$_port" "AT+COPS=0" 20 4 >/dev/null 2>&1
 								printf '%s' "$_swnow" > "$_swcf" 2>/dev/null
@@ -217,17 +288,20 @@ check_one() {
 					_swd=$(uci -q get "network.$_if.device")
 					case "$_swd" in
 						/dev/*)
+							_kill_stuck_uqmi "$_swd" "$_if"
+							_sw_iface_stopped "$_if" || return 0
 							_sw_sim_ready "$_if" || return 0
 							if [ "$(_sw_run 8 uqmi -d "$_swd" --get-data-status \
 								| tr -d '"' | tr -d '[:space:]')" = "connected" ]; then
-							standby_active && return 0
+								standby_active && return 0
+								_sw_iface_stopped "$_if" || return 0
 								_log "$_if: session stuck \"connected\" while the interface is down - stopping it before bring-up"
 								_sw_run 10 uqmi -d "$_swd" --stop-network 0xffffffff --autoconnect >/dev/null 2>&1
 								sleep 2
 							fi ;;
 					esac
 				fi
-				_revive "$_if" "$_swwhy"
+				_revive "$_if" "$_swwhy" "$_sw_start"
 			else
 				: > "$_dflag"
 			fi
@@ -497,56 +571,10 @@ _start_protoguard() {
 
 case "$1" in
 	*)
-		_stray_ok() {
-			_so_f=/tmp/5gmodem/straykill
-			_so_now=$(cut -d. -f1 /proc/uptime)
-			_so_last=$(cat "$_so_f" 2>/dev/null)
-			case "$_so_last" in ''|*[!0-9]*) _so_last=0 ;; esac
-			[ $((_so_now - _so_last)) -ge 120 ] || return 1
-			printf '%s\n' "$_so_now" > "$_so_f"
-			return 0
-		}
-
 		_sweep_n=0
 		while :; do
 			_start_protoguard
-			if ! standby_active && ! pidof ModemManager >/dev/null 2>&1 \
-			   && ! uci -q show network 2>/dev/null | grep -qE "\.proto='?($(proto_re proxy))'?\$"; then
-				_ps_if=$(uci -q get 5gmodem.@5gmodem[0].network)
-				if [ ! -f "/tmp/5gmodem/simwait/$_ps_if" ] && proto_in direct "$(uci -q get "network.$_ps_if.proto" 2>/dev/null)"; then
-					if pidof mbim-proxy >/dev/null 2>&1 || pidof qmi-proxy >/dev/null 2>&1; then
-						if ubus call "network.interface.$_ps_if" status 2>/dev/null | grep -q '"up": true'; then
-							if pgrep -x lpac >/dev/null 2>&1 \
-							   || pgrep -x qmicli >/dev/null 2>&1 \
-							   || pgrep -x mbimcli >/dev/null 2>&1 \
-								   || standby_active \
-							   || ! _stray_ok; then
-								:
-							else
-								_log "a stray proxy sits on a direct channel ($_ps_if) - killing mbim/qmi-proxy and redialing"
-								killall mbim-proxy 2>/dev/null
-								killall qmi-proxy 2>/dev/null
-									_stray_redial "$_ps_if" >/dev/null 2>&1 </dev/null &
-							fi
-						elif ! pgrep -x lpac >/dev/null 2>&1 \
-						   && ! pgrep -x qmicli >/dev/null 2>&1 \
-						   && ! pgrep -x mbimcli >/dev/null 2>&1 \
-						   && ! pgrep -x umbim >/dev/null 2>&1 \
-						   && ! pgrep -x uqmi >/dev/null 2>&1 \
-						   && ! pgrep -f "[m]bim\.sh|[q]mi\.sh" >/dev/null 2>&1 \
-						   && ! ubus call "network.interface.$_ps_if" status 2>/dev/null | grep -q '"pending": true' \
-								   && ! standby_active \
-						   && _stray_ok; then
-							_log "a stray proxy is blocking the dial ($_ps_if is down) - killing mbim/qmi-proxy"
-							killall mbim-proxy 2>/dev/null
-							killall qmi-proxy 2>/dev/null
-							if [ ! -f "/tmp/5gmodem/simwait/$_ps_if" ] && _sw_sim_ready "$_ps_if"; then
-									_stray_redial "$_ps_if" >/dev/null 2>&1 </dev/null &
-							fi
-						fi
-					fi
-				fi
-			fi
+			_recover_stray_proxy
 			_sl=0
 			while [ "$_sl" -lt "$INTERVAL" ]; do
 				sleep 5

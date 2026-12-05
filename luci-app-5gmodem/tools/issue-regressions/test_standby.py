@@ -21,6 +21,8 @@ class Standby(unittest.TestCase):
             function('_heal_reconnect', 'health.sh'),
             r'''
 sleep() { [ "$PAUSE" != 1 ] || : > "$FLAG"; }
+_stray_iface_down() { return 0; }
+iface_dialing() { return 1; }
 ifdown() { echo "down $1"; }
 ifup() { echo "up $1"; }
 iface_up() { ifup "$1"; }

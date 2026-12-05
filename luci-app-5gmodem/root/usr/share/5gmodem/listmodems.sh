@@ -339,6 +339,19 @@ PORTREC_EOF
 		_opname=$(esc "$(cat "/tmp/5gmodem/op_$_opif" 2>/dev/null | tr -d '\n')")
 	[ -z "$_opname" ] && [ -n "$_opif" ] && [ -s "/tmp/5gmodem/netpri_op_$_opif" ] && \
 		_opname=$(esc "$(cat "/tmp/5gmodem/netpri_op_$_opif" 2>/dev/null | tr -d '\n')")
+	_opplmn=""
+	_opmetrics="/tmp/5gmodem/metrics_$(snap_key "$path").json"
+	if [ -s "$_opmetrics" ]; then
+		_opvisited=$(esc "$(jsonfilter -i "$_opmetrics" -e '@.operator_name' 2>/dev/null)")
+		case "$_opvisited" in -|--) _opvisited="" ;; esac
+		[ -n "$_opname" ] || _opname="$_opvisited"
+		# When the cached tab name denotes a different home brand, keep it independent
+		# of the visited network code.
+		if [ -z "$_opname" ] || [ "$_opname" = "$_opvisited" ]; then
+			_opplmn=$(jsonfilter -i "$_opmetrics" -e '@.operator_mcc' -e '@.operator_mnc' 2>/dev/null | tr -d '\n')
+			case "$_opplmn" in *[!0-9]*) _opplmn="" ;; esac
+		fi
+	fi
 	[ -n "$OUT" ] && OUT="$OUT,"
 	_alias=""
 	_myimei=$(uci -q get "5gmodem.$_sec.imei" 2>/dev/null)
@@ -370,7 +383,7 @@ PORTREC_EOF
 				fi ;;
 		esac
 	fi
-	OUT="$OUT{\"path\":\"$path\",\"vidpid\":\"$vp\",\"product\":\"$prod\",\"model\":\"$model\",\"alias\":\"$_alias\",\"serial\":\"$(esc "$(serial_of "$n")")\",\"operator\":\"$_opname\",\"tty\":[$ttys],\"wdm\":[$wdms],\"net\":[$nets]$_tx}"
+	OUT="$OUT{\"path\":\"$path\",\"vidpid\":\"$vp\",\"product\":\"$prod\",\"model\":\"$model\",\"alias\":\"$_alias\",\"serial\":\"$(esc "$(serial_of "$n")")\",\"operator\":\"$_opname\",\"operator_plmn\":\"$_opplmn\",\"tty\":[$ttys],\"wdm\":[$wdms],\"net\":[$nets]$_tx}"
 done
 OUT="[$OUT]"
 

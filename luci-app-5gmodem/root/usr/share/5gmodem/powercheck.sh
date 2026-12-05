@@ -6,40 +6,46 @@ PATHS=$("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[*].path' 2>/dev/null
 
 TOTAL=0
 COUNT=0
-SUSPECT=0
-WHO=""
+PRESENT=""
 
 for P in $PATHS; do
 	D="/sys/bus/usb/devices/$P"
 	[ -d "$D" ] || continue
 	COUNT=$((COUNT + 1))
+	PRESENT="$PRESENT $P"
 
 	MA=$(cat "$D/bMaxPower" 2>/dev/null | tr -cd '0-9')
 	[ -n "$MA" ] && TOTAL=$((TOTAL + MA))
-
-	for I in "$D"/*:*; do
-		[ -d "$I" ] || continue
-		[ "$(cat "$I/bInterfaceClass" 2>/dev/null)" = "02" ] || continue
-		if [ ! -e "$I/driver" ]; then
-			SUSPECT=1
-			WHO="$WHO $P"
-		fi
-	done
 done
 
+# An unbound USB network interface is normal with Ethernet data in RC mode.
+# Keep kernel faults visible even when the affected device has disappeared.
 NOW=$(cut -d. -f1 /proc/uptime 2>/dev/null)
-KERR=0
-if [ -n "$NOW" ]; then
-	RECENT=$(dmesg 2>/dev/null \
-		| grep -iE "error -71|Cannot enable|over-current" \
-		| sed -n 's/^\[ *\([0-9]\{1,\}\)\..*/\1/p' \
-		| tail -10 \
-		| awk -v now="$NOW" 'now - $1 <= 120 { c++ } END { print c + 0 }')
-	if [ "${RECENT:-0}" -gt 0 ]; then
-		KERR=1
-		SUSPECT=1
-	fi
-fi
-
-printf '{"modems":%d,"total_ma":%d,"kernel_errors":%d,"suspect":%d,"paths":"%s"}\n' \
-	"$COUNT" "$TOTAL" "$KERR" "$SUSPECT" "$(echo $WHO)"
+dmesg 2>/dev/null | awk -v now="$NOW" -v paths="$PRESENT" -v count="$COUNT" -v ma="$TOTAL" '
+	BEGIN { n = split(paths, modem, " ") }
+	now != "" && /^\[ *[0-9]+\.[0-9]+\] +/ {
+		line = tolower($0)
+		stamp = substr(line, 2) + 0
+		if (stamp > now + 1 || now - stamp > 120) next
+		sub(/^\[[^]]+\] +/, "", line)
+		if (line !~ /^(usb|hub) / || line !~ /error -71([^0-9]|$)|cannot enable|over-current/)
+			next
+		fault = 1
+		split(line, fields, " ")
+		path = fields[2]
+		sub(/:$/, "", path)
+		if (path ~ /^usb[0-9]+-port[0-9]+$/) {
+			sub(/^usb/, "", path)
+			sub(/-port/, "-", path)
+		} else if (path ~ /-port[0-9]+$/) {
+			sub(/-port/, ".", path)
+		}
+		for (i = 1; i <= n; i++)
+			if (modem[i] == path || index(modem[i], path ".") == 1) affected[i] = 1
+	}
+	END {
+		for (i = 1; i <= n; i++)
+			if (affected[i]) who = who (who == "" ? "" : " ") modem[i]
+		printf "{\"modems\":%d,\"total_ma\":%d,\"kernel_errors\":%d,\"suspect\":%d,\"paths\":\"%s\"}\n", count, ma, fault, fault, who
+	}
+'

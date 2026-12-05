@@ -14,7 +14,7 @@
 
 Старый обновлятор находит новые пакеты по привычным именам. При первом переходе он ещё не проверяет подпись издателя. Чтобы проверить подпись уже при первом обновлении, используйте команды ниже.
 
-Пакет 5gmodem также содержит проверенные открытые ключи. Если он установлен из доверенного стороннего репозитория или встроен в прошивку, после установки 5gmodem сам добавит ключ для своих обновлений. Источники пакетов прошивки при этом сохраняются.
+При установке и обновлении 5gmodem добавляет открытый ключ из пакета и подключает подписанный фид к системному менеджеру пакетов. Для автоматического подключения в opkg должна быть включена проверка подписей. Существующие записи репозиториев сохраняются.
 
 ### APK · OpenWrt 25.12
 
@@ -30,7 +30,9 @@
   mkdir -p /etc/apk/keys /etc/apk/repositories.d /etc/5gmodem/feed-apk
   cp "$work/5gmodem.pem" /etc/5gmodem/feed-apk/5gmodem.pem
   cp "$work/5gmodem.pem" /etc/apk/keys/5gmodem.pem
-  printf '%s\n' "$feed/apk/packages.adb" > /etc/apk/repositories.d/5gmodem.list
+  config=/etc/apk/repositories.d/customfeeds.list
+  grep -Fxqs "$feed/apk/packages.adb" "$config" ||
+    printf '\n%s\n' "$feed/apk/packages.adb" >> "$config"
   apk update
   apk add --upgrade luci-app-5gmodem
 )

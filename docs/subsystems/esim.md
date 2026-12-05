@@ -46,7 +46,7 @@ The list is a hint for tab visibility and for labelling an unvisited second slot
 - A node configured for netifd `qmi` or `qmiraw` uses lpac's `uqmi` backend, including when libqmi was selected manually. If `uqmi` or its lpac plugin is missing, use the AT bridge. This check applies while the link is down as well, since a proxy started between dial attempts can outlive lpac and block the next dial.
 - Auto for AT-class protocols (fibocom/atc/xmm/ncm/3g/wwan) is `bridge`, not lpac's native `at` driver. The native driver was tried for faster downloads on FM350 with patched lpac 2.3.x, but its persistent `at_expect` buffer desynchronises on long CGLA chains: `es10b_prepare_download` stalled exactly 240 s twice in a row. The only download verified end-to-end on FM350 (Tele2) went through the bridge. Native `at` stays available via `esim_apdu='at'`.
 - Old 2.1.x layout (no `/usr/lib/lpac/lpac`) supports only the bridge.
-- `wdm_backend` (mbim/qmi/uqmi) skips the AT-only preamble (live port, `AT+SIMTYPE`, CCHC cleanup, `find_port`), otherwise QMI modems without AT ports failed with "no AT port".
+- `wdm_backend` (mbim/qmi/uqmi) skips AT port discovery, so QMI modems without AT ports can read eSIM profiles.
 - `apduinfo` prints backend, manual/auto, node and its driver for diagnostic reports; without it "euicc_init -1" gave no clue which transport was used.
 
 ## cdc-wdm node resolution
@@ -119,7 +119,7 @@ The proxy is mandatory when MM runs or our interface is up. Otherwise we probe i
 
 The card has only a few logical channels. lpac opens one per operation and closes it on normal exit, but a killed lpac does not. After several aborted attempts the eUICC answers "no channel response received: SelectFailed" to everything.
 
-- AT path: `AT+CCHC=1..N` before every lpac run (`run_lpac`), before `find_port`, and once in `find_port`'s second pass (`free_channels`). Verified on FM350: closing all channels revives CCHO without a power cycle. Closing is done once per scan, not per port: 8 commands x 2 s x 7 ports was over a minute.
+- AT path: `AT+CCHC=1..N` before every lpac run (`run_lpac`) and on the second discovery pass (`free_channels`). On FM350, closing the channels revives CCHO without a power cycle.
 - cdc-wdm path: `_wdm_free_channels` closes channels via `qmicli --uim-close-logical-channel=<slot>,<ch>` (works on MBIM devices via `--device-open-mbim`). MV31-W cannot power-cycle the slot (QMI "NotSupported") and needed two reboots before this existed.
 - `run_lpac` (mbim branch) sends TERM first and waits 5 s before KILL, so lpac can close the ISD-R channel itself; channels are freed only if we had to kill.
 
@@ -130,11 +130,10 @@ The card has only a few logical channels. lpac opens one per operation and close
 - FM350 answers CCHO with a bare channel number (`1`) instead of `+CCHO: 1`; both forms are accepted (same as our lpac patch `0002-...bare-CCHO`).
 - Probe timeout is 2 s on the first pass (a port with eUICC answers instantly; 6 s x 7 ports froze the page), 6 s on the second pass after freeing channels.
 - The port cache is per modem path (`esim_port_<path>`). A single shared cache made a single-SIM SIM7600 report eSIM because a neighbouring FM350 had one on `/dev/ttyUSB1`.
-- `find_port` and `live_port` consider only tty of the target modem (registry / listmodems by USB path); `detect.sh` output is tried first only if it belongs to this modem. Otherwise `at_lock`, the liveness check, `AT+SIMTYPE?` and the CCHO probe could all hit the neighbour.
+- `find_port` and `live_port` use the target modem's TTYs from the registry or USB inventory. During discovery, the liveness check, the CCHO probe and channel cleanup use the same per-port lock.
 - The xmm/atc dial port is excluded (CCHO goes into the data channel and kills the session, seen on L860-GL with ttyACM0), unless it is the only tty. Logic mirrors `drop_dial_port` in lib.sh; esim.sh deliberately does not source lib.sh, so helpers like `at_query`/`qmicli_p` are not available here and calls to them silently did nothing in the past.
 - Sierra (`1199:*`): no CCHO/CCHC scan. On EM9190 the probe wedged the SIM subsystem until the card was physically reinserted; use QMI/MBIM.
-- `esim_active`: `AT+SIMTYPE?` is Fibocom-only. Other vendors are asked via QMI UIM for an active slot with `Is eUICC: yes` (MV31-W: "Physical slot 2: Is eUICC: yes, Slot status: active" while SIMTYPE is silent).
-- With the physical SIM slot active the ISD-R is unreachable on every port; `status-probe` returns `reason:"slot"` (from `simslot.sh status`) so the page offers a switch instead of "report your vid:pid".
+- A successful ISD-R probe confirms eUICC access even when the active slot is labelled SIM1. If another slot is labelled eSIM and the probe fails, `status-probe` returns `reason:"slot"` so the page offers a switch. This check skips the channel cleanup pass on the physical slot.
 - `at_bounded` wraps `sms_tool` (no timeout of its own, ~35 s on a silent port). The timer subshell must detach its fds, otherwise the orphan `sleep` keeps the caller's stdout open and rpcd/cgi-io waits for EOF.
 - The AT path takes `at_lock` for the whole lpac session: metrics polling hits the same FM350 port, and concurrent access broke the native driver ("Device not responding to AT commands", CGLA without answer). `_prelock` avoids releasing a lock held by a parent.
 

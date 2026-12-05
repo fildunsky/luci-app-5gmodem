@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/maplayers.js'), 'utf8');
+const accountSource = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/mapaccount.js'), 'utf8');
 const mutil = new Function('baseclass', 'icons', 'networkcard',
  fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/mutil.js'), 'utf8'))(
  {extend: x => x}, {}, {});
@@ -17,7 +18,7 @@ function fixture(response, options, stored = {}) {
  const win = { localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))}, clearTimeout: id => {timers.delete(id); cooldowns.delete(id);}, setTimeout: (fn, delay) => { (delay > 5000 ? cooldowns : timers).set(++serial, {fn,delay}); return serial; } };
  const widget = new Function('baseclass', 'rpc', 'window', 'E', 'L', '_', source)(
   {extend: x => x}, {declare: () => (...args) => { calls.push(args); return Promise.resolve(response(...args)); }},
-  win, element, {url: x => '/' + x}, s => s).build(options);
+  win, element, {url: x => '/' + x}, s => s).build({accountLayers: true, ...options});
  const map = {lines: new Set(), removeLayer(layer) {this.lines.delete(layer);}, zoom: 14, bounds: [1, 2, 1.1, 2.1], getZoom() {return this.zoom;}, getMaxZoom(){return 20;}, fitBounds(b,o){this.fitted={b,o};},
   latLngToLayerPoint(ll){const k=100000*2**(this.zoom-14);return {x:ll[1]*k,y:ll[0]*k};},
   layerPointToLatLng(p){const k=100000*2**(this.zoom-14);return {lat:p.y/k,lng:p.x/k};},
@@ -32,14 +33,45 @@ function fixture(response, options, stored = {}) {
  const checks=['Towers (4Cells)','Towers (Speedmetrics)','Speed measurements (Speedmetrics)','Measurements (4Cells)'].map(label=>allChecks.find(c=>c['aria-label']===label));
  const filters = widget.node.children.find(c => c.class === 'tg-gps-layerfilters');
  const hint = widget.node.children.find(c => c.tag === 'small');
- return {widget, calls, map, markers, groups, credits, filters, hint, listeners, storage,
+ return {widget, calls, map, markers, groups, credits, filters, hint, listeners, storage, checks,
   enable(i, on = true) {checks[i].checked = on; checks[i].change();},
   async flush() {const jobs = [...timers.values()]; timers.clear(); jobs.forEach(job => job.fn()); for (let i=0;i<8;i++) await settle();},
   resumeAfter(delay) {for(const [key, job] of cooldowns){if(job.delay===delay){cooldowns.delete(key);job.fn();}}},
   attach() {widget.attach(map, lf);} };
 }
 async function main() {
+ const accountCalls = [];
+ const account = new Function('baseclass', 'rpc', 'E', '_', accountSource)(
+  {extend: x => x}, {declare: ({method}) => async service => {
+   accountCalls.push([method, service]);
+   return method === 'status' ? {ok:true, configured:true, speedmetrics_configured:true} :
+    {ok:true, speedmetrics_configured:service === 'fourcells'};
+  }}, element, s => s).build();
+ const descendants = node => (!node || typeof node !== 'object') ? [] : [node, ...node.children.flatMap(descendants)];
+ const logoutButtons = () => descendants(account).filter(e => e.tag === 'button' && e.children[0] === 'Log out');
+ await settle();
+ assert.deepEqual(logoutButtons().map(e => e['aria-label']), ['Log out 4Cells', 'Log out Speedmetrics']);
+ assert.equal(descendants(account).filter(e => e.tag === 'input').length, 1, 'only the proxy field is present');
+ await logoutButtons()[0].click();
+ assert.deepEqual(logoutButtons().map(e => e['aria-label']), ['Log out Speedmetrics']);
+ await logoutButtons()[0].click();
+ assert.equal(logoutButtons().length, 0);
+ assert.deepEqual(accountCalls, [['status', undefined], ['logout', 'fourcells'], ['logout', 'speedmetrics']]);
+
  const compact = {cols:['lat','lon','dl','operator','unexpected'], dicts:{operator:['<img src=x onerror=alert(1)>']}, rows:[[1.05,2.05,80,0,'discard']]};
+ const saved = Object.fromEntries(['fourcells', 'trails', 'towers', 'speed'].map(k => ['5gmodem.gps.external.' + k, '1']));
+ saved['5gmodem.gps.external.operator'] = '001001';
+ const publicMap = fixture(kind => ({ok:true, data:kind === 'operators'
+  ? [{operators:[{internalCode:'001001',name:'Example network'}]}]
+  : {success:true,data:[{lat:1.05,lon:2.05,num:123,bands:'B3'}]}}), {accountLayers: undefined}, saved);
+ publicMap.attach(); await publicMap.flush();
+ await publicMap.flush();
+ assert.deepEqual(publicMap.checks.map(Boolean), [true, false, false, true]);
+ assert.equal(publicMap.widget.node.children.some(c => c.tag === 'a'), false);
+ assert.deepEqual(publicMap.calls.map(args => args[0]), ['operators', 'fourcells']);
+ assert.equal(publicMap.markers.length, 1);
+ assert.doesNotMatch([...publicMap.credits].join(), /Speedmetrics/);
+ assert.equal(publicMap.storage.get('5gmodem.gps.external.speed'), '1');
  let f = fixture(() => ({ok:true, data:compact}));
  f.attach(); await f.flush(); assert.equal(f.calls.length,0,'off by default means no external request');
  f.enable(2); await f.flush();

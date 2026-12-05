@@ -499,7 +499,7 @@ proto_fibocom_setup() {
 	local bdev
 	bdev=$(cat "/sys/bus/usb/devices/$usbpath/devnum" 2>/dev/null)
 	if { [ ! -e "$bmark" ] || [ "$(cat "$bmark" 2>/dev/null)" != "$bdev" ]; } && [ "$(uci -q get 5gmodem.@5gmodem[0].save_bands)" != "0" ]; then
-		local bsec="" bs bpath
+		local bsec="" bs bpath bmode=prepare brc bat
 		for bs in $(uci -q show 5gmodem 2>/dev/null \
 				| sed -n 's/^\(5gmodem\.m_[0-9A-Za-z_]*\)\.network=.*/\1/p'); do
 			[ "$(uci -q get "$bs.network")" = "$interface" ] || continue
@@ -508,9 +508,26 @@ proto_fibocom_setup() {
 		bpath=$(uci -q get "$bsec.path" 2>/dev/null)
 		[ -n "$bpath" ] || bpath="$usbpath"
 		if [ -n "$bpath" ] && [ -n "$(uci -q get "$bsec.save_band")$(uci -q get "$bsec.save_band5gnsa")$(uci -q get "$bsec.save_band5gsa")" ]; then
-			BANDS_ACTIVE_MODEM="$bpath" /usr/share/5gmodem/bands.sh restorebands prepare
-			[ "$?" = "0" ] && { bands_changed=1; R11E_CYCLED=1; }
-			: > "/tmp/5gmodem/bandrestore_$interface" 2>/dev/null
+			case "$(uci -q get "$bsec.vidpid")" in 0e8d:7126|0e8d:7127) bmode=prepare-fm350 ;; esac
+			(
+				if [ "$bmode" = prepare-fm350 ]; then
+					bat=$(uci -q get "$bsec.at_port")
+					# The child can use a separate AT port while the parent keeps the dial port.
+					if [ -n "$bat" ] && [ -n "$_AT_LOCK_HELD" ] && [ "${bat##*/}" != "$_AT_LOCK_HELD" ]; then
+						exec 8>&-
+						unset _AT_LOCK_HELD
+					fi
+				fi
+				BANDS_ACTIVE_MODEM="$bpath" /usr/share/5gmodem/bands.sh restorebands "$bmode"
+			)
+			brc=$?
+			case "$brc" in 0|5) bands_changed=1; R11E_CYCLED=1 ;; esac
+			if [ "$bmode" != prepare-fm350 ] || [ "$brc" = 0 ] || [ "$brc" = 3 ]; then
+				: > "/tmp/5gmodem/bandrestore_$interface" 2>/dev/null
+			else
+				rm -f "/tmp/5gmodem/bandrestore_$interface"
+				echo "fibocom[$$] saved masks not confirmed before dialing; retry on ifup"
+			fi
 		fi
 		echo "$bdev" > "$bmark" 2>/dev/null
 	fi

@@ -750,6 +750,16 @@ iface_hw_mac() {
 	return 1
 }
 
+iface_dialing() {
+	[ "$(ubus call "network.interface.$1" status 2>/dev/null \
+		| jsonfilter -e '@.pending' 2>/dev/null)" = true ]
+}
+
+iface_up_or_dialing() {
+	ubus call "network.interface.$1" status 2>/dev/null \
+		| jsonfilter -e '@.up' -e '@.pending' 2>/dev/null | grep -qx true
+}
+
 iface_up() {
 	[ -n "$1" ] || return 1
 	printf '%s' "$(date +%s 2>/dev/null)" > "/tmp/5gmodem/fibo_cold_$1" 2>/dev/null
@@ -815,8 +825,7 @@ mbim_lost_dns() {
 	_mld_c="/tmp/5gmodem/mbimdns.$_mld_if"
 	if [ -s "$_mld_c" ]; then
 		read -r _mld_ck _mld_cv < "$_mld_c"
-		if [ "$_mld_ck" = "$_mld_key" ]; then
-			[ "$_mld_cv" = - ] && return 1
+		if [ "$_mld_ck" = "$_mld_key" ] && [ -n "$_mld_cv" ] && [ "$_mld_cv" != - ]; then
 			printf '%s' "$_mld_cv"
 			return 0
 		fi
@@ -844,9 +853,11 @@ mbim_lost_dns() {
 		esac
 	done | awk '!seen[$0]++' | head -4 | tr '\n' ' ')
 	_mld_v=${_mld_v% }
-	mkdir -p /tmp/5gmodem
-	printf '%s %s\n' "$_mld_key" "${_mld_v:--}" > "$_mld_c"
+	# The ifup event can precede usable diagnostics or an available AT port.
+	# Cache successful lookups only so the child ifup or next watchdog round can retry.
 	[ -n "$_mld_v" ] || return 1
+	mkdir -p /tmp/5gmodem
+	printf '%s %s\n' "$_mld_key" "$_mld_v" > "$_mld_c"
 	printf '%s' "$_mld_v"
 }
 
@@ -861,9 +872,15 @@ mbim_dns_fix() {
 
 _mbim_dns_fix_l() {
 	_mdf_f=/tmp/resolv.conf.d/resolv.conf.auto
-	[ -f "$_mdf_f" ] || return 1
-	grep -qE "^# Interface $1(_[46])?\$" "$_mdf_f" && return 0
+	# netifd can leave the file absent when all interfaces lack DNS.
+	if [ -s "$_mdf_f" ] && awk -v iface="$1" '
+		$1 == "#" && $2 == "Interface" { match_iface = ($3 == iface || $3 == iface "_4" || $3 == iface "_6") }
+		match_iface && $1 == "nameserver" && NF >= 2 { found = 1; exit }
+		END { exit !found }' "$_mdf_f"; then
+		return 0
+	fi
 	_mdf_ns=$(mbim_lost_dns "$1") || return 1
+	mkdir -p "${_mdf_f%/*}" || return 1
 	{ printf '# Interface %s_4\n' "$1"; printf 'nameserver %s\n' $_mdf_ns; } >> "$_mdf_f" 2>/dev/null || return 1
 	killall -HUP dnsmasq 2>/dev/null
 	_mdf_m="/tmp/5gmodem/mbimdns.$1.logged"
@@ -1573,6 +1590,49 @@ sms_cpms_state() {
 	printf '%s|%s|%s\n' "$_cs_1" "$_cs_2" "$_cs_3"
 }
 
+# Limit selection only when an AT modem confirms SIM-only reception. Bind
+# the cached answer to the live tty node, which may be replaced on replug.
+sms_sim_only_storage() {
+	local port="$1" action="${2:-}" path identity cache old reply
+	is_devpath "$port" && [ -c "$port" ] || return 1
+	case "$port" in
+		/dev/wwan*at*) ;;
+		/dev/cdc-wdm*|/dev/wwan*) return 1 ;;
+	esac
+	cache="/tmp/5gmodem/sms-cpms-${port##*/}"
+	[ -f "$cache" ] || [ -n "$action" ] || return 1
+	identity=$(stat -Lc '%t:%T:%i' "$port" 2>/dev/null) || return 1
+	if [ -f "$cache" ] && read -r old < "$cache" && [ "$old" = "$identity" ]; then
+		return 0
+	fi
+	path=$(tty_usbpath "$port") || path=""
+	case "$action" in
+	learn)
+		# Only FM350 has a confirmed case of advertising ME but ignoring it
+		# after a full CPMS write. Other models require an explicit capability reply.
+		case "$(cat "/sys/bus/usb/devices/$path/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$path/idProduct" 2>/dev/null)" in
+			0e8d:7126|0e8d:7127) ;;
+			*) return 1 ;;
+		esac ;;
+	probe)
+		hl_web_port "$port" && return 1
+		[ -z "$path" ] || ! mm_assembling "$path" || return 1
+		command -v at_long_busy >/dev/null 2>&1 || . /usr/share/5gmodem/atlock.sh
+		at_long_busy "$port" && return 1
+		reply=$(at_query "$port" 'AT+CPMS=?' 4 2) || return 1
+		printf '%s\n' "$reply" | awk '
+			/^[[:space:]]*\+CPMS:/ {
+				sub(/^[[:space:]]*\+CPMS:/, ""); gsub(/[[:space:]]/, "")
+				if ($0 !~ /^\("[A-Z][A-Z]"(,"[A-Z][A-Z]")*\),\("[A-Z][A-Z]"(,"[A-Z][A-Z]")*\),\("SM"\)$/) next
+				split($0, groups, /\),\(/)
+				if (groups[1] ~ /"SM"/) supported = 1
+			}
+			END { exit !supported }' || return 1 ;;
+	*) return 1 ;;
+	esac
+	( umask 077; mkdir -p /tmp/5gmodem && printf '%s\n' "$identity" > "$cache.$$" && mv -f "$cache.$$" "$cache" ) 2>/dev/null
+}
+
 sms_apply_cpms() {
 	hl_web_port "$1" && return 1
 	_cp_p="$1"; _cp_s="$2"
@@ -1597,6 +1657,9 @@ sms_apply_cpms() {
 
 	_cp_st=$(sms_cpms_state "$_cp_p") || return 1
 	_cp_m1=${_cp_st%%|*}; _cp_m3=${_cp_st##*|}
+	if [ "$_cp_s:$_cp_m3" = ME:SM ]; then
+		case "$_cp_o" in *+CPMS:*) sms_sim_only_storage "$_cp_p" learn ;; esac
+	fi
 	if [ "$_cp_m1" != "$_cp_s" ]; then
 		logger -t 5gmodem "sms: modem rejected storage $_cp_s (still $_cp_st)"
 		return 1
@@ -1646,7 +1709,11 @@ set_sms_storage() {
 	_ss_stg=$(uci -q get 5gmodem.sms.storage)
 	_ss_alt=""
 
-	if [ "$(uci -q get 5gmodem.sms.storage_touched)" != 1 ]; then
+	if sms_sim_only_storage "$_ss_at" probe; then
+		# The configured preference is shared by other modems.
+		[ "$(sms_apply_cpms "$_ss_at" SM)" = 'SM|SM' ]
+		return $?
+	elif [ "$(uci -q get 5gmodem.sms.storage_touched)" != 1 ]; then
 		_ss_me=$(sms_storage_capacity "$_ss_at" ME) || return $?
 		_ss_sm=$(sms_storage_capacity "$_ss_at" SM) || return $?
 		_ss_try=0
@@ -1690,6 +1757,10 @@ set_sms_storage() {
 	fi
 	_ss_m3=${_ss_st##*|}
 	if [ -n "$_ss_m3" ] && [ "$_ss_m3" != "$_ss_stg" ]; then
+		if [ "$_ss_m3" = SM ] && sms_sim_only_storage "$_ss_at"; then
+			[ "$(sms_apply_cpms "$_ss_at" SM)" = 'SM|SM' ]
+			return $?
+		fi
 		uci -q set "5gmodem.sms.storage=$_ss_m3"
 		uci -q commit 5gmodem
 		logger -t 5gmodem \

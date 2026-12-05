@@ -29,6 +29,13 @@ class UpdateOffline(unittest.TestCase):
         self.assertEqual(lines[1], 'echo deps > "$STEP"')
         self.assertTrue(all(l.startswith(('apk_net', 'echo')) for l in lines[1:]), lines)
 
+    def test_signed_opkg_update_does_not_remove_the_installed_package_first(self):
+        install = 'run_install opkg install "$@"'
+        self.assertIn(install, SRC)
+        self.assertNotIn('--force-reinstall', SRC)
+        self.assertLess(SRC.index('ipk_manifest_verify ||'), SRC.index(install))
+        self.assertLess(SRC.index('package_verify "$F" "$NAME" ||'), SRC.index(install))
+
     def test_install_priority_preserves_arguments_and_failure_with_or_without_nice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -45,7 +52,7 @@ class UpdateOffline(unittest.TestCase):
             for has_nice in (True, False):
                 if not has_nice:
                     nice.unlink()
-                for command in ('apk add --no-network', 'opkg install --force-reinstall'):
+                for command in ('apk add --no-network', 'opkg install'):
                     with self.subTest(has_nice=has_nice, command=command):
                         calls.unlink(missing_ok=True)
                         source = function('run_install', 'update.sh')

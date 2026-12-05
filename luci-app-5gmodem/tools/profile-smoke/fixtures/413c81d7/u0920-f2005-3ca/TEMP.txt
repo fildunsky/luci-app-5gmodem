@@ -1,0 +1,5 @@
+xo_therm_buf:31
+ambient_therm:-40
+pa_therm1:35
+pa_therm2:125
+pa_therm3:125

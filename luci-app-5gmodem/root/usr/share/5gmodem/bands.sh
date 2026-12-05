@@ -1084,10 +1084,17 @@ if [ "$_bs_am" = ccci ]; then
 	esac
 fi
 . /usr/share/5gmodem/atlock.sh
-if [ -n "$_bs_at" ] && ! at_lock "$_bs_at" 15 && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" != hilink ]; then
+_bs_lock_wait=15
+case "$1:$2" in
+	restorebands:prepare-fm350) _bs_lock_wait=2 ;;
+	restorebands:retry-fm350) _bs_lock_wait=5 ;;
+esac
+if [ -n "$_bs_at" ] && ! at_lock "$_bs_at" "$_bs_lock_wait" && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" != hilink ]; then
 	case "$1" in
 		mgmtinfo|getmode|getsupportedmodes|getcelllock|applyresult) : ;;
-		restorebands) at_lock "$_bs_at" 45 || logger -t 5gmodem "bands: port $_bs_at still busy, restoring bands without the queue" ;;
+		restorebands)
+			case "$2" in prepare-fm350|retry-fm350) exit 4 ;; esac
+			at_lock "$_bs_at" 45 || logger -t 5gmodem "bands: port $_bs_at still busy, restoring bands without the queue" ;;
 		json)
 			_bs_cf="/tmp/5gmodem/bands_$_bs_am"
 			[ -s "$_bs_cf" ] && { cat "$_bs_cf"; [ -n "$_BJ_INNER" ] && exit 3; exit 0; }
@@ -1375,8 +1382,14 @@ if [ -n "$_PROFILE_LOADED" ]; then
 fi
 
 if [ -n "$_DEVICE" ] && [ "$_DEVICE" != "$_bs_at" ]; then
+	if [ "$1:$2" = restorebands:prepare-fm350 ] && [ -n "$_AT_LOCK_HELD" ]; then
+		# This lock may belong to the parent dialer. Retry with the resolved port on ifup.
+		exit 4
+	fi
 	at_unlock
-	at_lock "$_DEVICE" 15
+	if ! at_lock "$_DEVICE" "$_bs_lock_wait" && [ "$1:$2" = restorebands:retry-fm350 ]; then
+		exit 4
+	fi
 fi
 
 _PORT_OK=0
@@ -2061,18 +2074,22 @@ case $1 in
 		;;
 	"restorebands")
 		_rb_sec="m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g')"
-		_rb_changed=0; _rb_ulca=0
+		_rb_changed=0; _rb_ulca=0; _rb_failed=0
 		_rb_norm() { echo "$1" | tr ' ,' '\n\n' | grep -E '^[0-9]+$' | sort -n | uniq | tr '\n' ' ' | sed 's/ *$//'; }
 		_rb_one() {
 			_rb_saved=$(uci -q get "5gmodem.$_rb_sec.save_band$1")
 			_rb_savedn=$(_rb_norm "$_rb_saved")
 			[ -n "$_rb_savedn" ] || return 0
 			_rb_curn=$(_rb_norm "$("$2" 2>/dev/null)")
-			[ -n "$_rb_curn" ] || return 0
+			[ -n "$_rb_curn" ] || { _rb_failed=1; return 0; }
 			[ "$_rb_savedn" = "$_rb_curn" ] && return 0
-			"$3" "$_rb_saved" && _rb_changed=1
+			if "$3" "$_rb_saved"; then
+				_rb_changed=1
+			else
+				_rb_failed=1
+			fi
 		}
-		if [ "$2" = "prepare" ]; then
+		if [ "$2" = prepare ]; then
 			_pw=0
 			while [ "$_pw" -lt 15 ]; do
 				[ -n "$(_rb_norm "$(getbands 2>/dev/null)")" ] && break
@@ -2095,12 +2112,20 @@ case $1 in
 				_rb_ulca=1
 			fi
 		fi
-		if [ "$2" = "prepare" ]; then
+		if [ "$2" = prepare-fm350 ] && [ "$_rb_failed" = 1 ]; then
+			# Preserve the cold dial on a partial write and let ifup retry once.
+			[ "$_rb_changed" != 1 ] || exit 5
+			exit 4
+		fi
+		if [ "$2" = prepare ] || [ "$2" = prepare-fm350 ]; then
 			if [ "$_rb_changed" = 1 ]; then
 				logger -t 5gmodem "restorebands(prepare): mask written before dialing for $(active_modem)"
 				exit 0
 			fi
 			exit 3
+		fi
+		if [ "$2" = retry-fm350 ] && [ "$_rb_failed" = 1 ]; then
+			logger -t 5gmodem "restorebands: saved masks still unconfirmed after ifup for $(active_modem)"
 		fi
 		if [ "$_rb_changed" = 1 ]; then
 			logger -t 5gmodem "restorebands: saved bands restored for $(active_modem)"

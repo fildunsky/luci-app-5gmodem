@@ -7787,3 +7787,18 @@ msgstr "Trạm đang phục vụ"
 
 msgid "No default route"
 msgstr "Không có tuyến mặc định"
+
+msgid "Map proxy"
+msgstr "Proxy bản đồ"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "Proxy HTTP, HTTPS hoặc SOCKS cho 4Cells và Speedmetrics. Để trống để dùng kết nối mặc định."
+
+msgid "Could not connect through the map proxy."
+msgstr "Không thể kết nối qua proxy bản đồ."
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "Nhập URL proxy có cổng và không chứa thông tin xác thực."
+
+msgid "Log out"
+msgstr "Đăng xuất"

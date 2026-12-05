@@ -490,7 +490,12 @@ at_bounded() {
 	tr -d '\r' < "$_ao"; rm -f "$_ao"
 }
 
-port_ok() {
+port_ok() (
+	at_lock "$1" 2 || return 2
+	case "$3" in
+		liveness) "$RES/atprobe.sh" "$1" >/dev/null 2>&1 || return 3 ;;
+		cleanup) free_channels "$1" ;;
+	esac
 	_AID=$(uci -q get lpac.global.custom_isd_r_aid 2>/dev/null)
 	[ -n "$_AID" ] || _AID="A0000005591010FFFFFFFF8900000100"
 	_R=$(at_bounded "$1" "AT+CCHO=\"$_AID\"" "${2:-2}")
@@ -499,7 +504,7 @@ port_ok() {
 	[ -n "$_CH" ] || return 1
 	at_bounded "$1" "AT+CCHC=$_CH" 4 >/dev/null
 	return 0
-}
+)
 
 live_port() {
 	_LPR=$("$RES/registry.sh" active 2>/dev/null)
@@ -516,43 +521,8 @@ live_port() {
 	return 1
 }
 
-esim_active() {
-	T=$(at_bounded "$1" "AT+SIMTYPE?" 6 \
-		| sed -n 's/^+SIMTYPE: *\([0-9]\).*/\1/p' | head -1)
-	case "$T" in
-		1) return 0 ;;
-		0) return 1 ;;
-	esac
-	_ea_w=$(/usr/share/5gmodem/modemswitch.sh wdm 2>/dev/null)
-	[ -n "$_ea_w" ] && [ -e "$_ea_w" ] || return 1
-	_ea_c="/tmp/5gmodem/esim_act_$(printf '%s' "$_ea_w" | tr -c 'A-Za-z0-9' '_')"
-	if _wdm_configured_for_direct_qmi "$_ea_w" || \
-	   { ! pidof ModemManager >/dev/null 2>&1 && _wdm_owned_by_netifd "$_ea_w"; }; then
-		[ "$(cat "$_ea_c" 2>/dev/null)" = 0 ] && return 1
-		return 0
-	fi
-	command -v qmicli >/dev/null 2>&1 || return 1
-	_ea_mb=""
-	case "$(readlink -f "/sys/class/usbmisc/${_ea_w##*/}/device/driver" 2>/dev/null)" in
-		*/cdc_mbim) _ea_mb="--device-open-mbim" ;;
-	esac
-	qmicli -d "$_ea_w" -p $_ea_mb --uim-get-slot-status 2>/dev/null | awk '
-		/^ *Physical slot [0-9]+:/ { act = 0; euicc = 0; seen = 1; next }
-		/Slot status: *active/     { act = 1 }
-		/Is eUICC: *yes/           { euicc = 1 }
-		act && euicc { found = 1; exit }
-		END { exit(found ? 0 : (seen ? 1 : 2)) }
-	'
-	_ea_rc=$?
-	case "$_ea_rc" in
-		0) echo 1 > "$_ea_c" 2>/dev/null; return 0 ;;
-		1) echo 0 > "$_ea_c" 2>/dev/null; return 1 ;;
-	esac
-	return 1
-}
-
 free_channels() {
-	for _fc in 1 2 3 4 5 6 7 8; do at_bounded "$1" "AT+CCHC=$_fc" 2 >/dev/null; done
+	for _fc in 1 2 3 4 5 6 7 8 9 10; do at_bounded "$1" "AT+CCHC=$_fc" 2 >/dev/null; done
 }
 
 find_port() {
@@ -586,23 +556,28 @@ find_port() {
 		for _fp_t in $CANDS; do _fp_n=$((_fp_n + 1)); done
 		[ "$_fp_n" -gt 1 ] && CANDS=$(printf '%s\n' $CANDS | grep -vxF "$_fp_skip")
 	fi
-	SEEN=""; ALIVE=""
+	SEEN=""; ALIVE=""; _fp_busy=0
 	for t in $CANDS; do
 		case " $SEEN " in *" $t "*) continue;; esac
 		SEEN="$SEEN $t"
 		[ -e "$t" ] || continue
-		"$RES/atprobe.sh" "$t" >/dev/null 2>&1 || continue
-		ALIVE="$ALIVE $t"
-		if port_ok "$t"; then
-			echo "$t" > "$PORTCACHE"; echo "$t"; return 0
-		fi
+		port_ok "$t" 2 liveness
+		case "$?" in
+			0) echo "$t" > "$PORTCACHE"; echo "$t"; return 0 ;;
+			1) ALIVE="$ALIVE $t" ;;
+			2) _fp_busy=1 ;;
+		esac
 	done
-	for t in $ALIVE; do
-		free_channels "$t"
-		if port_ok "$t" 6; then
-			echo "$t" > "$PORTCACHE"; echo "$t"; return 0
-		fi
-	done
+	if [ "$1" != no-cleanup ]; then
+		for t in $ALIVE; do
+			port_ok "$t" 6 cleanup
+			case "$?" in
+				0) echo "$t" > "$PORTCACHE"; echo "$t"; return 0 ;;
+				2) _fp_busy=1 ;;
+			esac
+		done
+	fi
+	[ "$_fp_busy" = 1 ] && return 2
 	return 1
 }
 
@@ -932,24 +907,27 @@ status-probe)
 		*)
 		if [ "$_PROTO" != "modemmanager" ]; then
 			_es_sl=$("$RES/simslot.sh" status 2>/dev/null)
+			_es_scan=""
 			case "$_es_sl" in
 				*'"label":"eSIM"'*)
 					_es_act=$(printf '%s' "$_es_sl" | jsonfilter -e '@.active' 2>/dev/null)
 					_es_eid=$(printf '%s' "$_es_sl" \
 						| jsonfilter -e '@.slots[@.label="eSIM"].id' 2>/dev/null | head -1)
 					if [ -n "$_es_act" ] && [ -n "$_es_eid" ] && [ "$_es_act" != "$_es_eid" ]; then
-						echo '{"available":0,"active":0,"reason":"slot"}'
-						exit 0
+						_es_scan=no-cleanup
 					fi ;;
 			esac
-			at_lock "$(live_port 2>/dev/null)" 10; _es_locked=$?
-			D=$(find_port)
+			# A removable eUICC can answer on a slot labelled SIM1. Keep the
+			# slot hint as a fallback and avoid clearing channels on a physical SIM.
+			D=$(find_port "$_es_scan"); _es_found=$?
 			if [ -n "$D" ]; then
-				AVAIL=1
-				esim_active "$D" && ACTIVE=1
+				AVAIL=1; ACTIVE=1
 				printf '{"available":%s,"active":%s}\n' "$AVAIL" "$ACTIVE" > "$_SCACHE"
 				cut -d. -f1 /proc/uptime > "$_SCACHE.t"
-			elif live_port >/dev/null 2>&1 && [ "$_es_locked" = 0 ]; then
+			elif [ "$_es_scan" = no-cleanup ]; then
+				echo '{"available":0,"active":0,"reason":"slot"}'
+				exit 0
+			elif [ "$_es_found" = 1 ] && live_port >/dev/null 2>&1; then
 				printf '{"available":0,"active":0,"reason":"noeuicc"}\n' > "$_SCACHE"
 				cut -d. -f1 /proc/uptime > "$_SCACHE.t"
 			elif _scache_get "$_SCACHE" >/dev/null 2>&1; then
@@ -1095,16 +1073,14 @@ fi
 _mm_inh_held && _mm_inh_touch
 
 if ! wdm_backend; then
-	D=$(live_port)
-	[ -n "$D" ] || { err "no AT port"; exit 0; }
-	esim_active "$D" || { err "esim slot not active"; exit 0; }
-
-	for _ch in 1 2 3 4 5 6 7 8 9 10; do at_bounded "$D" "AT+CCHC=$_ch" 2 >/dev/null; done
-
-	PORT=$(find_port)
+	PORT=$(find_port); _port_result=$?
 	if [ -z "$PORT" ]; then
 		if _wdm_owned_by_umbim "$(esim_wdm)"; then
 			err "uplink busy"
+		elif [ "$_port_result" = 2 ]; then
+			err "port busy"
+		elif ! live_port >/dev/null 2>&1; then
+			err "no AT port"
 		else
 			err "no eUICC-capable AT port"
 		fi

@@ -337,7 +337,7 @@ function isUsbStick(m) {
 }
 
 function tabBadge(m) {
-	return mutil.operatorIcon(m.operator) || ((m.tether || m.sim_icon === true) ? 'op-sim' : null);
+	return mutil.operatorIcon(m.operator, m.operator_plmn) || ((m.tether || m.sim_icon === true) ? 'op-sim' : null);
 }
 function tabIconSrc(m) {
 	var opIcon = tabBadge(m);
@@ -575,7 +575,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40104,
+	API: 40114,
 	renderBar: function() {
 		pageFadeIn();
 		return loadModems().then(function(st) {

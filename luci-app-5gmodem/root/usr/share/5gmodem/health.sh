@@ -546,8 +546,10 @@ _heal_start() {
 
 _heal_reconnect() {
 	standby_active && return 0
+	iface_dialing "$1" && return 0
 	ifdown "$1"
 	sleep 3
+	iface_dialing "$1" && return 0
 	_heal_cmd iface_up "$1"
 }
 
@@ -744,6 +746,8 @@ heal() {
 			[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
 		fi
 		_h_pr=$(uci -q get "network.$_h_if.proto")
+		# A failed probe may be older than a dial that netifd has just started.
+		iface_dialing "$_h_if" && continue
 		case "$_h_pr" in
 			''|static|none) ;;
 			*)
@@ -894,8 +898,10 @@ heal() {
 				rm -f "$HDIR/$_h_if.srch"
 			fi
 		fi
+		iface_dialing "$_h_if" && continue
 		_h_n=$((_h_n + 1))
 		if [ -z "$_h_absent" ] && [ -z "$_h_hilink" ] && [ -z "$_h_mmi" ] && heal_radio_off "$_h_if" "$_h_at"; then
+			iface_dialing "$_h_if" && continue
 			_ev "healing $_h_if: radio is off - restarting it, AT+CFUN=4 then 1 ($_h_n/$HEAL_MAX)"
 			uptime_s > "$HDIR/$_h_if.radio"
 			_heal_start "$RES/reboot_modem.sh" soft "$_h_at"

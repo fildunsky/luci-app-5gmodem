@@ -146,6 +146,9 @@ _mm_ifup_if_down() {
 					*) logger -t 5gmodem "MM discovered modem $_p - bringing up interface $_mif (netifd tore it down at boot before MM started)" ;;
 				esac
 				: > "$_lk"
+				case "$(ifstatus "$_mif" 2>/dev/null)" in
+					*'"up": true'*|*'"pending": true'*) rm -f "$_lk"; exit 0 ;;
+				esac
 				ifup "$_mif"
 				_c=0
 				while [ "$_c" -lt 90 ]; do
@@ -412,10 +415,11 @@ _restore_stolen() {
 		[ -f "$mf" ] || continue
 		[ -z "$(find "$mf" -mmin +1 2>/dev/null)" ] && continue
 		PATHID=$(basename "$mf" .stolen)
-		rm -f "$mf"
 		SEC="m_$(echo "$PATHID" | sed 's/[^A-Za-z0-9]/_/g')"
 		IF=$(uci -q get "$CFG.$SEC.network")
-		[ -n "$IF" ] || continue
+		[ -n "$IF" ] || { rm -f "$mf"; continue; }
+		iface_dialing "$IF" && continue
+		rm -f "$mf"
 		_dead=""
 		ATP=$(uci -q get "$CFG.$SEC.at_port")
 		if [ -n "$ATP" ] && [ -c "$ATP" ] && command -v sms_tool >/dev/null 2>&1; then
@@ -443,10 +447,14 @@ _restore_stolen() {
 			fi
 			_dead="no connectivity via $L3"
 		fi
+		if iface_dialing "$IF"; then
+			: > "$mf"
+			continue
+		fi
 		logger -t 5gmodem "MM took over $PATHID and left it without a data session ($_dead) - bringing up $IF"
 		ifdown "$IF" >/dev/null 2>&1
 		sleep 3
-		ifup "$IF" >/dev/null 2>&1
+		iface_up_or_dialing "$IF" || ifup "$IF" >/dev/null 2>&1
 	done
 }
 

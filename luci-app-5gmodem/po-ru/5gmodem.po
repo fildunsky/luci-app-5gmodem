@@ -8072,3 +8072,18 @@ msgstr "Текущая БС"
 
 msgid "No default route"
 msgstr "Нет маршрута по умолчанию"
+
+msgid "Map proxy"
+msgstr "Прокси для карт"
+
+msgid "HTTP, HTTPS or SOCKS proxy for 4Cells and Speedmetrics. Leave blank to use the default connection."
+msgstr "Прокси HTTP, HTTPS или SOCKS для 4Cells и Speedmetrics. Оставьте поле пустым, чтобы использовать обычное подключение."
+
+msgid "Could not connect through the map proxy."
+msgstr "Не удалось подключиться через прокси для карт."
+
+msgid "Enter a proxy URL with a port and no credentials."
+msgstr "Укажите URL прокси с портом без логина и пароля."
+
+msgid "Log out"
+msgstr "Выйти"

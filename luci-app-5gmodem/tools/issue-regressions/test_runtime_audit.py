@@ -28,6 +28,19 @@ def shell(source, env=None):
 
 
 class RuntimeAudit(unittest.TestCase):
+    def test_autoapn_sees_the_ipv4_address_of_the_dynamic_mbim_child(self):
+        source = (SHARE / 'modemswitch.sh').read_text().split('\nautoapn)\n', 1)[1]
+        wait_for_ip = source[source.index('\n\t_w=0; _ip=""'):source.index('\n\t_j=""; _op=""')]
+        result = shell(function('_autoapn_ip4', 'modemswitch.sh') + r'''
+ubus() { [ "$2" != network.interface.modem_4 ] || echo 192.0.2.10; }
+jsonfilter() { cat; }
+sleep() { echo "unexpected sleep"; }
+IFACE=modem
+_imsi_hint=
+''' + wait_for_ip + '\nprintf "%s %s\n" "$_ip" "$_w"')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(result.stdout, '192.0.2.10 0\n')
+
     def test_manual_network_hook_accepts_quoted_uci_output(self):
         hook = ROOT / 'root/etc/hotplug.d/iface/32-5gmodem-netsel'
         with tempfile.TemporaryDirectory() as temp:
