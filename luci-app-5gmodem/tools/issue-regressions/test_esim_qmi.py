@@ -33,6 +33,14 @@ printf '{"type":"lpa","payload":{"code":%s,"data":{"eidValue":"00000000000000000
         listmodems = root / 'listmodems.sh'
         listmodems.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_PRODUCT"\n')
         listmodems.chmod(0o755)
+        for name, body in {
+            'simslot.sh': """printf '%s\n' '{"slots":[{"id":"1","label":"SIM1"},{"id":"2","label":"eSIM"}]}'""",
+            'atprobe.sh': 'exit 0',
+            'registry.sh': 'echo "{}"',
+        }.items():
+            path = root / name
+            path.write_text(f'#!/bin/sh\n{body}\n')
+            path.chmod(0o755)
         shutil.copyfile(SCRIPT.with_name('esimcaps.sh'), root / 'esimcaps.sh')
         (root / 'atlock.sh').write_text(r'''
 uci() {
@@ -50,12 +58,33 @@ uci() {
         get:network.wan.proto) echo "$TEST_PROTO" ;;
         get:network.other.proto) echo modemmanager ;;
         get:lpac.mbim.slot) echo 1 ;;
+        show:5gmodem) echo "5gmodem.m_usb0.path='usb0'" ;;
         show:network)
             printf "network.wan.device='/dev/null'\nnetwork.other.device='/dev/zero'\n" ;;
         *) return 1 ;;
     esac
 }
-jsonfilter() { case "$2" in *.product) cat ;; *) return 1 ;; esac; }
+jsonfilter() {
+    case "$2" in
+        *.product) cat ;;
+        *.tty*) cat >/dev/null; [ -n "$TEST_AT" ] && echo /dev/zero ;;
+        @.active) cat >/dev/null; echo "${TEST_SLOT:-1}" ;;
+        *eSIM*) cat >/dev/null; echo 2 ;;
+        @.profiles.payload.code) cat >/dev/null; echo "$TEST_CODE" ;;
+        *) return 1 ;;
+    esac
+}
+at_lock() { [ "$TEST_AT" != busy ]; }
+at_unlock() { :; }
+sms_tool() {
+    printf '%s\n' "$4" >> "$TEST_CALLS"
+    case "$4:$TEST_AT" in
+        'AT+CCHO='*:euicc) echo '+CCHO: 1' ;;
+        'AT+CCHO='*:exhausted)
+            if grep -qx 'AT+CCHC=10' "$TEST_CALLS"; then echo '+CCHO: 1'; else echo ERROR; fi ;;
+        *) echo ERROR ;;
+    esac
+}
 ubus() { printf '{"%s": true}\n' "$TEST_LINK"; }
 logger() { :; }
 uqmi() { :; }
@@ -162,6 +191,55 @@ _wdm_driver() { printf '%s\\n' "$TEST_DRIVER"; }
                 result, calls = self.run_esim('status', TEST_PRODUCT=model, TEST_VIDPID=vidpid)
                 self.assertEqual(json.loads(result)['available'], available)
                 self.assertEqual(calls, [])
+
+    def test_removable_euicc_is_available_and_profiles_load_on_slot_one(self):
+        opts = dict(TEST_PROTO='dhcp', TEST_NODE='', TEST_DRIVER='', TEST_MANUAL='at',
+                    TEST_AT='euicc', TEST_VIDPID='2c7c:0900')
+        result, calls = self.run_esim('status-probe', **opts)
+        self.assertEqual(json.loads(result), {'available': 1, 'active': 1})
+        self.assertEqual(calls, ['AT+CCHO="A0000005591010FFFFFFFF8900000100"', 'AT+CCHC=1'])
+        result, calls = self.run_esim('dump', **opts)
+        self.assertEqual(json.loads(result)['profiles']['payload']['code'], 0)
+        self.assertIn('at  profile list', calls)
+        self.assertFalse(any(call.startswith(('qmicli', 'ifdown')) for call in calls))
+
+    def test_slot_hint_is_kept_for_ordinary_sim_and_active_esim_still_works(self):
+        opts = dict(TEST_PROTO='dhcp', TEST_NODE='', TEST_DRIVER='', TEST_MANUAL='at')
+        result, calls = self.run_esim('status-probe', TEST_AT='sim', **opts)
+        self.assertEqual(json.loads(result), {'available': 0, 'active': 0, 'reason': 'slot'})
+        self.assertFalse(any(call.startswith('AT+CCHC') for call in calls))
+        result, _ = self.run_esim('status-probe', TEST_AT='euicc', TEST_SLOT='2', **opts)
+        self.assertEqual(json.loads(result), {'available': 1, 'active': 1})
+
+    def test_at_probe_does_not_bypass_channel_ownership(self):
+        opts = dict(TEST_MANUAL='at', TEST_AT='euicc')
+        for proto, reason in [('mbim', 'uplink'), ('modemmanager', 'modemmanager')]:
+            with self.subTest(proto=proto):
+                result, calls = self.run_esim('status-probe', TEST_PROTO=proto, **opts)
+                self.assertEqual(json.loads(result)['reason'], reason)
+                self.assertEqual(calls, [])
+
+    def test_native_qmi_and_mbim_can_probe_without_at(self):
+        for driver, proto, backend in [('qmi_wwan', 'dhcp', 'qmi'),
+                                       ('cdc_mbim', 'mbim', 'mbim')]:
+            with self.subTest(driver=driver):
+                result, calls = self.run_esim('status-probe', TEST_DRIVER=driver, TEST_PROTO=proto,
+                                              TEST_MANUAL=backend, TEST_LINK='down')
+                self.assertEqual(json.loads(result), {'available': 1, 'active': 1})
+                self.assertIn(f'{backend} {"/dev/null" if backend == "qmi" else ""} chip info', calls)
+                self.assertFalse(any(call.startswith('AT+') for call in calls))
+
+    def test_at_channel_cleanup_still_recovers_an_exhausted_esim(self):
+        result, calls = self.run_esim('status-probe', TEST_MANUAL='at', TEST_NODE='',
+                                      TEST_PROTO='dhcp', TEST_AT='exhausted', TEST_SLOT='2')
+        self.assertEqual(json.loads(result), {'available': 1, 'active': 1})
+        self.assertIn('AT+CCHC=10', calls)
+
+    def test_busy_at_port_does_not_send_apdus(self):
+        result, calls = self.run_esim('dump', TEST_MANUAL='at', TEST_AT='busy',
+                                      TEST_PROTO='dhcp', TEST_NODE='')
+        self.assertEqual(json.loads(result)['payload']['message'], 'port busy')
+        self.assertEqual(calls, [])
 
 
 if __name__ == '__main__':
