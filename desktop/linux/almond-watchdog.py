@@ -11,7 +11,7 @@ from time import monotonic, sleep
 
 from gi.repository import GLib
 
-from almond_backend import AlmondBackend, NetworkError, automatic_apn, nmcli, write_json
+from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
 from features import network_inventory, set_route_priority
 
@@ -143,6 +143,8 @@ class Watchdog:
         self.config = {**DEFAULTS, **load_json(CONFIG, {})}
         self.next_try = 0
         self.missing_since = None
+        self.phone_failures = 0
+        self.reset_attempted = False
         self.error = ""
         self.link_start = None
         self.bands = {"available": [], "selected": []}
@@ -283,11 +285,15 @@ class Watchdog:
         self.health.tick(modem if self.config["enabled"] else None, routes)
         if not modem or not self.config["enabled"] or modem.get("dial_error") or modem.get("roaming"):
             self.missing_since = None
+            self.phone_failures = 0
             return
         owner = modem.get("connection_owner")
         ready = modem.get("sim_state") == "ready" and modem["state"] == "registered" and not owner
         link = modem.get("connection", {})
         routable = any(r.get("dev") == link.get("interface") for rows in routes.values() for r in rows)
+        if owner == "lcd" and modem["state"] == "connected" and routable:
+            self.phone_failures = 0
+            self.reset_attempted = False
         missing = owner == "lcd" and modem["state"] == "connected" and not routable
         now = monotonic()
         self.missing_since = (self.missing_since or now) if missing else None
@@ -299,7 +305,25 @@ class Watchdog:
         self.publish(modem, routes, busy=True)
         if recover:
             self.backend.change_connection(modem["id"], False, "", self.config["metric"])
-        self.backend.change_connection(modem["id"], True, self.config["apn"], self.config["metric"])
+        try:
+            self.backend.change_connection(modem["id"], True, self.config["apn"], self.config["metric"])
+        except NetworkError as error:
+            if not isinstance(error, DialError) or error.code != PHONE_FAILURE:
+                self.phone_failures = 0
+                raise
+            self.phone_failures += 1
+            if self.phone_failures < 2 or self.reset_attempted:
+                raise
+            # A device reset can trigger several USB enumerations. Do it once
+            # per outage and leave time for ModemManager to register the modem.
+            self.reset_attempted = True
+            if not self.backend.reset_failed_mbim(modem):
+                raise
+            self.next_try = monotonic() + 90
+            self.error = "Модем перезапущен после ошибки MBIM. Ждём LTE."
+            self.publish(None, routes)
+        else:
+            self.phone_failures = 0
         self.missing_since = None
 
 

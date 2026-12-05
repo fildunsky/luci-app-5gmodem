@@ -5,8 +5,8 @@ import unittest
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from almond_backend import AlmondBackend, NetworkError, Telemetry, automatic_apn, lt4120_band
-from modem import MODEM, ModemManager
+from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn, lt4120_band
+from modem import BEARER, MODEM, ModemManager
 
 
 MODEM_PATH = "/org/freedesktop/ModemManager1/Modem/1"
@@ -70,14 +70,15 @@ class AlmondBackendTest(unittest.TestCase):
 
     def test_connect_applies_metric_only_to_the_mobile_profile(self):
         with patch.object(self.backend.mm, "read", return_value=[MODEM_ROW]), \
-                patch("almond_backend.nmcli", side_effect=[f"gsm\n{MODEM_PATH}\n", "", "", "", ""]) as nm:
+                patch("almond_backend.nmcli", side_effect=[f"gsm\n{MODEM_PATH}\n", "", "", ""]) as nm:
             self.backend.change_connection(MODEM_ID, True, "internet", 850)
         create = nm.call_args_list[2].args
         self.assertEqual(create[:8], ("connection", "add", "save", "yes", "type", "gsm", "ifname", "cdc-wdm0"))
         self.assertEqual(create[-8:], ("gsm.apn", "internet", "gsm.auto-config", "no",
                                        "ipv4.route-metric", "850", "ipv6.route-metric", "850"))
         self.assertEqual(nm.call_args_list[3].args[-2:], ("ifname", "cdc-wdm0"))
-        self.assertEqual(nm.call_args.args[-2:], ("connection.autoconnect", "yes"))
+        self.assertIn(("connection.autoconnect", "no"), list(zip(create, create[1:])))
+        self.assertEqual(nm.call_count, 4)
 
     def test_lt4120_band_requires_shared_mbim_proxy_and_unambiguous_lte_band(self):
         socket = "00000000: 00000002 00000000 00010000 0001 01 123 @mbim-proxy\n"
@@ -98,7 +99,7 @@ class AlmondBackendTest(unittest.TestCase):
             command.assert_not_called()
 
     def test_publishes_only_fresh_reported_band_for_the_matching_modem(self):
-        modem = {**MODEM_ROW, "mode": "4G", "details": {"usb_id": "03f0:9d1d"}}
+        modem = {**MODEM_ROW, "state": "connected", "mode": "4G", "details": {"usb_id": "03f0:9d1d"}}
         with patch("almond_backend.lt4120_band", side_effect=["B7", None]) as query, \
                 patch("almond_backend.monotonic", side_effect=[10, 15, 26]):
             for expected in ("B7", "B7", None):
@@ -112,6 +113,35 @@ class AlmondBackendTest(unittest.TestCase):
             self.backend.fill_band(None)
             self.backend.fill_band({**modem, "details": {"usb_id": "ffff:ffff"}})
             self.assertEqual(query.call_count, 2)
+
+    def test_migrates_only_the_managed_profile_away_from_nm_autoconnect(self):
+        with patch("almond_backend.nmcli", side_effect=["ours\nother", "yes", ""]) as nm:
+            self.backend.claim_profile("ours")
+            self.backend.claim_profile("ours")
+        self.assertEqual(nm.call_count, 3)
+        self.assertEqual(nm.call_args.args, ("connection", "modify", "uuid", "ours", "connection.autoconnect", "no"))
+
+    def test_reads_mbim_error_only_for_the_requested_apn(self):
+        other = {"Properties": {"apn": "other"}, "ConnectionError": ("wrong", "wrong error")}
+        failure = {"Properties": {"apn": "internet"}, "ConnectionError": (PHONE_FAILURE, "MBIM failure")}
+        with patch.object(self.backend.mm, "properties", side_effect=[{"State": 8, "Bearers": ["/first", "/second"]},
+                                                                      other, failure]) as properties:
+            error = self.backend.bearer_error(MODEM_ID, "internet")
+        self.assertIsInstance(error, DialError)
+        self.assertEqual(error.code, PHONE_FAILURE)
+        self.assertEqual(properties.call_args.args, ("/second", BEARER))
+
+    def test_resets_only_idle_hp_mbim_with_wwan_enabled(self):
+        hp = {**MODEM_ROW, "details": {"usb_id": "03f0:9d1d"}}
+        with (patch("almond_backend.cellular_device", return_value=("cdc-wdm0", "", "ours", None)),
+              patch("almond_backend.Path.resolve", return_value=Path("/fake/cdc_mbim")),
+              patch("almond_backend.nmcli", return_value="enabled"),
+              patch.object(self.backend.mm, "properties", side_effect=[{"State": 8}, {"State": 10}]),
+              patch.object(self.backend.mm, "call") as call):
+            self.assertTrue(self.backend.reset_failed_mbim(hp))
+            self.assertFalse(self.backend.reset_failed_mbim(hp))
+            self.assertFalse(self.backend.reset_failed_mbim(MODEM_ROW))
+        call.assert_called_once_with(MODEM_PATH, MODEM, "Reset", timeout=20000)
 
     def test_disconnect_targets_only_the_lcd_active_connection(self):
         active = f"gsm\n{MODEM_PATH}\n{ACTIVE_PATH}"

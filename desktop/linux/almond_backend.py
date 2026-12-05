@@ -12,11 +12,21 @@ from uuid import NAMESPACE_URL, uuid5
 
 from gi.repository import GLib
 
-from modem import ANDROID, MODEM, ModemManager
+from modem import ANDROID, BEARER, MODEM, ModemManager
+
+
+PHONE_FAILURE = "org.freedesktop.ModemManager1.Error.MobileEquipment.PhoneFailure"
+HP_LT4120 = "03f0:9d1d"
 
 
 class NetworkError(RuntimeError):
     pass
+
+
+class DialError(NetworkError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 def lt4120_band(port):
@@ -151,6 +161,7 @@ class AlmondBackend:
         self.telemetry = Telemetry(telemetry)
         self.telemetry_error = ""
         self.radio_attempted = set()
+        self.managed_profiles = set()
         self.last_signal = {}
         self.band_sample = None
 
@@ -172,6 +183,7 @@ class AlmondBackend:
         if modem:
             try:
                 _, _, profile, owner = cellular_device(modem)
+                self.claim_profile(profile)
             except NetworkError as error:
                 modem["dial_error"] = str(error)
             else:
@@ -194,8 +206,8 @@ class AlmondBackend:
             modem["signal"] = self.last_signal[ident][1]
 
     def fill_band(self, modem):
-        if (not modem or modem.get("details", {}).get("usb_id") != "03f0:9d1d"
-                or modem.get("mode") != "4G" or modem.get("state") not in ("registered", "connected")):
+        if (not modem or modem.get("details", {}).get("usb_id") != HP_LT4120
+                or modem.get("mode") != "4G" or modem.get("state") != "connected"):
             self.band_sample = None
             return
         port = modem.get("primary_port") or ""
@@ -222,6 +234,48 @@ class AlmondBackend:
             return
         modem["state"] = "enabling"
 
+    def claim_profile(self, profile):
+        if profile in self.managed_profiles:
+            return
+        if profile not in nmcli("-g", "UUID", "connection", "show").splitlines():
+            return
+        # The LCD watchdog owns this profile's retries. Do not start a second
+        # activation through NetworkManager's independent autoconnect policy.
+        if nmcli("-g", "connection.autoconnect", "connection", "show", "uuid", profile) == "yes":
+            nmcli("connection", "modify", "uuid", profile, "connection.autoconnect", "no")
+        self.managed_profiles.add(profile)
+
+    def bearer_error(self, modem_id, apn):
+        try:
+            modem = self.mm.properties(modem_id.removeprefix("mm:"), MODEM)
+            if modem.get("State") != 8:
+                return None
+            for path in modem.get("Bearers", []):
+                bearer = self.mm.properties(path, BEARER)
+                configured_apn = bearer.get("Properties", {}).get("apn", "")
+                if bearer.get("Connected") or (apn and configured_apn and configured_apn != apn):
+                    continue
+                code, message = bearer.get("ConnectionError", ("", ""))
+                if code and message:
+                    return DialError(code, message)
+        except GLib.Error:
+            # The USB modem can disappear while NetworkManager activates it.
+            return None
+        return None
+
+    def reset_failed_mbim(self, modem):
+        if modem.get("details", {}).get("usb_id") != HP_LT4120:
+            return False
+        port, _, _, owner = cellular_device(modem)
+        driver = Path("/sys/class/usbmisc") / port / "device/driver"
+        if owner or driver.resolve().name != "cdc_mbim" or nmcli("radio", "wwan") != "enabled":
+            return False
+        path = modem["id"].removeprefix("mm:")
+        if self.mm.properties(path, MODEM).get("State") != 8:
+            return False
+        self.mm.call(path, MODEM, "Reset", timeout=20000)
+        return True
+
     def change_connection(self, modem_id, connect, apn, metric):
         modem = next((item for item in self.mm.read() if item["id"] == modem_id), None)
         if not modem:
@@ -246,10 +300,16 @@ class AlmondBackend:
                     "ipv4.route-metric", str(metric), "ipv6.route-metric", str(metric))
         profiles = nmcli("-g", "UUID", "connection", "show").splitlines()
         if profile in profiles:
-            nmcli("connection", "modify", "uuid", profile, *settings)
+            nmcli("connection", "modify", "uuid", profile, "connection.autoconnect", "no", *settings)
         else:
             nmcli("connection", "add", "save", "yes", "type", "gsm", "ifname", port,
                   "con-name", "5gmodem LCD", "connection.uuid", profile,
                   "connection.autoconnect", "no", *settings)
-        nmcli("connection", "up", "uuid", profile, "ifname", port, wait=30)
-        nmcli("connection", "modify", "uuid", profile, "connection.autoconnect", "yes")
+        self.managed_profiles.add(profile)
+        try:
+            nmcli("connection", "up", "uuid", profile, "ifname", port, wait=30)
+        except NetworkError as error:
+            failure = self.bearer_error(modem_id, apn)
+            if failure is not None:
+                raise failure from error
+            raise

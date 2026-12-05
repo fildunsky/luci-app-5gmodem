@@ -94,6 +94,23 @@ class RedialTest(unittest.TestCase):
         self.watchdog.tick()
         self.watchdog.backend.change_connection.assert_called_once_with("test", True, "", 700)
 
+    def test_phone_failure_resets_once_and_waits_for_usb_to_settle(self):
+        self.watchdog.backend.read.return_value = {"id": "test", "state": "registered", "sim_state": "ready"}
+        failure = GLOBALS["DialError"](GLOBALS["PHONE_FAILURE"], "MBIM failure")
+        self.watchdog.backend.change_connection.side_effect = failure
+        self.watchdog.backend.reset_failed_mbim.return_value = True
+        with patch.dict(GLOBALS, {"monotonic": Mock(side_effect=[10, 71, 72, 90, 163])}):
+            with self.assertRaises(GLOBALS["DialError"]):
+                self.watchdog.tick()
+            self.watchdog.backend.reset_failed_mbim.assert_not_called()
+            self.watchdog.tick()
+            self.assertEqual(self.watchdog.next_try, 162)
+            self.watchdog.tick()
+            self.assertEqual(self.watchdog.backend.change_connection.call_count, 2)
+            with self.assertRaises(GLOBALS["DialError"]):
+                self.watchdog.tick()
+        self.watchdog.backend.reset_failed_mbim.assert_called_once()
+
     def test_redials_only_after_a_connected_profile_loses_its_route_long_enough(self):
         self.watchdog.backend.read.return_value = {"id": "test", "state": "connected",
                                                     "connection_owner": "lcd", "sim_state": "ready"}
