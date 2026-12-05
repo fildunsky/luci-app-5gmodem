@@ -17,15 +17,15 @@ OPERATORS = {"default": "sim", "25001": "mts", "25002": "megafon", "25011": "yot
 SIZE = 32
 
 
-def sprite(filename):
+def sprite(filename, size=SIZE):
     svg = Rsvg.Handle.new_from_file(str(ICONS / filename))
-    output = svg.get_pixbuf().scale_simple(SIZE, SIZE, GdkPixbuf.InterpType.BILINEAR)
+    output = svg.get_pixbuf().scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
     pixels = output.get_pixels()
     channels = output.get_n_channels()
     spans = []
-    for y in range(SIZE):
+    for y in range(size):
         x = 0
-        while x < SIZE:
+        while x < size:
             offset = y * output.get_rowstride() + x * channels
             alpha = pixels[offset + 3] if output.get_has_alpha() else 255
             if alpha >= 160:
@@ -41,5 +41,6 @@ def sprite(filename):
 if __name__ == "__main__":
     icons = {code: sprite(f"op-{name}.svg") for code, name in OPERATORS.items()}
     icons["ethernet"] = sprite("cwan.svg")
+    icons["status_ethernet"] = sprite("cwan.svg", 16)
     print(json.dumps({"size": SIZE, "icons": icons},
                      separators=(",", ":")))

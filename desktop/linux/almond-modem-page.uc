@@ -19,6 +19,15 @@ export function state() {
 	catch (error) { return {}; }
 }
 
+export function connection_seconds(data) {
+	let link = data.link ?? {};
+	if (link.started_ms == null || link.sampled_ms == null) return link.seconds;
+	let clock_now = clock(true);
+	let now_ms = clock_now[0] * 1000 + int(clock_now[1] / 1000000);
+	if (now_ms < link.sampled_ms || now_ms - link.sampled_ms > 30000) return null;
+	return max(0, int((now_ms - link.started_ms) / 1000));
+}
+
 function duration(seconds) {
 	if (seconds == null) return '—';
 	return sprintf('%02d:%02d:%02d', int(seconds / 3600), int(seconds / 60) % 60, seconds % 60);
@@ -39,7 +48,7 @@ export function widgets(data) {
 		signal: tele.sig, mode: tele.mode ?? data.modem.mode, rsrp: tele.rsrp, rsrq: tele.rsrq,
 		sinr: tele.sinr, rssi: data.metrics?.rssi, temp: tele.temp, csq: data.metrics?.csq,
 		band: tele.band, ca: tele.ca, ip: data.link?.ipv4 ?? data.link?.ipv6,
-		apn: data.apn, conn_time: widget_duration(data.link?.seconds)
+		apn: data.apn, conn_time: widget_duration(connection_seconds(data))
 	};
 }
 
@@ -60,7 +69,18 @@ function reading(value, unit) {
 	return value == null ? '—' : sprintf('%d%s', int(value), unit ?? '');
 }
 
-export function draw(area, data, tile) {
+function connection_tiles(area, data, tile, row, height, temp) {
+	let modem = data.modem ?? {};
+	tile(cell(area, [0, row, temp == null ? 3 : 2, height]),
+	     {label: 'Время соединения', value: duration(connection_seconds(data)), reading: true, tone: 1}, 'duration');
+	tile(cell(area, [temp == null ? 3 : 2, row, 1, height]),
+	     {label: 'Сигнал', value: reading(modem.signal, '%'), reading: true, tone: 2}, 'signal');
+	if (temp != null)
+		tile(cell(area, [3, row, 1, height]),
+		     {label: 'Температура', value: reading(temp, '°C'), reading: true, tone: 1}, 'temp');
+}
+
+export function draw(area, data, tile, radio_card) {
 	let modem = data.modem ?? {}, link = data.link ?? {};
 	let tele = widgets(data) ?? {};
 	let mode = trim((modem.mode ?? '') + ' ' + (tele.ca || tele.band || ''));
@@ -78,13 +98,10 @@ export function draw(area, data, tile) {
 	if (link.ipv6)
 		tile(cell(area, link.ipv4 ? [2, 1, 2, 1] : [0, 1, 4, 1]),
 		     {label: 'IPv6', value: link.ipv6, wrap: !!link.ipv4, tone: 1}, 'ipv6');
-	tile(cell(area, [0, 2, tele.temp == null ? 3 : 2, 1]),
-	     {label: 'Время соединения', value: duration(link.seconds), reading: true, tone: 1}, 'duration');
-	tile(cell(area, [tele.temp == null ? 3 : 2, 2, 1, 1]),
-	     {label: 'Сигнал', value: reading(modem.signal, '%'), reading: true, tone: 2}, 'signal');
-	if (tele.temp != null)
-		tile(cell(area, [3, 2, 1, 1]),
-		     {label: 'Температура', value: reading(tele.temp, '°C'), reading: true, tone: 1}, 'temp');
+	if (radio_card)
+		radio_card(cell(area, [0, 2, 4, 1]), data.metrics ?? {});
+	else
+		connection_tiles(area, data, tile, 2, 1, tele.temp);
 	let models = {
 		apn: {label: 'APN', value: data.apn || 'Авто', tone: 1},
 		sms: {label: 'SMS', value: 'Входящие', tone: 1},
@@ -170,8 +187,16 @@ export function sms_request(action, message) {
 	return null;
 }
 
-function radio_metrics(area, data, tile) {
+function radio_metrics(area, data, tile, overview_has_radio_card) {
 	let metrics = data.metrics ?? {};
+	if (overview_has_radio_card) {
+		tile(cell(area, [0, 0, 2, 2]),
+		     {label: 'MCC MNC', value: data.modem?.operator_code || '—', reading: true, tone: 1});
+		tile(cell(area, [2, 0, 2, 2]),
+		     {label: 'CSQ', value: reading(metrics.csq, '/31'), reading: true, tone: 1});
+		connection_tiles(area, data, tile, 2, 2, widgets(data)?.temp);
+		return;
+	}
 	tile(cell(area, [0, 0, 1, 2], 3),
 	     {label: 'MCC MNC', value: data.modem?.operator_code || '—', reading: true, tone: 1});
 	let gauges = [
@@ -216,10 +241,10 @@ export function apply_bands(data, selected) {
 	request('bands.set', [...other, ...chosen]);
 }
 
-export function extra(area, data, tile, page, offset, selected) {
+export function extra(area, data, tile, page, offset, selected, overview_has_radio_card) {
 	let items = [];
 	if (page == 1) {
-		radio_metrics(area, data, tile);
+		radio_metrics(area, data, tile, overview_has_radio_card);
 		return;
 	} else if (page == 2) {
 		let rows = band_choices(data);

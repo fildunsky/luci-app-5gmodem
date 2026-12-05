@@ -180,7 +180,7 @@ def patch(source):
     if IMPORT in source:
         source = patch_tile_layout(source)
         source = patch_page_scope(patch_pages(source))
-        return patch_band_controls(patch_debian_sms(patch_priorities(source)))
+        return wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(source))))
     source = source.replace(OLD_DIRECT, "", 1)
     source = insert(source, "'use strict';", "'use strict';\n\n" + IMPORT)
     source = insert(source, '    // EC21: uqmi script JSON',
@@ -215,7 +215,27 @@ def patch(source):
             return true;
         }
         if (debian_hit(tx, ty, 1)''')
-    return patch_band_controls(patch_debian_sms(patch_priorities(patch_pages(source))))
+    return wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(patch_pages(source)))))
+
+
+def wire_panel_features(source):
+    if "let STATUS_ETH_SPANS = null;" in source:
+        source = insert(source, "function native_modem_area() {",
+                        "STATUS_ETH_SPANS = native_operator_icons.icons?.status_ethernet;\n\n"
+                        "function native_modem_area() {")
+    has_radio_card = "function draw_radio_metrics_card(" in source
+    if "let platform_page_clock = null;" in source:
+        page = 1 if has_radio_card else 0
+        source = insert(source, "function native_modem_area() {",
+                        f'platform_page_clock = () => st.page == "lte" && native_modem_page == {page}\n'
+                        '    ? NativeModem.connection_seconds(NativeModem.state()) ?? "" : null;\n\n'
+                        "function native_modem_area() {")
+    if not has_radio_card:
+        return source
+    source = insert(source, "NativeModem.draw(native_modem_area(), native, native_modem_tile);",
+                    "NativeModem.draw(native_modem_area(), native, native_modem_tile, draw_radio_metrics_card);")
+    return insert(source, "native_modem_page, native_modem_offset, native_modem_bands);",
+                  "native_modem_page, native_modem_offset, native_modem_bands, true);")
 
 
 def patch_band_tones(source):

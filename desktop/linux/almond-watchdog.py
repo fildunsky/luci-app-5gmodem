@@ -157,18 +157,27 @@ class Watchdog:
         radio = modem or {}
         link = radio.get("connection", {})
         fingerprint = (radio.get("id"), link.get("bearer"), link.get("interface"))
+        seconds = link.get("seconds")
+        sampled_ms = None
         if not link:
             self.link_start = None
-        elif not self.link_start or self.link_start[0] != fingerprint:
-            self.link_start = (fingerprint, monotonic())
-        seconds = link.get("seconds")
-        if self.link_start:
-            seconds = max(seconds or 0, int(monotonic() - self.link_start[1]))
+        else:
+            sampled_ms = int(monotonic() * 1000)
+            observed_start = sampled_ms - max(seconds or 0, 0) * 1000
+            if (not self.link_start or self.link_start[0] != fingerprint
+                    or observed_start < self.link_start[1]):
+                self.link_start = (fingerprint, observed_start)
+            seconds = (sampled_ms - self.link_start[1]) // 1000
         wanted = ("name", "state", "operator", "operator_code", "mode", "signal", "sim_state", "connection_owner")
         write_json(RUN / "state.json", {
             "modem": {key: radio.get(key) for key in wanted},
             "metrics": radio.get("metrics", {}).get("values", {}),
-            "link": {**{key: link.get(key) for key in ("interface", "ipv4", "ipv6")}, "seconds": seconds},
+            "link": {
+                **{key: link.get(key) for key in ("interface", "ipv4", "ipv6")},
+                "seconds": seconds,
+                "started_ms": self.link_start[1] if self.link_start else None,
+                "sampled_ms": sampled_ms,
+            },
             "apn": self.config["apn"] or automatic_apn(radio),
             "metric": self.config["metric"],
             "enabled": self.config["enabled"],
