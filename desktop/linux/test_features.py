@@ -53,6 +53,30 @@ class FeatureTest(unittest.TestCase):
             set_route_priority("wan")
             self.assertEqual([0, 10], [r["metrics"]["4"] for r in nm.routes()])
 
+    def test_priority_can_leave_zero_available_for_watchdog_failover(self):
+        nm = NetworkManager()
+        with patch("features.Gio.bus_get_sync", return_value=nm), patch("features.routes", nm.routes):
+            set_route_priority("usb", minimum=10)
+            self.assertEqual([20, 10], [r["metrics"]["4"] for r in nm.routes()])
+
+    def test_selects_gsm_without_reapplying_the_mobile_profile(self):
+        nm = NetworkManager()
+        nm.fail = "usb"
+        with patch("features.Gio.bus_get_sync", return_value=nm), patch("features.routes", nm.routes):
+            set_route_priority("usb", minimum=10, pinned=("usb",))
+            self.assertEqual([610, 600], [r["metrics"]["4"] for r in nm.routes()])
+            set_route_priority("wan", minimum=10, pinned=("usb",))
+            self.assertEqual([10, 600], [r["metrics"]["4"] for r in nm.routes()])
+
+    def test_waits_for_networkmanager_to_publish_the_new_routes(self):
+        nm = NetworkManager()
+        old = nm.routes()
+        with (patch("features.Gio.bus_get_sync", return_value=nm),
+              patch("features.routes", side_effect=[old, old, [{"name": "usb", "metrics": {"4": 0}}]]),
+              patch("features.sleep") as wait):
+            set_route_priority("usb")
+            wait.assert_called_once_with(0.1)
+
     def test_drag_reorders_all_requested_routes(self):
         nm = NetworkManager()
         nm.current["wifi"] = (connection(100), 3)

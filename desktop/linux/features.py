@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from subprocess import PIPE, Popen, TimeoutExpired, run
-from time import monotonic, time
+from time import monotonic, sleep, time
 from urllib.parse import urlsplit
 
 from gi.repository import Gio, GLib
@@ -90,7 +90,7 @@ def network_inventory():
     return rows
 
 
-def set_route_priority(name, order=None, explicit=None):
+def set_route_priority(name, order=None, explicit=None, minimum=0, pinned=()):
     rows = routes()
     if not any(row["name"] == name for row in rows):
         raise ValueError("Интерфейс больше не имеет маршрута по умолчанию.")
@@ -114,8 +114,19 @@ def set_route_priority(name, order=None, explicit=None):
            GLib.Variant.new_tuple(settings, version, GLib.Variant("u", 0)))
 
     selected = next(row for row in rows if row["name"] == name)
-    minima = {family: value for family, value in (("4", 0), ("6", 1))
+    minima = {family: max(value, minimum) for family, value in (("4", 0), ("6", 1))
               if family in selected["metrics"]}
+    if pinned:
+        for family in minima:
+            peer_metrics = [row["metrics"][family] for row in rows if row != selected
+                            and row["name"] in pinned and family in row["metrics"]]
+            floor = 0 if family == "4" else 1
+            if name in pinned:
+                minima[family] = selected["metrics"][family]
+            elif peer_metrics:
+                minima[family] = min(minima[family], min(peer_metrics) - 1)
+            if minima[family] < floor or any(minima[family] >= metric for metric in peer_metrics):
+                raise ValueError(f"Нельзя сменить приоритет IPv{family} без переподключения модема.")
     preferred_order = {}
     if explicit is not None:
         if not explicit or any(family not in minima or type(metric) is not int or
@@ -130,6 +141,8 @@ def set_route_priority(name, order=None, explicit=None):
             ]
     changes = []
     for row in [selected, *(row for row in rows if row != selected)]:
+        if row["name"] in pinned:
+            continue
         metrics = {family: (value if row == selected else value + 10)
                    for family, value in minima.items() if family in row["metrics"] and
                    (row == selected or row["metrics"][family] <= value)}
@@ -141,6 +154,8 @@ def set_route_priority(name, order=None, explicit=None):
                     metrics[family] = (0 if family == "4" else 1) + 10 * ifaces.index(row["name"])
         if not metrics:
             continue
+        if any(metric > 2_147_483_647 for metric in metrics.values()):
+            raise ValueError(f"Недопустимая метрика для {row['name']}.")
         path, = nm(NM_ROOT, NM, "GetDeviceByIpIface", GLib.Variant("(s)", (row["name"],))).unpack()
         original, version = applied(path)
         settings = {key: {field: value.get_variant() for field, value in entries(section)}
@@ -152,27 +167,38 @@ def set_route_priority(name, order=None, explicit=None):
         configuration = GLib.Variant("a{sa{sv}}", settings)
         changes.append((path, original, version, configuration))
 
-    done = []
-    try:
-        for path, original, version, configuration in changes:
-            reapply(path, configuration, version)
-            done.append((path, original, configuration))
-        result = routes()
+    def priority_error(result):
         preferred = next((row for row in result if row["name"] == name), {})
         peers = [row for row in result if row["name"] != name]
         if not all(family in preferred.get("metrics", {}) and
                    all(preferred["metrics"][family] < peer["metrics"].get(family, math.inf)
                        for peer in peers) for family in minima):
-            raise ValueError("NetworkManager не смог сделать этот маршрут единственным приоритетным.")
+            return "NetworkManager не смог сделать этот маршрут единственным приоритетным."
         applied_metrics = {row["name"]: row["metrics"] for row in result}
         if explicit is not None and any(applied_metrics.get(name, {}).get(family) != metric
                                         for family, metric in explicit.items()):
-            raise ValueError("NetworkManager не применил запрошенную метрику.")
+            return "NetworkManager не применил запрошенную метрику."
         for family, ifaces in preferred_order.items():
             if any(applied_metrics.get(left, {}).get(family, math.inf) >=
                    applied_metrics.get(right, {}).get(family, -math.inf)
                    for left, right in zip(ifaces, ifaces[1:])):
-                raise ValueError("NetworkManager не смог сохранить порядок маршрутов.")
+                return "NetworkManager не смог сохранить порядок маршрутов."
+        return None
+
+    done = []
+    try:
+        for path, original, version, configuration in changes:
+            reapply(path, configuration, version)
+            done.append((path, original, configuration))
+        deadline = monotonic() + 2
+        while True:
+            result = routes()
+            error = priority_error(result)
+            if not error:
+                break
+            if monotonic() >= deadline:
+                raise ValueError(error)
+            sleep(0.1)
     except (GLib.Error, ValueError, OSError) as error:
         failed = False
         for path, original, configuration in reversed(done):

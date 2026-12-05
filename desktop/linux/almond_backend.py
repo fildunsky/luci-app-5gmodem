@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import which
 from subprocess import DEVNULL, run, TimeoutExpired
 from tempfile import NamedTemporaryFile
 from time import monotonic
@@ -16,6 +17,33 @@ from modem import ANDROID, MODEM, ModemManager
 
 class NetworkError(RuntimeError):
     pass
+
+
+def lt4120_band(port):
+    """Read the serving LTE band through ModemManager's MBIM proxy."""
+    if not re.fullmatch(r"cdc-wdm[0-9]+", port):
+        return None
+    driver = Path("/sys/class/usbmisc") / port / "device/driver"
+    qmicli = which("qmicli")
+    try:
+        if not qmicli or driver.resolve().name != "cdc_mbim":
+            return None
+        listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
+        if not any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == "@mbim-proxy"
+                   for fields in listeners):
+            return None
+        response = run([qmicli, "-p", "--device-open-mbim", "-d", "/dev/" + port,
+                        "--nas-get-rf-band-info"], capture_output=True, text=True,
+                       env={**os.environ, "LC_ALL": "C"}, stdin=DEVNULL, timeout=3)
+    except (OSError, TimeoutExpired):
+        return None
+    if response.returncode:
+        return None
+    bands = set(re.findall(r"^\s*Active Band Class:\s*'eutran-([1-9][0-9]{0,2})'\s*$",
+                           response.stdout, re.MULTILINE))
+    if len(bands) == 1:
+        return "B" + bands.pop()
+    return None
 
 
 def automatic_apn(modem, directory=ANDROID):
@@ -99,6 +127,7 @@ class Telemetry:
                 "sig": modem.get("signal"),
                 "mode": {"5G | 4G": "5G NSA", "5G": None}.get(modem.get("mode"), modem.get("mode")),
                 "sim_state": modem.get("sim_state"),
+                "band": modem.get("band"),
             }
             radio = modem.get("metrics", {}).get("values", {})
             for key in ("rsrp", "rsrq", "sinr"):
@@ -123,15 +152,17 @@ class AlmondBackend:
         self.telemetry_error = ""
         self.radio_attempted = set()
         self.last_signal = {}
+        self.band_sample = None
 
     def read(self):
-        modems = self.mm.read(configure_signal=True)
+        modems = self.mm.read(configure_signal=True, include_sms=True)
         self.radio_attempted.intersection_update(item["id"] for item in modems)
         modem = modems[0] if modems else None
         self.last_signal = {item["id"]: self.last_signal[item["id"]]
                             for item in modems if item["id"] in self.last_signal}
         if modem and modem["state"] in ("registered", "connecting", "connected"):
             self.fill_signal(modem)
+        self.fill_band(modem)
         try:
             self.telemetry.publish(modem)
         except OSError as error:
@@ -161,6 +192,20 @@ class AlmondBackend:
             self.last_signal[ident] = (now, modem["signal"])
         elif ident in self.last_signal and now - self.last_signal[ident][0] <= 25:
             modem["signal"] = self.last_signal[ident][1]
+
+    def fill_band(self, modem):
+        if (not modem or modem.get("details", {}).get("usb_id") != "03f0:9d1d"
+                or modem.get("mode") != "4G" or modem.get("state") not in ("registered", "connected")):
+            self.band_sample = None
+            return
+        port = modem.get("primary_port") or ""
+        key = (modem["id"], port, modem["state"])
+        now = monotonic()
+        if not self.band_sample or self.band_sample[0] != key or now >= self.band_sample[1]:
+            band = lt4120_band(port)
+            self.band_sample = key, now + (15 if band else 60), band
+        if self.band_sample[2]:
+            modem["band"] = self.band_sample[2]
 
     def prepare_radio(self, modem):
         if modem["id"] in self.radio_attempted:

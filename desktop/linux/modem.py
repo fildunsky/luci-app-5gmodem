@@ -24,6 +24,7 @@ LOCATION = MODEM + ".Location"
 SMS = BUS_NAME + ".Sms"
 BEARER = BUS_NAME + ".Bearer"
 SIM_MISSING = 2  # MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
+SMS_RECEIVED = 3  # MM_SMS_STATE_RECEIVED
 ANDROID = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
 
 LTE = (1 << 14) | (1 << 16) | (1 << 17)
@@ -119,20 +120,7 @@ class ModemManager:
         props, = self.call(path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (interface,)))
         return props
 
-    def read_sms(self, path, limit=30):
-        messages, = self.call(path, MESSAGING, "List")
-        rows = []
-        for message in messages[-limit:]:
-            try:
-                sms = self.properties(message, SMS)
-            except GLib.Error:
-                continue
-            if sms.get("State") == 2:
-                continue
-            rows.append({"number": sms.get("Number", ""), "text": sms.get("Text", ""), "time": sms.get("Timestamp", "")})
-        return sorted(rows, key=lambda row: row["time"], reverse=True)
-
-    def read(self, *, configure_signal=False, signal_only=False):
+    def read(self, *, configure_signal=False, signal_only=False, include_sms=False):
         objects = self.objects()
         self.polling_paths.intersection_update(objects)
         self.setup_attempted.intersection_update(objects)
@@ -178,6 +166,20 @@ class ModemManager:
                     "ussd": USSD in interfaces, "at": any(kind == 3 for _, kind in modem.get("Ports", [])),
                 }
                 item["capabilities"] = [name for name, supported in checks.items() if supported]
+                if include_sms and MESSAGING in interfaces:
+                    inbox = []
+                    for message in interfaces[MESSAGING].get("Messages", []):
+                        sms = objects.get(message, {}).get(SMS)
+                        if sms is None:
+                            try:
+                                sms = self.properties(message, SMS)
+                            except GLib.Error:
+                                item["inbox_error"] = True
+                                break
+                        if sms.get("State") == SMS_RECEIVED and sms.get("Text") is not None:
+                            inbox.append({"id": message, "sender": sms.get("Number") or "?",
+                                          "text": sms["Text"], "timestamp": sms.get("Timestamp") or ""})
+                    item["inbox"] = inbox
                 item["details"] = {
                     "usb_id": usb_id, "firmware": modem.get("Revision"),
                     "phone": next(iter(modem.get("OwnNumbers", [])), None),

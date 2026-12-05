@@ -54,10 +54,29 @@ class UplinkHealthTest(unittest.TestCase):
                 self.step()
         self.assertEqual(traces, [("device", "modify", "wan", "ipv4.route-metric", "0")])
 
+    def test_waits_for_preferred_link_to_recover_after_a_shared_outage(self):
+        reachable = {"wan": True, "wwan0": False}
+        self.routes[4][1]["metric"] = 50
+        traces = []
+        with patch.dict(GLOBALS, {"reachable": reachable.get,
+                                  "nmcli": lambda *args: traces.append(args)}):
+            for _ in range(3):
+                self.step()
+            self.routes[4][0]["metric"] = 0
+            reachable["wan"] = False
+            for _ in range(3):
+                self.step()
+            self.assertEqual(traces, [("device", "modify", "wan", "ipv4.route-metric", "0")])
+            reachable["wwan0"] = True
+            self.step()
+            self.assertEqual(len(traces), 1)
+            self.step()
+            self.assertEqual(traces[-1], ("device", "modify", "wan", "ipv4.route-metric", "100"))
+
 
 class RedialTest(unittest.TestCase):
     def setUp(self):
-        patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": lambda *_: None,
+        patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": lambda *_: None, "SmsInbox": Mock(),
                                       "default_routes": lambda: {4: [], 6: []}})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -85,6 +104,43 @@ class RedialTest(unittest.TestCase):
             self.watchdog.tick()
         self.assertEqual([call.args for call in self.watchdog.backend.change_connection.call_args_list],
                          [("test", False, "", 700), ("test", True, "", 700)])
+
+
+class InternetPriorityTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": Mock(), "SmsInbox": Mock()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.watchdog = MODULE["Watchdog"]()
+        self.routes = {4: [{"dev": "wan", "metric": 100}, {"dev": "wwan0", "metric": 700}], 6: []}
+        self.cards = [{"device": "wan", "editable": True}, {"device": "wwan0", "editable": True}]
+
+    def test_selecting_a_card_changes_live_routes_and_remembers_it_without_redial(self):
+        self.watchdog.backend = Mock()
+        with patch.dict(GLOBALS, {"set_route_priority": Mock(), "uplink_cards": lambda _modem: self.cards}):
+            modem = {"connection": {"interface": "wwan0"}}
+            self.watchdog.prioritize(modem, "wwan0", self.routes, remember=True)
+            GLOBALS["set_route_priority"].assert_called_once_with("wwan0", minimum=10, pinned=("wwan0",))
+            self.assertEqual(self.watchdog.config["preferred_uplink"], "wwan0")
+            self.assertFalse(self.watchdog.restore_priority(None, self.routes))
+            self.watchdog.backend.change_connection.assert_not_called()
+
+    def test_unmanaged_and_missing_routes_are_rejected(self):
+        self.cards[0]["editable"] = False
+        with patch.dict(GLOBALS, {"set_route_priority": Mock(), "uplink_cards": lambda _modem: self.cards}):
+            for name in ("lan1", "wan"):
+                with self.assertRaises(GLOBALS["NetworkError"]):
+                    self.watchdog.prioritize(None, name, self.routes, remember=True)
+            GLOBALS["set_route_priority"].assert_not_called()
+
+    def test_restores_preference_on_return_without_overwriting_live_failover_every_tick(self):
+        self.watchdog.config["preferred_uplink"] = "wwan0"
+        with patch.dict(GLOBALS, {"set_route_priority": Mock(), "uplink_cards": lambda _modem: self.cards}):
+            self.assertTrue(self.watchdog.restore_priority(None, self.routes))
+            self.assertFalse(self.watchdog.restore_priority(None, {4: [{"dev": "wan", "metric": 0}], 6: []}))
+            self.assertTrue(self.watchdog.restore_priority(None, self.routes))
+            self.assertFalse(self.watchdog.restore_priority(None, self.routes))
+            self.assertEqual(GLOBALS["set_route_priority"].call_count, 2)
 
 
 if __name__ == "__main__":

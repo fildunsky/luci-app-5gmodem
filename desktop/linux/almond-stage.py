@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+"""Include the native 5gmodem page and its runtime in an Almond Debian LCD bundle."""
+
+import argparse
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+
+
+SOURCE = Path(__file__).resolve().parent
+ROOT = SOURCE.parents[1]
+RADIO_DATA = Path("luci-app-5gmodem/root/usr/share/5gmodem")
+BACKEND = (
+    "almond-launcher.sh", "almond-watchdog.py", "almond_backend.py",
+    "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "modem.py",
+)
+
+
+def stage(output):
+    output = Path(output)
+    ui = output / "ui.uc"
+    integrate = runpy.run_path(str(SOURCE / "almond-integrate.py"))["patch"]
+    integrated = integrate(ui.read_text())
+    artwork = subprocess.check_output(["/usr/bin/python3", "-B", str(SOURCE / "almond-operator-icons.py")])
+    target = output / "5gmodem"
+    backend = target / "desktop/linux"
+    data = target / RADIO_DATA
+    backend.mkdir(parents=True, exist_ok=True)
+    data.mkdir(parents=True, exist_ok=True)
+    for name in BACKEND:
+        shutil.copy2(SOURCE / name, backend / name)
+    for name in ("apn.list", "providers.tsv", "lte-earfcn.tsv"):
+        shutil.copy2(ROOT / RADIO_DATA / name, data / name)
+    shutil.copy2(SOURCE / "almond-modem-page.uc", output / "5gmodem-page.uc")
+    (output / "5gmodem-operators.json").write_bytes(artwork)
+    ui.write_text(integrated)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="Debian LCD bundle containing the generated ui.uc")
+    stage(parser.parse_args().output)

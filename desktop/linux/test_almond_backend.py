@@ -2,9 +2,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from almond_backend import AlmondBackend, NetworkError, Telemetry, automatic_apn
+from almond_backend import AlmondBackend, NetworkError, Telemetry, automatic_apn, lt4120_band
 from modem import MODEM, ModemManager
 
 
@@ -77,6 +78,40 @@ class AlmondBackendTest(unittest.TestCase):
                                        "ipv4.route-metric", "850", "ipv6.route-metric", "850"))
         self.assertEqual(nm.call_args_list[3].args[-2:], ("ifname", "cdc-wdm0"))
         self.assertEqual(nm.call_args.args[-2:], ("connection.autoconnect", "yes"))
+
+    def test_lt4120_band_requires_shared_mbim_proxy_and_unambiguous_lte_band(self):
+        socket = "00000000: 00000002 00000000 00010000 0001 01 123 @mbim-proxy\n"
+        result = CompletedProcess([], 0, "Active Band Class: 'eutran-7'\n", "")
+        with (patch("almond_backend.which", return_value="/usr/bin/qmicli"),
+              patch("almond_backend.Path.resolve", return_value=Path("/fake/cdc_mbim")),
+              patch("almond_backend.Path.read_text", return_value=socket) as sockets,
+              patch("almond_backend.run", return_value=result) as command):
+            self.assertEqual(lt4120_band("cdc-wdm0"), "B7")
+            self.assertEqual(command.call_args.args[0],
+                             ["/usr/bin/qmicli", "-p", "--device-open-mbim", "-d", "/dev/cdc-wdm0",
+                              "--nas-get-rf-band-info"])
+            result.stdout += "Active Band Class: 'eutran-3'\n"
+            self.assertIsNone(lt4120_band("cdc-wdm0"))
+            command.reset_mock()
+            sockets.return_value = socket.replace("00010000", "00000000")
+            self.assertIsNone(lt4120_band("cdc-wdm0"))
+            command.assert_not_called()
+
+    def test_publishes_only_fresh_reported_band_for_the_matching_modem(self):
+        modem = {**MODEM_ROW, "mode": "4G", "details": {"usb_id": "03f0:9d1d"}}
+        with patch("almond_backend.lt4120_band", side_effect=["B7", None]) as query, \
+                patch("almond_backend.monotonic", side_effect=[10, 15, 26]):
+            for expected in ("B7", "B7", None):
+                sample = dict(modem)
+                self.backend.fill_band(sample)
+                self.backend.telemetry.publish(sample)
+                payload = json.loads(self.path.read_text())
+                self.assertEqual(payload.get("band"), expected)
+                self.assertNotIn("ca", payload)
+                self.assertNotIn("temp", payload)
+            self.backend.fill_band(None)
+            self.backend.fill_band({**modem, "details": {"usb_id": "ffff:ffff"}})
+            self.assertEqual(query.call_count, 2)
 
     def test_disconnect_targets_only_the_lcd_active_connection(self):
         active = f"gsm\n{MODEM_PATH}\n{ACTIVE_PATH}"

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Convert the application's existing SIM logos to spans for the LCD renderer."""
+"""Convert the application's SIM and network icons to spans for the LCD renderer."""
 
 import json
 from pathlib import Path
@@ -12,12 +12,13 @@ from gi.repository import GdkPixbuf, Rsvg
 
 
 ICONS = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/htdocs/luci-static/resources/icons/5gmodem"
-OPERATORS = {"25001": "mts", "25002": "megafon", "25011": "yota", "25020": "t2", "25099": "beeline"}
-SIZE = 20
+OPERATORS = {"default": "sim", "25001": "mts", "25002": "megafon", "25011": "yota",
+             "25020": "t2", "25099": "beeline"}
+SIZE = 32
 
 
-def sprite(name):
-    svg = Rsvg.Handle.new_from_file(str(ICONS / f"op-{name}.svg"))
+def sprite(filename):
+    svg = Rsvg.Handle.new_from_file(str(ICONS / filename))
     output = svg.get_pixbuf().scale_simple(SIZE, SIZE, GdkPixbuf.InterpType.BILINEAR)
     pixels = output.get_pixels()
     channels = output.get_n_channels()
@@ -38,4 +39,7 @@ def sprite(name):
 
 
 if __name__ == "__main__":
-    print(json.dumps({code: sprite(name) for code, name in OPERATORS.items()}, separators=(",", ":")))
+    icons = {code: sprite(f"op-{name}.svg") for code, name in OPERATORS.items()}
+    icons["ethernet"] = sprite("cwan.svg")
+    print(json.dumps({"size": SIZE, "icons": icons},
+                     separators=(",", ":")))

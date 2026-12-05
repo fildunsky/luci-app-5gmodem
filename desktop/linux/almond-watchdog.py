@@ -12,6 +12,8 @@ from time import monotonic, sleep
 from gi.repository import GLib
 
 from almond_backend import AlmondBackend, NetworkError, automatic_apn, nmcli, write_json
+from almond_sms import SmsInbox
+from features import network_inventory, set_route_priority
 
 
 RUN = Path("/run/5gmodem-lcd")
@@ -29,6 +31,33 @@ def load_json(path, fallback):
 def default_routes():
     return {family: json.loads(check_output(["ip", "-j", f"-{family}", "route", "show", "default"], timeout=3))
             for family in (4, 6)}
+
+
+def uplink_cards(modem):
+    mobile = modem or {}
+    link = mobile.get("connection", {})
+    cards = []
+    for row in network_inventory():
+        if not row["metrics"]:
+            continue
+        name = row["name"]
+        cellular = name == link.get("interface")
+        cards.append({
+            "device": name,
+            "name": (mobile.get("operator") if cellular else None) or ("WAN" if name == "wan" else name),
+            "kind": "mobile" if cellular else row["kind"],
+            "sim": mobile.get("operator_code") if cellular else None,
+            "address": row["address"],
+            "metrics": row["metrics"],
+            "primary": row["preferred"],
+            "editable": row["editable"] or (cellular and mobile.get("state") == "connected"),
+        })
+    return cards
+
+
+def route_devices(routes):
+    return frozenset((family, route["dev"]) for family, rows in routes.items() for route in rows if route.get("dev"))
+
 
 
 def reachable(device):
@@ -91,10 +120,15 @@ class UplinkHealth:
             self.samples = {device: value for device, value in self.samples.items() if device in ("wan", mobile)}
             wired_ok, mobile_ok = self.judge("wan"), self.judge(mobile)
             mobile_metric = data.get("metric", 0)
-            if wired_ok is False and mobile_ok is True and base <= mobile_metric:
+            wan_preferred = base <= mobile_metric
+            if wired_ok is False and mobile_ok is True and wan_preferred:
                 target = mobile_metric + 1000
-            elif mobile_ok is False and wired_ok is True and mobile_metric <= base:
+            elif mobile_ok is False and wired_ok is True and not wan_preferred:
                 target = 0
+            elif self.change and (wired_ok if wan_preferred else mobile_ok) is not True:
+                # Keep the failover in place during a shared outage. The
+                # original route needs a confirmed recovery before taking over.
+                target = current
         else:
             self.samples.clear()
         if target != current:
@@ -113,6 +147,9 @@ class Watchdog:
         self.link_start = None
         self.bands = {"available": [], "selected": []}
         self.health = UplinkHealth()
+        self.inbox = SmsInbox(self.backend.mm, RUN, CONFIG.with_name("sms-seen.json"))
+        self.priority_devices = None
+        self.priority_error = ""
 
     def publish(self, modem, routes, busy=False):
         radio = modem or {}
@@ -135,6 +172,8 @@ class Watchdog:
             "enabled": self.config["enabled"],
             "busy": busy,
             "error": self.error or radio.get("dial_error", ""),
+            "priority_error": self.priority_error,
+            "uplinks": uplink_cards(modem) if any(routes.values()) else [],
             "bands": self.bands,
             "routes": [{"device": r.get("dev"), "metric": r.get("metric", 0), "family": family}
                        for family, family_routes in routes.items() for r in family_routes if r.get("dev")],
@@ -147,7 +186,13 @@ class Watchdog:
             return False
         path.unlink(missing_ok=True)
         action, value = request.get("action"), request.get("value")
-        if action in ("sms", "bands", "bands.set"):
+        if action == "priority":
+            try:
+                self.prioritize(modem, value, default_routes(), remember=True)
+            except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError) as error:
+                self.priority_error = str(error)
+            return True
+        if action in ("bands", "bands.set"):
             self.modem_request(modem, action, value)
             return True
         if action == "metric":
@@ -176,37 +221,64 @@ class Watchdog:
                 self.backend.change_connection(modem["id"], False, "", self.config["metric"])
         return True
 
+    def prioritize(self, modem, device, routes, *, remember=False):
+        if not isinstance(device, str) or not any(card["device"] == device and card["editable"]
+                                                 for card in uplink_cards(modem)):
+            raise NetworkError("Этот маршрут сейчас недоступен для переключения.")
+        if self.health.change:
+            self.health.tick(None, routes)
+        # Reapply on GSM can remove its bearer route. Change only the competing
+        # routes and leave metric 0 free for temporary WAN failover.
+        mobile = (modem or {}).get("connection", {}).get("interface")
+        set_route_priority(device, minimum=10, pinned=(mobile,) if mobile else ())
+        if remember:
+            self.config["preferred_uplink"] = device
+            write_json(CONFIG, self.config)
+            self.health.samples.clear()
+        self.priority_devices = route_devices(routes)
+        self.priority_error = ""
+        self.health.next_probe = 0
+
+    def restore_priority(self, modem, routes):
+        devices = route_devices(routes)
+        if devices == self.priority_devices:
+            return False
+        self.priority_devices = devices
+        device = self.config.get("preferred_uplink")
+        if not any(iface == device for _, iface in devices):
+            return False
+        try:
+            self.prioritize(modem, device, routes)
+        except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError) as error:
+            self.priority_error = str(error)
+        return True
+
     def modem_request(self, modem, action, value):
         if not modem:
             raise NetworkError("USB-модем не обнаружен.")
         path = modem["id"].removeprefix("mm:")
-        if action == "sms":
-            (RUN / "sms.json").unlink(missing_ok=True)
-            if "sms_read" not in modem.get("capabilities", []):
-                raise NetworkError("Модем не сообщает хранилище SMS.")
-            messages = self.backend.mm.read_sms(path)
-            write_json(RUN / "sms.json", messages, mode=0o600)
-        else:
-            if action == "bands.set":
-                if not isinstance(value, list) or not value or any(item not in self.bands["available"] for item in value):
-                    raise ValueError("Выберите поддерживаемые диапазоны.")
-                check_output(["mmcli", "--timeout=15", "-m", path, "--set-current-bands=" + "|".join(value)],
-                             text=True, timeout=18)
-            raw = check_output(["mmcli", "--timeout=5", "-m", path, "-K"], text=True, timeout=8)
-            for tag, key in (("supported", "available"), ("current", "selected")):
-                prefix = f"modem.generic.{tag}-bands.value["
-                self.bands[key] = [line.partition(":")[2].strip() for line in raw.splitlines() if line.startswith(prefix)]
+        if action == "bands.set":
+            if not isinstance(value, list) or not value or any(item not in self.bands["available"] for item in value):
+                raise ValueError("Выберите поддерживаемые диапазоны.")
+            check_output(["mmcli", "--timeout=15", "-m", path, "--set-current-bands=" + "|".join(value)],
+                         text=True, timeout=18)
+        raw = check_output(["mmcli", "--timeout=5", "-m", path, "-K"], text=True, timeout=8)
+        for tag, key in (("supported", "available"), ("current", "selected")):
+            prefix = f"modem.generic.{tag}-bands.value["
+            self.bands[key] = [line.partition(":")[2].strip() for line in raw.splitlines() if line.startswith(prefix)]
         self.error = ""
 
     def tick(self):
         modem = self.backend.read()
         if not modem:
-            (RUN / "sms.json").unlink(missing_ok=True)
             self.bands = {"available": [], "selected": []}
         routes = default_routes()
         if self.request(modem):
             modem = self.backend.read()
             routes = default_routes()
+        if self.restore_priority(modem, routes):
+            routes = default_routes()
+        self.inbox.tick(modem)
         self.publish(modem, routes)
         self.health.tick(modem if self.config["enabled"] else None, routes)
         if not modem or not self.config["enabled"] or modem.get("dial_error") or modem.get("roaming"):
