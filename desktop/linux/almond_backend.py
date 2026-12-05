@@ -1,17 +1,20 @@
 """Single USB modem backend for the Almond+ Debian LCD."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 from shutil import which
 from subprocess import DEVNULL, run, TimeoutExpired
+import sys
 from tempfile import NamedTemporaryFile
 from time import monotonic
 from uuid import NAMESPACE_URL, uuid5
 
 from gi.repository import GLib
 
+from android_details import band as lte_band
 from modem import ANDROID, BEARER, MODEM, ModemManager
 
 
@@ -29,30 +32,106 @@ class DialError(NetworkError):
         self.code = code
 
 
-def lt4120_band(port):
-    """Read the serving LTE band through ModemManager's MBIM proxy."""
+def mbim_proxy_ready(port):
     if not re.fullmatch(r"cdc-wdm[0-9]+", port):
-        return None
+        return False
     driver = Path("/sys/class/usbmisc") / port / "device/driver"
-    qmicli = which("qmicli")
     try:
-        if not qmicli or driver.resolve().name != "cdc_mbim":
-            return None
+        if driver.resolve().name != "cdc_mbim":
+            return False
         listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
-        if not any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == "@mbim-proxy"
-                   for fields in listeners):
-            return None
+        return any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == "@mbim-proxy"
+                   for fields in listeners)
+    except OSError:
+        return False
+
+
+def lt4120_nas(port, command):
+    qmicli = which("qmicli")
+    if not qmicli or not mbim_proxy_ready(port):
+        return None
+    try:
         response = run([qmicli, "-p", "--device-open-mbim", "-d", "/dev/" + port,
-                        "--nas-get-rf-band-info"], capture_output=True, text=True,
+                        command], capture_output=True, text=True,
                        env={**os.environ, "LC_ALL": "C"}, stdin=DEVNULL, timeout=3)
     except (OSError, TimeoutExpired):
         return None
-    if response.returncode:
-        return None
+    return response.stdout if response.returncode == 0 else None
+
+
+def lt4120_band(port):
+    """Read the serving LTE band through ModemManager's MBIM proxy."""
+    report = lt4120_nas(port, "--nas-get-rf-band-info") or ""
     bands = set(re.findall(r"^\s*Active Band Class:\s*'eutran-([1-9][0-9]{0,2})'\s*$",
-                           response.stdout, re.MULTILINE))
+                           report, re.MULTILINE))
     if len(bands) == 1:
         return "B" + bands.pop()
+    return None
+
+
+def parse_lt4120_cells(report):
+    serving, neighbors = {}, {}
+    section, channel, cell = "", None, None
+    number_field = re.compile(r"([^:]+):\s*'(-?[0-9]+(?:\.[0-9]+)?)'")
+    signal_fields = {"RSRP": ("rsrp", -160, -20), "RSRQ": ("rsrq", -50, 0), "RSSI": ("rssi", -130, 0)}
+    for line in report.splitlines():
+        if not line.startswith(("\t", " ")):
+            section = next((name for name in ("Intrafrequency", "Interfrequency")
+                            if line.startswith(name + " LTE Info")), "")
+            channel, cell = None, None
+            continue
+        if not section:
+            continue
+        field = line.strip()
+        if field.startswith("Frequency ["):
+            channel, cell = None, None
+        elif field.startswith("Cell ["):
+            cell = None
+        match = number_field.match(field)
+        if not match:
+            continue
+        label, raw = match.groups()
+        if label == "EUTRA Absolute RF Channel Number":
+            value = int(raw) if raw.isdecimal() else -1
+            channel, cell = (value if 0 <= value <= 262143 else None), None
+            if section == "Intrafrequency" and channel is not None:
+                serving["earfcn"] = channel
+        elif label in ("Serving Cell ID", "Physical Cell ID"):
+            pci = int(raw) if raw.isdecimal() else -1
+            if 0 <= pci <= 503:
+                if label == "Serving Cell ID" and section == "Intrafrequency":
+                    serving["pci"] = pci
+                elif label == "Physical Cell ID" and channel is not None:
+                    cell = neighbors.setdefault((channel, pci), {"earfcn": channel, "pci": pci,
+                                                                "band": lte_band(channel)})
+        elif cell is not None and label in signal_fields:
+            key, low, high = signal_fields[label]
+            value = float(raw)
+            if low <= value <= high:
+                cell[key] = value
+    neighbors.pop((serving.get("earfcn"), serving.get("pci")), None)
+    if not {"earfcn", "pci"} <= serving.keys():
+        return {}, []
+    return serving, [neighbors[key] for key in sorted(neighbors)]
+
+
+def lt4120_cells(port):
+    return parse_lt4120_cells(lt4120_nas(port, "--nas-get-cell-location-info") or "")
+
+
+def lt4120_temperature(port):
+    if not mbim_proxy_ready(port):
+        return None
+    probe = Path(__file__).with_name("qmi_thermal.py")
+    try:
+        response = run([sys.executable, "-B", str(probe), "/dev/" + port, "pa", "pa_1"],
+                       capture_output=True, text=True, stdin=DEVNULL, timeout=9)
+        if response.returncode == 0:
+            value = float(response.stdout.strip())
+            if -40 <= value <= 125:
+                return round(value)
+    except (OSError, TimeoutExpired, ValueError):
+        pass
     return None
 
 
@@ -138,9 +217,10 @@ class Telemetry:
                 "mode": {"5G | 4G": "5G NSA", "5G": None}.get(modem.get("mode"), modem.get("mode")),
                 "sim_state": modem.get("sim_state"),
                 "band": modem.get("band"),
+                "temp": modem.get("temp"),
             }
             radio = modem.get("metrics", {}).get("values", {})
-            for key in ("rsrp", "rsrq", "sinr"):
+            for key in ("csq", "rssi", "rsrp", "rsrq", "sinr"):
                 if key in radio:
                     values[key] = round(radio[key])
             link = modem.get("connection", {})
@@ -164,9 +244,13 @@ class AlmondBackend:
         self.managed_profiles = set()
         self.last_signal = {}
         self.band_sample = None
+        self.temperature_sample = None
+        self.cell_sample = None
+        self.cell_probe = None
+        self.cell_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lt4120-nas")
 
     def read(self):
-        modems = self.mm.read(configure_signal=True, include_sms=True)
+        modems = self.mm.read(configure_signal=True, include_sms=True, include_location=True)
         self.radio_attempted.intersection_update(item["id"] for item in modems)
         modem = modems[0] if modems else None
         self.last_signal = {item["id"]: self.last_signal[item["id"]]
@@ -174,6 +258,8 @@ class AlmondBackend:
         if modem and modem["state"] in ("registered", "connecting", "connected"):
             self.fill_signal(modem)
         self.fill_band(modem)
+        self.fill_temperature(modem)
+        self.fill_cells(modem)
         try:
             self.telemetry.publish(modem)
         except OSError as error:
@@ -218,6 +304,44 @@ class AlmondBackend:
             self.band_sample = key, now + (15 if band else 60), band
         if self.band_sample[2]:
             modem["band"] = self.band_sample[2]
+
+    def fill_temperature(self, modem):
+        if (not modem or modem.get("details", {}).get("usb_id") != HP_LT4120
+                or modem.get("state") != "connected"):
+            self.temperature_sample = None
+            return
+        port = modem.get("primary_port") or ""
+        key = (modem["id"], port)
+        now = monotonic()
+        if not self.temperature_sample or self.temperature_sample[0] != key or now >= self.temperature_sample[1]:
+            value = lt4120_temperature(port)
+            self.temperature_sample = key, now + (30 if value is not None else 120), value
+        if self.temperature_sample[2] is not None:
+            modem["temp"] = self.temperature_sample[2]
+
+    def fill_cells(self, modem):
+        key = None
+        if (modem and modem.get("details", {}).get("usb_id") == HP_LT4120
+                and modem.get("state") == "connected" and modem.get("mode") == "4G"):
+            key = (modem["id"], modem.get("primary_port") or "", modem.get("serving_cell", {}).get("id"))
+        now = monotonic()
+        if self.cell_probe and self.cell_probe[1].done():
+            probe_key, probe = self.cell_probe
+            self.cell_probe = None
+            if key is not None and probe_key == key:
+                serving, neighbors = probe.result()
+                self.cell_sample = key, now + (12 if serving else 60), serving, neighbors
+        if key is None:
+            self.cell_sample = None
+            return
+        if self.cell_sample and self.cell_sample[0] == key:
+            _, refresh, serving, neighbors = self.cell_sample
+            modem.setdefault("serving_cell", {}).update(serving)
+            modem["neighbors"] = neighbors
+            if now < refresh:
+                return
+        if self.cell_probe is None:
+            self.cell_probe = key, self.cell_executor.submit(lt4120_cells, key[1])
 
     def prepare_radio(self, modem):
         if modem["id"] in self.radio_attempted:

@@ -13,7 +13,7 @@ ROOT = SOURCE.parents[1]
 RADIO_DATA = Path("luci-app-5gmodem/root/usr/share/5gmodem")
 BACKEND = (
     "almond-launcher.sh", "almond-watchdog.py", "almond_backend.py",
-    "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "modem.py",
+    "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "modem.py", "qmi_thermal.py",
 )
 
 

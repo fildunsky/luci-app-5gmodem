@@ -6,7 +6,8 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn, lt4120_band
-from modem import BEARER, MODEM, ModemManager
+from almond_backend import lt4120_temperature, parse_lt4120_cells
+from modem import BEARER, LTE, MODEM, ModemManager, measurements
 
 
 MODEM_PATH = "/org/freedesktop/ModemManager1/Modem/1"
@@ -21,6 +22,38 @@ class AlmondBackendTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "tele.json"
         self.backend = AlmondBackend(self.path)
+
+    def test_lt4120_neighbors_are_keyed_by_channel_and_pci(self):
+        report = """Intrafrequency LTE Info:
+    EUTRA Absolute RF Channel Number: '1300'
+    Serving Cell ID: '12'
+    Cell [0]:
+        Physical Cell ID: '12'
+        RSRP: '-81.0' dBm
+    Cell [1]:
+        Physical Cell ID: '0'
+        RSRP: '-103.5' dBm
+        RSRQ: '-14.5' dB
+Interfrequency LTE Info:
+    Frequency [0]:
+        EUTRA Absolute RF Channel Number: '1650'
+        Cell [0]:
+            Physical Cell ID: '12'
+            RSSI: '-85.2' dBm
+    Frequency [1]:
+        Cell [0]:
+            Physical Cell ID: '15'
+            RSSI: '-95.2' dBm
+LTE Info Neighboring GERAN:
+    Cell [0]:
+        RSSI: '-70.0' dBm
+"""
+        self.assertEqual(parse_lt4120_cells(report), (
+            {"earfcn": 1300, "pci": 12},
+            [{"earfcn": 1300, "pci": 0, "band": "B3", "rsrp": -103.5, "rsrq": -14.5},
+             {"earfcn": 1650, "pci": 12, "band": "B3", "rssi": -85.2}],
+        ))
+        self.assertEqual(parse_lt4120_cells(report.replace("Serving Cell ID: '12'", "")), ({}, []))
 
     def test_only_a_usb_modem_becomes_a_candidate_and_can_reappear(self):
         manager = ModemManager()
@@ -52,13 +85,14 @@ class AlmondBackendTest(unittest.TestCase):
     def test_telemetry_removes_stale_values_and_keeps_counters_in_bytes_per_second(self):
         tele = Telemetry(self.path)
         model = {**MODEM_ROW, "name": "Test modem", "mode": "5G | 4G", "signal": 0, "state": "connected",
-                 "phone": "000000000000000", "metrics": {"values": {"rsrp": -92.4, "sinr": 11.1}},
+                 "phone": "000000000000000",
+                 "metrics": measurements(LTE, {"Lte": {"rssi": -69.0, "rsrp": -92.4, "snr": 11.1}}),
                  "connection": {"interface": "wwan0", "rx_bytes": 100, "tx_bytes": 200}}
         with patch("almond_backend.monotonic", side_effect=[10, 15, 20]):
             tele.publish(model)
             self.assertEqual(json.loads(self.path.read_text()),
                              {"model": "Test modem", "sig": 0, "mode": "5G NSA", "sim_state": "ready",
-                              "rsrp": -92, "sinr": 11})
+                              "csq": 22, "rssi": -69, "rsrp": -92, "sinr": 11})
             model["connection"].update(rx_bytes=200, tx_bytes=200)
             tele.publish(model)
             current = json.loads(self.path.read_text())
@@ -67,6 +101,13 @@ class AlmondBackendTest(unittest.TestCase):
             self.assertEqual(json.loads(self.path.read_text()), {})
             tele.publish(model)
             self.assertNotIn("rx", json.loads(self.path.read_text()))
+
+    def test_csq_follows_openwrt_rssi_limits(self):
+        for rssi, expected in ((-125, 0), (-113, 0), (-70.2, 21), (-51, 31), (-40, 31),
+                               (None, None), (float("nan"), None), (0, None)):
+            with self.subTest(rssi=rssi):
+                result = measurements(LTE, {"Lte": {"rssi": rssi, "rsrp": -90}})
+                self.assertEqual(result["values"].get("csq"), expected)
 
     def test_connect_applies_metric_only_to_the_mobile_profile(self):
         with patch.object(self.backend.mm, "read", return_value=[MODEM_ROW]), \
@@ -113,6 +154,31 @@ class AlmondBackendTest(unittest.TestCase):
             self.backend.fill_band(None)
             self.backend.fill_band({**modem, "details": {"usb_id": "ffff:ffff"}})
             self.assertEqual(query.call_count, 2)
+
+    def test_temperature_requires_the_active_mbim_proxy_and_rejects_fault_readings(self):
+        result = CompletedProcess([], 0, "28.0\n", "")
+        with patch("almond_backend.mbim_proxy_ready", return_value=False) as proxy, \
+                patch("almond_backend.run", return_value=result) as command:
+            self.assertIsNone(lt4120_temperature("cdc-wdm0"))
+            command.assert_not_called()
+            proxy.return_value = True
+            self.assertEqual(lt4120_temperature("cdc-wdm0"), 28)
+            self.assertEqual(command.call_args.args[0][-3:], ["/dev/cdc-wdm0", "pa", "pa_1"])
+            result.stdout = "-273.0\n"
+            self.assertIsNone(lt4120_temperature("cdc-wdm0"))
+
+    def test_hp_temperature_is_cached_then_removed_on_probe_failure(self):
+        modem = {**MODEM_ROW, "state": "connected", "details": {"usb_id": "03f0:9d1d"}}
+        with patch("almond_backend.lt4120_temperature", side_effect=[28, None]) as query, \
+                patch("almond_backend.monotonic", side_effect=[10, 15, 41, 50]):
+            for expected in (28, 28, None, None):
+                sample = dict(modem)
+                self.backend.fill_temperature(sample)
+                self.backend.telemetry.publish(sample)
+                self.assertEqual(json.loads(self.path.read_text()).get("temp"), expected)
+            self.backend.fill_temperature({**modem, "details": {"usb_id": "ffff:ffff"}})
+            self.assertEqual(query.call_count, 2)
+            self.assertIsNone(self.backend.temperature_sample)
 
     def test_migrates_only_the_managed_profile_away_from_nm_autoconnect(self):
         with patch("almond_backend.nmcli", side_effect=["ours\nother", "yes", ""]) as nm:

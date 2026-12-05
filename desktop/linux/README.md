@@ -135,6 +135,9 @@ reconnect the modem. The rule selects the modem's built-in MBIM USB
 configuration for this identifier only.
 With Debian's `libqmi-utils` installed, the backend can also read the current
 LT4120 LTE band through ModemManager's MBIM proxy.
+With libqmi available it also queries the LT4120's two power amplifier sensors
+through QMI TS on that proxy. The warmer of the two is published as the modem
+temperature. The firmware's `modem_bcl_warning` indicator is excluded.
 
 The service replaces `/tmp/5gmodem/tele.json` atomically for the existing LCD
 widgets. A confirmed unplug writes an empty object. Display-only state and

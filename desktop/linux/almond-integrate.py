@@ -68,19 +68,41 @@ function native_modem_gauge(box, model, color, dim) {
     dash_right(box, options, box.y + 6, model.unit);
     lcd_text_fit(box.x + 12, box.y + 23, value == null ? "—" : sprintf("%d", value),
                  color, "none", 3, box.w - 24);
-    dash_bar(box, options, pct, color, "modem-" + model.gauge);
+    dash_bar(box, options, pct, color, "modem-" + (model.gauge_key ?? model.gauge));
+}
+
+function native_modem_gauge_color(metric, value) {
+    if (value == null) return C.dim;
+    if (metric == "csq") return value >= 20 ? C.green : value >= 10 ? C.orange : C.red;
+    return LVC[MET[metric].lv(value)];
+}
+
+function native_modem_neighbor(box, model, ink, dim) {
+    let columns = ["rsrp", "rsrq", "rssi"];
+    let width = int(box.w / 4);
+    dash_lab(box, { dim }, model.label);
+    lcd_text_fit(box.x + 12, box.y + 23, model.value, ink, "none", 2, width - 18);
+    for (let i = 0; i < length(columns); i++) {
+        let metric = columns[i];
+        let value = model.neighbor[metric];
+        let section = { x: box.x + (i + 1) * width, y: box.y, w: width, h: box.h };
+        native_modem_gauge(section, {label: uc(metric), gauge: metric, number: value,
+            unit: metric == "rsrq" ? "дБ" : "дБм", gauge_key: "neighbor-" + model.neighbor_row + "-" + metric},
+            native_modem_gauge_color(metric, value), dim);
+    }
 }
 
 function native_modem_tile(box, model, item) {
     let accent = model.muted ? C.gray : model.tone == 2 ? C.green : model.tone == 3 ? C.orange : C.accent;
-    if (model.gauge) {
-        accent = model.number == null ? C.dim : model.gauge == "csq" ?
-                 (model.number >= 20 ? C.green : model.number >= 10 ? C.orange : C.red) :
-                 LVC[MET[model.gauge].lv(model.number)];
-    }
+    if (model.gauge) accent = native_modem_gauge_color(model.gauge, model.number);
+    else if (model.accent_rsrp != null) accent = native_modem_gauge_color("rsrp", model.accent_rsrp);
     let neutral_fill = model.muted ? C.widget : null;
     let card = gcard(box.x, box.y, box.w, box.h, accent, neutral_fill);
     let ink = C.white, secondary = C.gray, background = C.widget;
+    if (model.neighbor) {
+        native_modem_neighbor(box, model, ink, secondary);
+        return;
+    }
     if (model.gauge) {
         native_modem_gauge(box, model, accent, secondary);
         return;
@@ -131,7 +153,17 @@ function native_modem_tile(box, model, item) {
     for (let i = 0; i < length(visible); i++) {
         let [line, color, size] = visible[i];
         let more = i == length(visible) - 1 && length(visible) < length(rows);
-        if (y + fpx(size) <= bottom)
+        if (item == "signal" && i == 1) {
+            let pct = model.number == null ? null : clampi(int(model.number), 0, 100);
+            let active = pct ? int((pct + 19) / 20) : 0;
+            let color = pct == null ? C.dim : LVC[MET.signal.lv(pct)];
+            let empty = tint(color, 26, card.fill ?? C.widget);
+            let row = fpx(size);
+            for (let bar = 0; bar < 5; bar++) {
+                let bar_height = int(row * (4 + bar * 3) / 16);
+                lcd_rect(x + bar * 8, y + row - bar_height, 6, bar_height, bar < active ? color : empty);
+            }
+        } else if (y + fpx(size) <= bottom)
             lcd_text_fit(x, y, native_modem_text(line, width, more), color, background, size, width, neutral_fill);
         y += fpx(size) + padding;
     }
@@ -143,9 +175,9 @@ function native_modem_tile(box, model, item) {
 def tile_renderer(source):
     renderer = TILE_RENDERER
     if "function text_fit2(" in source:
-        renderer = insert(renderer, '''        if (y + fpx(size) <= bottom)
+        renderer = insert(renderer, '''        } else if (y + fpx(size) <= bottom)
             lcd_text_fit(x, y, native_modem_text(line, width, more), color, background, size, width, neutral_fill);''',
-                          '''        if (y + fpx(size) <= bottom) {
+                          '''        } else if (y + fpx(size) <= bottom) {
             if (i == 1 && size == 2 && match(line, /^[0-9]+(\\.[0-9]+){3}$/))
                 text_fit2(x, y, line, color, background, width);
             else
@@ -157,7 +189,8 @@ def tile_renderer(source):
     let ink = C.white, secondary = C.gray, background = C.widget;''',
                   '''    let card, ink = C.white, secondary = C.gray, background = C.widget;
     if (cards_on() && !model.muted) {
-        let tone = model.gauge ? (accent == C.green ? 2 : accent == C.orange || accent == C.red ? 3 : 1) : model.tone;
+        let tone = model.gauge || model.accent_rsrp != null
+            ? (accent == C.green ? 2 : accent == C.orange || accent == C.red ? 3 : 1) : model.tone;
         let options = card_cfg(), [fill] = Cards.style(options, tone);
         lcd_arc_rect(box.x, box.y, box.w, box.h, fill, Cards.radius(options, box));
         card = gcard_pos(box.x, box.y, box.w, box.h);
@@ -180,7 +213,7 @@ def patch(source):
     if IMPORT in source:
         source = patch_tile_layout(source)
         source = patch_page_scope(patch_pages(source))
-        return wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(source))))
+        return patch_neighbors(wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(source)))))
     source = source.replace(OLD_DIRECT, "", 1)
     source = insert(source, "'use strict';", "'use strict';\n\n" + IMPORT)
     source = insert(source, '    // EC21: uqmi script JSON',
@@ -215,7 +248,7 @@ def patch(source):
             return true;
         }
         if (debian_hit(tx, ty, 1)''')
-    return wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(patch_pages(source)))))
+    return patch_neighbors(wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(patch_pages(source))))))
 
 
 def wire_panel_features(source):
@@ -374,6 +407,32 @@ def patch_priorities(source):
                 native_modem_offset = 0;
                 debian_draw_modem();
             }''')
+
+
+def patch_neighbors(source):
+    if "NativeModem.neighbor_pages(" in source:
+        return source
+    source = insert(source, '        debian_begin(native_modem_titles[native_modem_page]);',
+                    '''        let fixed_pages = length(native_modem_titles);
+        let neighbor_pages = NativeModem.neighbor_pages(native);
+        let count = fixed_pages + neighbor_pages;
+        native_modem_page = min(native_modem_page, count - 1);
+        let title = native_modem_titles[native_modem_page] ?? "Соседние соты";
+        if (native_modem_page >= fixed_pages && neighbor_pages > 1)
+            title += sprintf(" %d/%d", native_modem_page - fixed_pages + 1, neighbor_pages);
+        debian_begin(title);''')
+    source = insert(source, 'draw_back_pager(native_modem_page, length(native_modem_titles), false);',
+                    'draw_back_pager(native_modem_page, count, false);')
+    return insert(source, '''        let hit = pager_hit(tx, ty, length(native_modem_titles));
+        if (hit == PAGER_BACK) go_back();
+        else if (hit == PAGER_PREV || hit == PAGER_NEXT) {
+            let count = length(native_modem_titles);
+            native_modem_page = (native_modem_page + hit + count) % count;''',
+                  '''        let count = length(native_modem_titles) + NativeModem.neighbor_pages(NativeModem.state());
+        let hit = pager_hit(tx, ty, count);
+        if (hit == PAGER_BACK) go_back();
+        else if (hit == PAGER_PREV || hit == PAGER_NEXT) {
+            native_modem_page = (min(native_modem_page, count - 1) + hit + count) % count;''')
 
 
 def patch_tile_layout(source):

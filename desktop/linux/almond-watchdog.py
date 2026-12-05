@@ -172,6 +172,8 @@ class Watchdog:
         write_json(RUN / "state.json", {
             "modem": {key: radio.get(key) for key in wanted},
             "metrics": radio.get("metrics", {}).get("values", {}),
+            "serving_cell": radio.get("serving_cell", {}),
+            "neighbors": radio.get("neighbors", []),
             "link": {
                 **{key: link.get(key) for key in ("interface", "ipv4", "ipv6")},
                 "seconds": seconds,

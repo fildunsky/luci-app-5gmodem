@@ -52,16 +52,17 @@ export function widgets(data) {
 	};
 }
 
-function cell(area, item, columns) {
-	const gap = 5;
+function cell(area, item, columns, rows, gap) {
 	columns ??= 4;
+	rows ??= 4;
+	gap ??= 5;
 	let [column, row, width, height] = item;
 	let x = area.x + int((area.w + gap) * column / columns);
-	let y = area.y + int((area.h + gap) * row / 4);
+	let y = area.y + int((area.h + gap) * row / rows);
 	return {
 		x, y,
 		w: area.x + int((area.w + gap) * (column + width) / columns) - gap - x,
-		h: area.y + int((area.h + gap) * (row + height) / 4) - gap - y
+		h: area.y + int((area.h + gap) * (row + height) / rows) - gap - y
 	};
 }
 
@@ -69,14 +70,14 @@ function reading(value, unit) {
 	return value == null ? '—' : sprintf('%d%s', int(value), unit ?? '');
 }
 
-function connection_tiles(area, data, tile, row, height, temp) {
+function connection_tiles(data, tile, place, temp) {
 	let modem = data.modem ?? {};
-	tile(cell(area, [0, row, temp == null ? 3 : 2, height]),
+	tile(place(0, 2),
 	     {label: 'Время соединения', value: duration(connection_seconds(data)), reading: true, tone: 1}, 'duration');
-	tile(cell(area, [temp == null ? 3 : 2, row, 1, height]),
-	     {label: 'Сигнал', value: reading(modem.signal, '%'), reading: true, tone: 2}, 'signal');
+	tile(place(2, 1),
+	     {label: reading(modem.signal, '%'), value: '—', number: modem.signal, reading: true, tone: 1}, 'signal');
 	if (temp != null)
-		tile(cell(area, [3, row, 1, height]),
+		tile(place(3, 1),
 		     {label: 'Температура', value: reading(temp, '°C'), reading: true, tone: 1}, 'temp');
 }
 
@@ -101,7 +102,7 @@ export function draw(area, data, tile, radio_card) {
 	if (radio_card)
 		radio_card(cell(area, [0, 2, 4, 1]), data.metrics ?? {});
 	else
-		connection_tiles(area, data, tile, 2, 1, tele.temp);
+		connection_tiles(data, tile, (col, width) => cell(area, [col, 2, width, 1]), tele.temp);
 	let models = {
 		apn: {label: 'APN', value: data.apn || 'Авто', tone: 1},
 		sms: {label: 'SMS', value: 'Входящие', tone: 1},
@@ -189,15 +190,21 @@ export function sms_request(action, message) {
 
 function radio_metrics(area, data, tile, overview_has_radio_card) {
 	let metrics = data.metrics ?? {};
+	let radio_cell = (col, row, width) => cell(area, [col, row, width, 1], 4, 3, 6);
 	if (overview_has_radio_card) {
-		tile(cell(area, [0, 0, 2, 2]),
+		let serving = data.serving_cell ?? {};
+		tile(radio_cell(0, 0, 1),
 		     {label: 'MCC MNC', value: data.modem?.operator_code || '—', reading: true, tone: 1});
-		tile(cell(area, [2, 0, 2, 2]),
+		tile(radio_cell(1, 0, 1),
 		     {label: 'CSQ', value: reading(metrics.csq, '/31'), reading: true, tone: 1});
-		connection_tiles(area, data, tile, 2, 2, widgets(data)?.temp);
+		tile(radio_cell(2, 0, 1), {label: 'PCI', value: reading(serving.pci), reading: true, tone: 1});
+		tile(radio_cell(3, 0, 1), {label: 'EARFCN', value: reading(serving.earfcn), reading: true, tone: 1});
+		connection_tiles(data, tile, (col, width) => radio_cell(col, 1, width), widgets(data)?.temp);
+		tile(radio_cell(0, 2, 2), {label: 'TAC', value: reading(serving.tac), reading: true, tone: 1});
+		tile(radio_cell(2, 2, 2), {label: 'ID соты', value: reading(serving.id), reading: true, tone: 1});
 		return;
 	}
-	tile(cell(area, [0, 0, 1, 2], 3),
+	tile(radio_cell(0, 0, 2),
 	     {label: 'MCC MNC', value: data.modem?.operator_code || '—', reading: true, tone: 1});
 	let gauges = [
 		['CSQ', 'csq', metrics.csq, '0–31'],
@@ -209,8 +216,31 @@ function radio_metrics(area, data, tile, overview_has_radio_card) {
 	for (let i = 0; i < length(gauges); i++) {
 		let [label, metric, value, unit] = gauges[i];
 		let position = i + 1;
-		tile(cell(area, [position % 3, int(position / 3) * 2, 1, 2], 3),
+		tile(radio_cell((position % 2) * 2, int(position / 2), 2),
 		     {label, gauge: metric, number: value, unit});
+	}
+}
+
+const neighbor_rows = 3;
+
+export function neighbor_pages(data) {
+	return max(1, int((length(data.neighbors ?? []) + neighbor_rows - 1) / neighbor_rows));
+}
+
+function draw_neighbors(area, data, tile, page) {
+	let neighbors = data.neighbors ?? [];
+	let place = row => cell(area, [0, row, 4, 1], 4, neighbor_rows, 6);
+	let offset = page * neighbor_rows;
+	if (!length(neighbors)) {
+		tile(place(0), {label: 'Соседние соты', value: 'Нет данных', tone: 1});
+		return;
+	}
+	for (let row = 0; row < neighbor_rows && offset + row < length(neighbors); row++) {
+		let found = neighbors[offset + row];
+		let channel = reading(found.earfcn);
+		let label = found.band ? found.band + ' · ' + channel : 'EARFCN ' + channel;
+		tile(place(row), {label, value: 'PCI ' + reading(found.pci), tone: 1,
+		     accent_rsrp: found.rsrp, neighbor: found, neighbor_row: row});
 	}
 }
 
@@ -245,6 +275,9 @@ export function extra(area, data, tile, page, offset, selected, overview_has_rad
 	let items = [];
 	if (page == 1) {
 		radio_metrics(area, data, tile, overview_has_radio_card);
+		return;
+	} else if (page >= 4) {
+		draw_neighbors(area, data, tile, page - 4);
 		return;
 	} else if (page == 2) {
 		let rows = band_choices(data);

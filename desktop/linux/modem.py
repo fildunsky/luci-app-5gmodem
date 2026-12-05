@@ -21,6 +21,7 @@ SIGNAL_RATE = 5
 MESSAGING = MODEM + ".Messaging"
 USSD = THREE_GPP + ".Ussd"
 LOCATION = MODEM + ".Location"
+LOCATION_3GPP = 1  # MM_MODEM_LOCATION_SOURCE_3GPP_LAC_CI
 SMS = BUS_NAME + ".Sms"
 BEARER = BUS_NAME + ".Bearer"
 SIM_MISSING = 2  # MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
@@ -74,6 +75,10 @@ def measurements(access, report):
             value = raw.get(source)
             if isinstance(value, (int, float)) and isfinite(value):
                 values[target] = value
+        rssi = values.get("rssi")
+        if rssi is not None and rssi < 0:
+            # Use the same RSSI fallback as 5gmodem.sh.
+            values["csq"] = max(0, min(31, (int(rssi) + 113) // 2))
         if values:
             return {"rat": rat, "values": values}
     return {"rat": None, "values": {}}
@@ -99,6 +104,20 @@ def snapshot(modem=None, status="no-modem"):
     return {"schema": 1, "status": status if modem is None else "ready", "modem": modem}
 
 
+def parse_serving_cell(raw):
+    if not isinstance(raw, str):
+        return {}
+    fields = raw.split(",")
+    cell = {}
+    # ModemManager serializes MCC, MNC, LAC, cell ID and TAC in that order.
+    for key, value in zip(("id", "tac"), fields[3:5]):
+        if re.fullmatch(r"[0-9a-fA-F]{1,8}", value):
+            number = int(value, 16)
+            if number:
+                cell[key] = number
+    return cell
+
+
 class ModemManager:
     def __init__(self):
         self.bus = None
@@ -120,7 +139,7 @@ class ModemManager:
         props, = self.call(path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (interface,)))
         return props
 
-    def read(self, *, configure_signal=False, signal_only=False, include_sms=False):
+    def read(self, *, configure_signal=False, signal_only=False, include_sms=False, include_location=False):
         objects = self.objects()
         self.polling_paths.intersection_update(objects)
         self.setup_attempted.intersection_update(objects)
@@ -160,6 +179,14 @@ class ModemManager:
                 item["home_plmn"] = sim.get("OperatorIdentifier")
                 item["operator_code"] = interfaces.get(THREE_GPP, {}).get("OperatorCode")
                 item["roaming"] = interfaces.get(THREE_GPP, {}).get("RegistrationState") == 5
+                if (include_location and item["state"] in ("registered", "connecting", "connected")
+                        and interfaces.get(LOCATION, {}).get("Enabled", 0) & LOCATION_3GPP):
+                    try:
+                        locations, = self.call(path, LOCATION, "GetLocation", timeout=1000)
+                    except GLib.Error:
+                        pass
+                    else:
+                        item["serving_cell"] = parse_serving_cell(locations.get(LOCATION_3GPP))
                 checks = {
                     "gps": interfaces.get(LOCATION, {}).get("Capabilities", 0) & 6,
                     "sms_read": MESSAGING in interfaces, "sms_write": MESSAGING in interfaces,
