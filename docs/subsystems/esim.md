@@ -167,10 +167,10 @@ HTTP bodies are hex both ways (`driver/http/stdio.c` in lpac). Usage: `esim-apdu
 
 `AT+CGLA=<ch>,<len>,"<apdu>"`: FM350 expects `<len>` as the number of hex characters (`${#param}`), not bytes. With the byte count the modem rejects the command without any answer.
 
+- The bridge accepts both quoted and unquoted hex responses. The Quectel RM500U-CNV uses the unquoted form, for example `+CGLA: 4,6115`.
 - An empty CGLA answer is a lost exchange, not an empty response (a real answer always contains SW1SW2): the port was taken by the dialer, the modem re-enumerated, or a parallel reader ate the answer. One retry after 1 s.
 - Still empty: report `ecode:-1`. Reporting `ecode:0` with no data made lpac keep sending APDUs into a dead channel for minutes and end with a bare `es10b_prepare_download`.
 - The TRACE line is timestamped (two runs stalled 240 s on `es10b_prepare_download` and without time it was impossible to say which APDU hung) and the raw answer is folded to one line (sms_tool output contains blank lines that split the trace).
-- Not every modem quotes the hex answer: Quectel RM500U-CNV returns `+CGLA: 4,6115` without the double quotes, and the quoted-only pattern (`,"…"`) then reports "chip did not answer APDU" on every APDU while the chip answers fine. Quotes are stripped before parsing, so both `+CGLA: 4,"6115"` and `+CGLA: 4,6115` are accepted.
 
 ### ES9+ HTTP
 
