@@ -11,6 +11,20 @@ CH=""
 hex2bin() { printf "$(printf '%s' "$1" | sed 's/../\\x&/g')" > "$2"; }
 bin2hex() { hexdump -v -e '/1 "%02x"' "$1" 2>/dev/null; }
 
+_cgla_data() {
+	printf '%s\n' "$1" | awk '
+		/^[[:blank:]]*\+CGLA:[[:blank:]]*[0-9]+[[:blank:]]*,/ {
+			sub(/^[^,]*,[[:blank:]]*/, "")
+			sub(/[[:blank:]]*$/, "")
+			if ($0 ~ /^"[[:xdigit:]]+"$/)
+				$0 = substr($0, 2, length($0) - 2)
+			if ($0 ~ /^[[:xdigit:]]+$/ && length($0) >= 4 && length($0) % 2 == 0) {
+				print
+				exit
+			}
+		}'
+}
+
 _GNUWGET=""
 wget --version 2>/dev/null | head -1 | grep -q "GNU Wget" && _GNUWGET=1
 if [ -z "$_GNUWGET" ] && [ -n "$LIVELOG" ]; then
@@ -137,11 +151,11 @@ while IFS= read -r line; do
 	transmit)
 		# see docs/subsystems/esim.md#cgla-length-is-in-hex-characters
 		_cgla_out=$(sms_tool -d "$PORT" at "AT+CGLA=$CH,${#param},\"$param\"" 2>/dev/null | tr -d '\r')
-		out=$(printf '%s' "$_cgla_out" | sed -n 's/.*+CGLA: *[0-9]*,"\([0-9A-Fa-f]*\)".*/\1/p' | head -1)
+		out=$(_cgla_data "$_cgla_out")
 		if [ -z "$out" ]; then
 			sleep 1
 			_cgla_out=$(sms_tool -d "$PORT" at "AT+CGLA=$CH,${#param},\"$param\"" 2>/dev/null | tr -d '\r')
-			out=$(printf '%s' "$_cgla_out" | sed -n 's/.*+CGLA: *[0-9]*,"\([0-9A-Fa-f]*\)".*/\1/p' | head -1)
+			out=$(_cgla_data "$_cgla_out")
 		fi
 		[ -n "$LIVELOG" ] && printf '%s TRACE CGLA ch=%s len=%s apdu_head=%.40s ret=%.40s raw=%s\n' \
 			"$(date '+%H:%M:%S' 2>/dev/null)" "$CH" "${#param}" "$param" "$out" \
