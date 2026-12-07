@@ -137,11 +137,11 @@ while IFS= read -r line; do
 	transmit)
 		# see docs/subsystems/esim.md#cgla-length-is-in-hex-characters
 		_cgla_out=$(sms_tool -d "$PORT" at "AT+CGLA=$CH,${#param},\"$param\"" 2>/dev/null | tr -d '\r')
-		out=$(printf '%s' "$_cgla_out" | sed -n 's/.*+CGLA: *[0-9]*,"\([0-9A-Fa-f]*\)".*/\1/p' | head -1)
+		out=$(printf '%s' "$_cgla_out" | tr -d '"' | sed -n 's/.*+CGLA: *[0-9]*,\([0-9A-Fa-f]*\).*/\1/p' | head -1)
 		if [ -z "$out" ]; then
 			sleep 1
 			_cgla_out=$(sms_tool -d "$PORT" at "AT+CGLA=$CH,${#param},\"$param\"" 2>/dev/null | tr -d '\r')
-			out=$(printf '%s' "$_cgla_out" | sed -n 's/.*+CGLA: *[0-9]*,"\([0-9A-Fa-f]*\)".*/\1/p' | head -1)
+			out=$(printf '%s' "$_cgla_out" | tr -d '"' | sed -n 's/.*+CGLA: *[0-9]*,\([0-9A-Fa-f]*\).*/\1/p' | head -1)
 		fi
 		[ -n "$LIVELOG" ] && printf '%s TRACE CGLA ch=%s len=%s apdu_head=%.40s ret=%.40s raw=%s\n' \
 			"$(date '+%H:%M:%S' 2>/dev/null)" "$CH" "${#param}" "$param" "$out" \
