@@ -81,6 +81,17 @@ _reprobe() {
 }
 
 _changed=0
+# The lt4220 can lose all its ports when the stock rule detaches its driver.
+# Handle that rule before detection. Leave USB configuration selection alone.
+case "$1" in
+	''|03f0:0857)
+		if [ "$(jsonfilter -i "$JSON" -e '@.devices["03f0:0857"]["*"].config' 2>/dev/null)" = "0" ]; then
+			_fix_one 03f0:0857 && _changed=1
+		fi
+		[ -z "$1" ] || exit 0
+		;;
+esac
+
 for _id in ${1:-$BAD_IDS}; do
 	_fix_one "$_id" && _changed=1
 done

@@ -326,6 +326,27 @@ pick_config() {
 		&& logger -t 5gmodem "usb: $(basename "$1") switched to configuration $2 (was $_pc_now)"
 }
 
+lt4220_select_mbim() {
+	local node="$1" net flags rule
+	[ "$(cat "$node/bConfigurationValue" 2>/dev/null)" = 2 ] || return 0
+	[ "$(cat "$node/bNumConfigurations" 2>/dev/null)" = 3 ] || return 0
+	[ "$(cat "$node:2.0/bInterfaceClass" 2>/dev/null):$(cat "$node:2.0/bInterfaceSubClass" 2>/dev/null)" = 02:06 ] || return 0
+	[ -d /sys/bus/usb/drivers/cdc_mbim ] || return 0
+	if [ -f /etc/usb-mode.json ]; then
+		command -v jsonfilter >/dev/null 2>&1 || return 0
+		rule=$(jsonfilter -i /etc/usb-mode.json -e '@.devices["03f0:0857"]' 2>/dev/null)
+		[ -z "$rule" ] || return 0
+	fi
+	for net in "$node":2.*/net/*; do
+		[ -d "$net" ] || continue
+		read -r flags < "$net/flags" 2>/dev/null || return 0
+		case "$flags" in 0x*) ;; *) return 0 ;; esac
+		case "${flags#0x}" in ''|*[!0-9a-fA-F]*) return 0 ;; esac
+		[ "$((flags & 1))" -eq 0 ] || return 0
+	done
+	pick_config "$node" 3
+}
+
 coldplug() {
 	for _cp_d in /sys/bus/usb/devices/*; do
 		[ -f "$_cp_d/idVendor" ] || continue
@@ -344,6 +365,7 @@ coldplug() {
 			05c6:9025|05c6:90d5|05c6:90d6|05c6:9091|05c6:90b4) bind_ports "$_cp_v" "$_cp_p" ;;
 			413c:81d8|1bc7:1911|2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) bind_ports "$_cp_v" "$_cp_p" ;;
 			05c6:9063) pick_config "$_cp_d" 3 ;;
+			03f0:0857) lt4220_select_mbim "$_cp_d" ;;
 			03f0:9d1d) pick_config "$_cp_d" 1; sleep 2; bind_ports "$_cp_v" "$_cp_p" ;;
 		esac
 	done

@@ -785,9 +785,25 @@ fi
 _hl_noat=$(uci -q get "5gmodem.$_hl_sec.no_at" 2>/dev/null)
 [ -n "$DEVICE" ] && [ -z "$_pok" ] && [ "$_hl_noat" != "1" ] \
 	&& ! "$RES/atprobe.sh" "$DEVICE" && DEVICE=""
+lt4220_mbim_port() {
+	local node="/sys/bus/usb/devices/$1" ctrl port
+	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null)" = 03f0:0857 ] || return 1
+	[ "$(cat "$node/bConfigurationValue" 2>/dev/null)" = 3 ] || return 1
+	ctrl="$node:3.0"
+	[ "$(readlink "$ctrl/driver" 2>/dev/null | sed 's|.*/||')" = cdc_mbim ] || return 1
+	for port in "$ctrl"/usbmisc/cdc-wdm*; do
+		[ -e "$port" ] && [ -c "/dev/${port##*/}" ] || continue
+		printf '/dev/%s\n' "${port##*/}"
+		return 0
+	done
+	return 1
+}
+
+_LT4220_MBIM=""
+[ -n "$DEVICE" ] || [ -z "$_POLL_AM" ] || _LT4220_MBIM=$(lt4220_mbim_port "$_POLL_AM")
 if [ -z "$DEVICE" ]; then
 	_amp0_if=$(uci -q get "5gmodem.$_hl_sec.network")
-	if [ "$(uci -q get "network.$_amp0_if.proto" 2>/dev/null)" != modemmanager ] \
+	if [ -z "$_LT4220_MBIM" ] && [ "$(uci -q get "network.$_amp0_if.proto" 2>/dev/null)" != modemmanager ] \
 	   && ! { [ "$_hl_noat" = "1" ] && [ "$(_active_onbus)" = 1 ]; } \
 	   && ! mm_owns_path "$_POLL_AM"; then
 		_sh_mark=/tmp/5gmodem/selfresolve
@@ -912,7 +928,10 @@ else
 fi
 
 O=""
-if [ -e /usr/bin/sms_tool ]; then
+if [ -n "$_LT4220_MBIM" ]; then
+	_CPORT_MM=$_LT4220_MBIM
+	_SN_NOAT=1
+elif [ -e /usr/bin/sms_tool ]; then
 	O=$(sms_tool -D -d $DEVICE at "AT+CPIN?;+CSQ;+COPS=3,0;+COPS?;+COPS=3,2;+COPS?;+CREG=2;+CREG?;+CEREG=2;+CEREG?;+CNUM;+CIMI")
 	case "$O" in
 		"") : ;;
@@ -971,14 +990,14 @@ getpath() {
 CONFIG=modemdefine
 MODEMZ=0
 [ -f /etc/config/$CONFIG ] && MODEMZ=$(uci show $CONFIG 2>/dev/null | grep -o "@modemdefine\[[0-9]*\]\.modem" | wc -l | xargs)
-if [ "$MODEMZ" -gt 1 ]; then
+if [ -n "$_LT4220_MBIM" ]; then
+	SEC=$(uci -q get "5gmodem.$_hl_sec.network")
+elif [ "$MODEMZ" -gt 1 ]; then
 	SEC=$(uci -q get modemdefine.@general[0].main_network)
-fi
-if [ "$MODEMZ" -eq 0 ]; then
+elif [ "$MODEMZ" -eq 0 ]; then
 	SEC=$(uci -q get "5gmodem.$_hl_sec.network")
 	[ -n "$SEC" ] || [ -n "$_PINNED" ] || SEC=$(uci -q get 5gmodem.@5gmodem[0].network)
-fi
-if [ "$MODEMZ" -eq 1 ]; then
+elif [ "$MODEMZ" -eq 1 ]; then
 	SEC=$(uci -q get modemdefine.@modemdefine[0].network)
 fi
 
@@ -987,7 +1006,7 @@ if [ -z "$SEC" ]; then
 	[ -n "$_AMP" ] && SEC=$(uci -q get "5gmodem.m_${_AMP%_}.network" 2>/dev/null)
 fi
 
-if [ -z "$SEC" ]; then
+if [ -z "$SEC" ] && [ -z "$_LT4220_MBIM" ]; then
 	getpath $DEVICE
 	PORIG=$P
 	for DEV in /sys/class/tty/* /sys/class/usbmisc/*; do
@@ -1000,7 +1019,7 @@ if [ -z "$SEC" ]; then
 	done
 fi
 
-if [ -z "$SEC" ]; then
+if [ -z "$SEC" ] && [ -z "$_LT4220_MBIM" ]; then
 	for PROTO in modemmanager qmi mbim ncm wwan; do
 		S=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto='$PROTO'\$/\1/p" | head -1)
 		if [ -n "$S" ]; then
@@ -1302,7 +1321,7 @@ else
 fi
 
 # A HiLink modem (device=192.168.x.x in old configs) is polled by hilink.sh through kind=hilink above;
-# here DEVICE is always an AT port, so there is no web-API branch any more.
+# When set, DEVICE is an AT port.
 _STKEY=$(tty_usbpath "$DEVICE" 2>/dev/null | tr -d '\n' | tr -c 'A-Za-z0-9' '_')
 [ -n "$_STKEY" ] || _STKEY=$(printf '%s' "${_POLL_AM:-$(uci -q get 5gmodem.@5gmodem[0].active_modem 2>/dev/null)}" | tr -c 'A-Za-z0-9' '_')
 [ -n "$_STKEY" ] || _STKEY="$(basename "$DEVICE" 2>/dev/null)"
@@ -1368,6 +1387,7 @@ if [ -n "$SIMID" ]; then
 	fi
 fi
 at_static() {
+	[ -z "$_LT4220_MBIM" ] || return 0
 	_cf="${STATIC_CACHE}_$1"
 	[ -s "$_cf" ] && { cat "$_cf"; return; }
 	_out=$(sms_tool -d "$DEVICE" at "$2" 2>/dev/null)
@@ -1737,7 +1757,7 @@ if [ -e /usr/bin/sms_tool ]; then
 	else
 		VIDPID=""
 	fi
-	if [ -n "$VIDPID" ] && [ -f "$RES/modem/$VIDPID" ]; then
+	if [ -z "$_LT4220_MBIM" ] && [ -n "$VIDPID" ] && [ -f "$RES/modem/$VIDPID" ]; then
 		_SAVED_IFS="$IFS"
 		case $(cat /tmp/sysinfo/board_name) in
 			"zte,mf289f")
@@ -2325,7 +2345,7 @@ case "$ENBID" in
 		;;
 esac
 
-_qmi_supplement
+[ -n "$_LT4220_MBIM" ] || _qmi_supplement
 _at_ca_supplement
 
 # second pass: under ModemManager the CID only arrives from _qmi_supplement
@@ -2495,7 +2515,9 @@ case "$MODEL" in
 		}
 		MODEL="" ;;
 esac
-if [ -z "$MODEL" ] && [ -n "$_POLL_AM" ]; then
+if [ -n "$_LT4220_MBIM" ]; then
+	MODEL="HP lt4220"
+elif [ -z "$MODEL" ] && [ -n "$_POLL_AM" ]; then
 	[ -n "$_own_rec" ] || _own_rec=$("$RES/listmodems.sh" 2>/dev/null)
 	MODEL=$(printf '%s' "$_own_rec" \
 		| jsonfilter -e "@[@.path=\"$_POLL_AM\"].model" 2>/dev/null | head -1)
@@ -2510,7 +2532,7 @@ if [ -n "$MODEL" ] && [ -n "$AMP_SEC" ] \
 	MODEL=""
 fi
 [ -z "$MODEL" ] || [ -z "$_POLL_AM" ] || [ -n "$_own_rec" ] || _own_rec=$("$RES/listmodems.sh" 2>/dev/null)
-if [ -n "$MODEL" ] && [ -n "$_POLL_AM" ] \
+if [ -z "$_LT4220_MBIM" ] && [ -n "$MODEL" ] && [ -n "$_POLL_AM" ] \
    && ! printf '%s' "$_own_rec" \
 	| jsonfilter -e "@[@.path=\"$_POLL_AM\"].tty[0]" -e "@[@.path=\"$_POLL_AM\"].wdm[0]" 2>/dev/null \
 	| grep -q .; then
