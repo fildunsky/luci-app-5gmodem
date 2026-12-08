@@ -29,6 +29,7 @@ is_tether() {
 	android_phone_path "$1" || for _it_p in "$_it_d"/*:*/ttyUSB* "$_it_d"/*:*/tty/tty* "$_it_d"/*:*/usbmisc/*; do
 		[ -e "$_it_p" ] && return 1
 	done
+	openstick_netdev "$_it_d" >/dev/null && return 0
 	_it_cdc=""
 	for _it_i in "$_it_d"/*:*; do
 		[ -f "$_it_i/bInterfaceClass" ] || continue

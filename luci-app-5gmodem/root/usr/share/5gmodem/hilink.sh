@@ -3001,6 +3001,19 @@ if [ "$2" = mt60 ] && [ -r "$RES/mt60-web.sh" ]; then
 fi
 
 case "$1" in
+	smscount) _os_path="$2" ;;
+	smsread|smsdel|smsmarkread) _os_path="$3" ;;
+	smssend) _os_path="$4" ;;
+esac
+case "${_os_path:-}" in *[!0-9.-]*) _os_path="" ;; esac
+if [ -n "${_os_path:-}" ] && openstick_netdev "/sys/bus/usb/devices/$_os_path" >/dev/null; then
+	case "$1" in
+		smsmarkread) echo '{"success":true}'; exit 0 ;;
+		*) exec "$RES/openstick.sh" "$_os_path" "$1" "$2" "$3" ;;
+	esac
+fi
+
+case "$1" in
 	msmweb)       msm_web "$2" "$3" "$4"; exit $? ;;
 	devname)     api_get /api/device/information "$2" 2>/dev/null | xval DeviceName ;;
 	probe)

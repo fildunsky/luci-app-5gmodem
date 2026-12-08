@@ -1781,8 +1781,13 @@ function updBarTick(json) {
 function tetherText(json) {
 	if (json.tether === 'router') {
 		if (json.tether_state === 'ready') {
-			return _('A router shares internet over USB.') + (json.ipaddr ? ' ' + _('This router got the address %s from it.').format(json.ipaddr) : '')
-				+ ' ' + _('Signal, operator and SMS are managed on that router.');
+			var router = json.tether_name === 'AI OpenStick'
+				? _('%s shares internet over USB.').format(json.tether_name)
+				: _('A router shares internet over USB.');
+			return router + (json.ipaddr ? ' ' + _('This router got the address %s from it.').format(json.ipaddr) : '')
+				+ ' ' + (json.openstick
+					? _('The modem asks for its web password - enter it on the Modem page')
+					: _('Signal, operator and SMS are managed on that router.'));
 		}
 		return _('A router is connected over USB but has not given an address yet.');
 	}
@@ -2357,7 +2362,7 @@ function applyMetrics(json) {
 						var xmmBtn = document.getElementById('bandnote-xmm-btn');
 						var dbgBtn = document.getElementById('bandnote-dbg-btn');
 						var freqBlk = document.querySelector('[data-blk="freq"]');
-						if (freqBlk) { freqBlk.style.display = (json.backend === 'router' || (isHilink && !hilinkHasDebug(json) && json.hl_modes !== '1')) ? 'none' : ''; }
+						if (freqBlk) { freqBlk.style.display = ((json.backend === 'router' && !json.openstick) || ((isHilink && !hilinkHasDebug(json) || json.openstick) && json.hl_modes !== '1')) ? 'none' : ''; }
 						if (bandsui.isTakeover()) {
 							document.getElementById('bandnote-text').textContent =
 								_('Changing bands briefly interrupts the connection: the app hands the modem to ModemManager, applies the change and reconnects (up to a minute).');
@@ -2679,7 +2684,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40114, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40115, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

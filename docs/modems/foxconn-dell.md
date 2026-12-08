@@ -106,6 +106,11 @@ The module runs QMI, but under `proto=qmi`/`qmiraw` the generic QMI supplement i
 | `^VERINFO` | `HW Revision: V055` / `SW Revision: T77W595.F0.0.0.6.6.GC.029` | `FW` (SW Revision, cleaner than ATI) |
 
 - **No SINR and no temperature** over AT. **No `+CESQ`** (it returns ERROR), so the FN990 approach does not carry over.
+- On OpenWrt, Full includes a portable QMI TS reader for the hotter of the
+  `pa` and `pa_1` sensors. The profile uses it for a `modemmanager` or
+  `mbimp` connection with a running MBIM proxy when `socat` is installed.
+  The temperature is available
+  through the usual modem snapshot and telemetry.
 - All four commands are sent as one chain: verified live that none of them cuts off the others, and the port is shared with SMS/USSD.
 - PCI comes with leading zeros (`076`) and levels with tenths (`-106.80`). Both are normalised to integers.
 - The prefix is matched with awk `index()`, not a sed pattern. Inside double quotes `\$$1` expands to the shell PID, and the first version silently matched nothing.

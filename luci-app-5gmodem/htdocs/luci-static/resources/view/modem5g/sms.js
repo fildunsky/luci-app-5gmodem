@@ -619,12 +619,17 @@ function isFg360SmsModem() {
 		uci.get('5gmodem', 'm_ccci', 'kind') === 'fg360';
 }
 
+function isOpenStickSmsModem() {
+	var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	return !!path && mutil.isOpenStick(uci, 'm_' + path.replace(/[^A-Za-z0-9]/g, '_'));
+}
+
 function isPortlessSmsModem() {
 	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 	if (!p) { return false; }
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
-	return isFg360SmsModem() || kind === 'hilink' || (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android');
+	return isFg360SmsModem() || mutil.isOpenStick(uci, sec) || kind === 'hilink' || (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android');
 }
 
 // Short transport label for the header badge.
@@ -632,6 +637,7 @@ function sms_transport() {
 	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
+	if (mutil.isOpenStick(uci, sec)) { return 'AI OpenStick'; }
 	if (isFg360SmsModem() && !uci.get('5gmodem', 'sms', 'readport')) { return 'FG360'; }
 	if (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android') { return 'Android'; }
 	if (kind === 'hilink') { return 'HiLink'; }
@@ -768,7 +774,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40114, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40115, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1676,7 +1682,7 @@ return view.extend({
 				}
 				var port = uci.get('5gmodem', 'sms', 'sendport') || '';
 				if (phn.length < 3) { ui.addNotification(null, E('p', _('Please enter phone number')), 'info'); return; }
-				if (!port && !isFg360SmsModem()) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
+				if (!port && !isFg360SmsModem() && !isOpenStickSmsModem()) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
 				c.setBusy(true);
 				c.status.innerHTML = '';
@@ -1714,7 +1720,7 @@ return view.extend({
 			return uci.load('5gmodem').then(function() {
 				var port = uci.get('5gmodem', 'sms', 'sendport') || '';
 				var dx = (uci.get('5gmodem', 'sms', 'delay') || 0) * 1000;
-				if (!port && !isFg360SmsModem()) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
+				if (!port && !isFg360SmsModem() && !isOpenStickSmsModem()) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
 				var xs = smsBook.slice(), log = '';
 				var pre = E('pre', { 'class': 'tg-sms-log' }, '');

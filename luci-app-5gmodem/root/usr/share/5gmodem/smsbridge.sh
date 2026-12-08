@@ -12,9 +12,12 @@ fi
 
 _TGT_PATH="${SMS_MODEM:-$(uci -q get "$CFG.@5gmodem[0].active_modem")}"
 _TGT_SEC="m_$(echo "$_TGT_PATH" | sed 's/[^A-Za-z0-9]/_/g')"
+_openstick_sms=""
+[ -z "$_TGT_PATH" ] || ! openstick_netdev "/sys/bus/usb/devices/$_TGT_PATH" >/dev/null || _openstick_sms=1
 
 _active_kind() {
 	[ -n "$_TGT_PATH" ] || return 1
+	if [ -n "$_openstick_sms" ]; then echo hilink; return 0; fi
 	uci -q get "$CFG.$_TGT_SEC.kind"
 }
 
@@ -1163,7 +1166,7 @@ if [ -z "$PORT" ]; then
 		*) PORT=$(uci -q get "$CFG.sms.readport") ;;
 	esac
 fi
-if hl_sms_web "$_TGT_SEC" "$PORT"; then
+if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 	case "$BOX" in
 		sent) "$RES/hilink.sh" smsread out "$_TGT_PATH" ;;
 		status)
@@ -1220,7 +1223,17 @@ if hl_sms_web "$_TGT_SEC" "$PORT"; then
 				for _dr_i in $(printf '%s' "$DEL" | tr ',' ' '); do _dr_one "$_dr_i"; done
 			fi
 			_dj_write done ;;
-		send)   "$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH" ;;
+		send)
+			if [ -n "$_openstick_sms" ]; then
+				if "$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH" >/dev/null; then
+					echo 'sms sent sucessfully'
+				else
+					echo 'SMS sending could not be confirmed'
+					exit 1
+				fi
+			else
+				"$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH"
+			fi ;;
 		*)    _kb_out "$("$RES/hilink.sh" smsread in "$_TGT_PATH")" ;;
 	esac
 	exit 0

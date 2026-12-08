@@ -168,6 +168,13 @@ for _nd in /sys/class/net/*; do
 		done
 	fi
 	[ "$_tskip" = 1 ] && continue
+	if command -v openstick_netdev >/dev/null 2>&1 &&
+	   _tether_openstick=$(openstick_netdev "$_dev"); then
+		NCNT=$((NCNT + 1))
+		NODES="$NODES $_dev"
+		PORTREC="${PORTREC}${NCNT} net $_tether_openstick${NL}"
+		continue
+	fi
 	_tkm=0
 	command -v known_modem_path >/dev/null 2>&1 && known_modem_path "${_dev##*/}" && _tkm=1
 	_trndis=0
@@ -369,7 +376,10 @@ PORTREC_EOF
 	fi
 	_alias=$(esc "$_alias")
 	_tx=""
-	if [ -n "$_native" ]; then
+	if [ "$vp" = 18d1:d001 ] && command -v openstick_netdev >/dev/null 2>&1 && openstick_netdev "$n" >/dev/null; then
+		model="AI OpenStick"
+		_tx=',"tether":"router","tether_state":"ready"'
+	elif [ -n "$_native" ]; then
 		_tx=',"backend":"fg360","sim_icon":true'
 	elif [ "$vid" = 05ac ] && command -v is_iphone >/dev/null 2>&1 && is_iphone "$path"; then
 		_tx=",\"tether\":\"iphone\",\"tether_state\":\"$(iphone_state "$path")\""

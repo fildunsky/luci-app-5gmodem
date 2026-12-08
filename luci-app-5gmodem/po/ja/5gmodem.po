@@ -7802,3 +7802,6 @@ msgstr "ポートを含み、認証情報を含まないプロキシ URL を入�
 
 msgid "Log out"
 msgstr "ログアウト"
+
+msgid "Username"
+msgstr "ユーザー名"

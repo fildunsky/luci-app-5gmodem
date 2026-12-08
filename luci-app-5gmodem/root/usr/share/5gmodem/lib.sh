@@ -428,11 +428,41 @@ olax_mt60_usb() {
 	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null):$(cat "$node/product" 2>/dev/null)" = 0e8d:2004:t60_extchg_k62 ]
 }
 
+ucode_fs_available() {
+	ucode -e 'import { stdin } from "fs";' >/dev/null 2>&1
+}
+
+openstick_api_available() {
+	[ -r "$RES/openstick-api.uc" ] && command -v curl >/dev/null 2>&1 && ucode_fs_available
+}
+
+openstick_netdev() {
+	local node="$1" port iface driver net
+	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null)" = 18d1:d001 ] || return 1
+	[ "$(cat "$node/product" 2>/dev/null)" = "HandsomeMod Device" ] || return 1
+	for port in "$node"/*:*/ttyUSB* "$node"/*:*/ttyACM* "$node"/*:*/tty/tty* "$node"/*:*/usbmisc/cdc-wdm*; do
+		[ ! -e "$port" ] || return 1
+	done
+	for iface in "$node"/*:*; do
+		driver=$(readlink "$iface/driver" 2>/dev/null)
+		case "${driver##*/}" in
+			rndis_host|cdc_ether|cdc_ncm) ;;
+			*) continue ;;
+		esac
+		for net in "$iface"/net/*; do
+			[ -e "$net" ] || continue
+			printf '%s\n' "${net##*/}"
+			return 0
+		done
+	done
+	return 1
+}
+
 tether_os() {
 	if is_iphone "$1"; then echo iphone; return 0; fi
 	if [ -n "$1" ] && [ -f "/sys/bus/usb/devices/$1/idVendor" ]; then
 		read -r _to_v < "/sys/bus/usb/devices/$1/idVendor"
-		if usb_gadget_vid "$_to_v"; then echo router
+		if usb_gadget_vid "$_to_v" || { [ "$_to_v" = 18d1 ] && openstick_netdev "/sys/bus/usb/devices/$1" >/dev/null; }; then echo router
 		elif android_vid "$_to_v" || legacy_android_usb "$1"; then echo android; else echo phone; fi
 		return 0
 	fi
@@ -777,7 +807,8 @@ iface_up() {
 
 remote_tele() {
 	case "$1" in *[!0-9.]*|'') return 1 ;; esac
-	_rt_f="/tmp/5gmodem/rtele_$(echo "$1" | tr -c '0-9' '_')"
+	case "${2:-}" in *[!a-zA-Z0-9_.-]*) return 1 ;; esac
+	_rt_f="/tmp/5gmodem/rtele_$(echo "$1" | tr -c '0-9' '_')${2:+_$2}"
 	_rt_now=$(uptime_s)
 	_rt_t=$(cat "$_rt_f.t" 2>/dev/null)
 	case "$_rt_t" in ''|*[!0-9]*) _rt_t=0 ;; esac
@@ -788,7 +819,9 @@ remote_tele() {
 		return 0
 	fi
 	mkdir -p /tmp/5gmodem
-	if command -v curl >/dev/null 2>&1; then
+	if [ -n "${2:-}" ]; then
+		_rt_b=$(curl -s -f --noproxy '*' --interface "$2" --max-time 3 "http://$1/cgi-bin/5gmodem-tele" 2>/dev/null)
+	elif command -v curl >/dev/null 2>&1; then
 		_rt_b=$(curl -s -f --max-time 3 "http://$1/cgi-bin/5gmodem-tele" 2>/dev/null)
 	else
 		_rt_b=$(wget -q -T 3 -O - "http://$1/cgi-bin/5gmodem-tele" 2>/dev/null)

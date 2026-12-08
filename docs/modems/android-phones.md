@@ -54,6 +54,18 @@ existing MSM8916 serial modem profile. Its standard band controls
 offer network mode selection. LTE band locks and cell locks are
 outside the capabilities of that profile.
 
+## AI OpenStick over USB
+
+The AI OpenStick firmware exposes RNDIS for data. Its own LTE service
+manages the radio through QMI, and 5gmodem uses the stick's local panel
+API for the operator, signal percentage, network mode, SMS and USSD.
+API access requires `curl` and LuCI's `ucode` runtime with its `fs` module.
+On Lite, the stick can still share internet over USB without `curl`.
+Enter the stick's username and password in the modem settings. Requests
+use the USB network interface, and the stick's login session remains on
+the OpenWrt router. LTE band locks and raw AT are unavailable through the
+panel API.
+
 ## Device and SIM selection
 
 The reader requires USB interface `ff/42/01` and takes the serial from the

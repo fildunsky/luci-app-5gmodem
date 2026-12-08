@@ -342,8 +342,12 @@ function flagEmoji(cc) {
 }
 
 return baseclass.extend({
+	isOpenStick: function(uci, section) {
+		return uci.get('5gmodem', section, 'vidpid') === '18d1:d001' &&
+			uci.get('5gmodem', section, 'product') === 'HandsomeMod Device';
+	},
 	icon: function(p) { return icons.url(p); },
-	API: 40114,
+	API: 40115,
 	signalSvg: networkcard.signalSvg,
 	signalSet: networkcard.signalSet,
 	QUAL_T: networkcard.QUAL_T,

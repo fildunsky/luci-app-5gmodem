@@ -1,3 +1,50 @@
+_hp_temperature() {
+	local port proto devnum cache now stamp cached_dev value ttl
+	[ -r "$RES/hp-thermal.uc" ] && command -v socat >/dev/null 2>&1 || return 0
+	[ -n "$_POLL_AM" ] && [ -n "$_MKEY" ] || return 0
+	proto=$(uci -q get "network.$(_qmi_target_iface).proto")
+	proto_in mm "$proto" && qmi_channel_free || return 0
+	port=$("$RES/modemswitch.sh" wdm "$_POLL_AM" 2>/dev/null)
+	case "$port" in /dev/cdc-wdm[0-9]*) ;; *) return 0 ;; esac
+	case "${port##*cdc-wdm}" in *[!0-9]*) return 0 ;; esac
+	[ -c "$port" ] || return 0
+	[ "$(basename "$(readlink -f "/sys/class/usbmisc/${port##*/}/device/driver")")" = cdc_mbim ] || return 0
+	awk '$4 == "00010000" && $8 == "@mbim-proxy" { found = 1 } END { exit !found }' /proc/net/unix || return 0
+	devnum=$(cat "/sys/bus/usb/devices/$_POLL_AM/devnum" 2>/dev/null)
+	case "$devnum" in ''|*[!0-9]*) return 0 ;; esac
+
+	now=$(uptime_s)
+	cache="/tmp/5gmodem/hp_thermal_$_MKEY"
+	if [ -r "$cache" ]; then
+		read -r stamp cached_dev value < "$cache"
+		case "$stamp" in ''|*[!0-9]*) stamp="" ;; esac
+		ttl=30
+		[ "$value" = "-" ] && ttl=120
+		if [ -n "$stamp" ] && [ "$devnum" = "$cached_dev" ] && [ "$now" -ge "$stamp" ] &&
+		   [ "$((now - stamp))" -lt "$ttl" ]; then
+			[ "$value" = "-" ] || printf '%s' "$value"
+			return 0
+		fi
+	fi
+
+	(
+		trap - EXIT
+		flock -n 6 || exit 0
+		ucode_fs_available || exit 0
+		value=$(socat -T 3 ABSTRACT-CONNECT:mbim-proxy \
+			"EXEC:/usr/bin/ucode $RES/hp-thermal.uc $port" 2>&1 6>&-) || value="-"
+		case "$value" in
+			''|-) value="-" ;;
+			*) [ "$value" -ge -40 ] 2>/dev/null && [ "$value" -le 125 ] 2>/dev/null || value="-" ;;
+		esac
+		printf '%s %s %s\n' "$(uptime_s)" "$devnum" "$value" > "$cache.$$" && mv -f "$cache.$$" "$cache"
+	) </dev/null >/dev/null 2>&1 6>"$cache.lock" 7>&- 8>&- 9>&- &
+	return 0
+}
+
+_HP_T=$(_hp_temperature)
+[ -n "$_HP_T" ] && TEMP="$_HP_T &deg;C"
+
 [ -n "$DEVICE" ] && [ -c "$DEVICE" ] || return 0
 
 O=$(sms_tool -d "$DEVICE" at 'AT$QCRSRP?;$QCRSRQ?;$QCSQ;^VERINFO' 2>/dev/null | tr -d '\r')

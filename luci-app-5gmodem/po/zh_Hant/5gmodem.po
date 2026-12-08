@@ -7802,3 +7802,6 @@ msgstr "請輸入包含連接埠且不含登入資訊的代理伺服器 URL。"
 
 msgid "Log out"
 msgstr "登出"
+
+msgid "Username"
+msgstr "使用者名稱"

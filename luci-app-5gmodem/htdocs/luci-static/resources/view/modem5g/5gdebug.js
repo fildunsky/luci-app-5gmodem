@@ -242,7 +242,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40114, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40115, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1324,10 +1324,11 @@ return view.extend({
 			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 			if (!p) { return false; }
 			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
-			return uci.get('5gmodem', sc, 'kind') === 'hilink' || activeMsmWeb;
+			return uci.get('5gmodem', sc, 'kind') === 'hilink' || activeMsmWeb || mutil.isOpenStick(uci, sc);
 		})();
 		if (webPassHl) {
 			var webPassSection = 'm_' + activePath.replace(/[^A-Za-z0-9]/g, '_');
+			var openstickWeb = mutil.isOpenStick(uci, webPassSection);
 			var webPass = uci.get('5gmodem', webPassSection, 'web_pass_empty') === '1'
 				? '' : (uci.get('5gmodem', webPassSection, 'web_pass') || undefined);
 			var saveWebPass = function(action, value) {
@@ -1337,13 +1338,20 @@ return view.extend({
 					webPass = action === 'empty' ? '' : (value || undefined);
 				});
 			};
+			if (openstickWeb) {
+				o = s.taboption('ports', form.Value, '_openstick_user', _('Username'));
+				o.placeholder = 'root';
+				o.load = function() { return uci.get('5gmodem', webPassSection, 'web_user') || ''; };
+				o.write = function(section_id, value) { uci.set('5gmodem', webPassSection, 'web_user', value); };
+				o.remove = function() { uci.unset('5gmodem', webPassSection, 'web_user'); };
+			}
 			o = s.taboption('ports', ListDropdown, '_web_pass_mode', _('Modem web password'));
 			o.value('default', _('Factory password'));
-			o.value('empty', _('Empty password'));
+			if (!openstickWeb) { o.value('empty', _('Empty password')); }
 			o.value('custom', _('Custom password'));
 			o.rmempty = false;
 			o.load = function() {
-				return webPass == null ? 'default' : (webPass === '' ? 'empty' : 'custom');
+				return webPass == null || (openstickWeb && webPass === '') ? 'default' : (webPass === '' ? 'empty' : 'custom');
 			};
 			o.write = function(section_id, value) {
 				if (value === 'default') { return saveWebPass('set', ''); }

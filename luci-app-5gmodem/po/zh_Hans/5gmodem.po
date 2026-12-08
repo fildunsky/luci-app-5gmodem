@@ -7802,3 +7802,6 @@ msgstr "请输入包含端口且不含凭据的代理 URL。"
 
 msgid "Log out"
 msgstr "退出登录"
+
+msgid "Username"
+msgstr "用户名"

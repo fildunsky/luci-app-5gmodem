@@ -7802,3 +7802,6 @@ msgstr "Nhập URL proxy có cổng và không chứa thông tin xác thực."
 
 msgid "Log out"
 msgstr "Đăng xuất"
+
+msgid "Username"
+msgstr "Tên người dùng"

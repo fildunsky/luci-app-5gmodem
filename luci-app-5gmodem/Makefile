@@ -23,7 +23,7 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.14
+PKG_VERSION:=4.1.15
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
@@ -151,7 +151,11 @@ define Package/luci-app-5gmodem-lite/description
 endef
 
 Package/luci-app-5gmodem-lite/conffiles = $(Package/luci-app-5gmodem/conffiles)
-Package/luci-app-5gmodem-lite/install = $(Package/luci-app-5gmodem/install)
+define Package/luci-app-5gmodem-lite/install
+	$(call Package/luci-app-5gmodem/install,$(1))
+	rm -f $(1)/usr/share/5gmodem/hp-thermal.uc
+endef
+
 Package/luci-app-5gmodem-lite/postinst = $(Package/luci-app-5gmodem/postinst)
 Package/luci-app-5gmodem-lite/prerm = $(Package/luci-app-5gmodem/prerm)
 

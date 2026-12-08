@@ -342,6 +342,8 @@ _hl_at=$(uci -q get "5gmodem.$_hl_sec.at_port")
 [ -n "$_hl_at" ] && [ -c "$_hl_at" ] && _hl_at="yes" || _hl_at=""
 hl_web_metrics "$_hl_sec" && _hl_at=""
 _hl_kind=$(uci -q get "5gmodem.$_hl_sec.kind")
+_openstick_net=""
+[ -z "$_POLL_AM" ] || _openstick_net=$(openstick_netdev "/sys/bus/usb/devices/$_POLL_AM")
 
 _WANT=""
 for _a in "$@"; do
@@ -373,6 +375,13 @@ if [ "$1" = "hist" ]; then
 fi
 
 if [ "$1" = "peek" ]; then
+	if [ -n "$_openstick_net" ] && {
+		[ "$(jsonfilter -i "$CACHE" -e '@.backend' 2>/dev/null)" != router ] ||
+		[ "$(jsonfilter -i "$CACHE" -e '@.vidpid' 2>/dev/null)" != 18d1:d001 ];
+	}; then
+		echo '{}'
+		exit 0
+	fi
 	if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 		[ -s "/tmp/5gmodem/hilink_metrics_$_MKEY" ] && cat "/tmp/5gmodem/hilink_metrics_$_MKEY" || echo '{}'
 		exit 0
@@ -404,7 +413,7 @@ if fg360_native "$_POLL_AM"; then
 fi
 
 if [ -n "$_POLL_AM" ] \
-   && { is_iphone "$_POLL_AM" || { [ "$_hl_kind" = tether ] && ! known_modem_path "$_POLL_AM"; }; }; then
+   && { [ -n "$_openstick_net" ] || is_iphone "$_POLL_AM" || { [ "$_hl_kind" = tether ] && ! known_modem_path "$_POLL_AM"; }; }; then
 	if [ "$(_active_onbus)" != 1 ]; then
 		printf '{"error":"Device not found","onbus":"0","path":"%s","tether":"%s","tether_state":"gone"}\n' \
 			"$_POLL_AM" "$(tether_os "$_POLL_AM")"
@@ -415,6 +424,9 @@ if [ -n "$_POLL_AM" ] \
 		usbmuxd_ensure >/dev/null 2>&1
 		_tj_st=$(iphone_state "$_POLL_AM")
 		_tj_nd=$(iphone_netdev "$_POLL_AM")
+	elif [ -n "$_openstick_net" ]; then
+		_tj_nd=$_openstick_net
+		_tj_st=ready
 	else
 		_tj_nd=""
 		for _tj_n in /sys/bus/usb/devices/"$_POLL_AM":*/net/*; do
@@ -424,18 +436,31 @@ if [ -n "$_POLL_AM" ] \
 	fi
 	_tj_if=$(uci -q get "5gmodem.$_hl_sec.network")
 	_tj_ip=""; _tj_gw=""
+	_tj_js=""
 	if [ -n "$_tj_if" ]; then
 		_tj_js=$(ubus call "network.interface.$_tj_if" status 2>/dev/null)
+	fi
+	if [ -n "$_openstick_net" ] &&
+	   [ "$(printf '%s' "$_tj_js" | jsonfilter -e '@.l3_device' 2>/dev/null)" != "$_tj_nd" ]; then
+		# The DHCP connection may predate the change of USB identity.
+		_tj_if=$(ubus call network.interface dump 2>/dev/null |
+			jsonfilter -e "@.interface[@.l3_device=\"$_tj_nd\"].interface" 2>/dev/null | head -1)
+		_tj_js=""
+		[ -z "$_tj_if" ] || _tj_js=$(ubus call "network.interface.$_tj_if" status 2>/dev/null)
+	fi
+	if [ -n "$_tj_js" ]; then
 		_tj_ip=$(printf '%s' "$_tj_js" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
 		[ "$_tj_os" = router ] && _tj_gw=$(printf '%s' "$_tj_js" \
 			| jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -1)
 	fi
+	[ -z "$_openstick_net" ] || [ -n "$_tj_ip" ] || _tj_st=no_ip
 	_tj_nm=$(model_alias "$(cat "/sys/bus/usb/devices/$_POLL_AM/product" 2>/dev/null)" | tr -d '"\\')
 	# A model read over USB debugging earlier stays the name after debugging is switched off (the product id changes
 	# with it, the vendor does not).
 	_tj_sm=$(uci -q get "5gmodem.$_hl_sec.model")
 	[ -n "$_tj_sm" ] && [ "$(uci -q get "5gmodem.$_hl_sec.model_vp" | cut -d: -f1)" = "$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null)" ] \
 		&& _tj_nm=$(printf '%s' "$_tj_sm" | tr -d '"\\')
+	[ -z "$_openstick_net" ] || _tj_nm="AI OpenStick"
 	if [ "$_tj_os" = android ] && [ -f "$RES/android.sh" ]; then
 		if [ "$1" = cached ] && _tj_age=$(_snapshot_age) && [ "$_tj_age" -lt 5 ] \
 			&& [ "$(jsonfilter -i "$CACHE" -e '@.backend' 2>/dev/null)" = android ]; then
@@ -513,7 +538,15 @@ if [ -n "$_POLL_AM" ] \
 		fi
 	fi
 	if [ "$_tj_os" = router ] && [ "$_tj_st" = ready ] && [ -n "$_tj_gw" ]; then
-		_rt=$(remote_tele "$_tj_gw")
+		if [ -n "$_openstick_net" ] && "$RES/openstick.sh" "$_POLL_AM" snapshot > "$CACHE.p$$"; then
+			mv -f "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP"
+			_os_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
+			[ -z "$_tj_if" ] || [ -z "$_os_operator" ] ||
+				operator_clean "$_os_operator" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
+			serve_cache 0
+			exit 0
+		fi
+		_rt=$(remote_tele "$_tj_gw" "$_openstick_net")
 		_rt_rsrp=$(printf '%s' "$_rt" | jsonfilter -e '@.rsrp' 2>/dev/null)
 		_rt_op=$(printf '%s' "$_rt" | jsonfilter -e '@.oper' 2>/dev/null)
 		if [ -n "$_rt_rsrp$_rt_op" ]; then
@@ -578,8 +611,12 @@ if [ -n "$_POLL_AM" ] \
 			exit 0
 		fi
 	fi
-	printf '{"error":"Device not found","onbus":"1","path":"%s","tether":"%s","tether_state":"%s","tether_name":"%s","netdev":"%s","iface":"%s","ipaddr":"%s","gateway":"%s"}\n' \
-		"$_POLL_AM" "$_tj_os" "$_tj_st" "$_tj_nm" "$_tj_nd" "$_tj_if" "$_tj_ip" "$_tj_gw"
+	_os_hint=""
+	if [ -n "$_openstick_net" ] && openstick_api_available; then
+		_os_hint=',"openstick":true'
+	fi
+	printf '{"error":"Device not found","onbus":"1","path":"%s","tether":"%s","tether_state":"%s","tether_name":"%s","netdev":"%s","iface":"%s","ipaddr":"%s","gateway":"%s"%s}\n' \
+		"$_POLL_AM" "$_tj_os" "$_tj_st" "$_tj_nm" "$_tj_nd" "$_tj_if" "$_tj_ip" "$_tj_gw" "$_os_hint"
 	exit 0
 fi
 

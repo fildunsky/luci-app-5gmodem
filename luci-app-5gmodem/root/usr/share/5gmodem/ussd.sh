@@ -117,6 +117,26 @@ _mm_restore() {
 
 case "$1" in
 send|reply|cancel)
+	_ussd_path=$(active_path)
+	if [ -n "$_ussd_path" ] && openstick_netdev "/sys/bus/usb/devices/$_ussd_path" >/dev/null; then
+		case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
+		mkdir -p /tmp/5gmodem
+		exec 6>"$LOCK.openstick"
+		flock -n 6 || { echo '{"error":"busy"}'; exit 2; }
+		_st running sending
+		(
+			if _ussd_json=$("$RES/openstick.sh" "$_ussd_path" ussd "$_ussd_action" "$2"); then
+				_ussd_more=false
+				[ "$(jsonfilter -s "$_ussd_json" -e '@.actionRequired')" != true ] || _ussd_more=true
+				_ussd_reply=$(jsonfilter -s "$_ussd_json" -e '@.reply')
+				_st done "" ',"native":"openstick","out":"'"$(_b64 "$_ussd_reply")"'","err":"","continue":'"$_ussd_more"
+			else
+				_st done "" ',"native":"openstick","out":"","err":"'"$(_b64 'Modem rejected or did not answer the USSD request')"'","continue":false'
+			fi
+		) </dev/null >/dev/null 2>&1 &
+		echo '{"status":"running","stage":"sending"}'
+		exit 0
+	fi
 	if [ -r "$RES/mt60-web.sh" ] && [ -r "$RES/mt60-ussd.sh" ] && [ "$(active_path 2>/dev/null)" = mt60 ]; then
 		. "$RES/mt60-web.sh"
 		if mt60_native; then

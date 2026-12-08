@@ -8087,3 +8087,6 @@ msgstr "Укажите URL прокси с портом без логина и �
 
 msgid "Log out"
 msgstr "Выйти"
+
+msgid "Username"
+msgstr "Имя пользователя"

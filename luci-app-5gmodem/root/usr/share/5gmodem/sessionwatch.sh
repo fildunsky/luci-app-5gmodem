@@ -459,7 +459,7 @@ EOF
 WARM_MAXAGE="${SESSIONWATCH_WARM_MAXAGE:-45}"
 warm_snapshots() {
 	[ "$WARM_MAXAGE" = "0" ] && return 0
-	_wa=$(active_path)
+	_wa=$_SW_ACTIVE
 	_wnow=$(uptime_s)
 	_wall=""
 	while read -r _wp _wrest; do
@@ -471,7 +471,7 @@ EOF
 	for _wp in $_wall; do
 		[ "$_wp" = "$_wa" ] && continue
 		_wsec="m_$(printf '%s' "$_wp" | sed 's/[^A-Za-z0-9]/_/g')"
-		_wif=$(uci -q get "$CFG.$_wsec.network")
+		_wif=$(uci5g_get "$_wsec" network)
 		[ -n "$_wif" ] && [ "$(uci -q get "network.$_wif.proto")" = "modemmanager" ] && continue
 		_wk=$(snap_key "$_wp")
 		[ -s "/tmp/5gmodem/metrics_$_wk.json" ] || { _wlist="$_wlist $_wp"; continue; }
@@ -499,11 +499,11 @@ EOF
 }
 
 warm_active() {
-	_wb=$(uci -q get "$CFG.stats.bgpoll" 2>/dev/null)
+	_wb=$_SW_BGPOLL
 	# unset = the default, every 5 minutes; "0" = switched off
 	case "$_wb" in 60|300) : ;; '') _wb=300 ;; *) return 0 ;; esac
-	[ "$(uci -q get "$CFG.@5gmodem[0].show_stats" 2>/dev/null)" = "0" ] && return 0
-	_wba=$(active_path)
+	[ "$_SW_STATS" = 1 ] || return 0
+	_wba=$_SW_ACTIVE
 	[ -n "$_wba" ] || return 0
 	usb_path_present "$_wba" || return 0
 	bg_at_off "$_wba" && return 0
@@ -519,7 +519,8 @@ _page_refresh() {
 	read -r _pr_t 2>/dev/null < /tmp/5gmodem/page_active
 	case "$_pr_t" in ''|*[!0-9]*) return 0 ;; esac
 	[ $(( $(_now) - _pr_t )) -lt 15 ] || return 0
-	_pr_ap=$(active_path)
+	# A tab can switch modems between background cycles.
+	_pr_ap=$(_UCI5G_SNAP= active_path)
 	[ -n "$_pr_ap" ] || return 0
 	_pr_k=$(echo "$_pr_ap" | tr -c 'A-Za-z0-9' '_')
 	_pr_sm=$(cat "/tmp/5gmodem/metrics_${_pr_k}.stamp" 2>/dev/null)
@@ -569,6 +570,104 @@ _start_protoguard() {
 	) >/dev/null 2>&1 </dev/null &
 }
 
+_sw_load_config() {
+	local line main="" gps_hidden=0
+	uci5g_snapshot
+	_SW_NETONLY="" _SW_ACTIVE=""
+	_SW_HEALTH=0 _SW_NETPRI=1 _SW_LOCK_RELEASE=1 _SW_CELL_LOCK=0
+	_SW_STATS=1 _SW_BGPOLL="" _SW_LEDS=0 _SW_FORWARD=0 _SW_COMMANDS=0
+	_SW_SMS_ARCHIVE=0 _SW_SMS_MIRROR=60 _SW_TELEMETRY=1
+	_SW_GPS=0 _SW_STAPARK=0 _SW_AIRPLANE=0
+	while IFS= read -r line; do
+		case "$line" in
+			5gmodem.*=5gmodem) [ -n "$main" ] || main=${line%=5gmodem} ;;
+		esac
+		case "$line" in
+			"$main".*) line="5gmodem.@5gmodem[0].${line#"$main".}" ;;
+		esac
+		case "$line" in
+			"5gmodem.@5gmodem[0].active_modem="*) _SW_ACTIVE=${line#*"='"}; _SW_ACTIVE=${_SW_ACTIVE%"'"} ;;
+			"5gmodem.@5gmodem[0].netonly='1'") _SW_NETONLY=1 ;;
+			"5gmodem.health.enabled='1'") _SW_HEALTH=1 ;;
+			"5gmodem.@5gmodem[0].widget_netpri='0'") _SW_NETPRI=0 ;;
+			"5gmodem.health.lock_release='0'") _SW_LOCK_RELEASE=0 ;;
+			5gmodem.m_*.celllock="'arfcn "*|5gmodem.m_*.celllock="'cell "*) _SW_CELL_LOCK=1 ;;
+			"5gmodem.@5gmodem[0].show_stats='0'") _SW_STATS=0 ;;
+			"5gmodem.stats.bgpoll="*) _SW_BGPOLL=${line#*"='"}; _SW_BGPOLL=${_SW_BGPOLL%"'"} ;;
+			5gmodem.*.ct_[a-z]*="'conditional'") _SW_LEDS=1 ;;
+			"5gmodem.sms.tg_enabled='1'"|"5gmodem.sms.ntfy_enabled='1'"|"5gmodem.sms.hook_enabled='1'") _SW_FORWARD=1 ;;
+			"5gmodem.sms.cmd_enabled='1'") _SW_COMMANDS=1 ;;
+			"5gmodem.sms.archive='1'"|"5gmodem.sms.fwd_delete='1'") _SW_SMS_ARCHIVE=1 ;;
+			"5gmodem.sms.mirror_interval="*) _SW_SMS_MIRROR=${line#*"='"}; _SW_SMS_MIRROR=${_SW_SMS_MIRROR%"'"} ;;
+			"5gmodem.tele.enabled='0'") _SW_TELEMETRY=0 ;;
+			"5gmodem.@5gmodem[0].show_gps='0'") gps_hidden=1 ;;
+			"5gmodem.@5gmodem[0].gps_nmea_port='0'") ;;
+			"5gmodem.@5gmodem[0].gps_time='1'"|"5gmodem.@5gmodem[0].gps_traccar_url='"?*"'"|"5gmodem.@5gmodem[0].gps_nmea_port='"?*"'") _SW_GPS=1 ;;
+			"5gmodem.health.sta_park='1'") _SW_STAPARK=1 ;;
+			"5gmodem.@5gmodem[0].airplane='1'") _SW_AIRPLANE=1 ;;
+		esac
+	done <<EOF
+$_UCI5G_SNAP
+EOF
+	if [ -n "$_SW_NETONLY" ] || [ "$gps_hidden" = 1 ]; then _SW_GPS=0; fi
+	case "$_SW_SMS_MIRROR" in ''|*[!0-9]*) _SW_SMS_MIRROR=60 ;; esac
+}
+
+_sw_health_needed() {
+	local marker
+	[ -d /tmp/5gmodem/health ] && return 0
+	[ "$_SW_HEALTH:$_SW_NETPRI" = 1:1 ] && return 0
+	# Cell-lock recovery is independent of the internet watchdog.
+	[ "$_SW_LOCK_RELEASE" = 1 ] || return 1
+	[ "$_SW_CELL_LOCK" = 1 ] && return 0
+	for marker in /tmp/5gmodem/lockguard.*; do
+		[ ! -f "$marker" ] || return 0
+	done
+	return 1
+}
+
+_sw_sms_archive() {
+	local now="$1" previous modems path stamp
+	[ "$_SW_SMS_ARCHIVE" = 1 ] || return 0
+	if [ -z "$_sw_bgo" ]; then
+		stamp=/tmp/5gmodem/arch_active.stamp
+		previous=""
+		[ ! -r "$stamp" ] || read -r previous < "$stamp"
+		case "$previous" in ''|*[!0-9]*) previous=$((now - 120)) ;; esac
+		if [ "$now" -lt "$previous" ] || [ "$((now - previous))" -ge 120 ]; then
+			printf '%s\n' "$now" > "$stamp" 2>/dev/null
+			"$RES/smsbridge.sh" archive-run >/dev/null 2>&1
+		fi
+	fi
+
+	stamp=/tmp/5gmodem/arch_all.stamp
+	previous=""
+	[ ! -r "$stamp" ] || read -r previous < "$stamp"
+	case "$previous" in ''|*[!0-9]*) previous=0 ;; esac
+	[ "$((now - previous))" -ge 300 ] || return 0
+	printf '%s\n' "$now" > "$stamp" 2>/dev/null
+	modems=$("$RES/listmodems.sh" 2>/dev/null)
+	for path in $("$RES/registry.sh" paths 2>/dev/null); do
+		[ "$path" = "$_SW_ACTIVE" ] && continue
+		bg_at_off "$path" && continue
+		printf '%s' "$modems" \
+			| jsonfilter -e "@[@.path=\"$path\"].tty[0]" \
+			             -e "@[@.path=\"$path\"].wdm[0]" 2>/dev/null \
+			| grep -q . || continue
+		( export SMS_MODEM="$path"
+		  _sw_run 45 "$RES/smsbridge.sh" archive-run ) >/dev/null 2>&1
+	done
+}
+
+_sw_sms_queue() {
+	local entry
+	for entry in /etc/5gmodem/smsq/*.sms; do
+		[ -f "$entry" ] || continue
+		"$RES/smsbridge.sh" queue-run >/dev/null 2>&1
+		break
+	done
+}
+
 case "$1" in
 	*)
 		_sweep_n=0
@@ -583,13 +682,12 @@ case "$1" in
 			done
 			_sweep_n=$((_sweep_n + 1))
 			if [ "$_sweep_n" -ge 10 ]; then _sweep_n=0; _sweep_tmp; fi
-			_SW_NETONLY=""
-			netonly_active && _SW_NETONLY=1
+			_sw_load_config
 			if [ -n "$_SW_NETONLY" ]; then _REG_FLAT=""; else _reg_refresh; fi
 			if [ -n "$_REG_FLAT" ] && ! standby_active; then
 				_sh_noreg=""
 				for _sh_p in $(printf '%s\n' "$_REG_FLAT" | awk 'NF{print $1}'); do
-					uci -q get "5gmodem.m_$(printf '%s' "$_sh_p" | sed 's/[^A-Za-z0-9]/_/g')" >/dev/null 2>&1 \
+					_uci_snap_line "$_UCI5G_SNAP" "5gmodem.$(secname "$_sh_p")=" \
 						|| { _sh_noreg=1; break; }
 				done
 				if [ -n "$_sh_noreg" ]; then
@@ -601,7 +699,7 @@ case "$1" in
 						printf '%s' "$_sh_now" > "$_sh_f" 2>/dev/null
 						"$RES/modemswitch.sh" autosetup >/dev/null 2>&1
 					fi
-				elif [ -z "$(uci -q get "5gmodem.@5gmodem[0].active_modem")" ] && ! standby_active; then
+				elif [ -z "$_SW_ACTIVE" ] && ! standby_active; then
 					"$RES/modemswitch.sh" resolve >/dev/null 2>&1
 				fi
 			fi
@@ -611,10 +709,10 @@ case "$1" in
 			[ -n "$_SW_NETONLY" ] || standby_active || warm_snapshots
 			[ -n "$_SW_NETONLY" ] || standby_active || warm_active
 			_page_refresh
-			"$RES/health.sh" tick >/dev/null 2>&1
+			_sw_health_needed && "$RES/health.sh" tick >/dev/null 2>&1
 			_page_refresh
-			"$RES/stats.sh" tick >/dev/null 2>&1
-			if uci -q show 5gmodem 2>/dev/null | grep -q "\.ct_[a-z]*='conditional'"; then
+			[ "$_SW_STATS" = 1 ] && "$RES/stats.sh" tick >/dev/null 2>&1
+			if [ "$_SW_LEDS" = 1 ]; then
 				_sw_run 10 "$RES/buttons.sh" syncleds >/dev/null 2>&1
 			fi
 			_ucd_l=$(uci -q changes 5gmodem 2>/dev/null)
@@ -630,16 +728,15 @@ case "$1" in
 			else
 				rm -f /tmp/5gmodem/ucidelta
 			fi
-			standby_active || "$RES/tgnotify.sh" tick >/dev/null 2>&1
+			[ "$_SW_FORWARD" = 1 ] && ! standby_active && "$RES/tgnotify.sh" tick >/dev/null 2>&1
 			_sw_bgo=""
 			[ -n "$_REG_FLAT" ] && bg_at_off && _sw_bgo=1
-			_smw_now=$(cut -d. -f1 /proc/uptime 2>/dev/null)
-			_smw_prev=$(cat /tmp/5gmodem/sms_new.stamp 2>/dev/null)
+			_smw_now=$(_now)
+			_smw_prev=""
+			[ ! -r /tmp/5gmodem/sms_new.stamp ] || read -r _smw_prev < /tmp/5gmodem/sms_new.stamp
 			case "$_smw_prev" in ''|*[!0-9]*) _smw_prev=0 ;; esac
-			_smw_iv=$(uci -q get 5gmodem.sms.mirror_interval)
-			case "$_smw_iv" in ''|*[!0-9]*) _smw_iv=60 ;; esac
-			if [ -n "$_REG_FLAT" ] && [ "$_smw_iv" -gt 0 ] && [ -z "$_sw_bgo" ] \
-			   && [ "$((_smw_now - _smw_prev))" -ge "$_smw_iv" ]; then
+			if [ -n "$_REG_FLAT" ] && [ "$_SW_SMS_MIRROR" -gt 0 ] && [ -z "$_sw_bgo" ] \
+			   && [ "$((_smw_now - _smw_prev))" -ge "$_SW_SMS_MIRROR" ]; then
 				printf '%s' "$_smw_now" > /tmp/5gmodem/sms_new.stamp 2>/dev/null
 				if "$RES/smsbridge.sh" newdump > /tmp/5gmodem/sms_new.json.tmp 2>/dev/null \
 					&& mv /tmp/5gmodem/sms_new.json.tmp /tmp/5gmodem/sms_new.json 2>/dev/null; then
@@ -649,36 +746,25 @@ case "$1" in
 				fi
 			fi
 			if [ -n "$_REG_FLAT" ]; then
-			[ -n "$_sw_bgo" ] || "$RES/smscmd.sh" run >/dev/null 2>&1
-			[ -n "$_sw_bgo" ] || "$RES/smsbridge.sh" archive-run >/dev/null 2>&1
-			_ar_now=$(cut -d. -f1 /proc/uptime 2>/dev/null)
-			_ar_prev=$(cat /tmp/5gmodem/arch_all.stamp 2>/dev/null)
-			case "$_ar_prev" in ''|*[!0-9]*) _ar_prev=0 ;; esac
-			if [ "$((_ar_now - _ar_prev))" -ge 300 ]; then
-				printf '%s' "$_ar_now" > /tmp/5gmodem/arch_all.stamp 2>/dev/null
-				_ar_act=$(uci -q get 5gmodem.@5gmodem[0].active_modem)
-				_ar_list=$("$RES/listmodems.sh" 2>/dev/null)
-				for _ar_p in $("$RES/registry.sh" paths 2>/dev/null); do
-					[ "$_ar_p" = "$_ar_act" ] && continue
-					bg_at_off "$_ar_p" && continue
-					printf '%s' "$_ar_list" \
-						| jsonfilter -e "@[@.path=\"$_ar_p\"].tty[0]" \
-						             -e "@[@.path=\"$_ar_p\"].wdm[0]" 2>/dev/null \
-						| grep -q . || continue
-					( export SMS_MODEM="$_ar_p"
-					  _sw_run 45 "$RES/smsbridge.sh" archive-run ) >/dev/null 2>&1
-				done
-			fi
-			"$RES/smsbridge.sh" queue-run >/dev/null 2>&1
+				[ -z "$_sw_bgo" ] && [ "$_SW_COMMANDS" = 1 ] && "$RES/smscmd.sh" run >/dev/null 2>&1
+				_sw_sms_archive "$_smw_now"
+				_sw_sms_queue
 			fi
 			for _ipw in /sys/bus/usb/devices/*-*; do
 				case "$_ipw" in *:*) continue ;; esac
 				is_iphone "${_ipw##*/}" && { usbmuxd_ensure >/dev/null 2>&1; break; }
 			done
-			standby_active || "$RES/telemetry.sh" tick >/dev/null 2>&1
-			"$RES/gpsfeed.sh" tick >/dev/null 2>&1
-			standby_active || "$RES/stapark.sh" tick >/dev/null 2>&1
-			"$RES/mobile.sh" tick >/dev/null 2>&1
+			[ "$_SW_TELEMETRY" = 1 ] && ! standby_active && "$RES/telemetry.sh" tick >/dev/null 2>&1
+			if [ "$_SW_GPS" = 1 ] || [ -f "${GPSFEED_TMP:-/tmp/5gmodem}/gpsfeed_nmea" ]; then
+				"$RES/gpsfeed.sh" tick >/dev/null 2>&1
+			fi
+			if ! standby_active && { [ "$_SW_STAPARK" = 1 ] ||
+				uci -q show wireless 2>/dev/null | grep -q "\.parked_by_5gmodem="; }; then
+				"$RES/stapark.sh" tick >/dev/null 2>&1
+			fi
+			[ "$_SW_AIRPLANE" = 1 ] && [ ! -f /tmp/5gmodem/airplane.applied ] &&
+				"$RES/mobile.sh" tick >/dev/null 2>&1
+			_UCI5G_SNAP=""
 		done
 		;;
 esac

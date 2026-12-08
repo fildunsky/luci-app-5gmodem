@@ -7802,3 +7802,6 @@ msgstr "Masukkan URL proksi dengan port tanpa kredensial."
 
 msgid "Log out"
 msgstr "Keluar"
+
+msgid "Username"
+msgstr "Nama pengguna"

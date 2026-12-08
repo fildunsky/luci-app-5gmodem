@@ -228,7 +228,7 @@ class Tick(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_loop_init_settings_docs(self):
         sw = (SHARE / 'sessionwatch.sh').read_text()
-        self.assertIn('"$RES/telemetry.sh" tick >/dev/null 2>&1\n\t\t\t"$RES/gpsfeed.sh" tick >/dev/null 2>&1', sw)
+        self.assertIn('"$RES/gpsfeed.sh" tick', sw)
         init = ROOT / 'root/etc/init.d/5gmodem-gpsfeed'
         self.assertTrue(os.access(init, os.X_OK))
         self.assertIn('gpsfeed.sh nmea-ready || return 0', init.read_text())

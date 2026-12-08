@@ -898,6 +898,46 @@ fi
 _bs_am=$(active_modem)
 _bs_sec="m_$(echo "$_bs_am" | sed 's/[^A-Za-z0-9]/_/g')"
 _bs_at=$(uci -q get "5gmodem.$_bs_sec.at_port")
+if [ -n "$_bs_am" ] &&
+   ( . /usr/share/5gmodem/lib.sh; openstick_netdev "/sys/bus/usb/devices/$_bs_am" >/dev/null ); then
+	_bs_openstick=/usr/share/5gmodem/openstick.sh
+	case "$1" in
+		json|jsonrefresh)
+			"$_bs_openstick" "$_bs_am" bands || echo '{"modes":[],"supported":[],"enabled":[],"nobandctl":1}' ;;
+		getmode)
+			"$_bs_openstick" "$_bs_am" bands | jsonfilter -e '@.currentmode' ;;
+		getsupportedmodes)
+			_bs_modes=$("$_bs_openstick" "$_bs_am" bands) || exit 1
+			_bs_ids=$(printf '%s\n' "$_bs_modes" | jsonfilter -e '@.modes[*].id')
+			for _bs_i in 1:Auto 8:2G 2:3G 4:4G; do
+				printf '%s\n' "$_bs_ids" | grep -qxF "${_bs_i%%:*}" && printf '%s ' "$_bs_i"
+			done
+			echo ;;
+		setmode)
+			"$_bs_openstick" "$_bs_am" setmode "$2" >/dev/null || exit 1
+			_bands_flush
+			echo ok ;;
+		setall)
+			[ -z "$_SA_LTE" ] || _sa_fail_add lte unsupported ""
+			[ -z "$_SA_2G" ] || _sa_fail_add 2g unsupported ""
+			[ -z "$_SA_3G" ] || _sa_fail_add 3g unsupported ""
+			[ -z "$_SA_NSA" ] || _sa_fail_add nsa unsupported ""
+			[ -z "$_SA_SA" ] || _sa_fail_add sa unsupported ""
+			if [ -n "$_SA_MODE" ]; then
+				if "$_bs_openstick" "$_bs_am" setmode "$_SA_MODE" >/dev/null; then
+					_SA_OKJ='"mode"'
+					_bands_flush
+				else
+					_sa_fail_add mode rejected ""
+				fi
+			fi
+			_sa_res_write done
+			cat "$(_sa_resfile)" ;;
+		applyresult) [ ! -f "$(_sa_resfile)" ] || cat "$(_sa_resfile)" ;;
+		*) exit 1 ;;
+	esac
+	exit $?
+fi
 if [ "$_bs_am" = mt60 ] && [ -d /sys/class/net/ccmni0 ] \
    && [ -x /usr/share/5gmodem/mt60-bands.sh ]; then
 	_bs_native=/usr/share/5gmodem/mt60-bands.sh

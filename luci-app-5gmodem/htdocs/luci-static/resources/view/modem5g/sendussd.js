@@ -494,6 +494,12 @@ return view.extend({
 					if (self.ussdSessionActive) { ex.waiting(); }
 					return;
 				}
+				if (st.native === 'openstick') {
+					ex.answer(self.formatReply('', { stdout: body, stderr: decB64(st.err) }));
+					self.setSession(st.continue === true);
+					if (self.ussdSessionActive) { ex.waiting(); }
+					return;
+				}
 				if (!body.trim()) {
 					if (st.unsupported) {
 						ex.answer({ text: _('This modem does not answer USSD requests: its firmware has no SS support. Verified on real hardware.'), err: true });
@@ -636,7 +642,7 @@ return view.extend({
 	ussdTransport: function() {
 		var amp = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 		var ams = 'm_' + amp.replace(/[^A-Za-z0-9]/g, '_');
-		if (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004')
+		if (mutil.isOpenStick(uci, ams) || (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004'))
 			return { native: true, section: ams };
 		var port = uci.get('5gmodem', ams, 'ussd_port') || uci.get('5gmodem', 'sms', 'ussdport');
 		var mm = uci.get('5gmodem', 'sms', 'ussd_via_mm') == '1';
@@ -778,7 +784,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40114, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40115, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
