@@ -64,6 +64,7 @@ jobs:
       - name: Add our feed and build
         run: |
           set -e
+          sh feed/.github/scripts/build-qmi-connectors.sh
           cd sdk
           echo "src-link modem $GITHUB_WORKSPACE/feed" > feeds.conf
           cat feeds.conf.default >> feeds.conf 2>/dev/null || true

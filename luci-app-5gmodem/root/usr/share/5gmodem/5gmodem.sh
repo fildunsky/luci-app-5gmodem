@@ -746,6 +746,13 @@ else
 	DEVICE=$($RES/detect.sh)
 fi
 
+_LT4220_MM_QMI=""
+if [ -n "$_POLL_AM" ]; then
+	_LT4220_MM_QMI=$(lt4220_mm_qmi_port "$_POLL_AM" "$(uci -q get "5gmodem.$_hl_sec.network")")
+fi
+# Keep the active ModemManager QMI session independent of an unresponsive tty.
+[ -z "$_LT4220_MM_QMI" ] || DEVICE=""
+
 . "$RES/atlock.sh"
 if [ -n "$DEVICE" ] && at_dialer_busy "$DEVICE"; then
 	_age=$(_snapshot_age)
@@ -800,8 +807,12 @@ lt4220_mbim_port() {
 }
 
 _LT4220_MBIM=""
-[ -n "$DEVICE" ] || [ -z "$_POLL_AM" ] || _LT4220_MBIM=$(lt4220_mbim_port "$_POLL_AM")
-if [ -z "$DEVICE" ]; then
+_LT4220_QMI=""
+if [ -z "$DEVICE" ] && [ -n "$_POLL_AM" ]; then
+	_LT4220_MBIM=$(lt4220_mbim_port "$_POLL_AM")
+	[ -n "$_LT4220_MBIM" ] || _LT4220_QMI=$(lt4220_qmi_port "$_POLL_AM" "$(uci -q get "5gmodem.$_hl_sec.network")")
+fi
+if [ -z "$DEVICE$_LT4220_QMI$_LT4220_MM_QMI" ]; then
 	_amp0_if=$(uci -q get "5gmodem.$_hl_sec.network")
 	if [ -z "$_LT4220_MBIM" ] && [ "$(uci -q get "network.$_amp0_if.proto" 2>/dev/null)" != modemmanager ] \
 	   && ! { [ "$_hl_noat" = "1" ] && [ "$(_active_onbus)" = 1 ]; } \
@@ -931,6 +942,9 @@ O=""
 if [ -n "$_LT4220_MBIM" ]; then
 	_CPORT_MM=$_LT4220_MBIM
 	_SN_NOAT=1
+elif [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
+	_CPORT_MM="${_LT4220_QMI:-$_LT4220_MM_QMI}"
+	_SN_NOAT=1
 elif [ -e /usr/bin/sms_tool ]; then
 	O=$(sms_tool -D -d $DEVICE at "AT+CPIN?;+CSQ;+COPS=3,0;+COPS?;+COPS=3,2;+COPS?;+CREG=2;+CREG?;+CEREG=2;+CEREG?;+CNUM;+CIMI")
 	case "$O" in
@@ -990,7 +1004,7 @@ getpath() {
 CONFIG=modemdefine
 MODEMZ=0
 [ -f /etc/config/$CONFIG ] && MODEMZ=$(uci show $CONFIG 2>/dev/null | grep -o "@modemdefine\[[0-9]*\]\.modem" | wc -l | xargs)
-if [ -n "$_LT4220_MBIM" ]; then
+if [ -n "$_LT4220_MBIM$_LT4220_QMI$_LT4220_MM_QMI" ]; then
 	SEC=$(uci -q get "5gmodem.$_hl_sec.network")
 elif [ "$MODEMZ" -gt 1 ]; then
 	SEC=$(uci -q get modemdefine.@general[0].main_network)
@@ -1067,6 +1081,28 @@ if [ -n "$NETUP" ]; then
 		fi
 fi
 
+if [ -n "$_LT4220_QMI" ] && [ -n "$NETUP" ] && proto_in uqmi "$(uci -q get "network.$SEC.proto")"; then
+	# These NAS queries use their own client, independent of the WDS bearer.
+	# Wait for netifd to finish setting it up before opening the channel.
+	case "$SECSTATUS" in
+		*'"pending": true'*|*'"teardown": true'*) ;;
+		*)
+			_lt_sample=$(
+				exec 9>"/var/lock/5gmodem_qmi_${_LT4220_QMI##*/}.lock"
+				for _lt_try in 1 2 3; do
+					if flock -n 9; then
+						uqmi -s -d "$_LT4220_QMI" -t 1500 --get-serving-system --get-signal-info
+						break
+					fi
+					sleep 1
+				done
+			) 2>/dev/null
+			_lt_serv=$(printf '%s\n' "$_lt_sample" | sed -n '1p')
+			_lt_sig=$(printf '%s\n' "$_lt_sample" | sed -n '2p')
+			;;
+	esac
+fi
+
 CSQ=$(echo "$O" | awk -F[,\ ] '/^\+CSQ/ {print $2; exit}')
 
 [ "x$CSQ" == "x" ] && CSQ=-1
@@ -1082,6 +1118,14 @@ COPS_MCC=""
 COPS_MNC=""
 COPS_FROM_MODEM=0
 COPS_NUM=$(echo "$O" | awk -F[\"] '/^\+COPS:\s*.,2/ {print $2}')
+if [ -n "$_lt_serv" ]; then
+	_lt_mcc=$(jsonfilter -s "$_lt_serv" -e '@.plmn_mcc' 2>/dev/null)
+	_lt_mnc=$(jsonfilter -s "$_lt_serv" -e '@.plmn_mnc' 2>/dev/null)
+	case "$_lt_mcc:$_lt_mnc" in
+		[0-9][0-9][0-9]:[0-9]) COPS_NUM="${_lt_mcc}0$_lt_mnc" ;;
+		[0-9][0-9][0-9]:[0-9][0-9]|[0-9][0-9][0-9]:[0-9][0-9][0-9]) COPS_NUM="$_lt_mcc$_lt_mnc" ;;
+	esac
+fi
 if [ -n "$COPS_NUM" ]; then
 	COPS_MCC=${COPS_NUM:0:3}
 	COPS_MNC=${COPS_NUM:3:3}
@@ -1293,6 +1337,19 @@ case "$REG" in
 esac
 
 [ -n "$REG" ] || REG="$SIM_STATE"
+if [ -n "$_lt_serv" ]; then
+	case "$(jsonfilter -s "$_lt_serv" -e '@.registration' 2>/dev/null):$(jsonfilter -s "$_lt_serv" -e '@.roaming' 2>/dev/null)" in
+		registered:true) REG=5 ;;
+		registered:*) REG=1 ;;
+		searching:*) REG=2 ;;
+		registration_denied:*) REG=3 ;;
+		not_registered:*) REG=0 ;;
+	esac
+	case "$(jsonfilter -s "$_lt_serv" -e '@.radio_interface[0]' 2>/dev/null)" in
+		lte) MODE_NUM=7 ;;
+		umts) MODE_NUM=2 ;;
+	esac
+fi
 
 if [ -z "$MODE_NUM" ] || [ "x$MODE_NUM" == "x0" ]; then
 	MODE_NUM=$(echo "$O" | awk -F[,] '/^\+COPS: [0-9],2/ {print $4;exit}' | xargs)
@@ -1387,7 +1444,7 @@ if [ -n "$SIMID" ]; then
 	fi
 fi
 at_static() {
-	[ -z "$_LT4220_MBIM" ] || return 0
+	[ -z "$_LT4220_MBIM$_LT4220_QMI$_LT4220_MM_QMI" ] || return 0
 	_cf="${STATIC_CACHE}_$1"
 	[ -s "$_cf" ] && { cat "$_cf"; return; }
 	_out=$(sms_tool -d "$DEVICE" at "$2" 2>/dev/null)
@@ -1741,7 +1798,12 @@ if { [ "$_pf_proto" = modemmanager ] || [ -n "$_MM_OWNS" ]; } && [ -z "$REG" ] &
 	fi
 fi
 
-if [ -e /usr/bin/sms_tool ]; then
+if [ -n "$_LT4220_QMI" ]; then
+	RSSI=$(jsonfilter -s "$_lt_sig" -e '@.rssi' 2>/dev/null)
+	RSRP=$(jsonfilter -s "$_lt_sig" -e '@.rsrp' 2>/dev/null)
+	RSRQ=$(jsonfilter -s "$_lt_sig" -e '@.rsrq' 2>/dev/null)
+	SINR=$(jsonfilter -s "$_lt_sig" -e '@.snr' 2>/dev/null)
+elif [ -z "$_LT4220_MM_QMI" ] && [ -e /usr/bin/sms_tool ]; then
 	REGOK=0
 	[ "x$REG" == "x1" ] || [ "x$REG" == "x5" ] || [ "x$REG" == "x6" ] || [ "x$REG" == "x7" ] && REGOK=1
 	if [ "$REGOK" = 0 ] && [ -n "$DEVICE" ]; then
@@ -1776,19 +1838,37 @@ for _ok_v in MODEL FW NR_IMEI NR_IMSI NR_ICCID PHONE; do
 	strip_ok_var "$_ok_v"
 done
 
+_qmi_metric_read() {
+	if [ -n "$_LT4220_MM_QMI" ]; then
+		lt4220_qmi_read "$_POLL_AM" "$SEC" "$@" proxy
+	elif [ -n "$_LT4220_QMI" ]; then
+		lt4220_qmi_read "$_POLL_AM" "$SEC" "$@"
+	else
+		qmicli_p "$@"
+	fi
+}
+
+_qmi_max_rates() {
+	awk '
+		/Max RX rate:/ && $NF ~ /^[0-9]+bps$/ { rx = $NF + 0 }
+		/Max TX rate:/ && $NF ~ /^[0-9]+bps$/ { tx = $NF + 0 }
+		END { if (rx > 0 && tx > 0) printf "%.0f %.0f", rx / 1000000, tx / 1000000 }
+	'
+}
+
 _qmi_refresh() {
 	_qr_k="$1"; _qr_w="$2"
 	_qr_p="/tmp/5gmodem/qmi_$_qr_k"
 	[ -c "$_qr_w" ] || return 0
 
-	_qr_rf=$(qmicli_p "$_qr_w" --nas-get-rf-band-info 2>/dev/null)
+	_qr_rf=$(_qmi_metric_read "$_qr_w" --nas-get-rf-band-info 2>/dev/null)
 	_qr_bw=$(printf '%s\n' "$_qr_rf" | sed -n "s/.*Bandwidth: *'\([0-9]*\)'.*/\1/p" | head -1)
 	[ -z "$_qr_bw" ] && _qr_bw=$(printf '%s\n' "$_qr_rf" | sed -n "s/.*Bandwidth: *'wcdma-\([0-9]*\)'.*/\1/p" | head -1)
 	[ -n "$_qr_bw" ] && _qr_bw="$_qr_bw MHz"
 	_qr_b3=$(printf '%s\n' "$_qr_rf" | sed -n "s/.*Active Band Class: *'\(wcdma-[a-z0-9-]*\)'.*/\1/p" | head -1)
 	_qr_u3=""
 	[ -n "$_qr_b3" ] && _qr_u3=$(printf '%s\n' "$_qr_rf" | sed -n "s/.*Active Channel: *'\([0-9]*\)'.*/\1/p" | head -1)
-	_qr_txraw=$(qmicli_p "$_qr_w" --nas-get-tx-rx-info=lte 2>/dev/null)
+	_qr_txraw=$(_qmi_metric_read "$_qr_w" --nas-get-tx-rx-info=lte 2>/dev/null)
 	_qr_tx=$(printf '%s\n' "$_qr_txraw" \
 		| awk '/^TX:/{f=1} f && /Power:/ {gsub(/[^0-9.-]/,"",$2); print $2; exit}')
 	_qr_ant=$(printf '%s\n' "$_qr_txraw" | awk '
@@ -1809,7 +1889,7 @@ _qmi_refresh() {
 	esac
 	[ -n "$_qr_tx" ] && _qr_tx="$_qr_tx dBm"
 
-	_qr_si=$(qmicli_p "$_qr_w" --nas-get-signal-info 2>/dev/null)
+	_qr_si=$(_qmi_metric_read "$_qr_w" --nas-get-signal-info 2>/dev/null)
 	_qr_sig=$(printf '%s\n' "$_qr_si" | awk '
 		/^LTE:/ { f=1; next }
 		/^[A-Z0-9]+:/ { f=0 }
@@ -1824,7 +1904,7 @@ _qmi_refresh() {
 		/Active Channel:/ { if (b != \"\" && c == \"\") { if (match(\$0, /[0-9]+/)) c = substr(\$0, RSTART, RLENGTH) } }
 		END { if (b != \"\") printf \"%s|%s\", b, c }
 	")
-	_qr_cai=$(qmicli_p "$_qr_w" --nas-get-lte-cphy-ca-info 2>/dev/null)
+	_qr_cai=$(_qmi_metric_read "$_qr_w" --nas-get-lte-cphy-ca-info 2>/dev/null)
 	_qr_ca=$(printf '%s\n' "$_qr_cai" | awk '
 		function flushs() {
 			if (m == "P" && b != "") out = b "," ch
@@ -1838,7 +1918,7 @@ _qmi_refresh() {
 		/State:/       { if ($0 ~ /\047activated/) st = "a"; next }
 		END { flushs(); printf "%s", out }
 	')
-	_qr_cl=$(qmicli_p "$_qr_w" --nas-get-cell-location-info 2>/dev/null)
+	_qr_cl=$(_qmi_metric_read "$_qr_w" --nas-get-cell-location-info 2>/dev/null)
 	_qr_ta=$(printf '%s\n' "$_qr_cl" | sed -n "s/.*LTE Timing Advance: *'\([0-9]*\)'.*/\1/p" | head -1)
 	_qr_dist=""
 	[ -n "$_qr_ta" ] && _qr_dist=$((_qr_ta * 150))
@@ -1902,6 +1982,18 @@ _qmi_refresh() {
 	printf '%s' "$_qr_sig" > "$_qr_p.sig.tmp" && mv "$_qr_p.sig.tmp" "$_qr_p.sig"
 	printf '%s' "$_qr_lte" > "$_qr_p.lte.tmp" && mv "$_qr_p.lte.tmp" "$_qr_p.lte"
 	printf '%s' "$_qr_cell" > "$_qr_p.cell.tmp" && mv "$_qr_p.cell.tmp" "$_qr_p.cell"
+	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
+		_qr_temp=$(_qmi_metric_read "$_qr_w" --temperature 2>/dev/null)
+		if [ "$_qr_temp" -ge -40 ] 2>/dev/null && [ "$_qr_temp" -le 125 ] 2>/dev/null; then
+			printf '%s\n' "$_qr_temp" > "$_qr_p.temp.tmp" && mv "$_qr_p.temp.tmp" "$_qr_p.temp"
+		else
+			rm -f "$_qr_p.temp"
+		fi
+		if [ -z "$(find "$_qr_p.rate" -mmin -5 2>/dev/null)" ]; then
+			_qr_rate=$(_qmi_metric_read "$_qr_w" --wds-get-channel-rates 2>/dev/null | _qmi_max_rates)
+			printf '%s\n' "$_qr_rate" > "$_qr_p.rate.tmp" && mv "$_qr_p.rate.tmp" "$_qr_p.rate"
+		fi
+	fi
 	if [ -n "$_qr_dist" ]; then
 		printf '%s' "$_qr_dist" > "$_qr_p.dist.tmp" && mv "$_qr_p.dist.tmp" "$_qr_p.dist"
 		printf '%s' "$_qr_cell" > "$_qr_p.distc"
@@ -1909,7 +2001,7 @@ _qmi_refresh() {
 		rm -f "$_qr_p.dist" "$_qr_p.distc"
 	fi
 	if [ -z "$(find "$_qr_p.ntz" -mmin -10 2>/dev/null)" ]; then
-		_qr_tz=$(qmicli_p "$_qr_w" --nas-get-network-time 2>/dev/null | awk -F"'" '
+		_qr_tz=$(_qmi_metric_read "$_qr_w" --nas-get-network-time 2>/dev/null | awk -F"'" '
 			/Timezone Offset:/ { tz = $2 }
 			END { if (tz ~ /^-?[0-9]+$/) print tz }')
 		printf '%s' "$_qr_tz" > "$_qr_p.ntz.tmp" && mv "$_qr_p.ntz.tmp" "$_qr_p.ntz"
@@ -2093,6 +2185,17 @@ _QS_TTL=25
 _QS_STALE=300
 _qmi_supplement() {
 	command -v qmicli >/dev/null 2>&1 || return 0
+	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
+		_QS_WDM="${_LT4220_QMI:-$_LT4220_MM_QMI}"
+		lt4220_qmi_online "$SEC" "$_QS_WDM" "${_LT4220_MM_QMI:+proxy}" || return 0
+		_QS_P="/tmp/5gmodem/qmi_$_MKEY"
+		_QS_MT=$(cat "$_QS_P.t" 2>/dev/null)
+		case "$_QS_MT" in ''|*[!0-9]*) _QS_MT=0 ;; esac
+		_QS_AGE=$(( $(uptime_s) - _QS_MT ))
+		[ "$_QS_AGE" -ge 0 ] && [ "$_QS_AGE" -lt "$_QS_STALE" ] && _qmi_fill
+		_qmi_kick
+		return 0
+	fi
 	_QS_WDM=""
 	if [ -n "$_POLL_AM" ]; then
 		[ -n "$_own_rec" ] || _own_rec=$("$RES/listmodems.sh" 2>/dev/null)
@@ -2115,13 +2218,7 @@ _qmi_supplement() {
 		elif [ -n "$_QS_IM" ]; then
 			case "$MODE" in LTE*|5G*|NR*) _QS_RQ=1 ;; *) _QS_RQ="" ;; esac
 			if [ -n "$_QS_RQ" ]; then
-				_QS_RT=$(qmicli_p "$_QS_WDM" --wds-get-channel-rates 2>/dev/null | awk '
-					/Max (TX|RX) rate:/ {
-						v = $NF; sub(/bps$/, "", v); v += 0
-						if (v <= 0) next
-						if (v > hi) { lo = hi; hi = v } else if (v > lo) lo = v
-					}
-					END { if (hi > 0 && lo > 0) printf "%.0f %.0f", hi / 1000000, lo / 1000000 }')
+				_QS_RT=$(qmicli_p "$_QS_WDM" --wds-get-channel-rates 2>/dev/null | _qmi_max_rates)
 				case "$_QS_RT" in
 					[0-9]*' '[0-9]*)
 						MAXDL="${_QS_RT%% *}"; MAXUL="${_QS_RT##* }"
@@ -2166,6 +2263,12 @@ _qmi_fill() {
 	esac
 
 	_qmi_neighbors
+	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ] && [ -s "$_QS_P.temp" ]; then
+		TEMP="$(cat "$_QS_P.temp") &deg;C"
+	fi
+	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ] && [ -z "$MAXDL" ] && [ -s "$_QS_P.rate" ]; then
+		read -r MAXDL MAXUL < "$_QS_P.rate"
+	fi
 	[ -z "$ANTPORTS" ] && [ -s "$_QS_P.ant" ] && ANTPORTS=$(cat "$_QS_P.ant")
 	[ -z "$RXDIV" ] && [ -s "$_QS_P.rxd" ] && RXDIV=$(cat "$_QS_P.rxd")
 	if [ -s "$_QS_P.ca" ]; then
@@ -2516,7 +2619,7 @@ case "$MODEL" in
 		}
 		MODEL="" ;;
 esac
-if [ -n "$_LT4220_MBIM" ]; then
+if [ -n "$_LT4220_MBIM$_LT4220_QMI$_LT4220_MM_QMI" ]; then
 	MODEL="HP lt4220"
 elif [ -z "$MODEL" ] && [ -n "$_POLL_AM" ]; then
 	[ -n "$_own_rec" ] || _own_rec=$("$RES/listmodems.sh" 2>/dev/null)

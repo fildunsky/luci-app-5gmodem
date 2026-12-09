@@ -12,3 +12,4 @@ AGENTS.local.md
 .claude/settings.local.json
 *.local.md
 __pycache__/
+/luci-app-5gmodem/src/qmi-connectors/

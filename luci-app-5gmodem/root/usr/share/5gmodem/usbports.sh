@@ -349,6 +349,8 @@ lt4220_select_mbim() {
 
 lt4220_bind_qmi() {
 	local node="$1" iface="$1:1.1" port driver other
+	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null)" = 03f0:0857 ] || return 1
+	[ "$(cat "$node/bNumConfigurations" 2>/dev/null)" = 1 ] || return 1
 	[ "$(cat "$node/bConfigurationValue" 2>/dev/null)" = 1 ] || return 1
 	[ "$(cat "$iface/bInterfaceClass" 2>/dev/null):$(cat "$iface/bNumEndpoints" 2>/dev/null)" = ff:03 ] || return 1
 	bind_ports 03f0 0857 || return 1
@@ -417,6 +419,9 @@ case "$1" in
 	driver)   driver_for "$2" "$3" ;;
 	dataif)   data_iface_for "$2" "$3" ;;
 	coldplug) coldplug ;;
+	lt4220-qmi)
+		case "$2" in ''|*[!0-9.-]*) exit 1 ;; esac
+		lt4220_bind_qmi "/sys/bus/usb/devices/$2" ;;
 	rescue)
 		if [ -n "$2" ] && [ -n "$3" ]; then
 			_rescue_data "$2" "$3"

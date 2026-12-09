@@ -5,12 +5,123 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from test_runtime_audit import function
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "root/usr/share/5gmodem/usbmode-fix.sh"
 
 
 class UsbmodeFixTest(unittest.TestCase):
+    def test_auto_prefers_mm_only_for_the_matching_lt4220_qmi_port(self):
+        source = SCRIPT.with_name("mkiface.sh").read_text()
+        start = source.index('\ncase "$REQ" in\n\tauto|"")\n\t\t_mki_saved=')
+        end = source.index('\n\t\telif soc_modem_node', start)
+        select = source[start:end].replace("/lib/netifd/proto", "$HANDLERS")
+        for request, saved, port, installed, expected in (
+            ("auto", "", "/dev/cdc-wdm0", True, "modemmanager"),
+            ("auto", "", "/dev/cdc-wdm1", True, "qmi"),
+            ("auto", "", "", True, "qmi"),
+            ("auto", "", "/dev/cdc-wdm0", False, "qmi"),
+            ("auto", "qmi", "/dev/cdc-wdm0", True, "qmi"),
+            ("qmi", "", "/dev/cdc-wdm0", True, "qmi"),
+        ):
+            with self.subTest(request=request, saved=saved, port=port, installed=installed), \
+                    tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "qmi.sh").touch()
+                if installed:
+                    (root / "modemmanager.sh").touch()
+                stub = root / "mmcli"
+                stub.touch(mode=0o755)
+                result = subprocess.run(
+                    ["sh", "-c", '''
+uci() { printf '%s' "$SAVED"; }
+lt4220_legacy_qmi_port() { printf '%s' "$PORT"; }
+logger() { :; }
+DEV=/dev/cdc-wdm0 DRV=qmi_wwan AMP=1-1
+''' + select + '\nelse PROTO=qmi; fi ;;\n*) PROTO=$REQ ;;\nesac\nprintf "%s\\n" "$PROTO"'],
+                    capture_output=True, text=True, check=True,
+                    env={**os.environ, "HANDLERS": tmp, "SAVED": saved, "REQ": request, "PORT": port,
+                         "PATH": f"{tmp}:{os.environ['PATH']}"},
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_lt4220_mm_qmi_requires_the_configured_device_and_qmi_driver(self):
+        source = "\n".join(function(name, "lib.sh") for name in
+                           ("lt4220_legacy_qmi_port", "lt4220_mm_qmi_port"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            node = root / "1-1"
+            node.mkdir()
+            (node / "idVendor").write_text("03f0\n")
+            (node / "idProduct").write_text("0857\n")
+            (node / "bConfigurationValue").write_text("1\n")
+            (node / "bNumConfigurations").write_text("1\n")
+            iface = root / "1-1:1.1"
+            (iface / "usbmisc/cdc-wdm0").mkdir(parents=True)
+            (root / "cdc-wdm0").symlink_to("/dev/null")
+            driver = iface / "driver"
+            script = source.replace("/sys/bus/usb/devices/", f"{root}/").replace("/dev/", f"{root}/")
+            script += '''
+uci() {
+    case "$3" in
+        network.modem.device) printf '%s\\n' "$DEVICE" ;;
+        network.modem.proto) printf '%s\\n' "$PROTO" ;;
+    esac
+}
+lt4220_mm_qmi_port 1-1 modem
+'''
+            for device, proto, binding, matched in (
+                (node, "modemmanager", "qmi_wwan", True),
+                (root, "modemmanager", "qmi_wwan", False),
+                (node, "modemmanager", "cdc_mbim", False),
+                (node, "qmi", "qmi_wwan", False),
+            ):
+                with self.subTest(device=device, proto=proto, binding=binding):
+                    driver.symlink_to(binding)
+                    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                                            env={**os.environ, "DEVICE": str(device), "PROTO": proto})
+                    driver.unlink()
+                    self.assertEqual((result.returncode, result.stdout.strip()),
+                                     (0, str(root / "cdc-wdm0")) if matched else (1, ""))
+
+    def test_lt4220_qmi_fallback_uses_its_own_control_port(self):
+        source = function("lt4220_qmi_port", "lib.sh")
+        for product, count, proto, port, matched in (
+            ("0857", 1, "qmi", 0, True),
+            ("0857", 1, "qmiraw", 0, True),
+            ("0857", 1, "qmi", 1, False),
+            ("0857", 3, "qmi", 0, False),
+            ("0857", 1, "modemmanager", 0, False),
+            ("0a57", 1, "qmi", 0, False),
+        ):
+            with self.subTest(product=product, count=count, proto=proto, port=port), \
+                    tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                node = root / "1-1"
+                node.mkdir()
+                (node / "idVendor").write_text("03f0\n")
+                (node / "idProduct").write_text(product + "\n")
+                (node / "bNumConfigurations").write_text(f"{count}\n")
+                (root / "1-1:1.1/usbmisc/cdc-wdm0").mkdir(parents=True)
+                for number in (0, 1):
+                    (root / f"cdc-wdm{number}").symlink_to("/dev/null")
+                script = source.replace("/sys/bus/usb/devices/", f"{root}/").replace("/dev/", f"{root}/")
+                script += '''
+uci() {
+    case "$3" in
+        network.modem.device) printf '%s\\n' "$WDM" ;;
+        network.modem.proto) printf '%s\\n' "$PROTO" ;;
+    esac
+}
+lt4220_qmi_port 1-1 modem
+'''
+                wdm = str(root / f"cdc-wdm{port}")
+                result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                                        env={**os.environ, "WDM": wdm, "PROTO": proto})
+                self.assertEqual((result.returncode, result.stdout.strip()),
+                                 (0, wdm) if matched else (1, ""))
+
     def test_lt4220_rule_is_removed_before_detection_without_switching_usb(self):
         for usbmode_config, arguments, removed in (
             (0, [], True),

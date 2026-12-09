@@ -243,6 +243,15 @@ check_one() {
 					;;
 			esac
 			usb_path_present "$_path" || return 0
+			# USBRESET can move the data interface back to option without
+			# a USB add event. Restore the driver before attempting to dial.
+			case "$_proto" in
+				qmi|qmiraw)
+					if [ "$(readlink "/sys/bus/usb/devices/$_path:1.1/driver" 2>/dev/null | sed 's|.*/||')" = option ] \
+					   && "$RES/usbports.sh" lt4220-qmi "$_path"; then
+						_log "$_if: restored HP lt4220 QMI driver after USB reset"
+					fi ;;
+			esac
 			if [ -n "$_proto" ] && [ ! -f "/lib/netifd/proto/$_proto.sh" ]; then
 				if [ ! -f "/tmp/5gmodem/sw_noproto_$_if" ]; then
 					: > "/tmp/5gmodem/sw_noproto_$_if"

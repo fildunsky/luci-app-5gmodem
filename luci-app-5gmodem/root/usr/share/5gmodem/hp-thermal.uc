@@ -2,8 +2,8 @@
 
 import * as fs from 'fs';
 
-// Read QMI TS on a stream already connected to mbim-proxy by socat.
-// The stream carries binary MBIM frames. Only the result goes to stderr.
+// Read QMI TS over direct QMUX or through a QMI/MBIM proxy stream from socat.
+// Only the resulting temperature goes to stderr.
 const basic_connect = 'a289cc33bcbb8b4fb6b0133ec2aae6df';
 const proxy_control = '838cf7fb8d0d4d7f871ed71dbefbb39b';
 const qmi = 'd1a30bc2f97a6e43bf65c7e24fb0f0d3';
@@ -12,6 +12,9 @@ const command_done = 0x80000003, indication = 0x80000007;
 const sensors = ['pa', 'pa_1'];
 let transaction = 0, qmi_transaction = 0, cid = 0, strongest = null;
 let pending = {};
+const direct = ARGV[1] == 'qmi';
+const qmi_proxy = ARGV[1] == 'qmi-proxy';
+let rx = fs.stdin, tx = fs.stdout;
 
 function little(number, size) {
 	let value = '';
@@ -39,9 +42,15 @@ function write_frame(type, id, body) {
 }
 
 function read_exact(size) {
-	let data = size ? fs.stdin.read(size) : '';
+	let data = size ? rx.read(size) : '';
 	if (length(data) != size) die('Short MBIM frame');
 	return data;
+}
+
+function read_qmux() {
+	let header = read_exact(3), size = read_le(header, 1, 2) + 1;
+	if (ord(header) != 1 || size < 12 || size > 4096) die('Invalid QMUX header');
+	return header + read_exact(size - 3);
 }
 
 function read_frame() {
@@ -96,10 +105,10 @@ function temperature(raw) {
 	return (bits & 0x80000000) ? -value : value;
 }
 
-function accept_indication(body) {
-	if (!cid || !length(keys(pending)) || length(body) < 32 || substr(body, 8, 16) != uuid(qmi))
+function accept_indication(frame) {
+	if (!cid || !length(keys(pending)))
 		return;
-	let fields = qmi_fields(information(body, qmi, qmi_msg, true), ts, cid, 0x22, 4, null);
+	let fields = qmi_fields(frame, ts, cid, 0x22, 4, null);
 	if (length(fields?.[0x11]) != 4) return;
 	let seq = read_le(fields[0x11], 0, 4), name = pending[seq];
 	if (!name || fields[1] != chr(length(name)) + name) return;
@@ -111,8 +120,10 @@ function accept_indication(body) {
 
 function wait_reply(id, expected) {
 	for (let count = 0; count < 40; count++) {
-		let [type, response_id, body] = read_frame();
-		if (type == indication) accept_indication(body);
+		let frame = read_frame();
+		let type = frame[0], response_id = frame[1], body = frame[2];
+		if (type == indication && length(body) >= 32 && substr(body, 8, 16) == uuid(qmi))
+			accept_indication(information(body, qmi, qmi_msg, true));
 		if (response_id != id || type == indication) continue;
 		if (type != expected) die('MBIM command failed');
 		return body;
@@ -134,8 +145,17 @@ function query(service, client, message, data) {
 	let seq = ++qmi_transaction;
 	let sdu = chr(0) + little(seq, service ? 2 : 1) + little(message, 2) + little(length(data), 2) + data;
 	let qmux = chr(1) + little(length(sdu) + 5, 2) + chr(0, service, client) + sdu;
-	let reply = mbim_set(qmi, qmi_msg, qmux);
-	let fields = qmi_fields(reply, service, client, message, service ? 2 : 1, seq);
+	let fields;
+	if (direct || qmi_proxy) {
+		if (tx.write(qmux) != length(qmux) || !tx.flush()) die('QMUX write failed');
+		for (let i = 0; i < 40 && !fields; i++) {
+			let frame = read_qmux();
+			accept_indication(frame);
+			fields = qmi_fields(frame, service, client, message, service ? 2 : 1, seq);
+		}
+	} else {
+		fields = qmi_fields(mbim_set(qmi, qmi_msg, qmux), service, client, message, service ? 2 : 1, seq);
+	}
 	if (length(fields?.[2]) != 4 || read_le(fields[2], 0, 2) != 0)
 		die('QMI command failed');
 	return fields;
@@ -172,7 +192,16 @@ function open_proxy(port) {
 try {
 	let port = ARGV[0];
 	if (!match(port ?? '', /^\/dev\/cdc-wdm[0-9]+$/)) exit(1);
-	open_proxy(port);
+	if (direct) {
+		rx = fs.open(port, 'r');
+		tx = fs.open(port, 'r+');
+		if (!rx || !tx) exit(1);
+	} else if (qmi_proxy) {
+		// libqmi's internal CTL proxy-open request takes the device path.
+		query(0, 0, 0xff00, tlv(1, port));
+	} else {
+		open_proxy(port);
+	}
 	let allocation = query(0, 0, 0x22, tlv(1, chr(ts)))[1];
 	if (length(allocation) != 2 || ord(allocation) != ts || ord(allocation, 1) == 0 ||
 	    ord(allocation, 1) == 255) exit(1);
@@ -185,8 +214,13 @@ try {
 		      tlv(2, chr(1)) + tlv(0x12, little(seq, 4)));
 	}
 	for (let i = 0; i < 40 && length(keys(pending)); i++) {
-		let [type, id, body] = read_frame();
-		if (type == indication) accept_indication(body);
+		if (direct || qmi_proxy) {
+			accept_indication(read_qmux());
+		} else {
+			let frame = read_frame(), body = frame[2];
+			if (frame[0] == indication && length(body) >= 32 && substr(body, 8, 16) == uuid(qmi))
+				accept_indication(information(body, qmi, qmi_msg, true));
+		}
 	}
 } catch (error) {}
 

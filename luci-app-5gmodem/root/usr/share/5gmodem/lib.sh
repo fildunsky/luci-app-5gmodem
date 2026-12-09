@@ -1373,6 +1373,89 @@ qmi_channel_free() {
 	return 0
 }
 
+lt4220_qmi_port() {
+	local node="/sys/bus/usb/devices/$1" iface="$2" wdm
+	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null):$(cat "$node/bNumConfigurations" 2>/dev/null)" = 03f0:0857:1 ] || return 1
+	wdm=$(uci -q get "network.$iface.device")
+	case "$(uci -q get "network.$iface.proto"):$wdm" in
+		qmi:/dev/cdc-wdm*|qmiraw:/dev/cdc-wdm*) ;;
+		*) return 1 ;;
+	esac
+	[ -d "$node:1.1/usbmisc/${wdm##*/}" ] && [ -c "$wdm" ] || return 1
+	printf '%s\n' "$wdm"
+}
+
+lt4220_legacy_qmi_port() {
+	local node="/sys/bus/usb/devices/$1" ctrl port
+	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null):$(cat "$node/bConfigurationValue" 2>/dev/null):$(cat "$node/bNumConfigurations" 2>/dev/null)" = 03f0:0857:1:1 ] || return 1
+	ctrl="$node:1.1"
+	[ "$(basename "$(readlink "$ctrl/driver" 2>/dev/null)")" = qmi_wwan ] || return 1
+	for port in "$ctrl"/usbmisc/cdc-wdm*; do
+		[ -d "$port" ] && [ -c "/dev/${port##*/}" ] || continue
+		printf '/dev/%s\n' "${port##*/}"
+		return 0
+	done
+	return 1
+}
+
+lt4220_mm_qmi_port() {
+	local node="/sys/bus/usb/devices/$1" iface="$2" configured
+	[ "$(uci -q get "network.$iface.proto")" = modemmanager ] || return 1
+	configured=$(uci -q get "network.$iface.device")
+	[ -n "$configured" ] && [ "$(readlink -f "$node")" = "$(readlink -f "$configured")" ] || return 1
+	lt4220_legacy_qmi_port "$1"
+}
+
+# This legacy USB composition works with direct NAS reads alongside an established
+# uqmi data session. Keep those reads out of setup and disconnect.
+lt4220_qmi_online() {
+	local status
+	status=$(ifstatus "$1" 2>/dev/null) || return 1
+	[ "$(jsonfilter -s "$status" -e '@.up' -e '@.pending' 2>/dev/null)" = "true
+false" ] || return 1
+	case "$status" in *'"teardown": true'*) return 1 ;; esac
+	if [ "${3:-}" = proxy ]; then
+		awk '$4 == "00010000" && $8 == "@qmi-proxy" { found = 1 } END { exit !found }' /proc/net/unix
+		return
+	fi
+	! pgrep -f "^(/sbin/|/usr/bin/)?(uqmi|qmicli) .* $2( |$)" >/dev/null 2>&1
+}
+
+lt4220_qmi_read() (
+	local path="$1" iface="$2" wdm="$3" request="$4" transport="${5:-}" pid timer result
+	case "$request" in
+		--nas-get-rf-band-info|--nas-get-tx-rx-info=lte|--nas-get-signal-info) ;;
+		--nas-get-lte-cphy-ca-info|--nas-get-cell-location-info|--nas-get-network-time) ;;
+		--nas-get-system-selection-preference|--dms-get-band-capabilities|--wds-get-channel-rates|--temperature) ;;
+		*) return 1 ;;
+	esac
+	if [ "$transport" = proxy ]; then
+		[ "$(lt4220_mm_qmi_port "$path" "$iface")" = "$wdm" ] || return 1
+	else
+		[ "$(lt4220_qmi_port "$path" "$iface")" = "$wdm" ] || return 1
+	fi
+	{ exec 9>"/var/lock/5gmodem_qmi_${wdm##*/}.lock"; } 2>/dev/null || return 1
+	flock -n 9 || return 1
+	lt4220_qmi_online "$iface" "$wdm" "$transport" || return 1
+	if [ "$request:$transport" = --temperature:proxy ]; then
+		[ -r /usr/share/5gmodem/hp-qmi-connect.sh ] || return 1
+		sh /usr/share/5gmodem/hp-qmi-connect.sh "$wdm" 2>&1 9>&- &
+	elif [ "$request" = --temperature ]; then
+		ucode /usr/share/5gmodem/hp-thermal.uc "$wdm" qmi 2>&1 9>&- &
+	elif [ "$transport" = proxy ]; then
+		qmicli -p -d "$wdm" "$request" 9>&- &
+	else
+		qmicli -d "$wdm" "$request" 9>&- &
+	fi
+	pid=$!
+	( sleep 3 & child=$!; trap 'kill "$child" 2>/dev/null; exit' TERM; wait "$child"; kill "$pid" 2>/dev/null ) >&2 9>&- &
+	timer=$!
+	wait "$pid"; result=$?
+	kill "$timer" 2>/dev/null
+	wait "$timer" 2>/dev/null
+	return "$result"
+)
+
 qmicli_p() {
 	command -v qmicli >/dev/null 2>&1 || return 1
 	command -v qmi_channel_free >/dev/null 2>&1 || return 1

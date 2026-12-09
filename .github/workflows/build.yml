@@ -56,6 +56,9 @@ jobs:
       - name: Check embedded icons
         run: python3 luci-app-5gmodem/tools/gen-icons.py --check
 
+      - name: Build bundled QMI socket connectors
+        run: sh .github/scripts/build-qmi-connectors.sh
+
       - name: Build with OpenWrt SDK
         run: |
           mkdir -p built && chmod 777 built

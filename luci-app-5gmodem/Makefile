@@ -23,9 +23,12 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.17
+PKG_VERSION:=4.1.18
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
+# The universal packages contain already stripped static connector binaries.
+STRIP:=:
+RSTRIP:=:
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 override PKG_FIXUP_DEPENDS = $(PKG_DEFAULT_DEPENDS) $(filter-out $(PKG_DEFAULT_DEPENDS), \
 	$(if $(filter luci-i18n-5gmodem-%,$(1)),$(patsubst $(PKG_NAME),$(PKG_PROVIDES),$(2)),$(2)))
@@ -154,6 +157,8 @@ Package/luci-app-5gmodem-lite/conffiles = $(Package/luci-app-5gmodem/conffiles)
 define Package/luci-app-5gmodem-lite/install
 	$(call Package/luci-app-5gmodem/install,$(1))
 	rm -f $(1)/usr/share/5gmodem/hp-thermal.uc
+	rm -f $(1)/usr/share/5gmodem/hp-qmi-connect.sh
+	rm -rf $(1)/usr/share/5gmodem/qmi-connectors
 endef
 
 Package/luci-app-5gmodem-lite/postinst = $(Package/luci-app-5gmodem/postinst)

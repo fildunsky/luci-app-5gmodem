@@ -1,8 +1,123 @@
 _DEVICE=""   # порт задаёт bands.sh (uci at_port / detect.sh); в профиле НЕ прибиваем — на мультимодеме это порт другого модема
 _DEFAULT_LTE_BANDS="1 2 3 4 5 7 8 12 13 17 18 19 20 21 25 26 28 29 30 38 39 40 41 66"
+_LT4220_WCDMA_BANDS="1 2 4 5 6 8 19"
 
 getinfo() {
 	model_alias "" 03f0:0857
 }
 
-. $RES/_foxconn_common2
+. "$RES/_foxconn_common2"
+
+getsupportedmodes() {
+	echo '4:Auto 14:3G 30:4G 35:3G+4G'
+}
+
+getmode() {
+	if [ -n "${_LT4220_BAND_QMI:-}" ]; then
+		case "$(_lt4220_qmi_field "$_LT4220_BAND_PREF" 'Mode preference')" in
+			'umts, lte'|'lte, umts') echo 35 ;;
+			umts) echo 14 ;;
+			lte) echo 30 ;;
+		esac
+		return
+	fi
+	sms_tool -d "$_DEVICE" at 'AT^SLMODE?' | tr -d '\r' \
+		| sed -nE 's/^[+^]SLMODE:[[:space:]]*[01][[:space:]]*,[[:space:]]*(4|14|30|35)([^0-9].*)?$/\1/p' \
+		| head -n 1
+}
+
+setmode() {
+	case "$1" in 4|14|30|35) ;; *) return 1 ;; esac
+	sms_tool -d "$_DEVICE" at "AT^SLMODE=1,$1" || return 1
+	[ "$(getmode)" = "$1" ]
+}
+
+bands3g_style() { echo mask; }
+
+getsupportedbands3g() {
+	local supported
+	if [ -n "${_LT4220_BAND_QMI:-}" ]; then
+		_lt4220_wcdma "$(_lt4220_qmi_field "$_LT4220_BAND_CAP" 'Bands')"
+		return
+	fi
+	supported=$(_lt4220_getbands WCDMA 'AT^SLBAND=?')
+	echo "${supported:-$_LT4220_WCDMA_BANDS}"
+}
+
+_lt4220_getbands() {
+	sms_tool -d "$_DEVICE" at "${2:-AT^SLBAND?}" | tr -d '\r' | awk -v rat="$1" '
+		BEGIN { prefix = "^[+^]SLBAND:[[:space:]]*" rat }
+		$0 ~ (prefix "([[:space:]]*,|[[:space:]]*$)") {
+			sub(prefix, "")
+			gsub(/[[:space:]()]/, "")
+			if (tolower($0) ~ /^,disabled(,|$)/) next
+			n = split($0, band, ",")
+			for (i = 1; i <= n; i++) {
+				if (band[i] ~ /^[0-9]+$/)
+					printf "%s%s", (count++ ? " " : ""), band[i]
+			}
+			print ""
+			exit
+		}'
+}
+
+_lt4220_qmi_field() {
+	printf '%s\n' "$1" | sed -n "s/^[[:space:]]*$2: '\(.*\)'.*/\1/p" | head -1
+}
+
+_lt4220_wcdma() {
+	local name band
+	for name in $(printf '%s' "$1" | tr ',' ' '); do
+		case "$name" in
+			wcdma-2100) band=1 ;;
+			wcdma-pcs-1900) band=2 ;;
+			wcdma-1700-us) band=4 ;;
+			wcdma-850-us|wcdma-850) band=5 ;;
+			wcdma-800) band=6 ;;
+			wcdma-900) band=8 ;;
+			wcdma-850-japan) band=19 ;;
+			*) continue ;;
+		esac
+		printf '%s\n' "$band"
+	done
+}
+
+getsupportedbands() {
+	if [ -n "${_LT4220_BAND_QMI:-}" ]; then
+		_lt4220_qmi_field "$_LT4220_BAND_CAP" 'LTE bands' | tr ',' ' '
+	else
+		echo "$_DEFAULT_LTE_BANDS"
+	fi
+}
+
+getbands() {
+	if [ -n "${_LT4220_BAND_QMI:-}" ]; then
+		_lt4220_qmi_field "$_LT4220_BAND_PREF" 'LTE band preference' | tr ',' ' '
+	else
+		_lt4220_getbands LTE
+	fi
+}
+
+getbands3g() {
+	if [ -n "${_LT4220_BAND_QMI:-}" ]; then
+		_lt4220_wcdma "$(_lt4220_qmi_field "$_LT4220_BAND_PREF" 'Band preference')"
+	else
+		_lt4220_getbands WCDMA
+	fi
+}
+
+setbands3g() {
+	local requested="$1" band csv="" applied supported
+	supported=$(getsupportedbands3g)
+	[ "$requested" != default ] || requested="$supported"
+	# The bare SLBAND command resets both WCDMA and LTE. Always specify WCDMA.
+	for band in $requested; do
+		case "$band" in ''|*[!0-9]*) return 1 ;; esac
+		case " $supported " in *" $band "*) ;; *) return 1 ;; esac
+		case ",$csv," in *",$band,"*) ;; *) csv="${csv:+$csv,}$band" ;; esac
+	done
+	[ -n "$csv" ] || return 1
+	sms_tool -d "$_DEVICE" at "AT^SLBAND=WCDMA,$csv" || return 1
+	applied=$(getbands3g | tr ' ' '\n' | sort -n)
+	[ "$applied" = "$(printf '%s\n' "$csv" | tr ',' '\n' | sort -n)" ]
+}

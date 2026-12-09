@@ -129,17 +129,30 @@ configuration with QMI on interface 1 and separate serial interfaces. The
 driver setup recognizes the legacy descriptor, reuses the LN940 QMI driver
 parameters, and leaves the other interfaces with the serial driver. The
 application never writes the firmware USB mode automatically. On a working AT
-port, `AT^SETMODE=2` selects legacy mode and restarts the modem. Select QMI for
-the OpenWrt interface after the modem returns. Keep another uplink during this
-change so the router remains reachable.
+port, `AT^SETMODE=2` selects legacy mode and restarts the modem. In this layout,
+automatic interface creation prefers ModemManager when its handler is installed.
+ModemManager provides 3G/4G band control and telemetry over its QMI proxy.
+Direct QMI also supports the data connection and telemetry. Keep another
+uplink while changing the USB mode so the router remains reachable.
 Interface creation sets `dhcp=0` for this legacy QMI layout so netifd uses the
 address and gateway reported by the QMI session.
+
+The HP lt4220 profile uses `AT^SLMODE` for Auto, 3G, 4G and 3G+4G. The 3G
+band list comes from the WCDMA entry of `AT^SLBAND=?`, with the documented
+bands as a fallback. Applying or resetting the 3G list always uses
+`AT^SLBAND=WCDMA,...`. The unqualified `AT^SLBAND` resets the LTE list too.
 
 On an HP lt4220 in legacy mode, `AT^DEBUG?` reports LTE RSRP, RSRQ, RSSI, SINR,
 CQI, rank and, when transmitting, TX power. `AT+VZWRSRP?` and `AT+VZWRSRQ?`
 report cells in tenths of a dB. The profile joins them by PCI and EARFCN and
 compares both fields against the serving cell. `AT+TEMP` reports several
 thermal sensors. GPS uses the Foxconn `AT+GPS?` and NMEA backend.
+
+With ModemManager owning the legacy QMI port, the collector reads radio metrics,
+carrier aggregation, neighbour cells and receive chains through `qmi-proxy`.
+It derives CSQ from RSSI when only NAS signal measurements are available.
+The Full package can also report the highest available PA temperature from
+QMI TS through the same proxy using a socket connector bundled with Full.
 
 `AT^CA_INFO?;^RFSTS?;+TEMP` with `sms_tool -D`:
 - `^RFSTS` second line: LTE → RSRP (3), RSSI (4), RSRQ (5), SINR = field16*2-20, EARFCN (2), PCI (11). Non-LTE → SINR (4), RSSI (6).

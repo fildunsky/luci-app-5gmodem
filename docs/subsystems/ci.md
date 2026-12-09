@@ -6,6 +6,11 @@
 
 `luci-app-5gmodem` is `PKGARCH:=all`, so one build per package format fits every device. A 24.10 SDK produces the `.ipk` (that branch still uses opkg), a 25.12 SDK produces the `.apk`. The x86_64 SDK is only the builder.
 
+Full release packages bundle static QMI proxy socket connectors selected by the
+router's ELF architecture. Run `sh .github/scripts/build-qmi-connectors.sh`
+before the SDK build to make a universal package. Without that bundle a local
+SDK build compiles the connector for its target. Lite excludes the connectors.
+
 In the matrix, `sdk` is the tag of the `openwrt/sdk` image and must exist (it becomes the image name); `label` and `slug` are only the job name and the artifact name.
 
 ## Independent MediaTek helper packages

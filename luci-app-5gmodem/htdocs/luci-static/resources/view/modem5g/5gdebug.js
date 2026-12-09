@@ -242,7 +242,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40117, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40118, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -950,6 +950,13 @@ return view.extend({
 			'3g': '3G / PPP',
 			'modemmanager': 'ModemManager'
 		};
+		var activePath = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+		var activeSection = activePath && 'm_' + String(activePath).replace(/[^A-Za-z0-9]/g, '_');
+		var activeInterface = (activeSection && uci.get('5gmodem', activeSection, 'network')) ||
+			uci.get('5gmodem', '@5gmodem[0]', 'network');
+		var activeProto = activeInterface && uci.get('network', activeInterface, 'proto');
+		if (protoLabels[activeProto])
+			o.description += ' ' + _('Current interface protocol') + ' · ' + protoLabels[activeProto];
 		[ 'fibocom', 'mbim', 'mbimp', 'qmi', 'qmiraw', 'ncm', 'xmm', 'atc', 'wwan', '3g', 'modemmanager' ].forEach(function(p) {
 			if (protoAvail[p]) { o.value(p, protoLabels[p]); }
 		});
