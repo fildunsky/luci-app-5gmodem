@@ -2373,6 +2373,12 @@ case $1 in
 			json_add_string ulca "$ULCA"
 			[ "$(uci -q get "5gmodem.m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g').save_ulca")" = 1 ] && json_add_int ulca_saved 1
 		fi
+		if [ "$_PORT_OK" = "1" ] && command -v bands_read_snapshot >/dev/null 2>&1; then
+			bands_read_snapshot
+		fi
+		if [ "$_PORT_OK" = "1" ] && command -v bands_split_nr >/dev/null 2>&1 && bands_split_nr; then
+			json_add_boolean split_nr 1
+		fi
 		json_add_array supported
 		T=$(getsupportedbands)
 		if [ "x$T" != "xUnsupported" ]; then

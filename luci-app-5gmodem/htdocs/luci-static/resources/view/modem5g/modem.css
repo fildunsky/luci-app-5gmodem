@@ -404,7 +404,7 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 
 #bands-3g .cbi-button,
 #bands-lte .cbi-button,
-#bands-nr .cbi-button {
+:is(#bands-nr, #bands-nr-sa) .cbi-button {
   min-width: 3.4em;
   width: auto;
   padding: 0.35em 0.55em !important;
@@ -2389,14 +2389,14 @@ body:not(.sc-simple) .tg-arr-host:not(.tg-arr-edit) > .tg-arr-off { display: non
 #bands-2g .cbi-button:not(.tg-bandmore),
 #bands-3g .cbi-button:not(.tg-bandmore),
 #bands-lte .cbi-button:not(.tg-bandmore),
-#bands-nr .cbi-button:not(.tg-bandmore) {
+:is(#bands-nr, #bands-nr-sa) .cbi-button:not(.tg-bandmore) {
   border-style: solid !important;
   border-width: 1px !important;
 }
 #bands-2g .cbi-button:not(.cbi-button-action):not(.tg-bandmore),
 #bands-3g .cbi-button:not(.cbi-button-action):not(.tg-bandmore),
 #bands-lte .cbi-button:not(.cbi-button-action):not(.tg-bandmore),
-#bands-nr .cbi-button:not(.cbi-button-action):not(.tg-bandmore) {
+:is(#bands-nr, #bands-nr-sa) .cbi-button:not(.cbi-button-action):not(.tg-bandmore) {
   background: transparent !important;
   box-shadow: none !important;
   text-shadow: none !important;
@@ -2406,13 +2406,13 @@ body:not(.sc-simple) .tg-arr-host:not(.tg-arr-edit) > .tg-arr-off { display: non
 #bands-2g .cbi-button:not(.cbi-button-action):not(.tg-bandmore):not(:disabled):hover,
 #bands-3g .cbi-button:not(.cbi-button-action):not(.tg-bandmore):not(:disabled):hover,
 #bands-lte .cbi-button:not(.cbi-button-action):not(.tg-bandmore):not(:disabled):hover,
-#bands-nr .cbi-button:not(.cbi-button-action):not(.tg-bandmore):not(:disabled):hover {
+:is(#bands-nr, #bands-nr-sa) .cbi-button:not(.cbi-button-action):not(.tg-bandmore):not(:disabled):hover {
   border-color: var(--tg-accent) !important;
 }
 #bands-2g .cbi-button.cbi-button-action:disabled,
 #bands-3g .cbi-button.cbi-button-action:disabled,
 #bands-lte .cbi-button.cbi-button-action:disabled,
-#bands-nr .cbi-button.cbi-button-action:disabled {
+:is(#bands-nr, #bands-nr-sa) .cbi-button.cbi-button-action:disabled {
   border-color: var(--tg-accent) !important;
 }
 @media (max-width: 700px) {

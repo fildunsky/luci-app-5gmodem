@@ -2690,7 +2690,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40118, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40119, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -3261,9 +3261,13 @@ simDialog: baseclass.extend({
 						mmHasModem ? bandsui.buildBandButtons(mmSup, mmCur, 'eutran-') : [ '-' ]),
 					]),
 				E('tr', { 'class': 'tr', 'id': 'bands5gn', 'style': msStyle }, [
-					E('td', { 'class': 'td left', 'width': '33%' }, [ _('5G bands')]),
+					E('td', { 'class': 'td left', 'width': '33%', 'id': 'bands-nr-label' }, [ _('5G bands')]),
 					E('td', { 'class': 'td left tginfo-modesw', 'id': 'bands-nr' },
 						mmHasModem ? bandsui.buildBandButtons(mmSup, mmCur, 'ngran-') : [ '-' ]),
+					]),
+				E('tr', { 'class': 'tr', 'id': 'bands5gsa', 'style': 'display:none' }, [
+					E('td', { 'class': 'td left', 'width': '33%' }, '5G SA'),
+					E('td', { 'class': 'td left tginfo-modesw', 'id': 'bands-nr-sa' }),
 					]),
 				E('tr', { 'class': 'tr', 'id': 'caenn', 'style': 'display:none' }, [
 					E('td', { 'class': 'td left', 'width': '33%' }, [ _('Carrier aggregation')]),

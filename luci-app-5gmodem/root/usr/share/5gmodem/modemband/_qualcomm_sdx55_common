@@ -28,7 +28,7 @@ _bp_list() {
 }
 
 getbands() {
-	sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" | _bp_list LTE Enable
+	_bp_read | _bp_list LTE Enable
 }
 
 setbands() {
@@ -62,7 +62,7 @@ getsupportedmodes() {
 
 getmode() {
 	O=$(sms_tool -d $_DEVICE at "AT^SLMODE?" 2>/dev/null | tr -d '\r')
-	echo "$O" | awk -F[:,] '/\^SLMODE:/{gsub(/ /,"",$3); print $3; exit}'
+	echo "$O" | awk -F[:,] '/^[[:space:]]*[+^]SLMODE:/ {gsub(/[[:space:]]/,"",$3); print $3; exit}'
 }
 
 setmode() {
@@ -73,34 +73,79 @@ setmode() {
 	sms_tool -d $_DEVICE at "AT^SLMODE=1,$M"
 }
 
-getbands5gnsa() {
-	sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" | _bp_list NR5G Enable
-}
-
-setbands5gnsa() {
-	BANDS="$1"
-
-	if [ "$BANDS" = "default" ]; then
-		sms_tool -d $_DEVICE at "AT^BAND_PREF"
+_bp_read() {
+	if [ "${_BP_REPLY+x}" = x ]; then
+		printf '%s\n' "$_BP_REPLY"
 		return
 	fi
+	sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" 2>/dev/null | tr '\r' '\n'
+}
 
-	T=""
-	for BAND in $BANDS; do
-		case $BAND in
+bands_read_snapshot() {
+	_BP_REPLY=$(_bp_read)
+}
+
+bands_split_nr() {
+	_bp_has_section NR5G_SA "$(_bp_read)"
+}
+
+_bp_has_section() {
+	local kind="${3:-(Enable|Disable)}"
+	printf '%s\n' "$2" | grep -qE "(^|[^A-Za-z0-9_])$1,$kind[[:space:]]*Bands[[:space:]]*:"
+}
+
+_bp_nr_rat() {
+	if _bp_has_section "$1" "$2"; then
+		printf '%s\n' "$1"
+		return
+	fi
+	# Only older firmware has one shared NR mask, shown in the NSA section.
+	[ "$1" = NR5G_NSA ] && ! _bp_has_section NR5G_SA "$2" && echo NR5G
+}
+
+_bp_get_nr() {
+	local reply rat
+	reply=$(_bp_read)
+	rat=$(_bp_nr_rat "$1" "$reply") || { echo Unsupported; return; }
+	printf '%s\n' "$reply" | _bp_list "$rat" Enable
+}
+
+_bp_set_nr() {
+	local reply rat bands="$2" band csv="" response
+	reply=$(_bp_read)
+	rat=$(_bp_nr_rat "$1" "$reply") || { echo Unsupported; return 1; }
+	_bp_has_section "$rat" "$reply" || return 1
+	if [ "$bands" = default ]; then
+		if [ "$rat" = NR5G ]; then
+			sms_tool -d "$_DEVICE" at "AT^BAND_PREF"
+			return
+		fi
+		# Reset only the selected mask, keeping the other RATs intact.
+		_bp_has_section "$rat" "$reply" Disable || return 1
+		printf '%s\n' "$reply" | grep -q '^OK' || return 1
+		bands=$(_bp_sup "$rat" "$reply")
+	fi
+
+	for band in $bands; do
+		case $band in
 			''|*[!0-9]*) continue ;;
 		esac
-		[ -n "$T" ] && T="${T},"
-		T="${T}${BAND}"
+		csv="${csv}${csv:+,}${band}"
 	done
 
-	[ -z "$T" ] && return 1
+	[ -n "$csv" ] || return 1
 
-	_sb_o=$(sms_tool -d $_DEVICE at "AT^BAND_PREF=NR5G,2,$T" 2>&1 | tr -d '\r')
-	case "$_sb_o" in
-		*ERROR*) logger -t 5gmodem "band_pref(NR5G): firmware rejected the write \"AT^BAND_PREF=NR5G,2,$T\": $(echo "$_sb_o" | tr '\n' ' ' | head -c 120)" ;;
+	response=$(sms_tool -d "$_DEVICE" at "AT^BAND_PREF=$rat,2,$csv" 2>&1) || return 1
+	case "$response" in
+		*ERROR*) logger -t 5gmodem "band_pref($rat): firmware rejected AT^BAND_PREF=$rat,2,$csv"; return 1 ;;
 	esac
 }
+
+getbands5gnsa() { _bp_get_nr NR5G_NSA; }
+getbands5gsa() { _bp_get_nr NR5G_SA; }
+setbands5gnsa() { _bp_set_nr NR5G_NSA "$1"; }
+setbands5gsa() { _bp_set_nr NR5G_SA "$1"; }
+
 setcelllock() {
 	case "$1" in
 		off)
@@ -171,7 +216,7 @@ getsupportedbands3g() {
 }
 
 getbands3g() {
-	sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" 2>/dev/null | _bp_list WCDMA Enable
+	_bp_read | _bp_list WCDMA Enable
 }
 
 setbands3g() {
@@ -202,10 +247,10 @@ _bp_sup() {
 	_bs_f="/tmp/5gmodem/bpsup_v2_$1_$(echo "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
 	_bs_c=$(cat "$_bs_f" 2>/dev/null)
 	[ -n "$_bs_c" ] && { echo "$_bs_c"; return; }
-	_bs_o=$(sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" 2>/dev/null | tr '\r' '\n')
+	if [ "$#" -gt 1 ]; then _bs_o="$2"; else _bs_o=$(_bp_read); fi
 	_bs_l=$(printf '%s\n' "$_bs_o" | _bp_list "$1")
 	_bs_full=0
-	printf '%s\n' "$_bs_o" | grep -qE "$1,Disable *Bands" && printf '%s\n' "$_bs_o" | grep -q '^OK' && _bs_full=1
+	_bp_has_section "$1" "$_bs_o" Disable && printf '%s\n' "$_bs_o" | grep -q '^OK' && _bs_full=1
 	_bs_u=""
 	for _bs_b in $_bs_l; do
 		case "$_bs_b" in ''|*[!0-9]*) continue ;; esac
@@ -225,9 +270,25 @@ getsupportedbands() {
 }
 
 getsupportedbands5gnsa() {
-	_gn=$(_bp_sup NR5G)
-	[ -n "$_gn" ] && { echo "$_gn"; return; }
-	echo "$_DEFAULT_5GNSA_BANDS"
+	_bp_supported_nr NR5G_NSA
+}
+
+getsupportedbands5gsa() {
+	_bp_supported_nr NR5G_SA
+}
+
+_bp_supported_nr() {
+	local reply rat supported
+	reply=$(_bp_read)
+	rat=$(_bp_nr_rat "$1" "$reply") || { echo Unsupported; return; }
+	supported=$(_bp_sup "$rat" "$reply")
+	if [ -n "$supported" ]; then
+		echo "$supported"
+	elif [ "$rat" = NR5G ]; then
+		echo "$_DEFAULT_5GNSA_BANDS"
+	else
+		echo Unsupported
+	fi
 }
 
 getcelllock5g() {

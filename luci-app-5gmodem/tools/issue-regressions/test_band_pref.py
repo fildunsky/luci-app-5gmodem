@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Offline SDX55 BAND_PREF regression checks for issue #67."""
+"""Offline Foxconn band and network mode regressions for issues #67 and #105."""
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-PROFILE = (Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem/modemband/_qualcomm_sdx55_common').read_text()
+PROFILES = Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem/modemband'
+PROFILE = (PROFILES / '_qualcomm_sdx55_common').read_text()
 EN = '1,2,3,5,7,8,12,20,25,28,38,40,41,66,77,78,79'
 OFF = '48,71'
 
@@ -42,6 +43,74 @@ printf 'supported=%s\\n' "$(getsupportedbands5gnsa)"
                 d = self.run_profile(reply)
                 self.assertEqual(d['enabled'], enabled)
                 self.assertEqual(d['supported'], supported)
+
+    def run_foxconn(self, vidpid, mode, reply, reject=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / '_qualcomm_sdx55_common').write_text(PROFILE.replace('/tmp/5gmodem/', tmp + '/'))
+            (path / 'alias').write_text((PROFILES / vidpid).read_text().replace(
+                '. /usr/share/5gmodem/iscompal.sh', 'is_compal() { return 1; }'))
+            script = r'''
+            . "$RES/alias"
+            _DEVICE=/dev/fake
+            logger() { :; }
+            sms_tool() {
+                case "$4" in
+                    'AT^SLMODE?') printf 'AT^SLMODE?\r\n%s\r\nOK\r\n' "$MODE" ;;
+                    'AT^BAND_PREF?') echo read >> "$RES/reads"; printf '%s' "$REPLY" ;;
+                    *) echo "$4" >> "$RES/writes"; echo "$WRITE_REPLY" ;;
+                esac
+            }
+            (
+                bands_read_snapshot
+                printf 'mode=%s\n' "$(getmode)"
+                printf 'nsa=%s\n' "$(getbands5gnsa)"
+                printf 'supported_nsa=%s\n' "$(getsupportedbands5gnsa)"
+                printf 'sa=%s\n' "$(getbands5gsa)"
+                printf 'supported_sa=%s\n' "$(getsupportedbands5gsa)"
+                printf 'split=%s\n' "$(bands_split_nr && echo yes || echo no)"
+                printf 'reads=%s\n' "$(wc -l < "$RES/reads")"
+            )
+            setbands5gnsa 78 >/dev/null
+            printf 'set_nsa=%s\n' "$?"
+            setbands5gsa default >/dev/null
+            printf 'reset_sa=%s\n' "$?"
+            '''
+            result = subprocess.run(['busybox', 'ash', '-c', script], text=True, capture_output=True,
+                env={**os.environ, 'RES': tmp, 'MODE': mode, 'REPLY': reply,
+                     'WRITE_REPLY': 'ERROR' if reject else 'OK'})
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            writes = path / 'writes'
+            return (dict(line.split('=', 1) for line in result.stdout.splitlines()),
+                    writes.read_text().splitlines() if writes.exists() else [])
+
+    def test_t99w368_reported_lite_reply(self):
+        nr = '1,2,3,5,7,8,12,13,14,18,20,25,26,28,30,38,40,41,48,53,66,70,71,75,76,77,78,79'
+        reply = '\r\n'.join(['AT^BAND_PREF?', 'WCDMA,Enable Bands :1,2,4,5,8,',
+            'LTE,Enable Bands :1,3,40,', f'NR5G_NSA,Enable Bands :{nr},',
+            'NR5G_NSA,Disable Bands:', f'NR5G_SA,Enable Bands :{nr},',
+            'NR5G_SA,Disable Bands:', 'OK'])
+        data, _ = self.run_foxconn('05c69025', '+SLMODE:1,0', reply)
+        expected = nr.replace(',', ' ')
+        self.assertEqual(data, dict(mode='0', nsa=expected, supported_nsa=expected,
+            sa=expected, supported_sa=expected, split='yes', reads='1', set_nsa='0', reset_sa='0'))
+
+    def test_split_masks_stay_independent_and_rejected_writes_fail(self):
+        reply = '\n'.join(['NR5G_NSA,Enable Bands :40,78,', 'NR5G_NSA,Disable Bands:41,',
+            'NR5G_SA,Enable Bands :41,', 'NR5G_SA,Disable Bands:78,79,', 'OK'])
+        data, writes = self.run_foxconn('05c69025', '+SLMODE:1,7', reply, reject=True)
+        self.assertEqual(data, dict(mode='7', nsa='40 78', supported_nsa='40 41 78',
+            sa='41', supported_sa='41 78 79', split='yes', reads='1', set_nsa='1', reset_sa='1'))
+        self.assertEqual(writes, ['AT^BAND_PREF=NR5G_NSA,2,78', 'AT^BAND_PREF=NR5G_SA,2,41,78,79'])
+
+    def test_t99w175_retains_combined_nr_mask(self):
+        nr = '1,2,3,5,7,8,12,20,25,28,38,41,66,71,77,78,79'
+        reply = f'NR5G,Enable Bands :{nr},\r\nNR5G,Disable Bands:\r\nOK\r\n'
+        data, writes = self.run_foxconn('1e2d00b7', '^SLMODE:1,0', reply)
+        expected = nr.replace(',', ' ')
+        self.assertEqual(data, dict(mode='0', nsa=expected, supported_nsa=expected,
+            sa='Unsupported', supported_sa='Unsupported', split='no', reads='1', set_nsa='0', reset_sa='1'))
+        self.assertEqual(writes, ['AT^BAND_PREF=NR5G,2,78'])
 
 
 if __name__ == '__main__':

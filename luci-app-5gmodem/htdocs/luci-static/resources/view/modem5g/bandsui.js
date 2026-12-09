@@ -59,7 +59,7 @@ function _bandsOpStart(args, msg) {
 	return true;
 }
 
-var BAND_KIND = { 'bands-lte': 'lte', 'bands-nr': 'nr', 'bands-3g': 'umts', 'bands-2g': 'gsm' };
+var BAND_KIND = { 'bands-lte': 'lte', 'bands-nr': 'nr', 'bands-nr-sa': 'nr', 'bands-3g': 'umts', 'bands-2g': 'gsm' };
 var _bandReg = null;
 var _bandAct = null;
 var _bandFilterSig = '';
@@ -96,7 +96,7 @@ function bandFilter(id) {
 	var extra = [];
 	if (rel && rel.length && btns.length) {
 		var aa = _bandAct || _bandActive(window._lastJson);
-		var act = (id === 'bands-nr') ? aa.nr : (id === 'bands-lte') ? aa.lte : {};
+		var act = aa[BAND_KIND[id]] || {};
 		var on0 = btns.filter(function(b) { return b.getAttribute('data-on0') === '1'; }).length;
 		var wide = on0 >= Math.ceil(btns.length * 0.8);
 		extra = btns.filter(function(b) {
@@ -313,6 +313,7 @@ function applyPureModes(modes) {
 function applyMgmtMM(j) {
 			renderFg360Power(false);
 		bandSource = 'mmcli';
+		renderSplitNr();
 		bandsReadOnly = false; bandsTakeover = false;
 		bandsStaticNote = false;
 		_revealTries = 0;
@@ -719,6 +720,21 @@ function nrC_hasEnabled(j) {
 	return ((j.enabled5gnsa || []).length > 0) || ((j.enabled5gsa || []).length > 0);
 }
 
+function renderSplitNr(j) {
+	var split = !!(j && j.split_nr);
+	var label = document.getElementById('bands-nr-label');
+	var row = document.getElementById('bands5gsa');
+	var cell = document.getElementById('bands-nr-sa');
+	if (label) { label.textContent = split ? '5G NSA' : _('5G bands'); }
+	if (!row || !cell) { return; }
+	var supported = split ? (j.supported5gsa || []).map(function(o) { return o.band; }) : [];
+	var enabled = split ? (j.enabled5gsa || []) : [];
+	row.style.display = supported.length ? '' : 'none';
+	if (!ctx.sameRender(cell, supported.join(',') + '|' + enabled.join(','))) {
+		cell.replaceChildren.apply(cell, buildBandButtonsNum(supported, enabled, 'sa'));
+	}
+}
+
 function loadBandsModemband(force) {
 	if (!ctx.blockExpanded('freq')) { return Promise.resolve(); }
 	return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ force ? 'jsonrefresh' : 'json' ].concat(_bandsFor())), '').then(ctx.forPage(function(out) {
@@ -815,6 +831,7 @@ function applyVendorJson(j) {
 		               (j.supported5gsa && j.supported5gsa.length);
 		if (j.error || !hasBands) {
 			if (bandSource == 'modemband') { return; }
+			renderSplitNr();
 			[ 'modeswn', 'bands2gn', 'bands3gn', 'bandsn', 'bands5gn', 'bandsactn', 'bandwarnn' ].forEach(function(id) {
 				var e = document.getElementById(id); if (e) { e.style.display = 'none'; }
 			});
@@ -940,6 +957,7 @@ function applyVendorJson(j) {
 			if (!supNsa.length && nrRow) { nrRow.style.display = 'none'; }
 		}
 
+		renderSplitNr(j);
 		renderNetModes(j);
 		applyBandsReadOnly();
 		bandFilterAll();
@@ -1013,7 +1031,7 @@ function switchToXmm(btn) {
 
 function applyBandsReadOnly() {
 	var ro = bandsReadOnly;
-	[ 'bands-lte', 'bands-nr', 'bands-3g', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
+	[ 'bands-lte', 'bands-nr', 'bands-nr-sa', 'bands-3g', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
 		var c = document.getElementById(id);
 		if (!c) { return; }
 		c.querySelectorAll('button:not(.tg-bandmore)').forEach(function(b) {
@@ -1090,24 +1108,27 @@ function applyBandsModemband(reset, confirmed) {
 		]);
 		return Promise.resolve();
 	}
-	var lte = [], nsa = [], three = [], two = [];
+	var lte = [], nsa = [], sa = [], three = [], two = [];
 	if (!reset) {
 		document.querySelectorAll('#bands-lte .cbi-button-action').forEach(function(b) { lte.push(b.getAttribute('data-band')); });
 		document.querySelectorAll('#bands-nr .cbi-button-action').forEach(function(b) { nsa.push(b.getAttribute('data-band')); });
+		document.querySelectorAll('#bands-nr-sa .cbi-button-action').forEach(function(b) { sa.push(b.getAttribute('data-band')); });
 		document.querySelectorAll('#bands-3g .cbi-button-action[data-btype="3g"]').forEach(function(b) { three.push(b.getAttribute('data-band')); });
 		document.querySelectorAll('#bands-2g .cbi-button-action[data-btype="2g"]').forEach(function(b) { two.push(b.getAttribute('data-band')); });
-		if (!lte.length && !nsa.length && !three.length && !two.length) {
+		if (!lte.length && !nsa.length && !sa.length && !three.length && !two.length) {
 			ui.addNotification(null, E('p', _('Select at least one band')), 'error');
 			return Promise.resolve();
 		}
 	}
 	var hasLte = document.querySelector('#bands-lte .cbi-button') != null;
 	var hasNsa = document.querySelector('#bands-nr .cbi-button') != null;
+	var hasSa = document.querySelector('#bands-nr-sa button[data-band]') != null;
 	var hasThree = document.querySelector('#bands-3g [data-btype="3g"]') != null;
 	var hasTwo = document.querySelector('#bands-2g [data-btype="2g"]') != null;
 	var args = [ 'setall' ];
 	if (hasLte && (reset || lte.length)) { args.push('lte=' + (reset ? 'default' : lte.join(' '))); }
 	if (hasNsa && (reset || nsa.length)) { args.push('nsa=' + (reset ? 'default' : nsa.join(' '))); }
+	if (hasSa && (reset || sa.length)) { args.push('sa=' + (reset ? 'default' : sa.join(' '))); }
 	if (hasThree && (reset || three.length)) { args.push('3g=' + (reset ? 'default' : three.join(' '))); }
 	if (hasTwo && (reset || two.length)) { args.push('2g=' + (reset ? 'default' : two.join(' '))); }
 	if (args.length < 2) { return Promise.resolve(); }
@@ -1298,6 +1319,7 @@ function hwTick(json) {
 	bandFilterTick(json);
 	var hw = String(json.modem || '') + '|' + String(json.vidpid || '');
 	if (hw !== '|' && window.__hwSig && window.__hwSig !== hw) {
+		renderSplitNr();
 		bandsReadOnly = false; bandsTakeover = false;
 		bandsStaticNote = false;
 		bandSource = 'mmcli';
@@ -1319,7 +1341,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40118,
+	API: 40119,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },
@@ -1348,6 +1370,7 @@ return baseclass.extend({
 	isReadOnly: function() { return bandsReadOnly; },
 	isStaticNote: function() { return bandsStaticNote; },
 	resetForModem: function() {
+		renderSplitNr();
 		_bandsWarmed = false; _bandsPollN = 0; _bandsRetry = 0;
 		_bandReg = null; _bandAct = null; _bandFilterSig = '';
 		_bandsAfterBusy = false; _has3gMM = false;
