@@ -1,0 +1,69 @@
+_lt_thermal=$O
+case "$_lt_thermal" in
+	*tsens_tz_sensor0:*) ;;
+	*) _lt_thermal=$(sms_tool -d "$DEVICE" at 'AT+TEMP' 2>/dev/null) ;;
+esac
+TEMPS=$(printf '%s\n' "$_lt_thermal" | tr -d '\r' | awk -F: '
+	/^tsens_tz_sensor[0-9]+:/ {
+		key = $1; sub(/^tsens_tz_/, "", key)
+		value = $2; gsub(/[[:space:]]/, "", value)
+		if (value !~ /^-?[0-9]+$/ || value + 0 < -40 || value + 0 > 125 || (key in seen)) next
+		seen[key] = 1
+		printf "%s%s=%s", count ? " " : "", key, value
+		count++
+	}')
+case " $TEMPS " in
+	*" sensor0="*) _lt_temp=${TEMPS#*sensor0=}; TEMP="${_lt_temp%% *} &deg;C" ;;
+esac
+
+case "$MODE" in
+	LTE*) ;;
+	*) return 0 ;;
+esac
+_lt_radio=$(sms_tool -D -d "$DEVICE" at 'AT^DEBUG?;+VZWRSRP?;+VZWRSRQ?' 2>/dev/null | tr -d '\r')
+
+# DEBUG reports physical units, unlike the encoded SINR in some RFSTS variants.
+IFS='|' read -r _lt_rp _lt_rq _lt_ri _lt_si _lt_rank _lt_cqi _lt_tx <<EOF
+$(printf '%s\n' "$_lt_radio" | awk -F: '
+	$1 ~ /^(RSRP|RSRQ|RSSI|RS-SINR|RI|CQI|Tx Pwr)$/ {
+		value = $2; gsub(/[[:space:]]/, "", value); sub(/dBm?$/, "", value)
+		if (value ~ /^-?[0-9]+(\.[0-9]+)?$/) values[$1] = sprintf("%.0f", value)
+	}
+	END { print values["RSRP"] "|" values["RSRQ"] "|" values["RSSI"] "|" values["RS-SINR"] "|" values["RI"] "|" values["CQI"] "|" values["Tx Pwr"] }')
+EOF
+[ -z "$_lt_rp" ] || RSRP=$_lt_rp
+[ -z "$_lt_rq" ] || RSRQ=$_lt_rq
+[ -z "$_lt_ri" ] || RSSI=$_lt_ri
+[ -z "$_lt_si" ] || SINR=$_lt_si
+case "$_lt_rank" in 1|2|3|4) RI=$_lt_rank; PMIMO=$_lt_rank ;; esac
+[ -z "$_lt_cqi" ] || CQI=$_lt_cqi
+[ -z "$_lt_tx" ] || TXPOWER="$_lt_tx dBm"
+
+_lt_cells=$(printf '%s\n' "$_lt_radio" | awk -v serving_pci="$PCI" -v serving_earfcn="$EARFCN" '
+	FILENAME != "-" { start[++bands] = $1; end[bands] = $2; band[bands] = $3; next }
+	{ sub(/^[[:space:]]+/, "") }
+	/^\+VZWRSRP:/ { section = "rsrp"; sub(/^[^:]*:/, "") }
+	/^\+VZWRSRQ:/ { section = "rsrq"; sub(/^[^:]*:/, "") }
+	section {
+		gsub(/[[:space:]"]/, "")
+		if ($0 !~ /^[0-9]+,/) { section = ""; next }
+		n = split($0, fields, ",")
+		for (i = 1; i + 2 <= n; i += 3) {
+			pci = fields[i]; earfcn = fields[i+1]; metric = fields[i+2]
+			if (pci !~ /^[0-9]+$/ || pci > 503 || earfcn !~ /^[0-9]+$/ || metric !~ /^-[0-9]+$/) continue
+			key = (pci + 0) ":" (earfcn + 0)
+			if (section == "rsrq") { quality[key] = sprintf("%.0f", metric / 10); continue }
+			if (key in power) continue
+			keys[++count] = key; power[key] = sprintf("%.0f", metric / 10)
+		}
+	}
+	END {
+		for (j = 1; j <= count; j++) {
+			key = keys[j]; split(key, cell, ":"); label = ""
+			for (i = 1; i <= bands; i++)
+				if (cell[2] + 0 >= start[i] && cell[2] + 0 <= end[i]) { label = "B" band[i]; break }
+			serving = serving_pci != "" && serving_earfcn != "" && cell[1] == serving_pci && cell[2] == serving_earfcn
+			printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"\",\"serving\":%d}", (j > 1 ? "," : ""), label, cell[2], cell[1], power[key], quality[key], serving
+		}
+	}' "$RES/lte-earfcn.tsv" -)
+[ -z "$_lt_cells" ] || NEIGHBORS=$_lt_cells

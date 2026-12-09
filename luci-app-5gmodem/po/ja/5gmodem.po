@@ -7805,3 +7805,6 @@ msgstr "ログアウト"
 
 msgid "Username"
 msgstr "ユーザー名"
+
+msgid "No AT port in the current USB mode."
+msgstr "現在の USB モードに AT ポートがありません。"

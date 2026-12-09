@@ -7805,3 +7805,6 @@ msgstr "Keluar"
 
 msgid "Username"
 msgstr "Nama pengguna"
+
+msgid "No AT port in the current USB mode."
+msgstr "Tidak ada port AT dalam mode USB saat ini."

@@ -1580,6 +1580,7 @@ $_SN_SIMWAIT,
 "simslot":"${_J_SSIM}",
 "allow_roaming":"$_SN_ROAMOK",
 "no_at":"$_SN_NOAT",
+"at_unavailable":"${_LT4220_MBIM:+1}",
 "imei":"${_J_NR_IMEI}",
 "imsi":"${_J_NR_IMSI}",
 "iccid":"${_J_NR_ICCID}",
@@ -2541,7 +2542,7 @@ fi
 if [ -n "$MODEL" ] && [ -n "$AMP_SEC" ]; then
 	MODEL=$(model_refine "$MODEL" "$(uci -q get "5gmodem.$AMP_SEC.product")")
 fi
-[ -n "$MODEL" ] && MODEL=$(model_alias "$MODEL")
+[ -n "$MODEL" ] && MODEL=$(model_alias "$MODEL" "$VIDPID")
 if [ -n "$MODEL" ] && [ -n "$DEVICE" ] \
    && [ "$(tty_usbpath "$DEVICE" 2>/dev/null)" != "$_POLL_AM" ]; then
 	logger -t 5gmodem "port $DEVICE does not belong to the polled modem ${_POLL_AM:-?} - model \"$MODEL\" not recorded"

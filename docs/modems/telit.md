@@ -121,6 +121,26 @@ The same select-then-read scheme, 30 s cache, reset to 0, and serving cell first
 
 ## LN940 / HP lt4220 (`1bc7190x`, `03f00857`, `03f00a57`)
 
+The HP lt4220 has three firmware USB modes. In normal mode (`AT^SETMODE? = 0`,
+`03f0:0857`), its three USB configurations include CDC Ethernet and an MBIM
+configuration without AT ports. Extended mode (`1`, `03f0:0a57`) exposes MBIM
+and serial interfaces. Legacy mode (`2`, `03f0:0857`) exposes a single USB
+configuration with QMI on interface 1 and separate serial interfaces. The
+driver setup recognizes the legacy descriptor, reuses the LN940 QMI driver
+parameters, and leaves the other interfaces with the serial driver. The
+application never writes the firmware USB mode automatically. On a working AT
+port, `AT^SETMODE=2` selects legacy mode and restarts the modem. Select QMI for
+the OpenWrt interface after the modem returns. Keep another uplink during this
+change so the router remains reachable.
+Interface creation sets `dhcp=0` for this legacy QMI layout so netifd uses the
+address and gateway reported by the QMI session.
+
+On an HP lt4220 in legacy mode, `AT^DEBUG?` reports LTE RSRP, RSRQ, RSSI, SINR,
+CQI, rank and, when transmitting, TX power. `AT+VZWRSRP?` and `AT+VZWRSRQ?`
+report cells in tenths of a dB. The profile joins them by PCI and EARFCN and
+compares both fields against the serving cell. `AT+TEMP` reports several
+thermal sensors. GPS uses the Foxconn `AT+GPS?` and NMEA backend.
+
 `AT^CA_INFO?;^RFSTS?;+TEMP` with `sms_tool -D`:
 - `^RFSTS` second line: LTE → RSRP (3), RSSI (4), RSRQ (5), SINR = field16*2-20, EARFCN (2), PCI (11). Non-LTE → SINR (4), RSSI (6).
 - `PCC info:` / `SCC1/2 info:` → `MODE`, `PBAND`, `S1BAND`, `S2BAND` with bandwidth.

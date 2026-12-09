@@ -367,6 +367,7 @@ _family_hint() {
 		2c7c:*) echo quectel ;;
 		1e0e:*) echo simcom ;;
 		1bc7:*) echo telit ;;
+		03f0:0857|03f0:0a57) echo foxconn ;;
 		2dee:*) echo meig ;;
 		0e8d:*|2cb7:*) echo fibocom ;;
 		0489:*|1e2d:*|105b:*) echo foxconn ;;

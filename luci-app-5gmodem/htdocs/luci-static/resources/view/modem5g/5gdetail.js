@@ -1455,6 +1455,12 @@ function connStageText(json) {
 	return _('Establishing connection…') + tail;
 }
 
+function noAtStatusText(json) {
+	if (json.at_unavailable === '1')
+		return _('No AT port in the current USB mode.');
+	return _('Metrics are not polled: background AT polling is off');
+}
+
 function updateUsbFlapWarn(json) {
 	var head = document.getElementById('modemname');
 	if (!head) { return; }
@@ -1845,7 +1851,7 @@ function updateSimpleLine(json) {
 	else { st = 'off'; txt = _('No network') + ' — ' + _('Check the SIM card and the antennas'); }
 	if (json.no_at == '1' && (reg === '' || reg === '-') && json.modem && json.modem !== '-') {
 		if (hasIp) { st = 'on'; txt = _('Internet is working'); }
-		else { st = 'unknown'; txt = _('Metrics are not polled: background AT polling is off'); }
+		else { st = 'unknown'; txt = noAtStatusText(json); }
 	}
 	if (json.error === 'busy' && !regOk && !hasIp) {
 		st = 'unknown'; txt = _('Collecting data from the modem…');
@@ -2039,7 +2045,7 @@ function applyMetrics(json) {
 
 					var p = parseInt(json.signal, 10);
 					if (isNaN(p) || p < 0)
-						p = 0;
+						p = json.at_unavailable === '1' ? null : 0;
 
 					networkcard.paintSignal(E, document.getElementById('signal'), p);
 
@@ -2143,7 +2149,7 @@ function applyMetrics(json) {
 						var view = document.getElementById("sim");
 						var sv = document.getElementById("simv");
 						if (json.no_at == '1' && (json.registration == '' || json.registration == '-')) {
-						view.textContent = _('Metrics are not polled: background AT polling is off');
+							view.textContent = noAtStatusText(json);
 						}
 						else if (json.registration == '') { 
 						view.textContent = '-';
@@ -2684,7 +2690,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40116, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40117, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

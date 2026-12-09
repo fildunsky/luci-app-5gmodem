@@ -7805,3 +7805,6 @@ msgstr "Đăng xuất"
 
 msgid "Username"
 msgstr "Tên người dùng"
+
+msgid "No AT port in the current USB mode."
+msgstr "Chế độ USB hiện tại không có cổng AT."

@@ -484,6 +484,13 @@ function paintTemperatures(E, _, box, main, raw, fg360) {
 	var v = {};
 	raw.split(/\s+/).forEach(function(p) { var kv = p.split('='); if (kv.length === 2) { v[kv[0]] = kv[1]; } });
 	var sensors = (fg360 ? FG360_TEMP_SENSORS : tempSensors(_)).filter(function(s) { return v[s[0]] != null; });
+	if (!fg360) {
+		var numbered = Object.keys(v).filter(function(k) { return /^sensor\d{1,2}$/.test(k); });
+		numbered.sort(function(a, b) { return Number(a.slice(6)) - Number(b.slice(6)); });
+		numbered.slice(0, Math.max(0, 12 - sensors.length)).forEach(function(k) {
+			sensors.push([k, _('Modem temperature') + ' #' + k.slice(6), TEMP_SENSOR_ICONS.modem]);
+		});
+	}
 	if (!sensors.length) {
 		box.style.display = 'none';
 		if (main) { main.classList.remove('tg-texp'); main.title = _('Modem temperature'); var op = main.querySelector('.tg-tpop'); if (op) { op.remove(); } }

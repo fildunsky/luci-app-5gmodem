@@ -7805,3 +7805,6 @@ msgstr "登出"
 
 msgid "Username"
 msgstr "使用者名稱"
+
+msgid "No AT port in the current USB mode."
+msgstr "目前的 USB 模式沒有 AT 連接埠。"

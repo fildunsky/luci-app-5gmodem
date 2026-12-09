@@ -309,7 +309,7 @@ PORTREC_EOF
 	case "$model" in
 		*OK*) command -v at_strip_ok >/dev/null 2>&1 && model=$(at_strip_ok "$model") ;;
 	esac
-	[ -n "$model" ] && model=$(model_alias "$model")
+	[ -n "$model" ] && model=$(model_alias "$model" "$vp")
 	if [ -n "$model" ] && command -v _model_vendor_ok >/dev/null 2>&1 \
 	   && ! _model_vendor_ok "$model" "$vid:$pid"; then
 		model=""
@@ -322,7 +322,7 @@ PORTREC_EOF
 	fi
 	if [ -z "$model" ]; then
 		_prodraw=$(cat "$n/product" 2>/dev/null)
-		model=$(model_alias "$_prodraw")
+		model=$(model_alias "$_prodraw" "$vp")
 		case "$model" in
 			*\ Snapdragon\ *) model=$(printf '%s' "$model" | sed 's/ Snapdragon .*$//') ;;
 		esac

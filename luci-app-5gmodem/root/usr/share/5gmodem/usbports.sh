@@ -5,7 +5,7 @@ driver_for() {
 	case "$1:$2" in
 		05c6:9025) echo "option1" ;;
 		05c6:9091|05c6:90b4) echo "option1" ;;
-		03f0:9d1d) echo "option1" ;;
+		03f0:0857|03f0:0a57|03f0:9d1d) echo "option1" ;;
 		413c:81d8|1bc7:1911) echo "option1" ;;
 		2c7c:6004|1bbb:0196) echo "option1" ;;
 		2cb7:0110|19d2:0581|19d2:0536) echo "option1" ;;
@@ -17,7 +17,7 @@ driver_for() {
 newid_for() {
 	case "$1:$2" in
 		05c6:9091|05c6:90b4) echo "$1 $2 ff" ;;
-		413c:81d8|1bc7:1911) echo "$1 $2 ff" ;;
+		03f0:0857|03f0:0a57|413c:81d8|1bc7:1911) echo "$1 $2 ff" ;;
 		2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) echo "$1 $2 ff" ;;
 		*)         echo "$1 $2" ;;
 	esac
@@ -347,6 +347,42 @@ lt4220_select_mbim() {
 	pick_config "$node" 3
 }
 
+lt4220_bind_qmi() {
+	local node="$1" iface="$1:1.1" port driver other
+	[ "$(cat "$node/bConfigurationValue" 2>/dev/null)" = 1 ] || return 1
+	[ "$(cat "$iface/bInterfaceClass" 2>/dev/null):$(cat "$iface/bNumEndpoints" 2>/dev/null)" = ff:03 ] || return 1
+	bind_ports 03f0 0857 || return 1
+	driver=$(readlink "$iface/driver" 2>/dev/null)
+	case "${driver##*/}" in
+		qmi_wwan) return 0 ;;
+		option) ;;
+		*) return 1 ;;
+	esac
+	for port in "$node":1.0 "$node":1.2 "$node":1.3 "$node":1.4; do
+		[ -L "$port/driver" ] || return 1
+	done
+	# A dynamic USB ID probes every unclaimed interface with the same ID.
+	for other in /sys/bus/usb/devices/*; do
+		[ "$other" != "$node" ] || continue
+		[ "$(cat "$other/idVendor" 2>/dev/null):$(cat "$other/idProduct" 2>/dev/null)" = 03f0:0857 ] || continue
+		for port in "$other":*; do
+			[ ! -L "$port/driver" ] || continue
+			[ "$(cat "$port/bInterfaceClass" 2>/dev/null):$(cat "$port/bNumEndpoints" 2>/dev/null)" != ff:03 ] || return 1
+		done
+	done
+	modprobe qmi_wwan >/dev/null 2>&1
+	driver=/sys/bus/usb/drivers/qmi_wwan
+	# The LN940 reference supplies the DTR quirk for this control interface.
+	echo '03f0 0857 ff 1bc7 1900' > "$driver/new_id" 2>/dev/null || return 1
+	if echo "${iface##*/}" > "$iface/driver/unbind" 2>/dev/null; then
+		echo "${iface##*/}" > "$driver/bind" 2>/dev/null ||
+			echo "${iface##*/}" > /sys/bus/usb/drivers/option/bind 2>/dev/null
+	fi
+	echo '03f0 0857' > "$driver/remove_id" 2>/dev/null
+	port=$(readlink "$iface/driver" 2>/dev/null)
+	[ "${port##*/}" = qmi_wwan ]
+}
+
 coldplug() {
 	for _cp_d in /sys/bus/usb/devices/*; do
 		[ -f "$_cp_d/idVendor" ] || continue
@@ -363,9 +399,14 @@ coldplug() {
 				sh /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue >/dev/null 2>&1 </dev/null
 		case "$_cp_v:$_cp_p" in
 			05c6:9025|05c6:90d5|05c6:90d6|05c6:9091|05c6:90b4) bind_ports "$_cp_v" "$_cp_p" ;;
-			413c:81d8|1bc7:1911|2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) bind_ports "$_cp_v" "$_cp_p" ;;
+			03f0:0a57|413c:81d8|1bc7:1911|2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) bind_ports "$_cp_v" "$_cp_p" ;;
 			05c6:9063) pick_config "$_cp_d" 3 ;;
-			03f0:0857) lt4220_select_mbim "$_cp_d" ;;
+			03f0:0857)
+				if [ "$(cat "$_cp_d/bNumConfigurations" 2>/dev/null)" = 1 ]; then
+					lt4220_bind_qmi "$_cp_d"
+				else
+					lt4220_select_mbim "$_cp_d"
+				fi ;;
 			03f0:9d1d) pick_config "$_cp_d" 1; sleep 2; bind_ports "$_cp_v" "$_cp_p" ;;
 		esac
 	done

@@ -57,6 +57,7 @@ T=$(echo "$O" | awk -F [:] '/tsens_tz_sensor0:/ {print $2}' | xargs)
 if [ -n "$T" ]; then
 	TEMP=$(echo "$T &deg;C")
 fi
+. "$RES/modem/_lt4220_metrics"
 
 case "$LAC_DEC" in
 	''|*[!0-9]*) ;;

@@ -8090,3 +8090,6 @@ msgstr "Выйти"
 
 msgid "Username"
 msgstr "Имя пользователя"
+
+msgid "No AT port in the current USB mode."
+msgstr "В текущем режиме USB нет AT-порта."

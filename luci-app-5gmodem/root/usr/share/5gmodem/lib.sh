@@ -1313,6 +1313,9 @@ strip_ok_var() {
 }
 
 model_alias() {
+	case "${2:-}" in
+		03f0:0857|03f0:0a57|usb/03f00857|usb/03f00a57) echo "HP lt4220"; return ;;
+	esac
 	set -- "$(at_strip_ok "$1")"
 	case "$1" in
 		*VOS_5G*|*RXMG1*|*SG500M2*) echo "Compal RXM-G1" ;;

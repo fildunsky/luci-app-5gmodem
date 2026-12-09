@@ -677,6 +677,14 @@ case "$PROTO" in
 			uci set "network.$IF.auth=none"
 			_mdp=$(ctrl_devpath "$IDEV")
 			[ -n "$_mdp" ] && [ -d "$_mdp/usbmisc" ] && uci set "network.$IF.devpath=$_mdp"
+			case "$PROTO:$_mdp" in
+				qmi:*:1.1)
+					_mq_usb=${_mdp%:*}
+					# The lt4220 can complete the raw-IP session without a DHCP lease.
+					if [ "$(cat "$_mq_usb/idVendor" 2>/dev/null):$(cat "$_mq_usb/idProduct" 2>/dev/null):$(cat "$_mq_usb/bNumConfigurations" 2>/dev/null)" = 03f0:0857:1 ]; then
+						uci set "network.$IF.dhcp=0"
+					fi ;;
+			esac
 		elif proto_in serial "$PROTO" && [ "$PROTO" != ppp ]; then
 			uci set "network.$IF.auth=none"
 		fi
