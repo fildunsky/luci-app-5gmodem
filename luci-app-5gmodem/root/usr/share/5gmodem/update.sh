@@ -472,6 +472,13 @@ install)
 
 			CUR=$(installed_version "$PM")
 			if [ "$(installed_build_version "$PM")" = "$target_build" ]; then
+			if [ "$PM" = apk ]; then
+				set -- "$PKG"
+				if [ -n "$MTK_TARGET" ] && [ "$(mtk_helper_version "$PM")" = "$MTK_TARGET" ]; then
+					set -- "$@" 5gmodem-mtk-at
+				fi
+				/usr/share/5gmodem/apk-track.sh "$@" >> "$LOG" 2>&1
+			fi
 				if [ -n "$MTK_TARGET" ] && [ "$(mtk_helper_version "$PM")" != "$MTK_TARGET" ]; then
 					echo "MediaTek helper $MTK_TARGET was not installed" >> "$LOG"
 					fail "helper_update_failed"; return

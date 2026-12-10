@@ -252,7 +252,7 @@ function createGPSClock(now) {
 
 return view.extend({
 	load: function() {
-		return fresh.check(40119, [ modemtabs, mutil ]).then(function() {
+		return fresh.check(40120, [ modemtabs, mutil ]).then(function() {
 			return L.resolveDefault(uci.load('5gmodem'));
 		});
 	},

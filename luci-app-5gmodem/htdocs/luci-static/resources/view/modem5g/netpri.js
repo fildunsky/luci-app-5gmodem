@@ -1498,7 +1498,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40119,
+	API: 40120,
 	mount: function() {
 		var wrap = E('div', { 'class': 'netpri-mount' });
 		try { window.localStorage.removeItem('netpri-last'); } catch (e) {}

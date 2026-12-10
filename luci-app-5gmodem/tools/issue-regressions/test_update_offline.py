@@ -36,6 +36,27 @@ class UpdateOffline(unittest.TestCase):
         self.assertLess(SRC.index('ipk_manifest_verify ||'), SRC.index(install))
         self.assertLess(SRC.index('package_verify "$F" "$NAME" ||'), SRC.index(install))
 
+    def test_apk_tracking_only_replaces_installed_packages_file_constraints(self):
+        source = (SHARE / 'apk-track.sh').read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            world = Path(directory) / 'world'
+            calls = Path(directory) / 'calls'
+            world.write_text('luci-app-5gmodem-lite><synthetic\nluci-app-5gmodem=1.0\n'
+                             '5gmodem-mtk-at><synthetic\nunrelated><synthetic\n')
+            stub = '''
+apk() {
+    if [ "$1" = info ]; then [ "$4" = luci-app-5gmodem-lite ]; return; fi
+    printf '%s\\n' "$*" >> "$CALLS"
+}
+'''
+            for args in ('after-install 1', 'luci-app-5gmodem luci-app-5gmodem-lite 5gmodem-mtk-at unrelated'):
+                with self.subTest(args=args):
+                    calls.unlink(missing_ok=True)
+                    result = shell(stub + f'\nset -- {args}\n' + source.replace('/etc/apk/world', str(world)),
+                                   {**os.environ, 'IPKG_INSTROOT': '', 'CALLS': str(calls)})
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+                    self.assertEqual(calls.read_text(), 'add --no-network --wait 15 luci-app-5gmodem-lite\n')
+
     def test_install_priority_preserves_arguments_and_failure_with_or_without_nice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

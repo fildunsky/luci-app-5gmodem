@@ -6,6 +6,7 @@ done
 exec </dev/null >/dev/null 2>&1
 
 RES=/usr/share/5gmodem
+"$RES/apk-track.sh" after-install "$1" &
 LOG=/tmp/5gmodem/postinst.log
 mkdir -p /tmp/5gmodem 2>/dev/null
 : > "$LOG" 2>/dev/null

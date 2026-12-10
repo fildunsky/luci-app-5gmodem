@@ -142,6 +142,10 @@ sleep() { /bin/sleep 0.01; }
             source = source.replace('/tmp/luci-', str(root / 'luci-'))
             source = source.replace('/usr/share/5gmodem/i18n/', str(root / 'i18n') + '/')
             source = source.replace('/usr/lib/lua/luci/i18n/', str(root / 'luci-i18n') + '/')
+            tracking = root / 'apk-track.sh'
+            tracking.write_text('#!/bin/sh\nprintf "track %s\\n" "$*" >> "$ROOT/calls"\n')
+            tracking.chmod(0o755)
+            source = source.replace('/usr/share/5gmodem/apk-track.sh', str(tracking))
             source = re.sub(r'^pkgman\(\) \{\n.*?^\}', f'pkgman() {{ echo {pm}; }}', source, flags=re.S | re.M)
             updater = root / 'update.sh'
             updater.write_text(source)
@@ -198,6 +202,10 @@ sleep() { /bin/sleep 0.01; }
                     self.assertIn('/5gmodem-mtk-at.', installs[0])
                     if pm == 'apk':
                         self.assertIn('--no-network', installs[0])
+                        package = 'luci-app-5gmodem-lite' if lite else 'luci-app-5gmodem'
+                        self.assertIn(f'track {package} 5gmodem-mtk-at', calls)
+                    else:
+                        self.assertFalse(any(c.startswith('track ') for c in calls))
                     self.assertEqual(version, '1.4-r1')
                     self.assertFalse(leftover)
 

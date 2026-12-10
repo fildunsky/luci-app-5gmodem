@@ -23,7 +23,7 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.1.19
+PKG_VERSION:=4.1.20
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 # The universal packages contain already stripped static connector binaries.
@@ -90,9 +90,9 @@ done
 	_5gm_step modems
 	mkdir -p /tmp/5gmodem 2>/dev/null
 	if command -v setsid >/dev/null 2>&1; then
-		setsid /usr/share/5gmodem/postinst-bg.sh </dev/null >/dev/null 2>&1 &
+		setsid /usr/share/5gmodem/postinst-bg.sh "$$PPID" </dev/null >/dev/null 2>&1 &
 	else
-		/usr/share/5gmodem/postinst-bg.sh </dev/null >/dev/null 2>&1 &
+		/usr/share/5gmodem/postinst-bg.sh "$$PPID" </dev/null >/dev/null 2>&1 &
 	fi
 	_5gm_step cache
 	_5gm_ts=$$(( 2114380800 + $$(date +%s) % 31536000 ))
