@@ -30,8 +30,10 @@ function fixture() {
 		msgs: [ message('1', 'leave', 1, 1), message('7-8', 'multipart', 2, 2) ],
 		out: [{ id: 1, text: 'outgoing', state: 'ok', local: '09:01', epoch: 3 }]
 	};
+	const other = { key: 'Second', shown: 'Second', msgs: [ message('9', 'beta', 1, 4) ], out: [] };
 	const state = {
 		screen: 'thread', threadSelMode: false, threadSel: new Set(), msgSource: 'modem:ME',
+		view: 'feed', selMode: false, sel: new Set(), filter: '', msgs: dialogue.msgs.concat(other.msgs),
 		deleting: false
 	};
 	const calls = [], removed = [];
@@ -43,7 +45,8 @@ function fixture() {
 	const context = vm.createContext({
 		S: state, self, smsReadOnly: false, currentSource: state.msgSource,
 		BRIDGE: 'smsbridge', sms_cache_key: () => context.currentSource,
-		sms_parse_status: () => ({}), uci: { load: () => Promise.resolve(), get: () => undefined },
+		sms_storage: () => 'ME', sms_parse_status: () => ({}),
+		uci: { load: () => Promise.resolve(), get: () => undefined },
 		L: { resolveDefault: value => Promise.resolve(value) },
 		fs: { exec_direct(_, args) {
 			calls.push(Array.from(args));
@@ -55,6 +58,8 @@ function fixture() {
 		_: label => label, E: element, ibtn: (_, label, cls, attrs) => element('button', attrs, label),
 		icon: name => element('span', {}, name), dom: { content(node, children) { node.children = children; } },
 		openDlg: () => dialogue, autoPick() {}, paintOpen() {}, isPhone: () => false,
+		buildDialogs: () => [ dialogue, other ], sms_fmt_sender: value => value,
+		sms_feed_time: time => time, sms_short_time: time => time,
 		avatar: () => ({ childNodes: [] }), dlgTitle: d => d.shown,
 		threadSec: element('section'), reply: { el: element('div'), lock() {} },
 		deleteProgress: () => ({}), sms_hm: time => time, sms_day_label: () => '',
@@ -62,6 +67,10 @@ function fixture() {
 	});
 	vm.runInContext([
 		'String.prototype.format = function(n) { return this.replace("%d", n); };',
+		cut('var lp = {};', 'function deleteProgress('),
+		'lp.items = E("div");',
+		cut('function setSelMode(', '/* ---------- conversations ---------- */'),
+		cut('function matches(', 'function openDialog('),
 		cut('var th = {};', 'var reply = makeComposer'),
 		cut('function setThreadSelMode(', 'function renderHead()'),
 		'Object.assign(self, {' + cut('\n\thandleDelete:', '\n\tpopTimeout:') + '});',
@@ -73,7 +82,8 @@ function fixture() {
 	return {
 		context, calls, removed, dialogue, state,
 		select() { context.th.selBtn.attrs.click(); return checkboxes(context.th.body); },
-		deleteSelected() { context.th.selDel.attrs.click(); return deletion; }
+		deleteSelected() { context.th.selDel.attrs.click(); return deletion; },
+		deleteFromList() { context.lp.bDel.attrs.click(); return deletion; }
 	};
 }
 
@@ -126,4 +136,43 @@ test('a changed SMS source blocks a pending deletion', async () => {
 	f.context.renderThread(false);
 	assert.equal(f.state.threadSel.size, 0);
 	assert.equal(f.context.th.selBtn.style.display, 'none');
+});
+
+for (const view of [ 'feed', 'dialogs' ]) {
+	test(`searching for B discards the selection of A in ${view}`, () => {
+		const f = fixture();
+		const { lp } = f.context;
+		f.state.view = view;
+		f.context.renderList();
+		if (view === 'dialogs') { lp.selBtn.attrs.click(); }
+		lp.items.children[0].attrs.click({ target: {} });
+		assert.equal(lp.bDel.disabled, false);
+
+		lp.search.value = '  BETA  ';
+		lp.search.attrs.input();
+		assert.equal(lp.items.children.length, 1);
+		assert.equal(lp.items.children[0].attrs[view === 'feed' ? 'data-index' : 'data-key'],
+			view === 'feed' ? '9' : 'Second');
+		assert.equal(f.state.sel.size, 0);
+		assert.equal(lp.selbar.style.display, 'none');
+		assert.equal(lp.bDel.disabled, true);
+		assert.equal(f.deleteFromList(), undefined);
+		assert.deepEqual(f.calls, []);
+	});
+}
+
+test('changing search also cancels individual message selection in the thread pane', () => {
+	const f = fixture();
+	const [check] = f.select();
+	check.checked = true;
+	check.attrs.change();
+	assert.equal(f.context.th.selDel.disabled, false);
+
+	const { lp } = f.context;
+	lp.search.value = 'beta';
+	lp.search.attrs.input();
+	assert.equal(f.state.threadSel.size, 0);
+	assert.equal(f.state.threadSelMode, false);
+	assert.equal(f.deleteSelected(), undefined);
+	assert.deepEqual(f.calls, []);
 });

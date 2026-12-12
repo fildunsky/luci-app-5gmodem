@@ -1033,13 +1033,20 @@ return view.extend({
 		var lp = {};
 		lp.search = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'placeholder': _('Search by sender and text'),
 			'aria-label': _('Search'),
-			'input': function() { S.filter = lp.search.value.trim().toLowerCase(); renderList(); } });
+			'input': function() {
+				var filter = lp.search.value.trim().toLowerCase();
+				if (filter === S.filter) { return; }
+				S.filter = filter;
+				setSelMode(false);
+				if (S.threadSelMode) { setThreadSelMode(false); }
+			} });
 		lp.selBtn = ibtn('selbox', '', 'tg-sms-ico', { 'title': _('Select several'), 'aria-label': _('Select several'),
 			'click': function() { setSelMode(!S.selMode); } });
 		lp.selN = E('b', {}, '');
 		lp.bRead = ibtn('checks', _('Read'), '', { 'click': function() { markRead(selectedMsgs()); } });
 		lp.bFwd = ibtn('fwd', _('To e-mail'), '', { 'title': _('Forward SMS to E-mail'), 'id': 'forward', 'click': function() { self.handleForward(selectedMsgs()); } });
-		lp.bDel = ibtn('trash', _('Delete'), 'cbi-button-negative', { 'id': 'execute', 'click': function() { self.handleDelete(selectedMsgs()); } });
+		lp.bDel = ibtn('trash', _('Delete'), 'cbi-button-negative', { 'id': 'execute',
+			'click': function() { if (!lp.bDel.disabled) { self.handleDelete(selectedMsgs()); } } });
 		lp.selbar = E('div', { 'class': 'tg-sms-selbar', 'style': 'display:none' }, [ lp.selN, lp.bRead, lp.bFwd, lp.bDel ]);
 		function deleteProgress(id) {
 			var label = E('span', { 'class': 'spinning' }, '');
