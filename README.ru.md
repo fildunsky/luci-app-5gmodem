@@ -40,6 +40,8 @@
 
 ### OPKG · OpenWrt 24.10
 
+Если проверка подписей opkg выключена, установщик проверит подписи через временную конфигурацию. Репозиторий 5gmodem сохраняется для дальнейших обновлений через opkg, когда проверка подписей уже включена.
+
 ```sh
 (
   set -eu
@@ -49,13 +51,29 @@
   key_sha256=fa14a4a77e6da0a81bc4a8ac21add85269222b342b9bcea9c7b41619cdfdda11
   wget -O "$work/5gmodem.pub" "$feed/keys/5gmodem.pub"
   printf '%s  %s\n' "$key_sha256" "$work/5gmodem.pub" | sha256sum -c -
-  grep -q '^option check_signature' /etc/opkg.conf
+  for tool in opkg-key usign; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      printf 'Для подписанных репозиториев opkg требуется %s\n' "$tool" >&2
+      exit 1
+    }
+  done
   mkdir -p /etc/5gmodem
   cp "$work/5gmodem.pub" /etc/5gmodem/feed-usign.pub
   opkg-key add /etc/5gmodem/feed-usign.pub
-  printf 'src/gz 5gmodem %s/opkg\n' "$feed" > /etc/opkg/5gmodem.conf
-  opkg update
-  opkg install luci-app-5gmodem
+  config=/etc/opkg.conf
+  entry="src/gz 5gmodem $feed/opkg"
+  if grep -qsE '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]|$)' /etc/opkg.conf /etc/opkg/*.conf; then
+    grep -Fxqs "$entry" /etc/opkg.conf /etc/opkg/*.conf ||
+      printf '%s\n' "$entry" > /etc/opkg/5gmodem.conf
+  else
+    config="$work/opkg.conf"
+    cp /etc/opkg.conf "$config"
+    printf '\noption check_signature\n' >> "$config"
+    grep -Fxqs "$entry" /etc/opkg.conf /etc/opkg/*.conf ||
+      printf '%s\n' "$entry" >> "$config"
+  fi
+  opkg -f "$config" update
+  opkg -f "$config" install luci-app-5gmodem
 )
 ```
 
