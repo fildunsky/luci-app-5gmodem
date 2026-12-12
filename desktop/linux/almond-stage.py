@@ -30,7 +30,7 @@ def stage(output):
     data.mkdir(parents=True, exist_ok=True)
     for name in BACKEND:
         shutil.copy2(SOURCE / name, backend / name)
-    for name in ("apn.list", "providers.tsv", "lte-earfcn.tsv"):
+    for name in ("apn.list", "providers.tsv", "lte-earfcn.tsv", "signal-percent.awk"):
         shutil.copy2(ROOT / RADIO_DATA / name, data / name)
     shutil.copy2(SOURCE / "almond-modem-page.uc", output / "5gmodem-page.uc")
     (output / "5gmodem-operators.json").write_bytes(artwork)

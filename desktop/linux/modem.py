@@ -1,11 +1,12 @@
 """Linux modem provider. The desktop UI consumes snapshots, without D-Bus names."""
 
+from functools import lru_cache
 import json
 from math import isfinite
 from pathlib import Path
 import re
 from shutil import which
-from subprocess import PIPE, run, SubprocessError
+from subprocess import DEVNULL, PIPE, run, SubprocessError
 from time import monotonic
 
 from gi.repository import Gio, GLib
@@ -84,19 +85,52 @@ def measurements(access, report):
     return {"rat": None, "values": {}}
 
 
+@lru_cache(maxsize=128)
+def radio_signal_percent(mode, rsrp=None, rsrq=None, sinr=None, rscp=None, ecio=None, rssi=None):
+    readings = {"rsrp": rsrp, "rsrq": rsrq, "sinr": sinr, "rscp": rscp, "ecio": ecio, "rssi": rssi}
+    if not any(value is not None for value in readings.values()):
+        return None
+    command = ["awk", "-v", f"mode={mode or ''}"]
+    for key, value in readings.items():
+        if value is not None:
+            command.extend(("-v", f"{key}={value}"))
+    command.extend(("-f", str(ANDROID / "signal-percent.awk")))
+    try:
+        result = run(command, stdin=DEVNULL, capture_output=True, text=True, timeout=1)
+        if result.returncode == 0 and result.stdout.isdecimal():
+            return int(result.stdout)
+    except (OSError, SubprocessError):
+        pass
+    return None
+
+
 def network_modem(interfaces):
     modem = interfaces[MODEM]
     network = interfaces.get(THREE_GPP, {})
     access = modem.get("AccessTechnologies", 0)
     percent, recent = modem.get("SignalQuality", (0, False))
+    state = STATES.get(modem.get("State"), "unknown")
+    mode = radio_mode(access)
+    report = interfaces.get(SIGNAL, {})
+    metrics = measurements(access, report)
+    signal = percent if recent else None
+    if state in ("registered", "connecting", "connected"):
+        # OpenWrt scores NSA on the LTE anchor while the detailed row can show NR.
+        radio = measurements(LTE, report) if mode == "5G | 4G" else metrics
+        values = radio["values"]
+        common = radio_signal_percent(radio["rat"], **{key: value for key, value in values.items() if key != "csq"})
+        if common is not None:
+            signal = common
+        elif "csq" in values:
+            signal = values["csq"] * 100 // 31
     return {
         "name": modem.get("Model") or modem.get("Manufacturer") or None,
         "manufacturer": modem.get("Manufacturer") or None,
-        "state": STATES.get(modem.get("State"), "unknown"),
+        "state": state,
         "operator": network.get("OperatorName") or network.get("OperatorCode") or None,
-        "mode": radio_mode(access),
-        "signal": percent if recent else None,
-        "metrics": measurements(access, interfaces.get(SIGNAL, {})),
+        "mode": mode,
+        "signal": signal,
+        "metrics": metrics,
     }
 
 

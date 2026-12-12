@@ -283,11 +283,6 @@ class AlmondBackend:
         ident = modem["id"]
         if modem.get("signal") is not None:
             self.last_signal[ident] = (now, modem["signal"])
-            return
-        rsrp = modem.get("metrics", {}).get("values", {}).get("rsrp")
-        if rsrp is not None:
-            modem["signal"] = min(100, max(0, round((rsrp + 120) * 2)))
-            self.last_signal[ident] = (now, modem["signal"])
         elif ident in self.last_signal and now - self.last_signal[ident][0] <= 25:
             modem["signal"] = self.last_signal[ident][1]
 

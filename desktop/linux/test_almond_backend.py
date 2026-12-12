@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn, lt4120_band
 from almond_backend import lt4120_temperature, parse_lt4120_cells
-from modem import BEARER, LTE, MODEM, ModemManager, measurements
+from modem import BEARER, LTE, MODEM, NR, SIGNAL, ModemManager, measurements, network_modem
 
 
 MODEM_PATH = "/org/freedesktop/ModemManager1/Modem/1"
@@ -22,6 +22,28 @@ class AlmondBackendTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "tele.json"
         self.backend = AlmondBackend(self.path)
+
+    def test_signal_uses_openwrt_scale_instead_of_modemmanager_percentage(self):
+        interfaces = {
+            MODEM: {"AccessTechnologies": LTE, "State": 11, "SignalQuality": (18, True)},
+            SIGNAL: {"Lte": {"rsrp": -105, "rsrq": -12, "snr": 9}},
+        }
+        modem = network_modem(interfaces)
+        self.assertEqual(modem["signal"], 66)
+        self.backend.telemetry.publish(modem)
+        self.assertEqual(json.loads(self.path.read_text())["sig"], 66)
+        del interfaces[SIGNAL]
+        self.assertEqual(network_modem(interfaces)["signal"], 18)
+        interfaces[MODEM]["SignalQuality"] = (18, False)
+        self.assertIsNone(network_modem(interfaces)["signal"])
+
+    def test_signal_scores_nsa_on_the_lte_anchor(self):
+        modem = network_modem({
+            MODEM: {"AccessTechnologies": LTE | NR, "State": 11, "SignalQuality": (18, True)},
+            SIGNAL: {"Lte": {"rsrp": -105, "rsrq": -12}, "Nr5g": {"rsrp": -85, "rsrq": -31}},
+        })
+        self.assertEqual(modem["signal"], 66)
+        self.assertEqual(modem["metrics"]["rat"], "nr")
 
     def test_lt4120_neighbors_are_keyed_by_channel_and_pci(self):
         report = """Intrafrequency LTE Info:
