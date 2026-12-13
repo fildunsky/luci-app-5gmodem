@@ -1,12 +1,12 @@
 {
-  "version": "1.4-r1",
-  "inputs_sha256": "a4ce35a7703960d0ff23f1dabb4d75240482724db85d94752717e80af40a5d3f",
+  "version": "1.4-r2",
+  "inputs_sha256": "eaac99052286584c1035acbbf7b877b1a450bd787ce4db4db5b552186933177e",
   "packages": {
-    "5gmodem-mtk-at.apk": "a32264f509e4ad6e4370d67ba0a4d95f31e470af44c094650d6125598c595d32",
-    "5gmodem-mtk-at.ipk": "5cfb180f238d9c87646138b95ff01f05b7a55b74e50a304704d30a5c3f9cb44c"
+    "5gmodem-mtk-at.apk": "e37aa18dfcc11cc87e5517613c7ffd20b2b9c674a068a8de0793483219eff3cb",
+    "5gmodem-mtk-at.ipk": "c5a4af9e92890094203b36832e203e6ca5a2b24fd56abad8452e8881a653efe7"
   },
   "sizes": {
-    "5gmodem-mtk-at.apk": 516183,
-    "5gmodem-mtk-at.ipk": 512536
+    "5gmodem-mtk-at.apk": 516527,
+    "5gmodem-mtk-at.ipk": 514046
   }
 }
