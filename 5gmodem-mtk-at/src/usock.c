@@ -51,10 +51,10 @@ static int write_all(int fd, const char *b, int n)
 		if (w < 0) {
 			if (errno == EINTR)
 				continue;
-			if (errno == EAGAIN)
-				return 0;
 			return -1;
 		}
+		if (!w)
+			return -1;
 		b += w;
 		n -= w;
 	}
@@ -229,23 +229,53 @@ struct src {
 	int il;
 };
 
-static void drop_owner(struct src *s, int *owner, int *prompt)
+/* Only one command can own the modem. Keep at most one read pending and
+ * resume the modem read after delivering it or detaching the receiver. */
+struct reply {
+	char data[4096];
+	int sent, len, final;
+	time_t started;
+};
+
+static time_t monotonic_sec(void)
 {
-	if (*owner >= 0 && !s[*owner].pty) {
-		close(s[*owner].fd);
-		s[*owner].fd = -1;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+}
+
+enum { IDLE = -1, DRAIN = -2 };
+
+static void release_client(struct src *s, int owner)
+{
+	if (owner < 0)
+		return;
+	s[owner].il = 0;
+	if (!s[owner].pty) {
+		close(s[owner].fd);
+		s[owner].fd = -1;
 	}
-	*owner = -1;
-	*prompt = 0;
+}
+
+static int flush_reply(struct reply *out, int fd)
+{
+	int n = write(fd, out->data + out->sent, out->len - out->sent);
+	if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+		return 0;
+	if (n <= 0)
+		return -1;
+	out->sent += n;
+	return out->sent == out->len;
 }
 
 static int bridge(const char *spath, const char *link)
 {
 	struct src s[MAXCL + 1];
+	struct reply out = {0};
 	char buf[4096], acc[8192];
-	int m, sl, ls, r = -1, owner = -1, prompt = 0, al = 0, n, i, j, mx;
+	int m, sl, ls, r = -1, owner = IDLE, prompt = 0, al = 0, n, i, j, mx;
 	time_t last = 0;
-	fd_set rf;
+	fd_set rf, wf;
 	struct timeval tv;
 
 	signal(SIGPIPE, SIG_IGN);
@@ -262,8 +292,12 @@ static int bridge(const char *spath, const char *link)
 	s[0].il = 0;
 	for (;;) {
 		FD_ZERO(&rf);
+		FD_ZERO(&wf);
 		mx = -1;
-		if (owner < 0) {
+		if (out.len) {
+			mx = s[owner].fd;
+			FD_SET(mx, &wf);
+		} else if (owner == IDLE) {
 			for (i = 0; i <= MAXCL; i++)
 				if (s[i].fd >= 0) {
 					FD_SET(s[i].fd, &rf);
@@ -280,67 +314,102 @@ static int bridge(const char *spath, const char *link)
 			if (s[owner].fd > mx)
 				mx = s[owner].fd;
 		}
-		if (r >= 0) {
+		if (r >= 0 && !out.len) {
 			FD_SET(r, &rf);
 			if (r > mx)
 				mx = r;
 		}
 		tv.tv_sec = 1;
 		tv.tv_usec = 0;
-		n = select(mx + 1, &rf, NULL, NULL, &tv);
-		if (n < 0 && errno != EINTR)
+		n = select(mx + 1, &rf, &wf, NULL, &tv);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
 			break;
-		if (owner >= 0 && time(NULL) - last > 30) {
-			drop_owner(s, &owner, &prompt);
+		if (out.len) {
+			int rc = n ? flush_reply(&out, s[owner].fd) : 0;
+			if (!rc && monotonic_sec() - out.started < 2)
+				continue;
+			if (rc <= 0 || out.final) {
+				release_client(s, owner);
+				owner = out.final ? IDLE : DRAIN;
+				if (prompt && owner == DRAIN && r >= 0)
+					write_all(r, "\033", 1);
+				prompt = 0;
+			}
+			out.len = out.sent = out.final = 0;
+			continue;
+		}
+		if (owner != IDLE && monotonic_sec() - last > 30) {
+			release_client(s, owner);
+			if (prompt && r >= 0)
+				write_all(r, "\033", 1);
+			if (r >= 0)
+				close(r);
+			r = -1;
+			owner = IDLE;
+			prompt = 0;
 			al = 0;
+			continue;
 		}
 		if (n <= 0)
 			continue;
 		if (r >= 0 && FD_ISSET(r, &rf)) {
-			n = read(r, buf, sizeof(buf));
+			n = read(r, out.data, sizeof(out.data));
+			if (n < 0 && errno == EINTR)
+				continue;
 			if (n <= 0) {
 				close(r);
 				r = -1;
 				if (owner >= 0) {
-					write_all(s[owner].fd, "\r\nERROR\r\n", 9);
-					drop_owner(s, &owner, &prompt);
-				}
+					memcpy(out.data, "\r\nERROR\r\n", 9);
+					out.len = 9;
+					out.final = 1;
+					out.started = monotonic_sec();
+				} else
+					owner = IDLE;
 				continue;
 			}
-			if (owner < 0) {
-				urc_log(buf, n);
+			if (owner == IDLE) {
+				urc_log(out.data, n);
 				continue;
 			}
-			write_all(s[owner].fd, buf, n);
-			if (n < (int)sizeof(buf)) {
-				buf[n] = 0;
-				if (strstr(buf, "+ECELLINFO"))
-					urc_log(buf, n);
+			if (memmem(out.data, n, "+ECELLINFO", 10))
+				urc_log(out.data, n);
+			if (owner >= 0) {
+				out.len = n;
+				out.started = last = monotonic_sec();
 			}
-			last = time(NULL);
-			if (al + n < (int)sizeof(acc) - 1) {
-				memcpy(acc + al, buf, n);
-				al += n;
-				acc[al] = 0;
-			} else {
-				al = 0;
+			/* Keep split terminators even for replies longer than acc. */
+			if (al + n >= (int)sizeof(acc)) {
+				memmove(acc, acc + al - 16, 16);
+				al = 16;
 			}
+			memcpy(acc + al, out.data, n);
+			al += n;
+			acc[al] = 0;
 			if (strstr(acc, "\n>")) {
-				prompt = 1;
+				if (owner == DRAIN)
+					write_all(r, "\033", 1);
+				else
+					prompt = 1;
 				al = 0;
 			} else if (final_result(acc)) {
-				drop_owner(s, &owner, &prompt);
+				if (owner == DRAIN)
+					owner = IDLE;
+				else
+					out.final = 1;
 				al = 0;
 			}
 			continue;
 		}
-		if (owner < 0 && ls >= 0 && FD_ISSET(ls, &rf)) {
-			int c = accept(ls, NULL, NULL);
+		if (owner == IDLE && ls >= 0 && FD_ISSET(ls, &rf)) {
+			int c = accept4(ls, NULL, NULL, SOCK_NONBLOCK);
 
 			if (c >= 0) {
 				for (j = 1; j <= MAXCL && s[j].fd >= 0; j++)
 					;
-				if (j > MAXCL) {
+				if (j > MAXCL || c >= FD_SETSIZE) {
 					close(c);
 				} else {
 					s[j].fd = c;
@@ -349,7 +418,7 @@ static int bridge(const char *spath, const char *link)
 				}
 			}
 		}
-		for (i = 0; i <= MAXCL && (owner < 0 || prompt); i++) {
+		for (i = 0; i <= MAXCL && (owner == IDLE || prompt); i++) {
 			struct src *p = &s[i];
 
 			if (p->fd < 0 || !FD_ISSET(p->fd, &rf))
@@ -365,11 +434,13 @@ static int bridge(const char *spath, const char *link)
 						usleep(100000);
 					continue;
 				}
-				close(p->fd);
-				p->fd = -1;
+				release_client(s, i);
 				if (owner == i) {
-					owner = -1;
+					if (prompt && r >= 0)
+						write_all(r, "\033", 1);
+					owner = DRAIN;
 					prompt = 0;
+					last = monotonic_sec();
 				}
 				continue;
 			}
@@ -390,25 +461,22 @@ static int bridge(const char *spath, const char *link)
 				}
 				if (r < 0)
 					r = end_open(spath);
-				if (r < 0) {
-					write_all(p->fd, "\r\nERROR\r\n", 9);
-					p->il = 0;
-					continue;
-				}
 				if (p->pty && !prompt)
 					tcflush(sl, TCIFLUSH);
-				if (write_all(r, p->in, p->il) < 0) {
-					close(r);
+				if (r < 0 || write_all(r, p->in, p->il) < 0) {
+					if (r >= 0)
+						close(r);
 					r = -1;
-					write_all(p->fd, "\r\nERROR\r\n", 9);
-					p->il = 0;
-					continue;
+					memcpy(out.data, "\r\nERROR\r\n", 9);
+					out.len = 9;
+					out.final = 1;
+					out.started = monotonic_sec();
 				}
 				owner = i;
 				if (c == 0x1a || c == 0x1b)
 					prompt = 0;
 				al = 0;
-				last = time(NULL);
+				last = monotonic_sec();
 				p->il = 0;
 				break;
 			}

@@ -1,0 +1,68 @@
+name: Regression checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends busybox gcc libc6-dev python3-gi gir1.2-glib-2.0 gettext
+      - name: Shell and LuCI syntax
+        run: |
+          git ls-files -z '*.sh' '*.init' '*/root/etc/init.d/*' '*/root/etc/hotplug.d/*' \
+            '*/root/etc/uci-defaults/*' '*/root/www/cgi-bin/*' '*/root/usr/bin/5g*' \
+            '*/root/usr/libexec/rpcd/5gmodem*' '*/root/usr/share/5gmodem/sms_tool_mm' |
+          while IFS= read -r -d '' script; do
+            case "$(head -1 "$script")" in
+              *bash*) bash -n "$script" ;;
+              *) busybox sh -n "$script" ;;
+            esac
+          done
+          for script in luci-app-5gmodem/htdocs/luci-static/resources/view/modem5g/*.js; do
+            node --check "$script"
+          done
+      - name: CI and package tests
+        run: |
+          /usr/bin/python3 -m unittest discover -s .github/tests
+          /usr/bin/python3 -m unittest discover -s luci-app-5gmodem/tools/issue-regressions
+          for test in luci-app-5gmodem/tools/issue-regressions/*.cjs; do node "$test"; done
+          for test in luci-app-5gmodem/tests/*.sh; do
+            case "$(head -1 "$test")" in
+              *bash*) bash "$test" ;;
+              *) sh "$test" ;;
+            esac
+          done
+      - name: Debian tests
+        run: /usr/bin/python3 -m unittest discover -s desktop/linux
+      - name: MediaTek AT bridge and CCMNI
+        run: |
+          /usr/bin/python3 -m unittest discover -s 5gmodem-mtk-at/tests
+          for test in 5gmodem-mtk-at/tests/*.sh; do sh "$test"; done
+  profiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends busybox
+      - name: Test all modem and band profiles
+        run: sh luci-app-5gmodem/tools/profile-smoke/run.sh

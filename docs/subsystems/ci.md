@@ -42,8 +42,25 @@ change. The initial stored version 1.2-r1 comes from the published v3.9.24 asset
 their SHA-256 digests were verified against GitHub's release metadata.
 
 `fast-build.sh` builds only the package arguments supplied by the caller; its
-default is `luci-app-5gmodem`. SDK tarballs are cached by their published checksum
-in both workflows.
+default is `luci-app-5gmodem`. All SDK jobs use `fetch-sdk.sh` to verify both
+cached and freshly downloaded archives against the same pinned SHA-256.
+
+## Updating SDK versions
+
+Obtain `sha256sums` and `sha256sums.asc` from the target directory for each
+release. Verify the detached signature against the trusted OpenWrt build
+key before copying the exact SDK filename and digest into `fetch-sdk.sh`.
+Update the matrices in the release, MTK, cache warmup and manual build
+workflows together. Unknown versions fail before any archive is downloaded.
+Pin each external action to the full commit of its reviewed release.
+
+## Pull requests
+
+`test.yml` runs syntax checks, Python and JavaScript regressions, Debian
+tests, the native MediaTek bridge with a simulated modem, and CCMNI scenarios.
+A separate job runs the BusyBox profile suite. The workflow uses read-only
+repository permissions and does not sign packages or publish artifacts.
+The tests for the AT bridge require local Unix sockets and a PTY.
 
 ## Preparing a release
 
@@ -98,4 +115,7 @@ When the build fails, the job prints the compile log of the first failing packag
 
 ## Cached SDK experiment (`build-cached.yml`)
 
-The package itself is scripts, but the SDK builds its dependencies, including the heavy ModemManager stack (glib2, gio, libmm-glib); `openwrt/gh-action-sdk` caches nothing, so every run spends 14-18 minutes on them. The experiment unpacks the SDK tarball on the runner (a container cannot be cached: mounting a volume over `/builder/staging_dir` hides the toolchain) and caches `staging_dir`, `build_dir` and `dl`. The SDK tarball is cached separately because it never changes for a version. The key includes the SDK version and the hash of the package Makefile; `restore-keys` falls back to the previous cache of the same SDK version.
+The manual build unpacks the verified SDK on the runner. It caches
+`staging_dir`, `build_dir` and `dl` separately from the tarball to reuse
+the compiled dependencies. The key combines the SDK digest and the package
+Makefile hash. Fallback caches must match the SDK digest.

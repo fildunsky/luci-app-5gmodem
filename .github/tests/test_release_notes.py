@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -48,14 +49,17 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_cli_failure_blocks_publication(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            gh = root / 'gh'
-            gh.write_text('#!/bin/sh\ncat "$FIXTURE"\n')
-            gh.chmod(0o755)
-            fixture = root / 'release.json'
-            env = dict(os.environ, PATH=str(root) + ':' + os.environ['PATH'], FIXTURE=str(fixture))
+            # Run the actual CLI with a fake gh response, including on hosts without sh.
+            wrapper = root / 'run.py'
+            wrapper.write_text(
+                'import os, runpy, sys\n'
+                'from unittest.mock import patch\n'
+                'sys.argv.pop(0)\n'
+                'with patch("subprocess.check_output", return_value=os.environ["FIXTURE"]):\n'
+                '    runpy.run_path(sys.argv[0], run_name="__main__")\n')
             for assets, code in ((complete()['assets'], 0), ([], 1)):
-                fixture.write_text(json.dumps({'body': '- Improved modem support.', 'assets': assets}))
-                result = subprocess.run(['python3', str(SCRIPT), 'v0.0.1'], env=env,
+                env = dict(os.environ, FIXTURE=json.dumps({'body': '- Improved modem support.', 'assets': assets}))
+                result = subprocess.run([sys.executable, str(wrapper), str(SCRIPT), 'v0.0.1'], env=env,
                                         text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, code, result.stderr)
 

@@ -22,7 +22,7 @@ jobs:
             slug: 24.10-opkg
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: feed
 
@@ -34,32 +34,32 @@ jobs:
             gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
             unzip zlib1g-dev file wget zstd
 
+      - name: Find SDK
+        id: sdk
+        run: CHECK_ONLY=1 feed/.github/scripts/fetch-sdk.sh ${{ matrix.version }} x86/64 archive
       - name: Cache SDK tarball
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: sdk.tar.zst
-          key: sdk-tar-${{ matrix.version }}
+          path: archive/sdk.tar
+          key: sdk-tar-${{ steps.sdk.outputs.sdk_sum }}
 
       - name: Download SDK
         run: |
           set -e
-          BASE="https://downloads.openwrt.org/releases/${{ matrix.version }}/targets/x86/64"
-          NAME=$(curl -s "$BASE/sha256sums" | grep -oE 'openwrt-sdk-[^ ]*\.tar\.zst' | head -1)
-          echo "SDK: $NAME"
-          [ -s sdk.tar.zst ] || curl -fsSL -o sdk.tar.zst "$BASE/$NAME"
+          feed/.github/scripts/fetch-sdk.sh ${{ matrix.version }} x86/64 archive
           mkdir -p sdk
-          tar --zstd -xf sdk.tar.zst -C sdk --strip-components=1
+          tar --zstd -xf archive/sdk.tar -C sdk --strip-components=1
 
       - name: Cache SDK work dirs
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             sdk/staging_dir
             sdk/build_dir
             sdk/dl
-          key: sdk-work-${{ matrix.version }}-${{ hashFiles('feed/luci-app-5gmodem/Makefile') }}
+          key: sdk-work-${{ steps.sdk.outputs.sdk_sum }}-${{ hashFiles('feed/luci-app-5gmodem/Makefile') }}
           restore-keys: |
-            sdk-work-${{ matrix.version }}-
+            sdk-work-${{ steps.sdk.outputs.sdk_sum }}-
 
       - name: Add our feed and build
         run: |
@@ -80,7 +80,7 @@ jobs:
           echo "--- collected ---"; ls -l out/
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cached-${{ matrix.slug }}
           path: out/*

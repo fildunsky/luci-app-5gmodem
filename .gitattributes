@@ -1,0 +1,16 @@
+# Shell sources and extensionless OpenWrt scripts must also run from a Windows checkout.
+*.sh text eol=lf
+*.init text eol=lf
+**/root/etc/init.d/** text eol=lf
+**/root/etc/hotplug.d/** text eol=lf
+**/root/etc/uci-defaults/** text eol=lf
+**/root/www/cgi-bin/** text eol=lf
+luci-app-5gmodem/root/usr/bin/5gmodem text eol=lf
+luci-app-5gmodem/root/usr/bin/5gtop text eol=lf
+luci-app-5gmodem/root/usr/libexec/rpcd/5gmodem* text eol=lf
+luci-app-5gmodem/root/usr/share/5gmodem/sms_tool_mm text eol=lf
+**/root/usr/share/5gmodem/modem/** text eol=lf
+**/root/usr/share/5gmodem/modemband/** text eol=lf
+luci-app-5gmodem/tools/profile-smoke/stubs/* text eol=lf
+# Preserve the recorded serial bytes, including CRLF.
+luci-app-5gmodem/tools/profile-smoke/fixtures/** -text
