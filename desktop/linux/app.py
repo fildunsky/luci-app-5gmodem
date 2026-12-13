@@ -15,17 +15,16 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-gi.require_version("AyatanaAppIndicator3", "0.1")
-from gi.repository import AyatanaAppIndicator3, Gio, GLib, Gtk, WebKit2
+from gi.repository import Gio, GLib, Gtk, WebKit2
 
 from features import Features
 from gps_widgets import GpsWidgets
 from luci_adapter import LuCIAdapter, modem_path
-from luci_host import LuCIHost, VIEW_ROOT, checkout
+from luci_host import EMBEDDED, LuCIHost, VIEW_ROOT, checkout, webkit_icon_style
 from maps import Maps
 from native_pages import NativePages
 from modem import LinuxProvider, snapshot
-from tray import TraySignal
+from tray import TrayMenu
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "com.github.fildunsky.Modem5g"
@@ -94,40 +93,8 @@ class Desktop(Gtk.Application):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         self.hold()
-        self.tray_signal = TraySignal()
-        self.tray = AyatanaAppIndicator3.Indicator.new(
-            "5gmodem", "network-cellular-signal-none-symbolic",
-            AyatanaAppIndicator3.IndicatorCategory.COMMUNICATIONS,
-        )
-        self.tray.set_icon_theme_path(self.tray_signal.directory.name)
-        self.tray_signal.update(self.tray, self.signal)
-        self.tray.set_title("5gmodem")
-        menu = Gtk.Menu()
-        open_item = Gtk.MenuItem.new_with_label("Открыть 5gmodem")
-        open_item.connect("activate", lambda _item: self.activate())
-        menu.append(open_item)
-        appearance = Gtk.MenuItem.new_with_label("Значок уровня сигнала")
-        options = Gtk.Menu()
-        appearance.set_submenu(options)
-        color = Gtk.RadioMenuItem.new_with_label(None, "Цветной")
-        mono = Gtk.RadioMenuItem.new_with_label_from_widget(color, "Монохромный")
-        (mono if self.tray_signal.mono else color).set_active(True)
-        for item, monochrome in ((color, False), (mono, True)):
-            item.connect("toggled", self.change_icon, monochrome)
-            options.append(item)
-        menu.append(appearance)
-        quit_item = Gtk.MenuItem.new_with_label("Выход")
-        quit_item.connect("activate", lambda _item: self.quit())
-        menu.append(quit_item)
-        menu.show_all()
-        self.tray.set_menu(menu)
-        self.tray.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+        self.tray = TrayMenu("5gmodem", "5gmodem", [("Открыть 5gmodem", self.activate)], self.quit)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
-
-    def change_icon(self, item, monochrome):
-        if item.get_active():
-            self.tray_signal.set_mono(monochrome)
-            self.tray_signal.update(self.tray, self.signal)
 
     def dark_mode(self):
         gtk = Gtk.Settings.get_default()
@@ -177,7 +144,7 @@ class Desktop(Gtk.Application):
             self.gps_widgets.clear()
         self.active_page = page
         self.native.open(page)
-        if page in ("detail", "gps") and (page != self.map_page or page == "detail"):
+        if page in EMBEDDED and (page != self.map_page or page != "gps"):
             self.map_page = page
             self.web.load_uri(self.host.page_url(page))
         self.refresh_tabs()
@@ -208,6 +175,7 @@ class Desktop(Gtk.Application):
             self.window.set_default_size(840, 660)
             self.window.connect("delete-event", self.hide_window)
             bridge = WebKit2.UserContentManager()
+            webkit_icon_style(WebKit2, bridge)
             schemas = Gio.SettingsSchemaSource.get_default()
             schema = schemas.lookup("org.gnome.desktop.interface", True) if schemas else None
             if schema and schema.has_key("color-scheme"):
@@ -296,24 +264,6 @@ class Desktop(Gtk.Application):
         self.ready = event == WebKit2.LoadEvent.FINISHED
         if self.ready:
             self.apply_theme()
-        if self.ready and self.tray_signal.levels is None:
-            script = """
-                const card = await L.require('view.modem5g.networkcard');
-                return JSON.stringify({
-                  bars: card.signalBars(),
-                  levels: Array.from({length: 101}, (_, i) => card.signalStep(i)),
-                  colors: Array.from({length: 6}, (_, i) => card.signalColor(i))
-                });
-            """
-            self.web.call_async_javascript_function(script, -1, None, None, None, None, self.tray_art_ready)
-
-    def tray_art_ready(self, web, result):
-        try:
-            artwork = web.call_async_javascript_function_finish(result).to_string()
-            self.tray_signal.prepare(json.loads(artwork))
-            self.tray_signal.update(self.tray, self.signal)
-        except (GLib.Error, OSError, ValueError) as error:
-            print(f"Tray icon setup failed: {error}", file=sys.stderr)
 
     def poll(self):
         if not self.pending:
@@ -335,7 +285,7 @@ class Desktop(Gtk.Application):
         percent = (selected or {}).get("signal")
         if percent != self.signal:
             self.signal = percent
-            self.tray_signal.update(self.tray, self.signal)
+            self.tray.update(self.signal)
         if not signal_only:
             self.current = current
             self.adapter.update(current)
@@ -363,7 +313,7 @@ class Desktop(Gtk.Application):
             base = self.host.origin + self.host.prefix + "/cgi-bin/luci" + VIEW_ROOT
             if uri.startswith(base) and kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
                 page = urlsplit(uri).path.rsplit("/", 1)[-1]
-                if page == self.active_page and page in ("detail", "gps"):
+                if page == self.active_page and page in EMBEDDED:
                     return False
                 if page in self.tab_buttons and page != self.active_page and (
                         action.is_user_gesture() or action.get_navigation_type() == WebKit2.NavigationType.LINK_CLICKED):
@@ -392,7 +342,7 @@ class Desktop(Gtk.Application):
         self.adapter.close()
         self.features.close()
         self.modems.close()
-        self.tray_signal.close()
+        self.tray.close()
         Gtk.Application.do_shutdown(self)
 
 

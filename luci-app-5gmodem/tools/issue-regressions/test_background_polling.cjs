@@ -16,16 +16,40 @@ async function checkToggle(make) {
     assert.equal(calls, 1);
 }
 
+function networkPoll(document, hit, desktop = false, initial = '1-1') {
+    const source = read('5gdetail.js');
+    const start = source.indexOf('pollTickFn = function() {') + 'pollTickFn = '.length;
+    const end = source.indexOf('\n\t\t\t\t};', start) + '\n\t\t\t\t}'.length;
+    const create = new Function('document', 'L', 'fs', 'ifaceProtoIsMM', 'pageModemPath',
+        'applyMetrics', 'return { tick: ' + source.slice(start, end) +
+        ', switchModemInPlace, path: () => pageModemPath }; function switchModemInPlace(p) { pageModemPath = p; }');
+    const samples = [];
+    return { ...create(document, { env: { desktop }, resolveDefault: p => Promise.resolve(p) },
+        { exec_direct: hit }, false, initial, row => samples.push(row)), samples };
+}
+
 async function main() {
-    await checkToggle((document, hit) => {
-        const source = read('5gdetail.js');
-        const start = source.indexOf('pollTickFn = function() {') + 'pollTickFn = '.length;
-        const end = source.indexOf('\n\t\t\t\t};', start) + '\n\t\t\t\t}'.length;
-        const create = new Function('document', 'L', 'fs', 'ifaceProtoIsMM', 'pageModemPath',
-            'applyMetrics', 'return ' + source.slice(start, end));
-        return create(document, { resolveDefault: p => Promise.resolve(p) },
-            { exec_direct: hit }, false, '1-1', () => {});
-    });
+    await checkToggle((document, hit) => networkPoll(document, hit).tick);
+    const changed = JSON.stringify({ error: 'not_active', replacement_path: 'direct_new' });
+    const native = networkPoll({}, () => changed, true);
+    await native.tick();
+    assert.equal(native.path(), 'direct_new');
+    assert.deepEqual(native.samples, []);
+    const browser = networkPoll({}, () => changed);
+    await browser.tick();
+    assert.equal(browser.path(), '1-1');
+    assert.equal(browser.samples[0].error, 'not_active');
+    const startup = networkPoll({}, () => '{"path":"first"}', true, '');
+    await startup.tick();
+    assert.equal(startup.path(), 'first');
+    let finish;
+    const slow = networkPoll({}, () => new Promise(resolve => { finish = resolve; }), true);
+    const pending = slow.tick();
+    slow.switchModemInPlace('user_selected');
+    finish(changed);
+    await pending;
+    assert.equal(slow.path(), 'user_selected');
+    assert.deepEqual(slow.samples, []);
 
     await checkToggle((document, hit) => {
         const match = read('sms.js').match(/poll\.add\((function\(\) \{ return .*?doRefresh\(false\); \}), 15\);/);

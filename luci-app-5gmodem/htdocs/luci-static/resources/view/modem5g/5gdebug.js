@@ -186,7 +186,8 @@ return view.extend({
 				return E('div', { 'style': 'color:' + color }, [ ln.length ? ln : ' ' ]);
 			});
 			dom.content(document.getElementById('preout'), spans);
-			fs.write('/tmp/5gmodem/debug_result.txt', [ res.stdout || '' ]);
+			if (L.env.desktop && res.code) { throw new Error(res.stderr || _('Collecting logs failed')); }
+			if (!L.env.desktop) { fs.write('/tmp/5gmodem/debug_result.txt', [ res.stdout || '' ]); }
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', [ err ]))
 		}).finally(function() {
@@ -201,14 +202,17 @@ return view.extend({
 	},
 
 	handleUSB: function(ev, cmd) {
+		if (L.env.desktop) { return this.handleCommand('/usr/share/5gmodem/collect.sh', [ 'linux', 'usb' ]); }
 		return this.handleCommand('/bin/cat', ['/sys/kernel/debug/usb/devices']);
 	},
 
 	handleTTY: function(ev, cmd) {
+		if (L.env.desktop) { return this.handleCommand('/usr/share/5gmodem/collect.sh', [ 'linux', 'ports' ]); }
 		return this.handleCommand('/bin/ls', ['/dev']);
 	},
 
 	handleDBG: function(ev, cmd) {
+		if (L.env.desktop) { return this.handleCommand('/usr/share/5gmodem/collect.sh', [ 'linux', 'sample' ]); }
 		return this.handleCommand('/bin/sh', ['-x', '/usr/share/5gmodem/5gmodem.sh']);
 	},
 
@@ -220,11 +224,13 @@ return view.extend({
 		viewbc.style.display = 'none';
 		var viewbd = document.getElementById('download');
 		viewbd.style.display = 'none';
-		fs.write('/tmp/5gmodem/debug_result.txt', '');
+		if (!L.env.desktop) { fs.write('/tmp/5gmodem/debug_result.txt', ''); }
 	},
 
 	handleDownload: function(ev) {
-		return L.resolveDefault(fs.read_direct('/tmp/5gmodem/debug_result.txt'), null).then(function (res) {
+		var read = L.env.desktop ? Promise.resolve(document.getElementById('preout').innerText)
+			: L.resolveDefault(fs.read_direct('/tmp/5gmodem/debug_result.txt'), null);
+		return read.then(function (res) {
 				if (res) {
 					var link = E('a', {
 						'download': 'debug_result.txt',
@@ -242,10 +248,11 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
+		if (L.env.desktop) { return L.resolveDefault(uci.load('5gmodem')); }
 		return Promise.all([
 			L.resolveDefault(uci.load('5gmodem')).then(function() {
 				var path = String(uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
@@ -803,7 +810,8 @@ return view.extend({
 					_hd.ico.className = 'tginfo-signal tg-modem-ico off';
 					_hd.temp.textContent = '';
 					_hd.reg.textContent = '';
-					_hd.main.textContent = _('No modem detected. Insert a modem, then reload the page.');
+					_hd.main.textContent = (L.env.desktop && j.panel_available)
+						? _('Sign in to the USB modem') : _('No modem detected. Insert a modem, then reload the page.');
 					_hd.main.classList.add('none');
 					_hd.usb.textContent = '';
 					_hd.vidpid.style.display = 'none';
@@ -814,7 +822,11 @@ return view.extend({
 				if (j.modem) { _hd.name.textContent = j.modem + modeSuffix(j); _hd.haveName = true; }
 				if (j.protocol) { _hd.proto.textContent = mutil.protoLabel(j.protocol); _hd.proto.style.display = ''; }
 				if (j.vidpid && j.vidpid !== '-' && j.vidpid !== ':') { _hd.vidpid.textContent = j.vidpid; _hd.vidpid.style.display = ''; }
-				if (j.path && j.path !== '-') { _hd.usb.textContent = 'USB ' + j.path; }
+				if (L.env.desktop) {
+					_hd.ifName = j.iface || '';
+					setHeadTech();
+					_hd.usb.textContent = j.bus_path || j.vidpid || '';
+				} else if (j.path && j.path !== '-') { _hd.usb.textContent = 'USB ' + j.path; }
 				_hd.ico.className = 'tginfo-signal tg-modem-ico ok';
 				var fw = (j.firmware != null && String(j.firmware) !== '' && String(j.firmware) !== '-') ? String(j.firmware) : '';
 				if (fw || !_hd.hilink) {
@@ -839,8 +851,326 @@ return view.extend({
 			});
 	},
 
+	// The platform only supplies device access and configuration. Both hosts
+	// use the same header, diagnostic actions, report and output panel.
+	modemSections: function(activeIsHilink, mIfExists, mIfName, apnIsManual) {
+		var collectDesc = L.env.desktop ? _('Downloads modem measurements, USB devices and ports. No SMS or passwords are included.') : _('Collects settings, modem ports, AT command output, ModemManager and eSIM state, and system logs into one text file and downloads it. Attach it to a bug report. The file contains modem and SIM identifiers (IMEI, IMSI, ICCID, EID) and the operator name; it does not contain passwords or Wi-Fi keys.');
+		var COLLECT_STEPS = {
+			start:  _('starting'),
+			system: _('system'),
+			config: _('configuration'),
+			usb:    _('USB and ports'),
+			mm:     _('ModemManager'),
+			at:     _('AT query'),
+			sim:    _('SIM'),
+			esim:   _('eSIM (may take a minute)'),
+			net:    _('network and logs'),
+			done:   _('done')
+		};
+		var collectStepText = function(raw) {
+			raw = String(raw || '').trim();
+			if (!raw) { return ''; }
+			var m = raw.match(/^(\d+)\/(\d+)\s+(\S+)$/);
+			if (!m) { return COLLECT_STEPS[raw] || raw; }
+			var name = COLLECT_STEPS[m[3]] || m[3];
+			return '(' + m[1] + '/' + m[2] + ') ' + name;
+		};
+
+		// "Anonymous": collect.sh masks the identifiers in the finished report; the choice is remembered
+		var anonBox = E('input', { 'type': 'checkbox', 'id': 'diag-anon', 'change': function() {
+			try { window.localStorage.setItem('5gmodem.diag.anon', anonBox.checked ? '1' : '0'); } catch (e) {}
+		} });
+		if (L.env.desktop) { anonBox.checked = true; }
+		else try { anonBox.checked = window.localStorage.getItem('5gmodem.diag.anon') === '1'; } catch (e) {}
+		var runCollect = function() {
+			var msg = E('p', { 'class': 'spinning' }, _('Collecting logs…'));
+			var barFill = E('div', { 'class': 'tg-mbar-fill', 'style': 'width:3%;background:var(--tg-accent)' });
+			ui.showModal(_('Diagnostic report'), [ msg,
+				E('div', { 'class': 'tg-mbar tg-modem-progress' }, E('div', { 'class': 'tg-mbar-t' }, barFill)) ]);
+
+			var poll = function(tries) {
+				return fs.exec('/usr/share/5gmodem/collect.sh', [ 'status' ]).then(function(res) {
+					var st = {}; try { st = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
+					if (st.state === 'running') {
+						if (tries > 180) { throw new Error(_('Timed out')); }
+						msg.textContent = _('Collecting logs…') + ' ' + collectStepText(st.progress);
+						var pm = String(st.progress || '').match(/^(\d+)\/(\d+)/);
+						if (pm && +pm[2] > 0) { barFill.style.width = Math.max(3, Math.round(100 * pm[1] / pm[2])) + '%'; }
+						return new Promise(function(resolve) {
+							window.setTimeout(function() { resolve(poll(tries + 1)); }, 2000);
+						});
+					}
+					if (st.state !== 'done') { throw new Error(_('Collecting logs failed')); }
+					return fs.read_direct('/tmp/5gmodem/diag.txt', 'blob');
+				});
+			};
+
+			var download = L.env.desktop
+				? fs.exec_direct('/usr/share/5gmodem/collect.sh', [ 'linux', 'report', anonBox.checked ? 'anon' : 'full' ]).then(function(text) {
+					if (!text) { throw new Error(_('Collecting logs failed')); }
+					return new Blob([ text ], { type: 'text/plain;charset=utf-8' });
+				})
+				: fs.exec('/usr/share/5gmodem/collect.sh', anonBox.checked ? [ 'start', 'anon' ] : [ 'start' ]).then(function() {
+				return poll(0);
+			});
+			return download.then(function(blob) {
+				var d = new Date();
+				var stamp = d.getFullYear()
+					+ ('0' + (d.getMonth() + 1)).slice(-2)
+					+ ('0' + d.getDate()).slice(-2)
+					+ '-' + ('0' + d.getHours()).slice(-2)
+					+ ('0' + d.getMinutes()).slice(-2);
+				var url = window.URL.createObjectURL(blob);
+				var a = E('a', { 'href': url, 'download': '5gmodem-diag-' + stamp + (anonBox.checked ? '-anon' : '') + '.txt' });
+				document.body.appendChild(a);
+				a.click();
+				document.body.removeChild(a);
+				window.setTimeout(function() { window.URL.revokeObjectURL(url); }, 5000);
+				ui.hideModal();
+				ui.addNotification(null, E('p', _('The report has been downloaded. Attach it to your bug report.')), 'info');
+			}).catch(function(err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', [ _('Collecting logs failed') + ': ' + (err.message || err) ]), 'error');
+			});
+		};
+
+		/* ---------- header card (filled by fillModemInfo and fillProfiles) ---------- */
+		var view = this;
+		var activeModel = (function() {
+			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+			if (!p) { return ''; }
+			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
+			return uci.get('5gmodem', sc, 'model') || '';
+		})();
+		_hd = {
+			name: E('span', {}, activeModel || _('Modem')),
+			vidpid: E('span', { 'class': 'tginfo-vidpid', 'title': _('USB vendor and product ID'), 'style': 'display:none' }, ''),
+			proto: E('span', { 'class': 'tg-proto-badge', 'title': _('Protocol'), 'style': 'display:none' }, ''),
+			ico: E('div', { 'class': 'tginfo-signal tg-modem-ico off' }),
+			temp: E('medium', {}, ''),
+			reg: E('div', { 'class': 'tginfo-reg' }, _('Firmware')),
+			main: E('div', { 'class': 'tginfo-op tg-modem-main none' }, _('Loading…')),
+			usb: E('div', { 'class': 'tginfo-loc' }, ''),
+			tech: E('div', { 'class': 'tginfo-tech' }, ''),
+			port: E('span', { 'class': 'tg-modem-mono' }, '-'),
+			at: E('span', { 'class': 'tg-modem-mono' }, ''),
+			apn: E('span', { 'class': 'tg-modem-mono' }, ''),
+			apnMode: E('span', { 'class': 'tg-modem-sub' }, ''),
+			hilink: activeIsHilink,
+			ifName: mIfExists ? mIfName : '',
+			atPort: uci.get('5gmodem', '@5gmodem[0]', 'at_port') || '',
+			haveName: false
+		};
+		_hd.ico.innerHTML = svg('chip', 36);
+		_hd.ico.appendChild(_hd.temp);
+		_hd.portRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, _('Port') + ':'), _hd.port ]);
+		_hd.atRow = E('div', { 'class': 'tginfo-ip', 'title': _('Port for AT / SMS / USSD'), 'style': 'display:none' },
+			[ E('span', { 'class': 'tginfo-iplabel' }, 'AT:'), _hd.at ]);
+		_hd.apnRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, 'APN:'), _hd.apn, ' ', _hd.apnMode ]);
+		_hd.portRow.style.display = activeIsHilink ? 'none' : '';
+		if (mIfExists) {
+			var apnSet = uci.get('network', mIfName, 'apn') || '';
+			_hd.apn.textContent = apnSet || _('default');
+			_hd.apn.className = apnSet ? 'tg-modem-mono' : '';
+			_hd.apnMode.textContent = '· ' + (apnIsManual() ? _('Manual') : _('Automatic (by operator)')).toLowerCase();
+		}
+		_hd.apnRow.style.display = (mIfExists && !activeIsHilink) ? '' : 'none';
+		setHeadTech();
+		_hd.title = _hd.name;
+		var head = E('div', { 'class': 'cbi-section tg5g tg-pg-head tg-modem-head' }, [
+			E('h3', { 'class': 'tg-pg-title tg-modem-title' }, [ _hd.name, _hd.vidpid, _hd.proto ]),
+			E('div', { 'class': 'tginfo-general' }, [
+				_hd.ico,
+				E('div', { 'class': 'tginfo-status' }, [ _hd.reg, _hd.main, _hd.usb ]),
+				E('div', { 'class': 'tginfo-info' }, [ _hd.tech, _hd.portRow, _hd.atRow, _hd.apnRow ])
+			])
+		]);
+		_hd.root = head;
+
+		/* ---------- diagnostics ---------- */
+		var tool = function(label, cmd, btnLabel, handler) {
+			return E('div', { 'class': 'tg-hist-card' }, [
+				E('div', { 'class': 'tg-hist-h' }, E('span', { 'class': 'tg-hist-name' }, E('b', {}, label))),
+				E('code', { 'class': 'tg-modem-cmd' }, (L.env.desktop ? '' : '$ ') + cmd),
+				E('span', { 'class': 'diag-action' }, [
+					E('button', { 'class': 'cbi-button', 'click': ui.createHandlerFn(view, handler) }, [ btnLabel ])
+				])
+			]);
+		};
+		var diagBlk = collapsible('mdiag', _('Diagnostics'), [
+			E('div', { 'class': 'tg-modem-report' }, [
+				icon('file', 22),
+				E('div', {}, [ E('b', {}, _('Diagnostic report')), E('span', {}, collectDesc) ]),
+				E('div', { 'class': 'tg-modem-reportact' }, [
+					E('label', { 'for': 'diag-anon', 'title': L.env.desktop ? _('Hide the network and cell identifiers') : _('Masks IMEI, IMSI, ICCID, EID, serial and phone numbers, the public IP and MAC addresses of the router and coordinates. The first digits stay: they name the modem model and the operator.') },
+						[ anonBox, E('span', {}, [ _('Anonymous') ]) ]),
+					E('button', {
+						'class': 'cbi-button cbi-button-action',
+						'click': ui.createHandlerFn(this, runCollect)
+					}, [ icon('down', 15), _('Collect logs') ])
+				])
+			]),
+			E('div', { 'class': 'tg-modem-tools' }, [
+				tool(_('USB debug information'), L.env.desktop ? '/sys/bus/usb/devices' : 'cat /sys/kernel/debug/usb/devices', _('Show devices'), 'handleUSB'),
+				tool(_('Check availability of ttyX ports'), 'ls /dev', _('Show devices'), 'handleTTY'),
+				tool(_('Check data read by the 5gmodem scripts'), L.env.desktop ? _('Radio measurements') : 'sh -x /usr/share/5gmodem/5gmodem.sh', _('Debug'), 'handleDBG')
+			]),
+			E('div', { 'id': 'pre', 'class': 'tg-code tg-modem-out', 'style': 'display:none' }, [
+				E('div', { 'class': 'tg-code-lang' }, [
+					E('span', {}, L.env.desktop ? 'Linux' : 'bash'),
+					E('span', { 'class': 'tg-modem-outact' }, [
+						E('button', {
+							'class': 'cbi-button',
+							'id': 'clear',
+							'style': 'display:none',
+							'click': ui.createHandlerFn(this, 'handleClear')
+						}, [ _('Clear') ]),
+						E('button', {
+							'class': 'cbi-button',
+							'id': 'download',
+							'style': 'display:none',
+							'click': ui.createHandlerFn(this, 'handleDownload')
+						}, [ icon('down', 14), _('Download') ])
+					])
+				]),
+				E('pre', { 'id': 'preout', 'class': 'tg-code-body' }, [])
+			])
+		], !(window.matchMedia && window.matchMedia(PHONE_MQ).matches));
+		return { head: head, diag: diagBlk };
+	},
+
+	desktopConnection: function() {
+		var wrap = E('div', { 'class': 'tg-modem-account', 'id': 'desktop-connection' });
+		var path, desired, busy = false;
+		function exec(name, args) {
+			return fs.exec('/usr/share/5gmodem/' + name + '.sh', args).then(function(res) {
+				if (res.code) { throw new Error(res.stderr || _('Error')); }
+				return res.stdout.trim();
+			});
+		}
+		function dial(action, args) {
+			return exec('mkiface', [ action, 'for=' + path ].concat(args || [])).then(function(raw) {
+				return JSON.parse(raw || '{}');
+			});
+		}
+		function driverRow(state, hint, btn) {
+			var strings = L.env.dialer;
+			if (!strings || !state.drivers || state.drivers.length < 2) { return null; }
+			var select = E('select', { 'class': 'cbi-input-select', id: 'desktop-driver' },
+				state.drivers.map(function(id) {
+					var label = mutil.protoLabel(id);
+					if (id === 'modemmanager') { label += ' · ' + mutil.protoLabel(state.control); }
+					return E('option', { value: id }, label);
+				}));
+			var apply = E('button', { 'class': 'cbi-button cbi-button-action', type: 'button' }, _('Apply'));
+			var original = hint.textContent;
+			select.value = state.drivers.indexOf(desired) >= 0 ? desired : state.driver;
+			select.disabled = state.external || state.busy;
+			select.onchange = function() {
+				desired = select.value;
+				var changed = desired !== state.driver;
+				apply.disabled = !changed || state.driver_busy;
+				btn.disabled = state.external || state.busy || (changed && !state.enabled);
+				hint.textContent = !changed ? original : state.driver_busy ? strings.active :
+					(desired === 'modemmanager' ? strings.manager : strings.direct);
+			};
+			select.onchange();
+			function wait(reply) {
+				if (reply.error || reply.pending == null) { throw new Error(reply.error || _('Error')); }
+				if (!reply.pending) { window.location.reload(); return; }
+				if (reply.authorized) { hint.textContent = strings.waiting; }
+				window.setTimeout(function() {
+					if (wrap.isConnected) { dial('driver-status').then(wait).catch(fail); }
+				}, 1000);
+			}
+			apply.onclick = function() {
+				if (busy || apply.disabled) { return; }
+				busy = true;
+				wrap.querySelectorAll('input,button,select').forEach(function(el) { el.disabled = true; });
+				hint.textContent = strings.confirm;
+				dial('driver', [ desired ]).then(wait).catch(fail);
+			};
+			return E('div', { 'class': 'tg-dialer' }, [ E('label', {}, [ _('Interface protocol'), select ]), apply ]);
+		}
+		function paint(state) {
+			var hint = E('small', { 'role': 'status' });
+			if (state.error_device) { dom.content(wrap, [ E('small', {}, state.error) ]); return; }
+			var apn = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'maxlength': 100,
+				'autocomplete': 'off', 'placeholder': state.suggested || _('Automatic'), 'value': state.apn || '' });
+			var metric = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 1,
+				'max': 32767, 'step': 1, 'value': state.metric });
+			var btn = E('button', { 'class': 'cbi-button cbi-button-action', 'type': 'button' },
+				state.enabled ? _('Disconnect') : _('Connect'));
+			apn.disabled = metric.disabled = state.enabled || state.external || state.busy;
+			btn.disabled = state.external || state.busy;
+			hint.textContent = state.error || (state.external ? _('Managed by another connection') :
+				(state.automatic ? _('Automatic reconnection') : 'NetworkManager'));
+			if (!state.error && /^(?:mbim|qmi|at)$/.test(state.control)) {
+				hint.textContent += (state.direct ? ' · ' : ' · ModemManager / ') + state.control.toUpperCase();
+			}
+			dom.content(wrap, [ driverRow(state, hint, btn), state.cdma ? null : E('label', {}, [ _('APN'), apn ]),
+				E('label', {}, [ _('Metric'), metric ]), btn, hint ]);
+			btn.onclick = function() {
+				if (busy || btn.disabled) { return; }
+				if (!state.enabled && (!metric.value || !metric.reportValidity())) { return; }
+				busy = btn.disabled = true;
+				var select = wrap.querySelector('#desktop-driver');
+				if (select) { select.disabled = true; }
+				hint.textContent = _('Please wait…');
+				dial(state.enabled ? 'disconnect' : 'connect', state.enabled ? [] : [ apn.value.trim(), metric.value ])
+					.then(function(result) {
+						if (result.error || result.pending == null) { throw new Error(result.error || _('Error')); }
+						refresh(state.enabled, 12);
+					}).catch(fail);
+			};
+			if (state.busy) { refresh(null, 1); }
+		}
+		function fail(err) {
+			busy = false;
+			var retry = E('button', { type: 'button', 'class': 'cbi-button' }, _('Retry'));
+			retry.onclick = function() { window.location.reload(); };
+			dom.content(wrap, [ E('small', { role: 'alert' }, err.message || _('Error')), retry ]);
+		}
+		function refresh(old, left) {
+			window.setTimeout(function() {
+				if (!wrap.isConnected) { return; }
+				dial('status').then(function(state) {
+					if (state.enabled == null && !state.error) { throw new Error(_('Error')); }
+					if (left && old === state.enabled && !state.error) { refresh(old, left - 1); return; }
+					busy = false;
+					paint(state);
+				}).catch(fail);
+			}, 1200);
+		}
+		return exec('modemswitch', [ 'active' ]).then(function(active) {
+			if (!/^(mm|direct)_/.test(active)) { return null; }
+			path = active;
+			return dial('status').then(function(status) {
+				if (status.enabled == null && !status.error) { return null; }
+				paint(status);
+				return collapsible('mconnection', _('Connection'), [ wrap ], true).node;
+			});
+		}).catch(function() { return null; });
+	},
+
 	render: function(res) {
 		modemtabs.attach();
+		if (L.env.desktop) {
+			var desktop = this.modemSections(false, false);
+			var account = window.desktopModemAccount ? window.desktopModemAccount() : null;
+			var desktopView = this;
+			return Promise.resolve(account).then(function(panel) {
+				var nodes = [ desktop.head ];
+				if (panel) { nodes.push(collapsible('maccount', _('Modem access'), [ panel ], true).node); }
+				var holder = E('div');
+				nodes.push(holder, desktop.diag.node);
+				desktopView.desktopConnection().then(function(node) {
+					if (node) { holder.appendChild(node); }
+				});
+				window.setTimeout(function() { desktopView.fillModemInfo(); }, 0);
+				return E('div', { 'class': 'tg-modem' }, nodes);
+			});
+		}
 		var json = {};
 		try { json = JSON.parse(res[0] || '{}'); } catch (e) {}
 		if (!json || typeof json != 'object') json = {};
@@ -1802,132 +2132,8 @@ return view.extend({
 			});
 		};
 
-		var collectDesc = _('Collects settings, modem ports, AT command output, ModemManager and eSIM state, and system logs into one text file and downloads it. Attach it to a bug report. The file contains modem and SIM identifiers (IMEI, IMSI, ICCID, EID) and the operator name; it does not contain passwords or Wi-Fi keys.');
-		var COLLECT_STEPS = {
-			start:  _('starting'),
-			system: _('system'),
-			config: _('configuration'),
-			usb:    _('USB and ports'),
-			mm:     _('ModemManager'),
-			at:     _('AT query'),
-			sim:    _('SIM'),
-			esim:   _('eSIM (may take a minute)'),
-			net:    _('network and logs'),
-			done:   _('done')
-		};
-		var collectStepText = function(raw) {
-			raw = String(raw || '').trim();
-			if (!raw) { return ''; }
-			var m = raw.match(/^(\d+)\/(\d+)\s+(\S+)$/);
-			if (!m) { return COLLECT_STEPS[raw] || raw; }
-			var name = COLLECT_STEPS[m[3]] || m[3];
-			return '(' + m[1] + '/' + m[2] + ') ' + name;
-		};
-
-		// "Anonymous": collect.sh masks the identifiers in the finished report; the choice is remembered
-		var anonBox = E('input', { 'type': 'checkbox', 'id': 'diag-anon', 'change': function() {
-			try { window.localStorage.setItem('5gmodem.diag.anon', anonBox.checked ? '1' : '0'); } catch (e) {}
-		} });
-		try { anonBox.checked = window.localStorage.getItem('5gmodem.diag.anon') === '1'; } catch (e) {}
-		var runCollect = function() {
-			var msg = E('p', { 'class': 'spinning' }, _('Collecting logs…'));
-			var barFill = E('div', { 'class': 'tg-mbar-fill', 'style': 'width:3%;background:var(--tg-accent)' });
-			ui.showModal(_('Diagnostic report'), [ msg,
-				E('div', { 'class': 'tg-mbar tg-modem-progress' }, E('div', { 'class': 'tg-mbar-t' }, barFill)) ]);
-
-			var poll = function(tries) {
-				return fs.exec('/usr/share/5gmodem/collect.sh', [ 'status' ]).then(function(res) {
-					var st = {}; try { st = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
-					if (st.state === 'running') {
-						if (tries > 180) { throw new Error(_('Timed out')); }
-						msg.textContent = _('Collecting logs…') + ' ' + collectStepText(st.progress);
-						var pm = String(st.progress || '').match(/^(\d+)\/(\d+)/);
-						if (pm && +pm[2] > 0) { barFill.style.width = Math.max(3, Math.round(100 * pm[1] / pm[2])) + '%'; }
-						return new Promise(function(resolve) {
-							window.setTimeout(function() { resolve(poll(tries + 1)); }, 2000);
-						});
-					}
-					if (st.state !== 'done') { throw new Error(_('Collecting logs failed')); }
-					return fs.read_direct('/tmp/5gmodem/diag.txt', 'blob');
-				});
-			};
-
-			return fs.exec('/usr/share/5gmodem/collect.sh', anonBox.checked ? [ 'start', 'anon' ] : [ 'start' ]).then(function() {
-				return poll(0);
-			}).then(function(blob) {
-				var d = new Date();
-				var stamp = d.getFullYear()
-					+ ('0' + (d.getMonth() + 1)).slice(-2)
-					+ ('0' + d.getDate()).slice(-2)
-					+ '-' + ('0' + d.getHours()).slice(-2)
-					+ ('0' + d.getMinutes()).slice(-2);
-				var url = window.URL.createObjectURL(blob);
-				var a = E('a', { 'href': url, 'download': '5gmodem-diag-' + stamp + (anonBox.checked ? '-anon' : '') + '.txt' });
-				document.body.appendChild(a);
-				a.click();
-				document.body.removeChild(a);
-				window.setTimeout(function() { window.URL.revokeObjectURL(url); }, 5000);
-				ui.hideModal();
-				ui.addNotification(null, E('p', _('The report has been downloaded. Attach it to your bug report.')), 'info');
-			}).catch(function(err) {
-				ui.hideModal();
-				ui.addNotification(null, E('p', [ _('Collecting logs failed') + ': ' + (err.message || err) ]), 'error');
-			});
-		};
-
-		/* ---------- header card (filled by fillModemInfo and fillProfiles) ---------- */
-		var view = this;
-		var activeModel = (function() {
-			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
-			if (!p) { return ''; }
-			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
-			return uci.get('5gmodem', sc, 'model') || '';
-		})();
-		_hd = {
-			name: E('span', {}, activeModel || _('Modem')),
-			vidpid: E('span', { 'class': 'tginfo-vidpid', 'title': _('USB vendor and product ID'), 'style': 'display:none' }, ''),
-			proto: E('span', { 'class': 'tg-proto-badge', 'title': _('Protocol'), 'style': 'display:none' }, ''),
-			ico: E('div', { 'class': 'tginfo-signal tg-modem-ico off' }),
-			temp: E('medium', {}, ''),
-			reg: E('div', { 'class': 'tginfo-reg' }, _('Firmware')),
-			main: E('div', { 'class': 'tginfo-op tg-modem-main none' }, _('Loading…')),
-			usb: E('div', { 'class': 'tginfo-loc' }, ''),
-			tech: E('div', { 'class': 'tginfo-tech' }, ''),
-			port: E('span', { 'class': 'tg-modem-mono' }, '-'),
-			at: E('span', { 'class': 'tg-modem-mono' }, ''),
-			apn: E('span', { 'class': 'tg-modem-mono' }, ''),
-			apnMode: E('span', { 'class': 'tg-modem-sub' }, ''),
-			hilink: activeIsHilink,
-			ifName: mIfExists ? mIfName : '',
-			atPort: uci.get('5gmodem', '@5gmodem[0]', 'at_port') || '',
-			haveName: false
-		};
-		_hd.ico.innerHTML = svg('chip', 36);
-		_hd.ico.appendChild(_hd.temp);
-		_hd.portRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, _('Port') + ':'), _hd.port ]);
-		_hd.atRow = E('div', { 'class': 'tginfo-ip', 'title': _('Port for AT / SMS / USSD'), 'style': 'display:none' },
-			[ E('span', { 'class': 'tginfo-iplabel' }, 'AT:'), _hd.at ]);
-		_hd.apnRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, 'APN:'), _hd.apn, ' ', _hd.apnMode ]);
-		_hd.portRow.style.display = activeIsHilink ? 'none' : '';
-		if (mIfExists) {
-			var apnSet = uci.get('network', mIfName, 'apn') || '';
-			_hd.apn.textContent = apnSet || _('default');
-			_hd.apn.className = apnSet ? 'tg-modem-mono' : '';
-			_hd.apnMode.textContent = '· ' + (apnIsManual() ? _('Manual') : _('Automatic (by operator)')).toLowerCase();
-		}
-		_hd.apnRow.style.display = (mIfExists && !activeIsHilink) ? '' : 'none';
-		setHeadTech();
-		_hd.title = _hd.name;
-		var head = E('div', { 'class': 'cbi-section tg5g tg-pg-head tg-modem-head' }, [
-			E('h3', { 'class': 'tg-pg-title tg-modem-title' }, [ _hd.name, _hd.vidpid, _hd.proto ]),
-			E('div', { 'class': 'tginfo-general' }, [
-				_hd.ico,
-				E('div', { 'class': 'tginfo-status' }, [ _hd.reg, _hd.main, _hd.usb ]),
-				E('div', { 'class': 'tginfo-info' }, [ _hd.tech, _hd.portRow, _hd.atRow, _hd.apnRow ])
-			])
-		]);
-		_hd.root = head;
-
+		var sections = this.modemSections(activeIsHilink, mIfExists, mIfName, apnIsManual);
+		var head = sections.head, diagBlk = sections.diag;
 		var alertBox = function(parts) {
 			return E('div', { 'class': 'alert-message warning tg-modem-alert' }, [
 				icon('warn', 17),
@@ -1937,55 +2143,6 @@ return view.extend({
 		};
 		var alerts = pageAlerts.map(alertBox);
 
-		/* ---------- diagnostics ---------- */
-		var tool = function(label, cmd, btnLabel, handler) {
-			return E('div', { 'class': 'tg-hist-card' }, [
-				E('div', { 'class': 'tg-hist-h' }, E('span', { 'class': 'tg-hist-name' }, E('b', {}, label))),
-				E('code', { 'class': 'tg-modem-cmd' }, '$ ' + cmd),
-				E('span', { 'class': 'diag-action' }, [
-					E('button', { 'class': 'cbi-button', 'click': ui.createHandlerFn(view, handler) }, [ btnLabel ])
-				])
-			]);
-		};
-		var diagBlk = collapsible('mdiag', _('Diagnostics'), [
-			E('div', { 'class': 'tg-modem-report' }, [
-				icon('file', 22),
-				E('div', {}, [ E('b', {}, _('Diagnostic report')), E('span', {}, collectDesc) ]),
-				E('div', { 'class': 'tg-modem-reportact' }, [
-					E('label', { 'for': 'diag-anon', 'title': _('Masks IMEI, IMSI, ICCID, EID, serial and phone numbers, the public IP and MAC addresses of the router and coordinates. The first digits stay: they name the modem model and the operator.') },
-						[ anonBox, E('span', {}, [ _('Anonymous') ]) ]),
-					E('button', {
-						'class': 'cbi-button cbi-button-action',
-						'click': ui.createHandlerFn(this, runCollect)
-					}, [ icon('down', 15), _('Collect logs') ])
-				])
-			]),
-			E('div', { 'class': 'tg-modem-tools' }, [
-				tool(_('USB debug information'), 'cat /sys/kernel/debug/usb/devices', _('Show devices'), 'handleUSB'),
-				tool(_('Check availability of ttyX ports'), 'ls /dev', _('Show devices'), 'handleTTY'),
-				tool(_('Check data read by the 5gmodem scripts'), 'sh -x /usr/share/5gmodem/5gmodem.sh', _('Debug'), 'handleDBG')
-			]),
-			E('div', { 'id': 'pre', 'class': 'tg-code tg-modem-out', 'style': 'display:none' }, [
-				E('div', { 'class': 'tg-code-lang' }, [
-					E('span', {}, 'bash'),
-					E('span', { 'class': 'tg-modem-outact' }, [
-						E('button', {
-							'class': 'cbi-button',
-							'id': 'clear',
-							'style': 'display:none',
-							'click': ui.createHandlerFn(this, 'handleClear')
-						}, [ _('Clear') ]),
-						E('button', {
-							'class': 'cbi-button',
-							'id': 'download',
-							'style': 'display:none',
-							'click': ui.createHandlerFn(this, 'handleDownload')
-						}, [ icon('down', 14), _('Download') ])
-					])
-				]),
-				E('pre', { 'id': 'preout', 'class': 'tg-code-body' }, [])
-			])
-		], !(window.matchMedia && window.matchMedia(PHONE_MQ).matches));
 		var _instant = { '_roaming': 1, '_ipwatch': 1, '_ippass': 1, '_mm_exclude': 1, '_mm_at': 1, '_no_at': 1, '_at_debug': 1, '_esim_show': 1 };
 		var _instLast = {};
 		(s.children || []).forEach(function(o) {

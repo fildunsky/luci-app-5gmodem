@@ -10,6 +10,23 @@ const make = new Function('uci', 'localStorage', 'gateHideRule', 'L', 'fs', 'mut
     seen + apply + 'return applyGpsTabVisibility;');
 
 async function main() {
+    // Web shows a stable GPS link even before the first sample, after a USB
+    // handoff, or with an old 'unsupported' value in the browser.
+    const standalone = { env: { standalone: true } };
+    const unexpected = () => assert.fail('Web navigation must not probe or hide GPS');
+    const webRefresh = make({ load: unexpected }, { getItem: () => '0' }, unexpected,
+        standalone, { exec: unexpected }, {});
+    await webRefresh();
+    const gate = new Function('L', 'document', tabs.slice(tabs.indexOf('function gateHideRule('),
+        tabs.indexOf('var NETONLY_TABS')) + 'return gateHideRule;')(standalone, { getElementById: unexpected });
+    for (const id of ['gps-tab-hide', 'gpsopt-tab-hide', 'netonly-gps-hide']) gate(id, 'gps', true);
+    gate('align-tab-hide', 'align', true);
+    gate('ussd-tab-hide', 'sendussd', true);
+    gate('esim-tab-hide', 'esim', true);
+    const refreshMenu = new Function('L', 'uci', 'fs', tabs.slice(tabs.indexOf('function applyGateTabs()'),
+        tabs.indexOf('function ghostBar()')) + 'return [applyGateTabs, applyUssdTabVisibility, applyEsimTabVisibility];');
+    for (const check of refreshMenu(standalone, { load: unexpected }, { exec: unexpected })) await check();
+
     const prefix = '5gmodem.gps.supported';
     const storage = new Map();
     let active = '1-1';

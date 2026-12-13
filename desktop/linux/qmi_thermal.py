@@ -1,5 +1,6 @@
 """Read Qualcomm TS sensors through a shared MBIM connection."""
 
+from contextlib import contextmanager
 import ctypes as c
 from ctypes.util import find_library
 from math import isfinite
@@ -137,70 +138,81 @@ def temperature_value(raw):
     return value if isfinite(value) and -40 <= value <= 125 else None
 
 
-def read_temperatures(port, requested):
+@contextmanager
+def proxy_device(port, mbim=True):
+    """Use libqmi's local proxy for both QMI and QMI over MBIM."""
     if not re.fullmatch(r"/dev/cdc-wdm[0-9]+", port):
-        raise ValueError("invalid MBIM device path")
-    requested = {name.encode("ascii") for name in requested}
+        raise ValueError("invalid WDM device path")
     file = file_new(port.encode())
     try:
         dev = invoke(new, (file,), new_finish, True)
     finally:
         unref(file)
     try:
-        invoke(open_device, (dev, FLAGS, 2), open_finish)
-        allocation, = ask(dev, 0, 0, 0, 0x22, [(1, bytes([TS]))], [1])
-        if len(allocation) != 2 or allocation[0] != TS or allocation[1] in (0, 255):
-            raise RuntimeError("invalid thermal client")
-        cid = allocation[1]
-        try:
-            raw, = ask(dev, TS, cid, 1, 0x20, output=[0x10])
-            wanted = requested.intersection(sensor_names(raw))
-            pending = {struct.pack("<I", seq): name
-                       for seq, name in enumerate(sorted(wanted), 2)}
-            values = {}
-            wait_loop = GLib.MainLoop()
-
-            @ASYNC
-            def report(_dev, msg, _data):
-                if service(msg) != TS or client(msg) != cid or message_id(msg) != 0x22:
-                    return
-                seq = get_tlv(msg, 0x11)
-                name = pending.get(seq)
-                if name is None or get_tlv(msg, 1) != bytes([len(name)]) + name:
-                    return
-                value = temperature_value(get_tlv(msg, 0x10))
-                if value is not None:
-                    values[name] = value
-                pending.pop(seq)
-                if not pending:
-                    wait_loop.quit()
-
-            handler = signal_connect(dev, b"indication", report, None, None, 0)
-            try:
-                for seq, name in list(pending.items()):
-                    try:
-                        ask(dev, TS, cid, int.from_bytes(seq, "little"), 0x21,
-                            [(1, bytes([len(name)]) + name), (2, b"\x01"), (0x12, seq)])
-                    except RuntimeError:
-                        pending.pop(seq, None)
-                if pending:
-                    def deadline():
-                        wait_loop.quit()
-                        return GLib.SOURCE_REMOVE
-                    timer = GLib.timeout_add(1000, deadline)
-                    wait_loop.run()
-                    if not pending:
-                        GLib.source_remove(timer)
-            finally:
-                signal_disconnect(dev, handler)
-            return values
-        finally:
-            ask(dev, 0, 0, 0, 0x23, [(1, allocation)])
+        invoke(open_device, (dev, FLAGS if mbim else (1 << 6), 2), open_finish)
+        yield dev
     finally:
         try:
             invoke(close, (dev, 1), close_finish)
         finally:
             unref(dev)
+
+
+@contextmanager
+def qmi_client(dev, svc):
+    allocation, = ask(dev, 0, 0, 0, 0x22, [(1, bytes([svc]))], [1])
+    if len(allocation) != 2 or allocation[0] != svc or allocation[1] in (0, 255):
+        raise RuntimeError("invalid service client")
+    try:
+        yield allocation[1]
+    finally:
+        ask(dev, 0, 0, 0, 0x23, [(1, allocation)])
+
+
+def read_temperatures(port, requested):
+    requested = {name.encode("ascii") for name in requested}
+    with proxy_device(port) as dev, qmi_client(dev, TS) as cid:
+        raw, = ask(dev, TS, cid, 1, 0x20, output=[0x10])
+        wanted = requested.intersection(sensor_names(raw))
+        pending = {struct.pack("<I", seq): name
+                   for seq, name in enumerate(sorted(wanted), 2)}
+        values = {}
+        wait_loop = GLib.MainLoop()
+
+        @ASYNC
+        def report(_dev, msg, _data):
+            if service(msg) != TS or client(msg) != cid or message_id(msg) != 0x22:
+                return
+            seq = get_tlv(msg, 0x11)
+            name = pending.get(seq)
+            if name is None or get_tlv(msg, 1) != bytes([len(name)]) + name:
+                return
+            value = temperature_value(get_tlv(msg, 0x10))
+            if value is not None:
+                values[name] = value
+            pending.pop(seq)
+            if not pending:
+                wait_loop.quit()
+
+        handler = signal_connect(dev, b"indication", report, None, None, 0)
+        try:
+            for seq, name in list(pending.items()):
+                try:
+                    ask(dev, TS, cid, int.from_bytes(seq, "little"), 0x21,
+                        [(1, bytes([len(name)]) + name), (2, b"\x01"), (0x12, seq)])
+                except RuntimeError:
+                    pending.pop(seq, None)
+            if pending:
+                def deadline():
+                    wait_loop.quit()
+                    return GLib.SOURCE_REMOVE
+                timer = GLib.timeout_add(1000, deadline)
+                wait_loop.run()
+                if not pending:
+                    GLib.source_remove(timer)
+        finally:
+            signal_disconnect(dev, handler)
+        return values
 
 
 if __name__ == "__main__":

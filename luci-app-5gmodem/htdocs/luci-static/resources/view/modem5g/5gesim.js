@@ -103,8 +103,24 @@ function setHead(o) {
 	if (o.refresh !== undefined) { HD.refresh.style.display = o.refresh ? '' : 'none'; }
 }
 
+// A desktop modem can disappear from ModemManager during an exclusive APDU
+// session. Never follow a change of active modem while that session is open.
+var desktopPath = '', lease = '';
+function esimDirect(args) {
+	if (L.env && L.env.desktop) {
+		args = args.concat([ 'for=' + desktopPath, 'lease=' + lease ]);
+	}
+	return fs.exec_direct(ESIM, args);
+}
+function releaseDesktop() {
+	return L.resolveDefault(esimDirect([ 'reapply' ]), '').then(function() {
+		lease = '';
+		modemtabs.clearBusy();
+		location.reload();
+	});
+}
 function esimExec(args) {
-	return L.resolveDefault(fs.exec_direct(ESIM, args), '').then(function(out) {
+	return L.resolveDefault(esimDirect(args), '').then(function(out) {
 		try { return JSON.parse(out) || {}; } catch (e) { return {}; }
 	});
 }
@@ -254,12 +270,19 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
-		return Promise.all([ esimExec([ 'status-cached' ]), slotExec([ 'status' ]),
-		                     L.resolveDefault(uci.load('5gmodem')) ]);
+		var load = function() {
+			return Promise.all([ esimExec([ 'status-cached' ]), slotExec([ 'status' ]),
+			                     L.resolveDefault(uci.load('5gmodem')) ]);
+		};
+		if (!L.env || !L.env.desktop) { return load(); }
+		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'active' ]), '').then(function(path) {
+			desktopPath = String(path || '').trim();
+			return load();
+		});
 	},
 
 	render: function(res) {
@@ -334,8 +357,25 @@ return view.extend({
 						'class': 'btn cbi-button cbi-button-action',
 						'click': function(ev) {
 							ev.preventDefault();
-							self._tkAgreed = true;
-							self._fillBody(body, st, slot);
+							var agree = function() {
+								self._tkAgreed = true;
+								self._fillBody(body, st, slot);
+							};
+							if (!L.env || !L.env.desktop) { agree(); return; }
+							var button = ev.currentTarget;
+							button.disabled = true;
+							esimExec([ 'begin' ]).then(function(result) {
+								button.disabled = false;
+								if (!result.lease) {
+									notify(false, null, _('eUICC is not responding (%s). Try Refresh in a few seconds.').format(lpaMsg(result)));
+									return;
+								}
+								lease = result.lease;
+								window.addEventListener('pagehide', function() {
+									if (lease) { L.resolveDefault(esimDirect([ 'reapply' ]), ''); }
+								}, { once: true });
+								agree();
+							});
 						}
 					}, _('Read eSIM (drops the connection briefly)'))
 				]));
@@ -345,7 +385,11 @@ return view.extend({
 
 		if (!st.available) {
 			var msg;
-			if (st.reason === 'nolpac') {
+			if (st.reason === 'nomodem') {
+				msg = _('No modem connected');
+			} else if (st.reason === 'unsupported') {
+				msg = _('eSIM management is unavailable');
+			} else if (st.reason === 'nolpac') {
 				msg = _('eSIM management needs the lpac package, which is not installed. Install the lpac build for your platform - see the app README.');
 			} else if (st.reason === 'mm_owns') {
 				msg = _('This modem is managed by ModemManager, and its control channel belongs to MM. Opening a second eSIM session on the same channel can crash the modem firmware (seen live on T99W175 - the modem reboots). To manage eSIM, enable "Hide from ModemManager" in the modem settings (or switch the interface protocol), then come back here.');
@@ -486,7 +530,7 @@ return view.extend({
 		notif.node.style.display = 'none';
 		notif.node.id = 'esim-notif-sec';
 		this._notifSec = notif;
-		var side = E('div', { 'class': 'tg-esim-side' }, [ notif.node, this.renderSettings() ]);
+		var side = E('div', { 'class': 'tg-esim-side' }, (L.env && L.env.desktop) ? [ notif.node ] : [ notif.node, this.renderSettings() ]);
 
 		return E('div', { 'class': 'cbi-map tg-esim', 'id': 'esim-section' }, [
 			head,
@@ -535,7 +579,7 @@ return view.extend({
 			if (saved.slot !== 'auto') { parts.push(slotLabels[saved.slot] || saved.slot); }
 			sec.setSummary(parts.length ? parts.join(' · ') : _('all automatic'));
 		};
-		L.resolveDefault(fs.exec_direct(ESIM, [ 'getslot' ]), '').then(function(out) {
+		L.resolveDefault(esimDirect([ 'getslot' ]), '').then(function(out) {
 			try { saved.slot = String(JSON.parse(out).slot || 'auto'); slotW.setValue(saved.slot); } catch (e) {}
 			paintSum();
 		});
@@ -558,21 +602,21 @@ return view.extend({
 
 		sec = collapsibleSection('esimset', _('Settings'), [
 			row(_('Download transport (ES9+)'), sel, function() {
-				return fs.exec_direct(ESIM, [ 'sethttp', selW.getValue() ]).then(function() {
+				return esimDirect([ 'sethttp', selW.getValue() ]).then(function() {
 					saved.http = selW.getValue(); paintSum();
 					ui.addNotification(null,
 						E('p', _('Download transport saved')), 'info');
 				});
 			}, _('How lpac talks to the operator server (SM-DP+). "Auto" uses the bridge when available. The bridge reaches SM-DP+ servers that present GSMA CI certificates, which the built-in curl cannot handle on mbedTLS builds, and it verifies the certificate.')),
 			row(_('eUICC access (APDU)'), apduSel, function() {
-				return fs.exec_direct(ESIM, [ 'setapdu', apduW.getValue() ]).then(function() {
+				return esimDirect([ 'setapdu', apduW.getValue() ]).then(function() {
 					saved.apdu = apduW.getValue(); paintSum();
 					ui.addNotification(null,
 						E('p', _('eUICC access saved')), 'info');
 				});
 			}, _('How lpac reaches the eSIM chip. "Auto" picks AT for serial modems (FM350) and QMI/MBIM for modems driven over cdc-wdm. Set QMI/MBIM manually for Qualcomm modems (T99W175 / MV31-W / DW5930e) whose eUICC is not reachable over AT.')),
 			row(_('eUICC slot'), slotSel, function() {
-				return fs.exec_direct(ESIM, [ 'setslot', slotW.getValue() ]).then(function() {
+				return esimDirect([ 'setslot', slotW.getValue() ]).then(function() {
 					saved.slot = slotW.getValue(); paintSum();
 					ui.addNotification(null,
 						E('p', _('eUICC slot saved — refresh the profile list')), 'info');
@@ -702,7 +746,7 @@ return view.extend({
 		ui.showModal(_('Add eSIM profile'), [
 			E('p', { 'class': 'spinning' }, _('Checking internet access...')),
 		]);
-		L.resolveDefault(fs.exec_direct(ESIM, [ 'netcheck', code ]), '').then(function(out) {
+		L.resolveDefault(esimDirect([ 'netcheck', code ]), '').then(function(out) {
 			var nc = {}; try { nc = JSON.parse(out || '{}'); } catch (e) {}
 			if (!nc.net) {
 				ui.hideModal();
@@ -752,7 +796,7 @@ return view.extend({
 			window.setTimeout(function() { self._pollProgress(box); }, 1200);
 			return;
 		}
-		L.resolveDefault(fs.exec_direct(ESIM, [ 'progress' ]), '').then(function(out) {
+		L.resolveDefault(esimDirect([ 'progress' ]), '').then(function(out) {
 			var s = out || '';
 			if (s.indexOf('"type":"progress"') >= 0 || !self._dlLog) {
 				if (s.indexOf('"message":"busy"') < 0) { self._dlLog = s; }
@@ -893,7 +937,7 @@ return view.extend({
 		]);
 		self._dlActive = true; self._dlLog = '';
 		var pollResult = function(tries) {
-			return L.resolveDefault(fs.exec_direct(ESIM, [ 'download-status' ]), '').then(function(out) {
+			return L.resolveDefault(esimDirect([ 'download-status' ]), '').then(function(out) {
 				var s = String(out || '');
 				if (s.indexOf('"dlstate"') >= 0 || !s.trim()) {
 					if (tries > 260) { return '{"type":"lpa","payload":{"code":-1,"message":"timeout","data":""}}'; }
@@ -904,10 +948,10 @@ return view.extend({
 				return s;
 			});
 		};
-		var dl = L.resolveDefault(fs.exec_direct(ESIM, [ 'progress', 'reset' ]), '')
+		var dl = L.resolveDefault(esimDirect([ 'progress', 'reset' ]), '')
 			.then(function() {
 				self._pollProgress(box);
-				return fs.exec_direct(ESIM, [ 'download-bg', code ]);
+				return esimDirect([ 'download-bg', code ]);
 			})
 			.then(function() { return pollResult(0); });
 		var showFail = function(human, tech) {
@@ -958,6 +1002,7 @@ return view.extend({
 			}
 			if (inp) { inp.value = ''; }
 			ui.hideModal();
+			if (L.env && L.env.desktop) { return releaseDesktop(); }
 			modemtabs.setBusy('#esim-section',
 				_('Profile added. The modem is restarting to apply it - up to a minute…'), 240000, 90);
 			if (!(j && j.payload && j.payload.reset == 1)) {
@@ -1115,7 +1160,7 @@ function renderProfiles(list) {
 }
 
 function fetchNotifications() {
-	return fs.exec_direct(ESIM, [ 'notifications' ]).then(function(out) {
+	return esimDirect([ 'notifications' ]).then(function(out) {
 		var j = parseLpa(out);
 		return (lpaOk(j) && j.payload && Array.isArray(j.payload.data)) ? j.payload.data : [];
 	}).catch(function() { return []; });
@@ -1165,7 +1210,7 @@ function renderNotifications(list) {
 }
 function esimNotifFlush() {
 	modemtabs.setBusy('#esim-section', _('Sending notifications\u2026'), 90000, 15);
-	fs.exec_direct(ESIM, [ 'flush' ]).then(function(out) {
+	esimDirect([ 'flush' ]).then(function(out) {
 		var j = parseLpa(out);
 		modemtabs.clearBusy();
 		if (!lpaOk(j)) { notify(false, null, _('Notification action failed: %s').format(lpaFail(j))); }
@@ -1177,7 +1222,7 @@ function esimNotifFlush() {
 function esimNotifAction(action, seq) {
 	modemtabs.setBusy('#esim-section',
 		action === 'process' ? _('Sending notification\u2026') : _('Removing notification\u2026'), 60000, 15);
-	fs.exec_direct(ESIM, [ 'notif', action, String(seq) ]).then(function(out) {
+	esimDirect([ 'notif', action, String(seq) ]).then(function(out) {
 		var j = parseLpa(out);
 		modemtabs.clearBusy();
 		if (!lpaOk(j)) { notify(false, null, _('Notification action failed: %s').format(lpaFail(j))); }
@@ -1187,7 +1232,7 @@ function esimNotifAction(action, seq) {
 function esimOp(verb, iccid, name) {
 	modemtabs.setBusy('#esim-section', _('Applying eSIM operation...'), 60000, 15);
 	var attempt = function(tries) {
-	fs.exec_direct(ESIM, [ verb, iccid ]).then(function(out) {
+	esimDirect([ verb, iccid ]).then(function(out) {
 		var j = parseLpa(out);
 		var ok = lpaOk(j);
 		if (!ok && lpaMsg(j) === 'busy' && tries < 12) {
@@ -1195,6 +1240,7 @@ function esimOp(verb, iccid, name) {
 			return;
 		}
 		if (ok && (verb == 'enable' || verb == 'disable')) {
+			if (L.env && L.env.desktop) { return releaseDesktop(); }
 			modemtabs.setBusy('#esim-section', verb == 'enable'
 				? _('Profile enabled. The modem is restarting to apply it - up to a minute…')
 				: _('Profile disabled. The modem is restarting to apply it - up to a minute…'),
@@ -1213,7 +1259,7 @@ function esimOp(verb, iccid, name) {
 						'style': 'margin-left:.7em;font-size:92%;opacity:.7'
 					}, _('Updating the profile list...')));
 				}
-				L.resolveDefault(fs.exec_direct(ESIM, [ 'recheck' ]), '')
+				L.resolveDefault(esimDirect([ 'recheck' ]), '')
 					.then(function() { return _viewReloadFor(120000); })
 					.then(function(done) {
 						var up = document.getElementById('esim-updating');

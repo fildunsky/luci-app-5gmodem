@@ -1,0 +1,452 @@
+"""Direct USB data interfaces that expose the installed web-API modem profiles."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import lru_cache
+from hashlib import sha256
+from ipaddress import IPv4Address
+import json
+import os
+from pathlib import Path
+import re
+from shutil import which
+from signal import SIGKILL
+from subprocess import Popen, PIPE, DEVNULL, SubprocessError, TimeoutExpired
+import sys
+from tempfile import TemporaryDirectory
+from threading import RLock, Thread
+from time import monotonic, sleep
+
+from profile_catalog import model_alias, shell_functions
+from profile_bands import shared_view
+from profile_runtime import run_profile
+import usb_at
+import usb_sms
+from radio_common import RES
+from web_net import ipv4
+
+DRIVER = Path(__file__).with_name('web-profile.sh')
+
+
+@lru_cache(maxsize=1)
+def vendors():
+    match = re.search(r'^_HILINK_VENDORS="([0-9a-f ]+)"$', (RES / 'listmodems.sh').read_text(), re.M)
+    return frozenset(match[1].split()) if match else frozenset()
+
+
+@lru_cache(maxsize=1)
+def hybrid_ids():
+    """OpenWrt selects the web backend even if the stick also exposes AT/ADB."""
+    rules, = shell_functions((RES / 'lib.sh').read_text(), ('hl_web_metrics',))
+    return frozenset(re.findall(r'[0-9a-f]{4}:[0-9a-f]{4}', rules))
+
+
+def web_first(bus, root=Path('/sys/bus/usb/devices')):
+    if not re.fullmatch(r'[0-9]+-[0-9.]+', bus):
+        return False
+    try:
+        device = root / bus
+        vidpid = ':'.join((device / key).read_text().strip() for key in ('idVendor', 'idProduct'))
+        return vidpid in hybrid_ids() and any(device.glob('*:*/net/*'))
+    except OSError:
+        return False
+
+
+@lru_cache(maxsize=1)
+def shared_driver():
+    lib = (RES / 'lib.sh').read_text()
+    source = (RES / 'hilink.sh').read_text()
+    # Do not run OpenWrt init, hotplug or command dispatch on a Linux host.
+    start = source.index('_hl_path()')
+    end = source.index('\nif [ "$2" = mt60 ]', start)
+    helpers = '\n'.join(shell_functions(lib, ('sig_percent', 'opname_brand', 'operator_clean', 'opname_pretty', 'uptime_s')))
+    return (helpers + '\n' + source[start:end]).replace('/usr/share/5gmodem/', '$RES/').replace('/tmp/5gmodem/', './')
+
+
+@dataclass(frozen=True)
+class USBPanel:
+    bus: str
+    number: str
+    vidpid: str
+    interface: str
+    address: str
+
+    @property
+    def key(self):
+        return 'web_' + self.bus + '_' + self.number
+
+
+def gateway(interface, local, routes):
+    for line in routes:
+        fields = line.split()
+        if len(fields) >= 4 and fields[0] == interface and fields[1] == '00000000' and int(fields[3], 16) & 3 == 3:
+            return IPv4Address(bytes.fromhex(fields[2])[::-1])
+    if local.network.prefixlen == 24:
+        return local.network.network_address + 1
+
+
+def panels(exclude=(), root=Path('/sys/class/net'), route=Path('/proc/net/route')):
+    if not which('curl') or not (RES / 'hilink.sh').is_file():
+        return
+    try:
+        routes = route.read_text().splitlines()[1:]
+    except OSError:
+        return
+    for interface in root.glob('*'):
+        try:
+            dev = (interface / 'device').resolve(strict=True)
+            if (dev / 'driver').resolve().name not in ('cdc_ether', 'cdc_ncm', 'rndis_host', 'huawei_cdc_ncm'):
+                continue
+            usb = dev.parent
+            if usb.name in exclude or not re.fullmatch(r'[0-9]+-[0-9.]+', usb.name):
+                continue
+            vendor = (usb / 'idVendor').read_text().strip()
+            product = (usb / 'idProduct').read_text().strip()
+            if vendor not in vendors() and vendor != '15a9':
+                continue
+            if not re.fullmatch('[a-f0-9]{4}', product):
+                continue
+            if any(usb.glob('*:*/usbmisc/cdc-wdm*')):
+                continue
+            if vendor + ':' + product not in hybrid_ids() and any(usb.glob('*:*/ttyUSB*')):
+                continue
+            number = (usb / 'devnum').read_text().strip()
+            if not number.isdecimal() or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', interface.name):
+                continue
+            local = ipv4(interface.name)
+            peer = gateway(interface.name, local, routes)
+            if (peer and peer in local.network and peer.is_private and not peer.is_loopback and
+                    peer not in (local.ip, local.network.broadcast_address, local.network.network_address)):
+                yield USBPanel(usb.name, number, vendor + ':' + product, interface.name, str(peer))
+        except (OSError, ValueError):
+            continue
+
+
+class WebModem:
+    def __init__(self, panel):
+        self.panel = panel
+        self.lock = RLock()
+        self.closed = False
+        self.at_ready = False
+        self.work = TemporaryDirectory(prefix='5gm-usb-')
+        (Path(self.work.name) / 'shared.sh').write_text(shared_driver())
+        self.huawei = not panel.vidpid.startswith(('19d2:', '15a9:')) and panel.vidpid != '1076:8002'
+        self.zte = panel.vidpid.startswith('19d2:') and panel.vidpid != '19d2:0565'
+        self.stamp = 0
+        self.sample = self.pending = None
+        self.band_result = dict(state='none')
+        self.next_poll = 0
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.work.cleanup()
+
+    def run(self, action, *args, login=None):
+        with self.lock:
+            p = self.panel
+            if self.closed or p not in panels():
+                raise ValueError('USB-модем отключён')
+            env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C.UTF-8', RES=str(RES),
+                       PYTHON=sys.executable, USB_ID=p.vidpid, USB_PATH=p.bus, USB_INTERFACE=p.interface,
+                       PEER=p.address, WEB_API='zte' if self.zte else 'hilink')
+            if action == 'metrics' and p.vidpid in hybrid_ids():
+                env.update(usb_at.sample(p))
+                self.at_ready = bool(env.get('PROFILE_PORT'))
+            process = Popen(['/bin/sh', str(DRIVER), action, *args], env=env, cwd=self.work.name,
+                            text=True, errors='replace', stdin=PIPE, stdout=PIPE, stderr=DEVNULL,
+                            start_new_session=True)
+            try:
+                output, _ = process.communicate(login, timeout=44 if action == 'ussd' else 16)
+            except TimeoutExpired:
+                try:
+                    os.killpg(process.pid, SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                raise ValueError('USB-модем не ответил') from None
+            if process.returncode:
+                raise ValueError('Операция недоступна на USB-модеме')
+            return output.strip()
+
+    def login(self, user, password):
+        if (not (self.huawei or self.zte) or not user or not all(isinstance(s, str) and len(s) <= 512 and not re.search(r'[\r\n\x00]', s)
+                                for s in (user, password))):
+            raise ValueError('Проверьте логин и пароль модема')
+        if self.run('login', login=user+'\n'+password+'\n') != 'ok':
+            raise ValueError('Проверьте логин и пароль модема')
+        self.next_poll = 0
+
+    def messages(self):
+        rows = []
+        for box in ('in','out'):
+            data = json.loads(self.run('smsread', box))
+            if not isinstance(data.get('msg'), list):
+                raise ValueError('Не удалось получить SMS из панели модема')
+            for entry in data['msg']:
+                index = int(entry['index'])
+                signature = sha256(json.dumps([box,entry['sender'],entry['timestamp'],entry['content']]).encode()).hexdigest()
+                rows.append(dict(id=f'{signature}/{index}', number=entry['sender'], time=entry['timestamp'],
+                                 text=entry['content'], outgoing=box=='out'))
+        return rows
+
+    def dispatch(self, operation, data):
+        if not (self.huawei or self.zte):
+            raise ValueError('Unsupported USB panel operation')
+        with self.lock:
+            if operation == 'at.send':
+                if self.closed or self.applying or not self.at_ready or self.panel not in panels():
+                    raise ValueError('AT-порт недоступен.')
+                return {'text': usb_at.manual(self.panel, data['command'])}
+            if operation == 'modem.restart':
+                return {'success': self.run('restart') == 'OK'}
+            if operation in ('sms.list', 'sms.import'):
+                if operation == 'sms.list':
+                    try:
+                        return self.messages()
+                    except ValueError:
+                        if not self.zte or not usb_at.sms_enabled(self.panel.vidpid):
+                            raise
+                if self.closed or self.panel not in panels() or not self.zte:
+                    raise ValueError('USB SMS unavailable')
+                return usb_sms.read(self.panel, include_new=operation == 'sms.import')
+            if operation == 'sms.send' and re.fullmatch(r'\+?[0-9]{3,24}',data['number']) and 0 < len(data['text']) <= 8192:
+                reply = json.loads(self.run('smssend',data['number'],data['text']))
+            elif operation == 'sms.delete':
+                index = data['id'].rsplit('/',1)[-1]
+                matches = [r['id'] for r in self.messages() if r['id'].endswith('/' + index)]
+                if matches != [data['id']] or not index.isdecimal():
+                    raise ValueError('Список SMS изменился')
+                reply = json.loads(self.run('smsdel',index))
+            elif self.huawei and operation == 'ussd.start' and re.fullmatch(r'[0-9*+#]{1,160}',data['code']):
+                reply = json.loads(self.run('ussd',data['code']))
+                if reply.get('success'):
+                    return {'text':reply['content']}
+            else:
+                raise ValueError('Unsupported USB panel operation')
+            if not reply.get('success'):
+                raise ValueError('Модем не подтвердил операцию')
+            return reply
+
+    def read(self):
+        p = self.panel
+        row = json.loads(self.run('metrics'))
+        if not isinstance(row, dict) or row.get('backend') != 'hilink':
+            return None
+        if not (row.get('modem') or row.get('imei') or row.get('conn_status') or row.get('operator_name')):
+            return None
+        name = model_alias(row.get('modem') or 'HiLink', 'usb/' + p.vidpid.replace(':',''))
+        controls = self.huawei or self.zte
+        capabilities = ['sms_read', 'sms_write', 'restart', 'web_access'] if controls else []
+        if self.huawei:
+            capabilities.extend(['ussd', 'bands'])
+        if self.at_ready and controls:
+            capabilities.append('at')
+        row.update(path=p.key, modem=name, onbus='1', vidpid=p.vidpid, iface=p.interface,
+                   iface_proto='dhcp', no_at='0' if 'at' in capabilities else '1', bus_path=p.bus, can_restart=controls,
+                   hl_modes='1' if controls else '0', can_debug=False)
+        signal = row.get('signal')
+        link = dict(interface=p.interface, ipv4=row.get('ipaddr'))
+        for field in ('rx_bytes', 'tx_bytes', 'conn_time_sec'):
+            value = str(row.get(field, ''))
+            if re.fullmatch(r'[0-9]{1,20}', value):
+                link['seconds' if field == 'conn_time_sec' else field] = int(value)
+        values = {k: row[k] for k in ('csq','rssi','rsrp','rsrq','sinr') if row.get(k)}
+        connected = row.get('registration') in ('1','5')
+        return dict(id=p.key, transport='hilink', name=name, bus_path=p.bus, connection=link,
+                    statistics_id='web:' + p.bus + ':' + p.vidpid, details=dict(usb_id=p.vidpid),
+                    mode=row.get('mode'), operator=row.get('operator_name'),
+                    state='connected' if connected else 'searching',
+                    signal=int(signal) if str(signal).isdigit() else None,
+                    capabilities=capabilities,
+                    metrics={'values':values}, luci=row)
+
+    @property
+    def applying(self):
+        return self.band_result['state'] == 'pending'
+
+    def _apply_lte(self, masks, args):
+        # Called with the per-panel lock held. Publish immutable snapshots so
+        # LuCI can poll applyresult while the profile owns the USB function.
+        wanted = usb_at.target(masks, args)
+        ident = str(monotonic())
+        if wanted == usb_at.selection(masks)[1]:
+            self.band_result = dict(id=ident, state='done', failed=[])
+            return self.band_result
+
+        def worker():
+            failed = [dict(what='lte', why='rejected')]
+            try:
+                with self.lock:
+                    if not self.closed and self.panel in panels():
+                        usb_at.apply_bands(self.panel, masks, args)
+                        failed = []
+            except (OSError, ValueError, SubprocessError):
+                pass
+            finally:
+                self.next_poll = 0
+                self.band_result = dict(id=ident, state='done', failed=failed)
+
+        result = dict(id=ident, state='pending', busy=True)
+        self.band_result = result
+        try:
+            Thread(target=worker, name='usb-lte', daemon=False).start()
+        except RuntimeError:
+            self.band_result = dict(state='none')
+            raise
+        return result
+
+    def bands(self, action, args):
+        if not (self.huawei or self.zte):
+            return {}
+        if action == 'applyresult':
+            return self.band_result
+        if self.applying and action in ('json', 'jsonrefresh', 'mgmtjson'):
+            return dict(pending=True)
+        if self.applying:
+            raise ValueError('LTE change in progress')
+        with self.lock:
+            if self.applying:
+                raise ValueError('LTE change in progress')
+            if action == 'setmode' and (len(args) != 1 or args[0] not in ('1','2','4','8')):
+                raise ValueError('Unsupported radio mode')
+            current = None
+            if self.zte and usb_at.mode_profile(self.panel.vidpid):
+                if self.closed or self.panel not in panels():
+                    raise ValueError('USB-модем отключён')
+                try:
+                    current = usb_at.mode(self.panel, args[0] if action == 'setmode' else '')
+                except (ValueError, OSError):
+                    if action == 'setmode':
+                        raise
+                    # A busy AT endpoint is not evidence that Auto is active.
+                    current = ''
+                if current and action == 'setmode':
+                    return 'ok'
+            if current is None:
+                current = self.run('getmode')
+            if action == 'getmode':
+                return current
+            if action == 'setmode':
+                if not json.loads(self.run(action,args[0])).get('success') or self.run('getmode') != args[0]:
+                    raise ValueError('Modem did not confirm mode')
+                return 'ok'
+            def numbers(command):
+                try:
+                    raw = self.run(command)
+                except ValueError:
+                    return []
+                return sorted({int(x) for x in raw.split() if re.fullmatch(r'[1-9][0-9]{0,3}',x)})
+            data = dict(currentmode=current, modes=[dict(id=i,label=t) for i,t in
+                                                    [('1','Auto'),('8','2G'),('2','3G'),('4','4G')]])
+            if self.zte:
+                if self.panel.vidpid in hybrid_ids() and usb_at.interface_for(self.panel.vidpid) is not None:
+                    # A transient USB timeout must not turn a band-capable
+                    # modem into a mode-only one on the first page load.
+                    for attempt in range(2):
+                        if attempt:
+                            sleep(0.1)
+                        masks = usb_at.sample(self.panel, bands=True)
+                        if not all(name in masks for name in usb_at.BANDS.values()):
+                            continue
+                        def query(cmd):
+                            return masks.get(usb_at.BANDS.get(cmd.upper()))
+                        raw = run_profile('usb/' + self.panel.vidpid.replace(':', ''), query, bands=True)
+                        if raw.get('enabled') and raw.get('supported'):
+                            data = dict(shared_view(raw), mode_writable=True, **data)
+                            if usb_at.band_writer(self.panel.vidpid):
+                                try:
+                                    usb_at.selection(masks)
+                                except ValueError:
+                                    break
+                                data.pop('readonly', None)
+                                if action == 'setall':
+                                    return self._apply_lte(masks, tuple(args))
+                            break
+                if action == 'setall':
+                    raise ValueError('Bands unavailable')
+                if not data.get('supported'):
+                    data['nobandctl'] = 1
+                return dict(source='vendor',bands=data) if action == 'mgmtjson' else data
+            groups = {'lte':'', '3g':'3g', '2g':'2g'}
+            for suffix in groups.values():
+                possible = numbers('supbands'+suffix)
+                if possible:
+                    data['supported'+suffix] = [dict(band=x) for x in possible]
+                    data['enabled'+suffix] = numbers('getbands'+suffix)
+            if action != 'setall':
+                if not any(data.get('supported'+suffix) for suffix in groups.values()):
+                    data['nobandctl'] = 1
+                return dict(source='vendor',bands=data) if action == 'mgmtjson' else data
+            targets = {}
+            for arg in args:
+                key, _, raw = arg.partition('=')
+                suffix = groups.get(key)
+                if suffix is None or suffix in targets:
+                    raise ValueError('Invalid band group')
+                available = {x['band'] for x in data.get('supported'+suffix,())}
+                if raw == 'default':
+                    chosen = available
+                elif re.fullmatch(r'[1-9][0-9]{0,3}( [1-9][0-9]{0,3}){0,255}',raw):
+                    chosen = set(map(int,raw.split()))
+                else:
+                    raise ValueError('Invalid bands')
+                if not chosen or not chosen <= available or not data.get('enabled'+suffix):
+                    raise ValueError('Unsupported bands')
+                targets[suffix] = (raw,chosen)
+            if not targets:
+                raise ValueError('No bands specified')
+            for suffix,(raw,chosen) in targets.items():
+                if chosen != set(data['enabled'+suffix]):
+                    if not json.loads(self.run('setbands'+suffix,raw)).get('success') or (
+                            set(numbers('getbands'+suffix)) != chosen):
+                        raise ValueError('Modem did not confirm bands')
+            return dict(id=str(monotonic()), state='done', failed=[])
+
+
+class WebModems:
+    """Discover each USB panel independently. Never block MM polling on HTTP."""
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='usb-panel')
+        self.modems = {}
+
+    def device(self, item):
+        modem = self.modems.get(item['id'])
+        if not modem or modem.panel not in panels():
+            raise ValueError('USB-модем отключён')
+        return modem
+
+    def read(self, occupied):
+        found = {p.key:p for p in panels(occupied)}
+        for key, old in list(self.modems.items()):
+            if old.panel != found.get(key):
+                del self.modems[key]
+                if old.pending:
+                    old.pending.cancel()
+                self.pool.submit(old.close)
+        result = []
+        now = monotonic()
+        for key,panel in found.items():
+            if key not in self.modems:
+                self.modems[key] = WebModem(panel)
+            modem = self.modems[key]
+            if modem.pending and modem.pending.done():
+                try:
+                    modem.sample = modem.pending.result()
+                except (ValueError, OSError):
+                    modem.sample = None
+                modem.pending = None
+                modem.stamp = now
+                modem.next_poll = now if modem.sample else now + 30
+            if not modem.applying and not modem.pending and now >= modem.next_poll:
+                modem.pending = self.pool.submit(modem.read)
+            if modem.sample and now - modem.stamp < 25:
+                result.append(modem.sample)
+        return result
+
+    def close(self):
+        for modem in self.modems.values():
+            if modem.pending:
+                modem.pending.cancel()
+        self.pool.shutdown(wait=True, cancel_futures=False)
+        for modem in self.modems.values():
+            modem.close()

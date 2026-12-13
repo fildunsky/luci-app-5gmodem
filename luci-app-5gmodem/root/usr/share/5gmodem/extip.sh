@@ -5,17 +5,9 @@ CACHE="/tmp/5gmodem/extip.json"
 LOCK="/tmp/5gmodem/extip.lock"
 DEV=""
 
-URL4_DEFAULT="http://ip-api.com/line/?fields=countryCode,query"
-URL6_DEFAULT="https://api6.ipify.org"
-CCURL_DEFAULT="http://ip-api.com/line/{ip}?fields=countryCode"
+. /usr/share/5gmodem/extip-common.sh
 TTL_DEFAULT=300
 TMO=7
-
-_u() { uci -q get "5gmodem.@5gmodem[0].$1"; }
-
-_url4() { _v=$(_u extip_url);    [ -n "$_v" ] || _v=$(_u speedtest_ip_url); [ -n "$_v" ] || _v="$URL4_DEFAULT"; printf '%s' "$_v"; }
-_url6() { _v=$(_u extip_url6);   [ -n "$_v" ] || _v="$URL6_DEFAULT"; printf '%s' "$_v"; }
-_ccurl() { _v=$(_u extip_cc_url); [ -n "$_v" ] || _v=$(_u speedtest_cc_url); [ -n "$_v" ] || _v="$CCURL_DEFAULT"; printf '%s' "$_v"; }
 
 _now() { read -r _n _ < /proc/uptime; printf '%s' "${_n%%.*}"; }
 
@@ -61,30 +53,37 @@ _has_v6() {
 	[ -n "$(ip -6 -o addr show dev "$DEV" scope global 2>/dev/null | head -1)" ]
 }
 
-_parse4() {
-	printf '%s' "$1" | grep -oE '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' \
-		| grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' \
-		| awk -F. '$1<=255&&$2<=255&&$3<=255&&$4<=255 && $1!=0&&$1!=10&&$1!=127&&$1<224 && !($1==169&&$2==254) && !($1==172&&$2>=16&&$2<=31) && !($1==192&&$2==168) && !($1==100&&$2>=64&&$2<=127) {print; exit}'
-}
-
 _parse6() {
-	printf '%s' "$1" | grep -oE '([0-9a-fA-F]{1,4}:){2,7}(:|[0-9a-fA-F]{1,4})(:[0-9a-fA-F]{1,4})*' \
-		| head -1
-}
-
-_parsecc() {
-	_c=$(printf '%s\n' "$1" | grep -oE '^[A-Za-z][A-Za-z]$' | head -1)
-	[ -n "$_c" ] || _c=$(printf '%s' "$1" \
-		| grep -oiE '"country_?code"[ :]*"[A-Za-z][A-Za-z]"' \
-		| grep -oE '[A-Za-z][A-Za-z]"$' | tr -d '"' | head -1)
-	printf '%s' "$_c" | tr 'a-z' 'A-Z'
+	# Check the entire token. Matching just a prefix loses the suffix after ::.
+	printf '%s\n' "$1" | awk '
+	function groups(part,    n,i,a) {
+		if (part == "") return 0
+		if (part ~ /^:|:$/) return -1
+		n=split(part,a,":")
+		for (i=1;i<=n;i++)
+			if (length(a[i])>4 || a[i] !~ /^[0-9a-fA-F]+$/) return -1
+		return n
+	}
+	function valid(ip,    pos,left,right) {
+		pos=index(ip,"::")
+		if (!pos) return groups(ip)==8
+		left=groups(substr(ip,1,pos-1))
+		right=groups(substr(ip,pos+2))
+		return left>=0 && right>=0 && left+right<8
+	}
+	{
+		n=split($0,fields,/[^[:alnum:]:.]+/)
+		for (i=1;i<=n;i++)
+			if (fields[i] ~ /:/ && valid(fields[i])) { print fields[i]; exit }
+	}'
 }
 
 _fetch() {
 	_fu="$1"; _ff="$2"; _fa="$3"
 	case "$_fu" in http://*|https://*) ;; *) return 1 ;; esac
 	if command -v curl >/dev/null 2>&1; then
-		set -- -"$_ff" -s -L --max-time "$TMO"
+		set -- -"$_ff" -fsL --max-time "$TMO"
+		case "$_fu" in https://*) set -- "$@" --proto-redir '=https' ;; esac
 		[ -n "$DEV" ] && set -- "$@" --interface "$DEV"
 		[ -n "$_fa" ] && set -- "$@" -A "$_fa"
 		case "$_fu" in *-internet.yandex.net/*) set -- "$@" -H "Origin: https://yandex.ru" ;; esac
@@ -114,7 +113,7 @@ _refresh() {
 	if [ -n "$URL4" ]; then
 		_o=$(_fetch "$URL4" 4 "$UA")
 		IP4=$(_parse4 "$_o")
-		CC=$(_parsecc "$_o")
+		[ -z "$IP4" ] || CC=$(_parsecc "$_o")
 		[ -n "$IP4" ] && SRC4=$(_host "$URL4")
 	fi
 	if [ -z "$CC" ] && [ -n "$IP4" ]; then
@@ -127,7 +126,7 @@ _refresh() {
 		_o6=$(_fetch "$URL6" 6 "$UA")
 		IP6=$(_parse6 "$_o6")
 		[ -n "$IP6" ] && SRC6=$(_host "$URL6")
-		[ -n "$CC" ] || CC=$(_parsecc "$_o6")
+		[ -z "$IP6" ] || [ -n "$CC" ] || CC=$(_parsecc "$_o6")
 	fi
 
 	_write "$(printf '{"enabled":1,"dev":"%s","ip":"%s","ip6":"%s","cc":"%s","src":"%s","src6":"%s","ts":%s,"rk":"%s"}' \
@@ -184,7 +183,7 @@ probe)
 	if [ "$_pf" = 6 ]; then _pi=$(_parse6 "$_po"); else _pi=$(_parse4 "$_po"); fi
 	_pc=$(_parsecc "$_po")
 	if [ -z "$_pc" ] && [ -n "$_pi" ] && [ "$_pf" = 4 ]; then
-		_pcu=$(_ccurl)
+		_pcu="$5"; [ -n "$_pcu" ] || _pcu=$(_ccurl)
 		[ -n "$_pcu" ] && _pc=$(_parsecc "$(_fetch "$(printf '%s' "$_pcu" | sed "s|{ip}|$_pi|g")" 4 "$_pa")")
 	fi
 	if [ -n "$_pi" ]; then
@@ -195,7 +194,7 @@ probe)
 	fi
 	;;
 *)
-	echo "Usage: $0 get [iface] | now [iface] | flush | probe <url> [4|6] [ua]" >&2
+	echo "Usage: $0 get [iface] | now [iface] | flush | probe <url> [4|6] [ua] [country-url]" >&2
 	exit 1
 	;;
 esac

@@ -218,7 +218,7 @@ function collapsible(key, titleText, content, defOpen) {
 var pageModemPath = '';
 
 return view.extend({
-	load: function() { return fresh.check(40121, [ modemtabs, mutil ]); },
+	load: function() { return fresh.check(40200, [ modemtabs, mutil ]); },
 
 	render: function() {
 		loadCss();
@@ -235,7 +235,7 @@ return view.extend({
 		var st = {
 			interval: parseFloat(LS.g('interval', '2')) || 2,
 			cells: LS.gj('celllog', []), target: LS.gj('target', null),
-			page: 0, pageSize: 15, hist: [], t: 0, lastSinr: null, online: true, timer: null, foreignN: 0
+			page: 0, pageSize: 15, hist: [], t: 0, lastSample: null, lastSinr: null, online: true, timer: null, foreignN: 0
 		};
 		// A damaged log in localStorage must not break the page (renderTable calls sinr.toFixed).
 		st.cells = (Array.isArray(st.cells) ? st.cells : []).filter(function(c) { return c && typeof c.sinr === 'number'; });
@@ -562,8 +562,17 @@ return view.extend({
 				return;
 			}
 			st.foreignN = 0;
-			qualSetMode(j.mode);
 			var sinr = sinrUnmeasured(j.sinr, j.rsrq) ? NaN : parseFloat(j.sinr), rsrp = parseInt(j.rsrp, 10), rsrq = parseInt(j.rsrq, 10);
+			// Web polls the last shared sample. Several refreshes can refer to
+			// the same reading, especially with a half-second refresh interval.
+			var sample = L.env.standalone && Number(j.ts) > 0 ? j.path + '/' + j.ts : null;
+			if (sample && sample === st.lastSample) {
+				// Sound can be re-enabled before the next measurement.
+				if (au.on && !isNaN(sinr)) { geiger(sinr); tone(rsrp); }
+				return;
+			}
+			st.lastSample = sample;
+			qualSetMode(j.mode);
 			var rssiRaw = (j.rssi != null && j.rssi !== '') ? j.rssi : '';
 			var online = !isNaN(rsrp) || !isNaN(sinr) || !!(j.modem && j.modem.length > 1);
 			st.online = online;
@@ -607,7 +616,12 @@ return view.extend({
 			updateRx(parseAntports(j.antports));
 			// Rebuild the table only when the log changed, not on every tick.
 			if (enb && !isNaN(sinr) && logCell(enb, pci, isNaN(rsrp) ? '-' : rsrp, sinr)) { renderTable(); }
-			if (!isNaN(sinr)) { st.t += st.interval; st.hist.push([ st.t, sinr ]); if (st.hist.length > 30) st.hist.shift(); draw(); geiger(sinr); tone(rsrp); }
+			if (!isNaN(sinr)) {
+				st.t = sample ? Number(j.ts) : st.t + st.interval;
+				st.hist.push([ st.t, sinr ]);
+				if (st.hist.length > 30) st.hist.shift();
+				draw(); geiger(sinr); tone(rsrp);
+			} else if (L.env.standalone) { stopAudio(); }
 		}
 
 		function tick() {
@@ -617,14 +631,16 @@ return view.extend({
 			st.busy = true;
 			fetchSnapshot(st.interval).then(function(j) {
 				st.busy = false;
-				if (root.isConnected && !document.hidden && j) apply(j);
+				if (!root.isConnected || document.hidden) { return; }
+				if (L.env.standalone && (!j || Number(j.age) >= 30)) { apply({}); }
+				else if (j) { apply(j); }
 			}).catch(function() { st.busy = false; });
 		}
 		function restart() { if (st.timer) clearInterval(st.timer); st.timer = setInterval(tick, st.interval * 1000); }
 
 		window.__5gmInPlaceSwitch = function(path) {
 			pageModemPath = String(path || '');
-			st.hist = []; st.lastSinr = null; st.foreignN = 0;
+			st.hist = []; st.lastSinr = null; st.lastSample = null; st.foreignN = 0;
 			draw(); tick();
 		};
 		document.addEventListener('visibilitychange', function() { if (document.hidden) stopAudio(); });

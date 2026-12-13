@@ -37,10 +37,11 @@ function tick() {
 				try { d = JSON.parse(out || '{}'); } catch (e) { return; }
 				var st = _scopes[k];
 				if (!st) { return; }
-				if ((d.ip || '') !== st.ip || (d.ip6 || '') !== st.ip6 || (d.cc || '') !== st.cc) {
+				var cc6 = d.cc6 == null ? (d.cc || '') : d.cc6;
+				if ((d.ip || '') !== st.ip || (d.ip6 || '') !== st.ip6 || (d.cc || '') !== st.cc || cc6 !== st.cc6) {
 					changed = true;
 				}
-				st.ip = d.ip || ''; st.ip6 = d.ip6 || ''; st.cc = d.cc || '';
+				st.ip = d.ip || ''; st.ip6 = d.ip6 || ''; st.cc = d.cc || ''; st.cc6 = cc6;
 				st.src = d.src || ''; st.src6 = d.src6 || '';
 			});
 	})).then(function() { if (changed) { fire(); } });
@@ -53,7 +54,7 @@ function withFlag(ip, cc) {
 }
 
 return baseclass.extend({
-	API: 40121,
+	API: 40200,
 	init: function() {
 		if (_inited) { return _inited; }
 		_inited = L.resolveDefault(uci.load('5gmodem')).then(function() {

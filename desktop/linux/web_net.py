@@ -1,0 +1,74 @@
+"""IPv4 on Linux devices. Never expose the browser UI on a wildcard address."""
+
+from fcntl import ioctl
+from http.client import HTTPConnection, HTTPException
+from ipaddress import IPv4Address, IPv4Interface
+from pathlib import Path
+import socket
+
+
+def ipv4(interface):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        def address(request):
+            return str(IPv4Address(ioctl(sock, request, interface.encode().ljust(40, b"\0"))[20:24]))
+        return IPv4Interface(address(0x8915) + "/" + address(0x891b))  # SIOCGIFADDR, SIOCGIFNETMASK
+
+
+def usb_sticks():
+    """Only consider a local USB connection with the matching product descriptor."""
+    from openstick import PRODUCT, USB_ID
+
+    for device in Path("/sys/bus/usb/devices").iterdir():
+        try:
+            def read(name):
+                return (device / name).read_text().strip()
+            if read("idVendor") + ":" + read("idProduct") != USB_ID or read("product") != PRODUCT:
+                continue
+            for net in device.glob("*/net/*"):
+                yield net.name, ipv4(net.name)
+        except OSError:
+            continue
+
+
+def stick_interface(peer):
+    for name, local in usb_sticks():
+        if peer in local.network and peer not in (local.ip, local.network.broadcast_address,
+                                                  local.network.network_address):
+            return name
+    raise ValueError("По указанному адресу не найден USB-интерфейс AI OpenStick")
+
+
+def auto_panel():
+    # A directly attached OpenStick serves its panel on the first address of its USB subnet.
+    # A nonstandard gateway can be supplied explicitly with --openstick.
+    matches = list(usb_sticks())
+    if len(matches) == 1:
+        name, local = matches[0]
+        if local.network.prefixlen == 24:
+            peer = local.network.network_address + 1
+            if peer == local.ip:
+                return None
+            client = HTTPConnection(str(peer), timeout=2)
+            try:
+                client.sock = usb_socket(name, str(peer), 2)
+                client.request("GET", "/")
+                reply = client.getresponse()
+                if reply.status == 200 and b"AI OpenStick" in reply.read(16384):
+                    return str(peer), name
+            except (HTTPException, OSError):
+                pass
+            finally:
+                client.close()
+    return None
+
+
+def usb_socket(name, peer, timeout, port=80):
+    sock = socket.socket()
+    try:
+        sock.settimeout(timeout)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode() + b"\0")
+        sock.connect((peer, port))
+        return sock
+    except OSError:
+        sock.close()
+        raise

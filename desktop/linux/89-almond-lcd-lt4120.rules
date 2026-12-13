@@ -1,3 +1,3 @@
-# This modem defaults to USB Ethernet on Almond+ Debian. Configuration 3
-# exposes its MBIM control and data interfaces to ModemManager.
-ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="9d1d", ATTR{bConfigurationValue}=="2", ATTR{bConfigurationValue}="3"
+# Select MBIM while the initial three configurations are still available.
+# The later Ethernet-only composition uses the same USB ID.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="9d1d", ATTR{bNumConfigurations}=="3", ATTR{bConfigurationValue}=="2", ATTR{bConfigurationValue}="3"

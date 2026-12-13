@@ -6,8 +6,8 @@ import re
 from subprocess import PIPE, run
 from time import monotonic
 
-RES = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
-BANDS = [tuple(map(int, row.split())) for row in (RES / "lte-earfcn.tsv").read_text().splitlines()]
+from radio_common import RES, band
+
 SIGNAL_KEYS = ("rsrp", "rsrq", "rssi", "sinr")
 DEX_COMMAND = """d=$(mktemp -d /data/local/tmp/5gmodem-desktop.XXXXXX) || exit
 trap 'rm -rf "$d"' EXIT
@@ -20,11 +20,6 @@ def number(value):
         return float(value) if "." in str(value) else int(value)
     except (ValueError, TypeError):
         return None
-
-
-def band(channel):
-    return next((f"B{index}" for low, high, index in BANDS
-                 if channel is not None and low <= channel <= high), None)
 
 
 def fields(data, *keys):

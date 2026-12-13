@@ -41,6 +41,12 @@ var callForwardSMS = rpc.declare({
 });
 
 var smsReadOnly = false;
+var smsDirect = false;
+var usbUnread = null;
+function readOnlyText() {
+	if (smsDirect && L.env.usbInbox) { return L.env.usbInbox.direct; }
+	return usbUnread != null ? L.env.usbInbox.note : _('Android SMS storage is read-only.');
+}
 // what the backend actually read: a web-API stick keeps SMS in its own memory whatever
 // sms.storage says (that choice is for AT modems), so its store comes from the status line
 var smsWeb = false, smsStoreSeen = null;
@@ -97,21 +103,28 @@ function sms_storage() {
 // Say whose memory the bar counts: with the router archive on (always on over ModemManager)
 // the numbers are the archive's, otherwise the SIM's or the modem's, as picked above the bar.
 function sms_mem_label(v, m) {
-	if (uci.get('5gmodem', 'sms', 'archive') == '1' || uci.get('5gmodem', 'sms', 'sms_via_mm') == '1') {
-		return _('Router memory: %s/%s').format(v, m);
+	if (!(Number(m) > 0) && smsStoreSeen === 'MT') { return _('Messages') + ' · ' + v; }
+	var count = function(template) {
+		return Number(m) > 0 ? template.format(v, m) : template.replace(/%s\s*\/\s*%s/, '%s').format(v);
+	};
+	if (uci.get('5gmodem', 'sms', 'archive') == '1' || smsViaMM()) {
+		return count(_('Router memory: %s/%s'));
 	}
 	if ((smsStoreSeen || sms_storage()) === 'SM') {
-		return _('SIM memory: %s/%s').format(v, m);
+		return count(_('SIM memory: %s/%s'));
 	}
-	return _('Modem memory: %s/%s').format(v, m);
+	return count(_('Modem memory: %s/%s'));
 }
 
 function sms_parse_status(res) {
+	smsDirect = !!(L.env && L.env.usbInbox && /direct:\s*1/i.test(String(res || '')));
 	smsReadOnly = /read-only:\s*1/i.test(String(res || ''));
+	var unread = L.env && L.env.usbInbox && String(res || '').match(/usb-unread:\s*(\d+)/);
+	usbUnread = unread ? Number(unread[1]) : null;
 	var wasWeb = smsWeb;
 	smsWeb = /web:\s*1/i.test(String(res || ''));
 	var sm = String(res || '').match(/Storage type:\s*([A-Z]{2})/);
-	smsStoreSeen = smsWeb && sm ? (sm[1] === 'SM' ? 'SM' : 'ME') : null;
+	smsStoreSeen = smsWeb && sm ? sm[1] : null;
 	if (smsWeb !== wasWeb && smsPaintStore) { smsPaintStore(); }
 	var u = String(res || '').match(/used:\s*(\d+)/i);
 	var t = String(res || '').match(/total:\s*(\d+)/i);
@@ -124,12 +137,14 @@ function sms_cache_key() {
 	return 'sms-last:' + s + ':' + p + ':' + (uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
 }
 function sms_cache_save(list, u, t) {
+	if (L.env && L.env.standalone) { return; }
 	try {
 		window.localStorage.setItem(sms_cache_key(),
 			JSON.stringify({ list: list, u: u, t: t, read_only: smsReadOnly }));
 	} catch (e) {}
 }
 function sms_cache_load() {
+	if (L.env && L.env.standalone) { return null; }
 	try { return JSON.parse(window.localStorage.getItem(sms_cache_key()) || 'null'); }
 	catch (e) { return null; }
 }
@@ -632,6 +647,17 @@ function isPortlessSmsModem() {
 	return isFg360SmsModem() || mutil.isOpenStick(uci, sec) || kind === 'hilink' || (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android');
 }
 
+// A saved preference may belong to a different modem. Match the protocol
+// check in smsbridge.sh before hiding the AT storage controls.
+function smsViaMM() {
+	if (uci.get('5gmodem', 'sms', 'sms_via_mm') != '1') { return false; }
+	var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	var sec = 'm_' + String(path).replace(/[^A-Za-z0-9]/g, '_');
+	var iface = uci.get('5gmodem', sec, 'network') || uci.get('5gmodem', '@5gmodem[0]', 'network');
+	var proto = (iface && uci.get('network', iface, 'proto')) || uci.get('5gmodem', sec, 'iface_proto');
+	return !proto || proto === 'auto' || mutil.isMMProto(proto);
+}
+
 // Short transport label for the header badge.
 function sms_transport() {
 	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
@@ -641,7 +667,11 @@ function sms_transport() {
 	if (isFg360SmsModem() && !uci.get('5gmodem', 'sms', 'readport')) { return 'FG360'; }
 	if (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android') { return 'Android'; }
 	if (kind === 'hilink') { return 'HiLink'; }
-	if (uci.get('5gmodem', 'sms', 'sms_via_mm') == '1') { return 'ModemManager'; }
+	if (smsViaMM()) { return 'ModemManager'; }
+	if (L.env && L.env.standalone) {
+		var proto = uci.get('5gmodem', sec, 'proto');
+		if (proto === 'mbim' || proto === 'qmi') { return proto.toUpperCase(); }
+	}
 	var port = uci.get('5gmodem', 'sms', 'readport') || '';
 	return 'sms_tool' + (port ? ' · ' + port : '');
 }
@@ -774,7 +804,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -784,7 +814,8 @@ return view.extend({
 		this._bookP = L.resolveDefault(fs.read_direct('/etc/5gmodem/modem/phonebook.user'), null);
 		return Promise.all([
 			uci.load('5gmodem'),
-			L.resolveDefault(uci.load('defmodems'))
+			L.resolveDefault(uci.load('defmodems')),
+			L.resolveDefault(uci.load('network'))
 		]);
 	},
 
@@ -913,7 +944,7 @@ return view.extend({
 		hd.memBar = E('div', { 'class': 'tg-mbar' }, E('div', { 'class': 'tg-mbar-t' }, hd.memFill));
 		hd.mem = E('div', { 'class': 'tg-sms-mem', 'id': 'msg', 'style': 'display:none' }, [ hd.memTxt, hd.memBar ]);
 
-		var viaMM = (uci.get('5gmodem', 'sms', 'sms_via_mm') == '1');
+		var viaMM = smsViaMM();
 		var stores = [];
 		var storeSeg = function() {
 			var stg = sms_storage();
@@ -1005,12 +1036,12 @@ return view.extend({
 		function paintMem(v, m) {
 			if (v == null) { hd.mem.style.display = 'none'; return; }
 			hd.mem.style.display = '';
-			if (smsReadOnly) {
+			if (smsReadOnly && !smsDirect && usbUnread == null) {
 				hd.memTxt.textContent = _('Phone storage: %s messages').format(v);
 				hd.memBar.style.display = 'none';
 				return;
 			}
-			hd.memBar.style.display = '';
+			hd.memBar.style.display = Number(m) > 0 ? '' : 'none';
 			var vn = parseInt(v) || 0, mn = parseInt(m) || 100;
 			var pc = Math.max(0, Math.min(100, Math.floor((100 / mn) * vn)));
 			hd.memTxt.textContent = sms_mem_label(v, m);
@@ -1027,7 +1058,27 @@ return view.extend({
 			return E('div', { 'class': 'tg-sms-alert tg-sms-hidem ' + kind, 'style': 'display:none' }, [ icon(name, 17), E('div', {}, [ text ]) ]);
 		};
 		var errAlert = alertBox('warn', 'warn', _('Could not read messages - will retry on the next refresh'));
-		var roAlert = alertBox('info', 'info', _('Android SMS storage is read-only.'));
+		var roAlert = alertBox('info', 'info', readOnlyText());
+		var importBtn = null;
+		if (L.env && L.env.usbInbox) {
+			importBtn = E('button', { 'class': 'btn cbi-button cbi-button-action', 'type': 'button',
+				'click': function() {
+					var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+					if (!path || !usbUnread || !window.confirm(L.env.usbInbox.confirm)) { return; }
+					importBtn.disabled = true;
+					L.resolveDefault(fs.exec_direct(BRIDGE, [ 'usb-import', 'for=' + path ]), '').then(function(out) {
+						importBtn.disabled = false;
+						if (path !== uci.get('5gmodem', '@5gmodem[0]', 'active_modem')) { return; }
+						var result;
+						try { result = JSON.parse(out); } catch (e) {}
+						if (!result || !result.imported) {
+							ui.addNotification(null, E('p', _('Could not read messages - will retry on the next refresh')), 'error');
+						}
+						doRefresh(false, true);
+					});
+				} }, L.env.usbInbox.label);
+			roAlert.appendChild(importBtn);
+		}
 
 		/* ---------- list pane ---------- */
 		var lp = {};
@@ -1374,7 +1425,7 @@ return view.extend({
 		}
 
 		function markRead(msgs) {
-			if (smsReadOnly) { return; }
+			if (smsReadOnly && !smsDirect) { return; }
 			var keys = [], idx = [];
 			msgs.forEach(function(m) {
 				if (!m.isNew) { return; }
@@ -1486,7 +1537,7 @@ return view.extend({
 			lp.selbar.style.display = (S.selMode || nSel) ? '' : 'none';
 			lp.selN.textContent = _('selected: %d').format(nSel);
 			[ lp.bRead, lp.bFwd ].forEach(function(b) { b.disabled = !nSel || S.deleting; });
-			lp.bRead.style.display = smsReadOnly ? 'none' : '';
+			lp.bRead.style.display = smsReadOnly && !smsDirect ? 'none' : '';
 			lp.bDel.style.display = smsReadOnly ? 'none' : '';
 			lp.bDel.disabled = !nSel || S.deleting || smsReadOnly;
 		}
@@ -1633,13 +1684,14 @@ return view.extend({
 				th.body.scrollTop = scroll || atBottom ? th.body.scrollHeight : keepY;
 			}
 			if (scroll && isPhone() && S.screen === 'thread') { phoneShowThread(); }
-			if (smsReadOnly) { reply.lock(_('Android SMS storage is read-only.')); }
+			if (smsReadOnly) { reply.lock(readOnlyText()); }
 			else if (d.alpha) { reply.lock(_('The sender is alphanumeric, you cannot reply to it. To write to a number, use "New SMS".')); }
 			else { reply.lock(''); }
 		}
 
 		function renderHead() {
 			var n = S.msgs.filter(function(m) { return m.isNew; }).length;
+			if (usbUnread != null) { n = usbUnread; }
 			var dn = buildDialogs().length;
 			hd.icoN.textContent = String(n);
 			hd.ico.classList.toggle('off', !n);
@@ -1650,9 +1702,15 @@ return view.extend({
 				: _('No new messages');
 			hd.badge.textContent = sms_transport();
 			// stays in place (disabled without new messages), so the buttons next to it do not jump
-			markBtns.forEach(function(b) { b.style.display = smsReadOnly ? 'none' : ''; b.disabled = !n; });
+			markBtns.forEach(function(b) { b.style.display = smsReadOnly && !smsDirect ? 'none' : ''; b.disabled = !n; });
 			writeBtns.forEach(function(b) { b.style.display = smsReadOnly ? 'none' : ''; });
 			errAlert.style.display = (S.error && S.msgs.length) ? '' : 'none';
+			if (importBtn) {
+				roAlert.querySelector('div').textContent = readOnlyText();
+				roAlert.classList.toggle('tg-sms-hidem', usbUnread == null);
+				roAlert.classList.toggle('tg-sms-usb', usbUnread != null);
+				importBtn.hidden = !usbUnread;
+			}
 			roAlert.style.display = smsReadOnly ? '' : 'none';
 		}
 
@@ -1770,7 +1828,7 @@ return view.extend({
 		var ledt = uci.get('5gmodem', 'sms', 'ledtype');
 		var led = uci.get('5gmodem', 'sms', 'smsled');
 
-		if (!portR0 && !isPortlessSmsModem() && uci.get('5gmodem', 'sms', 'sms_via_mm') != '1' && !window._smsPortNagged && (window._smsPortNagged = true)) {
+		if (!portR0 && !isPortlessSmsModem() && !smsViaMM() && !window._smsPortNagged && (window._smsPortNagged = true)) {
 			ui.addNotification(null, E('p', _('The package requires user configuration. <br /><br /><b>The following need to be set:</b> <ol><li>All ports for communication with the modem.</li><li>Additional options specific to the given modem (for handling USSD codes).</li><li>Notification LED (optional).</li></ol>')), 'info');
 		}
 		if (ledn == '1') {
@@ -1797,7 +1855,7 @@ return view.extend({
 			var algo = uci.get('5gmodem', 'sms', 'algorithm');
 			var hide = uci.get('5gmodem', 'sms', 'bnumber');
 			var direct = uci.get('5gmodem', 'sms', 'direction');
-			if (!portR && !isPortlessSmsModem() && uci.get('5gmodem', 'sms', 'sms_via_mm') != '1') {
+			if (!portR && !isPortlessSmsModem() && !smsViaMM()) {
 				if (!window._smsPortNagged) {
 					window._smsPortNagged = true;
 					ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info');
@@ -1834,6 +1892,7 @@ return view.extend({
 					}
 					if (!json.length && u > 0 && S.msgs.length) { return; }
 					var _sig = [ storeL, portR, smsM, hide, direct, algo, smsReadOnly, res2 ].join('\u0001');
+					_sig += '|' + usbUnread;
 					var wasErr = S.error;
 					S.error = false;
 					if (!window._smsForceRender && _sig === window._smsLastSig && S.msgSource === source && S.msgs.length) {
@@ -2099,7 +2158,7 @@ return view.extend({
 	},
 
 	handleDelete: function(msgs, source) {
-		if (smsReadOnly) { ui.addNotification(null, E('p', _('Android SMS storage is read-only.')), 'info'); return; }
+		if (smsReadOnly) { ui.addNotification(null, E('p', readOnlyText()), 'info'); return; }
 		var self = this;
 		if (!msgs || !msgs.length) {
 			ui.addNotification(null, E('p', _('Please select the message(s) to be deleted')), 'info');

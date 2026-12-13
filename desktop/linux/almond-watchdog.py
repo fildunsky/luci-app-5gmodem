@@ -13,7 +13,11 @@ from gi.repository import GLib
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
-from features import network_inventory, set_route_priority
+from connection import apply_request
+from features import network_inventory, set_route_priority, uplink_label, uplink_visible
+from profile_bands import mmcli, read_radio
+from profile_probes import radio_snapshot
+from modem_snapshot import SnapshotPublisher
 
 
 RUN = Path("/run/5gmodem-lcd")
@@ -38,15 +42,15 @@ def uplink_cards(modem):
     link = mobile.get("connection", {})
     cards = []
     for row in network_inventory():
-        if not row["metrics"]:
-            continue
         name = row["name"]
         cellular = name == link.get("interface")
+        if not row["metrics"] or not uplink_visible(row, cellular):
+            continue
         cards.append({
             "device": name,
-            "name": (mobile.get("operator") if cellular else None) or ("WAN" if name == "wan" else name),
+            "name": (mobile.get("operator") or name) if cellular else uplink_label(row),
             "kind": "mobile" if cellular else row["kind"],
-            "sim": mobile.get("operator_code") if cellular else None,
+            "sim": (mobile.get("sim_operator_code") or mobile.get("operator_code")) if cellular else None,
             "address": row["address"],
             "metrics": row["metrics"],
             "primary": row["preferred"],
@@ -140,6 +144,7 @@ class UplinkHealth:
 class Watchdog:
     def __init__(self):
         self.backend = AlmondBackend("/tmp/5gmodem/tele.json")
+        self.publisher = None
         self.config = {**DEFAULTS, **load_json(CONFIG, {})}
         self.next_try = 0
         self.missing_since = None
@@ -151,6 +156,7 @@ class Watchdog:
         self.health = UplinkHealth()
         self.inbox = SmsInbox(self.backend.mm, RUN, CONFIG.with_name("sms-seen.json"))
         self.priority_devices = None
+        self.priority_retry = 0
         self.priority_error = ""
 
     def publish(self, modem, routes, busy=False):
@@ -168,7 +174,17 @@ class Watchdog:
                     or observed_start < self.link_start[1]):
                 self.link_start = (fingerprint, observed_start)
             seconds = (sampled_ms - self.link_start[1]) // 1000
-        wanted = ("name", "state", "operator", "operator_code", "mode", "signal", "sim_state", "connection_owner")
+        if self.publisher:
+            devices = list(self.backend.modems)
+            if devices and modem:
+                dial = dict(enabled=self.config["enabled"], apn=self.config["apn"],
+                            metric=self.config["metric"], busy=busy or (RUN / "connection.json").exists(),
+                            external=radio.get("connection_owner") == "other",
+                            error_device=bool(radio.get("dial_error")), error=self.error or radio.get("dial_error", ""))
+                devices[0] = dict(devices[0], dial=dial)
+            self.publisher.publish(devices, seconds)
+        write_json(RUN / "radio.json", radio_snapshot(modem, seconds), mode=0o600)
+        wanted = ("name", "state", "operator", "operator_code", "sim_operator_code", "mode", "signal", "sim_state", "connection_owner")
         write_json(RUN / "state.json", {
             "modem": {key: radio.get(key) for key in wanted},
             "metrics": radio.get("metrics", {}).get("values", {}),
@@ -193,10 +209,34 @@ class Watchdog:
         })
 
     def request(self, modem):
+        delivery = RUN / "priority.json"
+        order = load_json(delivery, None)
+        if order is not None:
+            delivery.unlink(missing_ok=True)
+            try:
+                if not 0 <= monotonic() - order["at"] < 10 or order["id"] != (modem or {}).get("id"):
+                    raise NetworkError("Состав подключений изменился.")
+                self.prioritize(modem, order["order"][0], default_routes(), remember=True, order=order["order"])
+            except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError) as error:
+                self.priority_error = str(error)
+            write_json(RUN / "priority-result.json", {"ticket": order["ticket"], "error": self.priority_error}, mode=0o600)
+            return True
         path = RUN / "request.json"
         request = load_json(path, None)
         if request is None:
-            return False
+            path = RUN / "connection.json"
+            request = load_json(path, None)
+            if request is None:
+                return False
+            path.unlink(missing_ok=True)
+            new = apply_request(modem, request, self.config)
+            if not new["enabled"] and modem.get("connection_owner") == "lcd":
+                self.backend.change_connection(modem["id"], False, "", new["metric"])
+            write_json(CONFIG, new)
+            self.config = new
+            self.error = ""
+            self.next_try = 0
+            return True
         path.unlink(missing_ok=True)
         action, value = request.get("action"), request.get("value")
         if action == "priority":
@@ -234,34 +274,52 @@ class Watchdog:
                 self.backend.change_connection(modem["id"], False, "", self.config["metric"])
         return True
 
-    def prioritize(self, modem, device, routes, *, remember=False):
-        if not isinstance(device, str) or not any(card["device"] == device and card["editable"]
-                                                 for card in uplink_cards(modem)):
+    def prioritize(self, modem, device, routes, *, remember=False, order=None):
+        targets = {card["device"] for card in uplink_cards(modem) if card["editable"]}
+        if not isinstance(device, str) or device not in targets or (order and not set(order) <= targets):
             raise NetworkError("Этот маршрут сейчас недоступен для переключения.")
         if self.health.change:
             self.health.tick(None, routes)
         # Reapply on GSM can remove its bearer route. Change only the competing
         # routes and leave metric 0 free for temporary WAN failover.
         mobile = (modem or {}).get("connection", {}).get("interface")
-        set_route_priority(device, minimum=10, pinned=(mobile,) if mobile else ())
+        kwargs = {"order": order} if order else {}
+        set_route_priority(device, minimum=10, pinned=(mobile,) if mobile else (), **kwargs)
         if remember:
             self.config["preferred_uplink"] = device
+            self.config["uplink_order"] = order or [device]
             write_json(CONFIG, self.config)
             self.health.samples.clear()
         self.priority_devices = route_devices(routes)
+        self.priority_retry = monotonic() + 30
         self.priority_error = ""
         self.health.next_probe = 0
 
     def restore_priority(self, modem, routes):
         devices = route_devices(routes)
-        if devices == self.priority_devices:
+        changed = devices != self.priority_devices
+        if not changed and (self.health.change or monotonic() < self.priority_retry):
             return False
         self.priority_devices = devices
-        device = self.config.get("preferred_uplink")
-        if not any(iface == device for _, iface in devices):
+        present = {iface for _, iface in devices}
+        order = [name for name in self.config.get("uplink_order", []) if name in present]
+        device = order[0] if order else self.config.get("preferred_uplink")
+        if device not in present:
             return False
+        # A DHCP renewal can revert a metric without changing the interface
+        # list. Never fight an intentional failover or touch a healthy order.
+        if not changed:
+            if len(order) < 2:
+                return False
+            def drifted(rows):
+                ranks = {row.get("dev"): row.get("metric", 0) for row in rows}
+                active = [ranks[name] for name in order if name in ranks]
+                return any(a >= b for a, b in zip(active, active[1:]))
+            if not any(drifted(rows) for rows in routes.values()):
+                return False
+        self.priority_retry = monotonic() + 30
         try:
-            self.prioritize(modem, device, routes)
+            self.prioritize(modem, device, routes, order=order if len(order) > 1 else None)
         except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError) as error:
             self.priority_error = str(error)
         return True
@@ -273,12 +331,9 @@ class Watchdog:
         if action == "bands.set":
             if not isinstance(value, list) or not value or any(item not in self.bands["available"] for item in value):
                 raise ValueError("Выберите поддерживаемые диапазоны.")
-            check_output(["mmcli", "--timeout=15", "-m", path, "--set-current-bands=" + "|".join(value)],
-                         text=True, timeout=18)
-        raw = check_output(["mmcli", "--timeout=5", "-m", path, "-K"], text=True, timeout=8)
-        for tag, key in (("supported", "available"), ("current", "selected")):
-            prefix = f"modem.generic.{tag}-bands.value["
-            self.bands[key] = [line.partition(":")[2].strip() for line in raw.splitlines() if line.startswith(prefix)]
+            mmcli(path, "--set-current-bands=" + "|".join(value))
+        radio = read_radio(path)
+        self.bands = {key: radio[key] for key in ("available", "selected")}
         self.error = ""
 
     def tick(self):
@@ -346,6 +401,10 @@ def main():
         except BlockingIOError:
             return
         watchdog = Watchdog()
+        try:
+            watchdog.publisher = SnapshotPublisher()
+        except OSError:
+            pass  # Keep the existing radio.json hand-off on older installations.
         running = True
 
         def stop(*_):
@@ -363,12 +422,18 @@ def main():
                     if state:
                         state.update(error=str(error), busy=False)
                         write_json(RUN / "state.json", state)
-                sleep(5)
+                for _ in range(20):
+                    if not running or any((RUN / name).is_file() for name in ("priority.json", "connection.json", "request.json")):
+                        break
+                    sleep(0.25)
         finally:
+            if watchdog.publisher:
+                watchdog.publisher.close()
             try:
                 watchdog.health.tick(None, default_routes())
             except (NetworkError, OSError, SubprocessError):
                 pass
+            watchdog.backend.close()
             watchdog.backend.mm.close()
 
 

@@ -1,0 +1,484 @@
+"""Optional measurements via the existing ModemManager MBIM proxy."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+from shutil import which
+from subprocess import DEVNULL, run, TimeoutExpired, SubprocessError
+import sys
+from time import monotonic
+
+from profile_catalog import band_file, capabilities, key_for, reported_model
+from profile_runtime import run_profile
+from radio_common import RES, radio_signal_percent
+
+
+def mbim_proxy_ready(port):
+    if not re.fullmatch(r"cdc-wdm[0-9]+", port):
+        return False
+    driver = Path("/sys/class/usbmisc") / port / "device/driver"
+    try:
+        if driver.resolve().name != "cdc_mbim":
+            return False
+        listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
+        return any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == "@mbim-proxy"
+                   for fields in listeners)
+    except OSError:
+        return False
+
+
+def mbim_nas(port, command):
+    qmicli = which("qmicli")
+    if not qmicli or not mbim_proxy_ready(port):
+        return None
+    try:
+        response = run([qmicli, "-p", "--device-open-mbim", "-d", "/dev/" + port,
+                        command], capture_output=True, text=True,
+                       env={**os.environ, "LC_ALL": "C"}, stdin=DEVNULL, timeout=3)
+    except (OSError, TimeoutExpired):
+        return None
+    return response.stdout if response.returncode == 0 else None
+
+
+def mbim_band(port):
+    """Read the serving LTE band through ModemManager's MBIM proxy."""
+    return parse_rf_band(mbim_nas(port, "--nas-get-rf-band-info") or "")
+
+
+def parse_rf_band(report):
+    bands = set(re.findall(r"^\s*Active Band Class:\s*'eutran-([1-9][0-9]{0,2})'\s*$",
+                           report, re.MULTILINE))
+    if len(bands) == 1:
+        return "B" + bands.pop()
+    return None
+
+
+def parse_mbim_cells(report):
+    try:
+        reply = run(['awk', '-f', str(RES / 'qmi-lte-cells.awk'), str(RES / 'lte-earfcn.tsv'), '-'],
+                    input=report, capture_output=True, timeout=2, text=True, check=True)
+        rows = json.loads('[' + reply.stdout + ']')
+        if not rows or rows[0]['serving'] != 1:
+            return {}, []
+        serving = {key: int(rows[0][key]) for key in ('earfcn', 'pci')}
+        # Only the first row belongs to the serving EARFCN and PCI pair.
+        serving.update({key: float(rows[0][key]) for key in ('rsrp', 'rsrq', 'rssi') if rows[0].get(key)})
+        intra = report.partition('Intrafrequency LTE Info')[2]
+        intra = re.split(r'^[^ \t\r\n]', intra.partition('\n')[2], maxsplit=1, flags=re.M)[0]
+        for field, key, upper in [('Tracking Area Code', 'tac', 65535), ('Global Cell ID', 'id', 2**28)]:
+            match = re.search(r"^[ \t]*" + field + r":[ \t]*'([0-9]{1,9})'", intra, re.M)
+            if match and 0 < int(match[1]) < upper:
+                serving[key] = int(match[1])
+        neighbors = []
+        for row in rows[1:]:
+            cell = {key: int(row[key]) for key in ('earfcn', 'pci')}
+            cell['band'] = 'B' + row['band'] if row.get('band') else None
+            cell.update({key: float(row[key]) for key in ('rsrp', 'rsrq', 'rssi') if row.get(key)})
+            neighbors.append(cell)
+        return serving, sorted(neighbors, key=lambda x: (x['earfcn'], x['pci']))
+    except (OSError, SubprocessError, KeyError, ValueError):
+        return {}, []
+
+
+def mbim_cells(port):
+    return parse_mbim_cells(mbim_nas(port, "--nas-get-cell-location-info") or "")
+
+
+def apply_lte_measurements(modem, serving):
+    """Keep live radio fields ahead of the optional serving cell sample."""
+    metrics = modem.get('metrics', {})
+    if metrics.get('rat') != 'lte':
+        return
+    values = metrics['values']
+    missing = {k: serving[k] for k in ('rsrp', 'rsrq', 'rssi') if k in serving and k not in values}
+    if missing:
+        values.update(missing)
+        modem['signal'] = radio_signal_percent('lte', **{k: values.get(k) for k in ('rsrp','rsrq','sinr','rssi')})
+
+
+def ts_temperature(port, sensors):
+    if not mbim_proxy_ready(port):
+        return None
+    probe = Path(__file__).with_name("qmi_thermal.py")
+    try:
+        response = run([sys.executable, "-B", str(probe), "/dev/" + port, *sensors],
+                       capture_output=True, text=True, stdin=DEVNULL, timeout=9)
+        if response.returncode == 0:
+            value = float(response.stdout.strip())
+            if -40 <= value <= 125:
+                return round(value)
+    except (OSError, TimeoutExpired, ValueError):
+        pass
+    return None
+
+
+def native_cells(manager, path):
+    from gi.repository import GLib
+    from modem import MODEM
+    try:
+        cells, = manager.call(path, MODEM, 'GetCellInfo', timeout=4500)
+        return cells
+    except (GLib.Error, OSError, ValueError):
+        return []
+
+
+def apply_cells(modem, cells):
+    """MM returns physical-ci, ci and tac as hex strings (including PCI zero)."""
+    from radio_common import band
+    row = modem.setdefault('luci', {})
+    serving = modem.setdefault('serving_cell', {})
+    neighbors = []
+    secondary = []
+    seen = set()
+    for entry in cells:
+        kind = entry.get('cell-type')
+        if kind not in (5, 6):
+            continue
+        nr = kind == 6
+        channel = entry.get('nrarfcn' if nr else 'earfcn')
+        pci = entry.get('physical-ci')
+        if not isinstance(pci, str) or not re.fullmatch('[a-fA-F0-9]{1,4}', pci):
+            continue
+        pci = int(pci, 16)
+        if pci > (1007 if nr else 503) or type(channel) is not int or not 0 <= channel <= (3279165 if nr else 262143):
+            continue
+        cell = dict(earfcn=channel, pci=pci)
+        if nr:
+            cell['rat'] = 'nr'
+        elif band(channel):
+            cell['band'] = band(channel)
+        for key, low, high in [('rsrp', -160, -20), ('rsrq', -50, 20), ('sinr', -40, 80)]:
+            v = entry.get(key)
+            if type(v) in (float, int) and low <= v <= high:
+                cell[key] = v
+        identity = (kind, channel, pci)
+        if not entry.get('serving'):
+            if identity not in seen:
+                neighbors.append(cell)
+                seen.add(identity)
+            continue
+        if entry.get('serving-cell-type') in (2, 3, 4):
+            secondary.append(cell)
+            continue
+        if nr != (modem.get('mode') == '5G'):
+            continue
+        ci = entry.get('ci')
+        if isinstance(ci, str) and re.fullmatch('[a-fA-F0-9]{1,9}', ci):
+            if serving.get('id') and serving['id'] != int(ci, 16):
+                continue
+            serving.setdefault('id', int(ci, 16))
+        tac = entry.get('tac')
+        if isinstance(tac, str) and re.fullmatch('[a-fA-F0-9]{1,6}', tac):
+            serving.setdefault('tac', int(tac, 16))
+        serving.update(pci=pci, earfcn=channel)
+        if cell.get('band'):
+            modem.setdefault('band', cell['band'])
+        if modem.get('metrics', {}).get('rat') == ('nr' if nr else 'lte'):
+            for key in ('rsrp', 'rsrq', 'sinr'):
+                if key in cell:
+                    modem['metrics']['values'].setdefault(key, cell[key])
+    if neighbors and not modem.get('neighbors'):
+        modem['neighbors'] = neighbors
+    if not any(row.get('s%dband' % n) for n in range(1, 5)):
+        for n, cell in enumerate(secondary[:4], start=1):
+            for field in ('band', 'earfcn', 'pci', 'rsrp', 'rsrq', 'sinr'):
+                if field in cell:
+                    row['s%d%s' % (n, field)] = str(cell[field])
+
+
+def read_profile(query, modem, key, read_bands):
+    network = modem.get('operator_code') or ''
+    context = dict(CSQ=modem.get('metrics', {}).get('values', {}).get('csq'),
+                   CSQ_PER=modem.get('signal'))
+    if re.fullmatch('[0-9]{5,6}', network):
+        context.update(COPS_MCC=network[:3], COPS_MNC=network[3:])
+    kwargs = dict(context=context, model=reported_model(modem), mode=modem.get('mode'),
+                  revision=modem.get('details', {}).get('firmware') or '')
+    row = run_profile(key, query, **kwargs)
+    bands = run_profile(key, query, bands=True, **kwargs) if read_bands else None
+    return row, bands
+
+
+def apply_profile(modem, row):
+    modem.setdefault('luci', {}).update(row)
+    values = modem['metrics']['values']
+    for field in ('rssi', 'rsrp', 'rsrq', 'sinr', 'rscp', 'ecio', 'csq'):
+        if re.fullmatch(r'-?[0-9]{1,3}(?:[.]\d+)?', row.get(field, '')):
+            values.setdefault(field, float(row[field]))
+    if row.get('pband'):
+        modem.setdefault('band', row['pband'].split()[0])
+    if row.get('mtemp') and re.fullmatch(r'-?[0-9]{1,3}(?:[.]\d+)?(?: .*|°C)?', row['mtemp']):
+        modem.setdefault('temp', float(re.match(r'-?[0-9.]+', row['mtemp'])[0]))
+    if row.get('neighbors'):
+        modem.setdefault('neighbors', [c for c in row['neighbors'] if c.get('serving') not in (True, '1')])
+    for name in ('pci', 'earfcn'):
+        if (row.get(name) or '').isdigit():
+            modem.setdefault('serving_cell', {}).setdefault(name, int(row[name]))
+
+
+def _vendor_read(manager, modem, key, read_bands):
+    from gi.repository import GLib
+    from modem import MODEM
+    path = modem['id'].removeprefix('mm:')
+    def query(command):
+        try:
+            reply, = manager.call(path, MODEM, 'Command', GLib.Variant('(su)', (command, 3)), timeout=4100)
+            return reply
+        except GLib.Error:
+            if command == 'AT':
+                raise
+            return None
+    try:
+        # ModemManager normally disallows raw commands. Do not change its
+        # configuration, open a tty behind it, or repeat a denied request.
+        query('AT')
+        return read_profile(query, modem, key, read_bands)
+    except GLib.Error as error:
+        # A timeout while registering should not suppress the profile until USB replug.
+        from gi.repository import Gio
+        name = Gio.DBusError.get_remote_error(error) or ""
+        if name.endswith((".Unauthorized", ".Unsupported", ".AccessDenied", ".UnknownMethod")):
+            return None
+        return {}, None
+    except (OSError, ValueError):
+        return {}, None
+
+
+class ProfileProbes:
+    def __init__(self):
+        self.vendor_job = self.vendor_sample = self.vendor_denied = None
+        self.vendor_bands = None
+        self.band_sample = None
+        self.temperature_sample = None
+        self.cell_sample = None
+        self.native_job = self.native_sample = None
+        self.cell_probe = None
+        self.cell_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="profile-nas")
+
+    def collect(self, modem, manager):
+        """One measurement pipeline for the LCD owner and standalone Linux."""
+        self.collect_proxy(modem)
+        self.fill_profile(modem, manager)
+        self.fill_native(modem, manager)
+
+    def collect_proxy(self, modem):
+        """Only probes explicitly enabled by the shared hardware profile."""
+        self.fill_band(modem)
+        self.fill_temperature(modem)
+        self.fill_cells(modem)
+
+    def fill_native(self, modem, manager):
+        # No direct tty access, WDM opens or separate poller when MM owns the device.
+        if (not modem or modem.get('state') not in ('connected', 'registered') or
+                modem.get('mode') not in ('4G', '5G', '5G | 4G') or not modem.get('control') or
+                capabilities(key_for(modem)).get('PROFILE_MBIM_NAS')):
+            self.native_sample = None
+            return
+        now = monotonic()
+        key = (modem['id'], modem.get('operator_code'), modem['mode'], modem.get('serving_cell', {}).get('id'))
+        if self.native_job and self.native_job[1].done():
+            previous, job = self.native_job
+            self.native_job = None
+            if previous == key:
+                cells = job.result()
+                self.native_sample = key, now, cells
+        if self.native_sample and self.native_sample[0] == key:
+            _, stamp, cells = self.native_sample
+            if cells and now - stamp < 20:
+                apply_cells(modem, cells)
+            if now - stamp < (12 if cells else 120):
+                return
+        if self.native_job is None:
+            self.native_job = key, self.cell_executor.submit(native_cells, manager, modem['id'].removeprefix('mm:'))
+
+    def fill_band(self, modem):
+        if (not modem or not capabilities(key_for(modem)).get("PROFILE_MBIM_NAS")
+                or modem.get("mode") != "4G" or modem.get("state") != "connected"):
+            self.band_sample = None
+            return
+        port = modem.get("primary_port") or ""
+        key = (modem["id"], port, modem["state"])
+        now = monotonic()
+        if not self.band_sample or self.band_sample[0] != key or now >= self.band_sample[1]:
+            band = mbim_band(port)
+            self.band_sample = key, now + (15 if band else 60), band
+        if self.band_sample[2]:
+            modem["band"] = self.band_sample[2]
+
+    def fill_temperature(self, modem):
+        if (not modem or not capabilities(key_for(modem)).get("PROFILE_TS_SENSORS")
+                or modem.get("state") != "connected"):
+            self.temperature_sample = None
+            return
+        port = modem.get("primary_port") or ""
+        key = (modem["id"], port)
+        now = monotonic()
+        if not self.temperature_sample or self.temperature_sample[0] != key or now >= self.temperature_sample[1]:
+            sensors = capabilities(key_for(modem))['PROFILE_TS_SENSORS'].split(',')
+            value = ts_temperature(port, sensors)
+            self.temperature_sample = key, now + (30 if value is not None else 120), value
+        if self.temperature_sample[2] is not None:
+            modem["temp"] = self.temperature_sample[2]
+
+    def fill_cells(self, modem):
+        key = None
+        if (modem and capabilities(key_for(modem)).get("PROFILE_MBIM_NAS")
+                and modem.get("state") == "connected" and modem.get("mode") == "4G"):
+            key = (modem["id"], modem.get("primary_port") or "", modem.get("serving_cell", {}).get("id"))
+        now = monotonic()
+        if self.cell_probe and self.cell_probe[1].done():
+            probe_key, probe = self.cell_probe
+            self.cell_probe = None
+            if key is not None and probe_key == key:
+                serving, neighbors = probe.result()
+                self.cell_sample = key, now + (12 if serving else 60), serving, neighbors
+        if key is None:
+            self.cell_sample = None
+            return
+        if self.cell_sample and self.cell_sample[0] == key:
+            _, refresh, serving, neighbors = self.cell_sample
+            current = modem.setdefault("serving_cell", {})
+            if now < refresh + 5 and not any(k in current and k in serving and current[k] != serving[k]
+                                             for k in ('id', 'pci', 'earfcn')):
+                current.update(serving)
+                apply_lte_measurements(modem, serving)
+                modem["neighbors"] = neighbors
+                if now < refresh:
+                    return
+        if self.cell_probe is None:
+            self.cell_probe = key, self.cell_executor.submit(mbim_cells, key[1])
+
+    def fill_profile(self, modem, manager):
+        profile = key_for(modem)
+        eligible = (profile and 'at' in modem.get('capabilities', []) and
+                    modem.get('state') in ('connected', 'registered') and
+                    ((RES / 'modem' / profile).is_file() or
+                     band_file(profile, reported_model(modem), modem.get('details', {}).get('firmware'))))
+        device = (modem['id'], profile) if eligible else None
+        key = (device, modem.get('state'), modem.get('mode'), modem.get('serving_cell', {}).get('id')) if eligible else None
+        now = monotonic()
+        if self.vendor_job and self.vendor_job[1].done():
+            previous, job = self.vendor_job
+            self.vendor_job = None
+            if previous == key:
+                result = job.result()
+                if result is None:
+                    self.vendor_denied = device
+                else:
+                    row, bands = result
+                    self.vendor_sample = key, now, row
+                    if bands is not None:
+                        self.vendor_bands = device, now, bands
+        if not eligible or self.vendor_denied == device:
+            self.vendor_sample = self.vendor_bands = None
+            return
+        if self.vendor_bands and self.vendor_bands[0] == device and now - self.vendor_bands[1] < 60:
+            modem['profile_bands'] = self.vendor_bands[2]
+        if self.vendor_sample and self.vendor_sample[0] == key:
+            _, stamp, row = self.vendor_sample
+            if now - stamp <= 20:
+                apply_profile(modem, row)
+            if now - stamp < 10:
+                return
+        if self.vendor_job is None:
+            self.vendor_job = key, self.cell_executor.submit(_vendor_read, manager, modem, profile,
+                                                              'profile_bands' not in modem)
+
+    def close(self):
+        self.cell_executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _snapshot(path):
+    from time import time
+    try:
+        info = path.lstat()
+        if info.st_uid or path.is_symlink() or not path.is_file() or info.st_size > 262144:
+            return {}
+        if 0 <= time() - info.st_mtime <= 25:
+            data = json.loads(path.read_bytes())
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+_RADIO_FIELDS = ('signal', 'band', 'temp', 'serving_cell', 'neighbors', 'profile_bands')
+
+
+def radio_snapshot(modem, seconds):
+    """Private hand-off between Linux services, independent of the public widget schema."""
+    if not modem:
+        return {}
+    conn = modem.get('connection', {})
+    data = {field: modem[field] for field in _RADIO_FIELDS if field in modem}
+    # Keep SIM identity and messaging in the authenticated MM adapter only.
+    data['luci'] = {k: v for k, v in modem.get('luci', {}).items()
+                    if k not in ('imei', 'imsi', 'iccid', 'eid', 'phone', 'iface_apn', 'at_debug')}
+    return dict(id=modem['id'], profile=key_for(modem), state=modem.get('state'), mode=modem.get('mode'),
+                interface=conn.get('interface'), bearer=conn.get('bearer'), seconds=seconds,
+                values=modem.get('metrics', {}).get('values', {}), data=data)
+
+
+def merge_radio(item, sample):
+    if not sample:
+        return True  # Never start a competing probe while the owner refreshes.
+    if (sample.get('id'), sample.get('profile')) != (item['id'], key_for(item)):
+        return False
+    conn = item.get('connection', {})
+    if (sample.get('state') != item.get('state') or sample.get('mode') != item.get('mode')
+            or sample.get('interface') != conn.get('interface') or sample.get('bearer') != conn.get('bearer')):
+        return True
+    data = sample.get('data')
+    if not isinstance(data, dict) or not isinstance(sample.get('values'), dict):
+        return True
+    cell = item.get('serving_cell') or {}
+    observed = data.get('serving_cell') or {}
+    if any(cell[k] != observed[k] for k in ('id', 'pci', 'earfcn') if k in cell and k in observed):
+        return True
+    if conn and sample.get('seconds') is not None:
+        conn['seconds'] = max(conn.get('seconds') or 0, sample['seconds'])
+    item['metrics']['values'].update(sample['values'])
+    for key in (*_RADIO_FIELDS, 'luci'):
+        if key in data:
+            item[key] = {**cell, **observed} if key == 'serving_cell' else data[key]
+    return True
+
+
+def lcd_measurements(item):
+    """Reuse the LCD owner's measurements. Never combine two modems or two cells."""
+    path = Path("/run/5gmodem-lcd/radio.json")
+    if path.exists():
+        return merge_radio(item, _snapshot(path))
+    # Backwards compatibility with owners that publish only the widget fields.
+    state = _snapshot(Path("/run/5gmodem-lcd/state.json"))
+    if not state:
+        return True  # During refresh do not compete for the same proxy.
+    radio = state.get("modem") or {}
+    link = state.get("link") or {}
+    conn = item.get("connection", {})
+    # Older LCD owners publish the original name. Do not identify another
+    # device by applying this one's USB id to the snapshot.
+    names = {item.get("name"), reported_model(item)} - {"", None}
+    if radio.get("name") not in names:
+        return False
+    if item.get("state") != "connected" or radio.get("state") != "connected":
+        return True
+    if not link.get("interface") or link["interface"] != conn.get("interface"):
+        return True
+    if link.get("ipv4") and link["ipv4"] != conn.get("ipv4"):
+        return True
+    if link.get("seconds") is not None:
+        conn["seconds"] = link["seconds"]
+    item["serving_cell"] = state.get("serving_cell") or {}
+    item["neighbors"] = state.get("neighbors") or []
+    item["metrics"]["values"].update(state.get("metrics") or {})
+    if radio.get("signal") is not None:
+        item["signal"] = radio["signal"]
+    tele = _snapshot(Path("/tmp/5gmodem/tele.json"))
+    if tele.get("model") in names and tele.get("oper") == radio.get("operator"):
+        for key in ("band", "temp"):
+            if tele.get(key) is not None:
+                item[key] = tele[key]
+    return True

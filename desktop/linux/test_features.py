@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from gi.repository import GLib
 
-from features import Features, NM, UPLOAD_SIZE, android_fix, network_inventory, routes, set_route_priority, speedtest
+from features import Features, NM, UPLOAD_SIZE, android_fix, network_inventory, routes, set_route_priority, speedtest, uplink_visible
 from luci_adapter import LuCIAdapter
 from luci_host import split_command
 
@@ -68,6 +68,16 @@ class FeatureTest(unittest.TestCase):
             set_route_priority("wan", minimum=10, pinned=("usb",))
             self.assertEqual([10, 600], [r["metrics"]["4"] for r in nm.routes()])
 
+    def test_drag_around_a_pinned_mobile_route(self):
+        nm = NetworkManager()
+        nm.current["wifi"] = (connection(800), 1)
+        nm.fail = "usb"
+        with patch("features.Gio.bus_get_sync", return_value=nm), patch("features.routes", nm.routes):
+            set_route_priority("wifi", ["wifi", "usb", "wan"], minimum=10, pinned=("usb",))
+            self.assertEqual([610, 600, 10], [r["metrics"]["4"] for r in nm.routes()])
+            set_route_priority("usb", ["usb", "wifi", "wan"], minimum=10, pinned=("usb",))
+            self.assertEqual([620, 600, 610], [r["metrics"]["4"] for r in nm.routes()])
+
     def test_waits_for_networkmanager_to_publish_the_new_routes(self):
         nm = NetworkManager()
         old = nm.routes()
@@ -97,12 +107,68 @@ class FeatureTest(unittest.TestCase):
                 return SimpleNamespace(stdout="wifi-test:wifi:connected\nlan-test:ethernet:connected\n")
             return SimpleNamespace(stdout=json.dumps([{"ifname": "lan-test", "addr_info": [
                 {"family": "inet", "local": "192.0.2.45", "scope": "global"}]}]))
-        with patch("features.routes", return_value=[uplink]), patch("features.command", get):
+        with patch("features.routes", return_value=[uplink]), patch("features.command", get), \
+                patch("features._nm_ssid", return_value=""):
             first, second = network_inventory()
         self.assertTrue(first["editable"])
         self.assertTrue(second["physical"])
         self.assertFalse(second["editable"])
         self.assertEqual({}, second["metrics"])
+
+    def test_wifi_card_uses_current_ssid_without_changing_interface_or_metric(self):
+        def commands(*args, **kwargs):
+            output = {"nmcli": "sta0:wifi:connected\nap0:wifi:connected\nsta1:wifi:connected\n",
+                      "ip": "[]", "iw": "phy#0\n Interface sta0\n  ssid Lab: \\xd0\\xa2\\xd0\\xb5\\xd1\\x81\\xd1\\x82\n  type managed\n"
+                                       " Interface ap0\n  type AP\n  ssid Hotspot\n"
+                                       " Interface sta1\n  type managed\n"}
+            return SimpleNamespace(stdout=output[args[0]])
+        route = dict(name='sta0', metrics={'4':600}, preferred=['4'])
+        with tempfile.TemporaryDirectory() as path, patch('features.command', commands), \
+                patch('features.routes', return_value=[route]), patch('features._nm_ssid', return_value='Other') as nm:
+            adapter = LuCIAdapter(Features(None, path))
+            self.addCleanup(adapter.close)
+            rows = {r['iface']: r for r in adapter.route_list()}
+            nm.assert_called_once_with('sta1')
+            self.assertEqual((rows['sta0']['label'], rows['sta0']['sub'], rows['sta0']['metric']),
+                             ('Lab: Тест', 'sta0', 600))
+            self.assertEqual(rows['sta1']['label'], 'Other')
+            self.assertFalse(rows['ap0']['visible'])
+            self.assertNotEqual(rows['ap0']['label'], 'Hotspot')
+            nm.return_value = ''
+            self.assertEqual(adapter.route_list()[-1]['label'], 'Wi-Fi')
+
+    def test_default_uplinks_are_not_all_physical_ports(self):
+        def shown(name, kind="ethernet", route=False, **fields):
+            return uplink_visible(dict(name=name, kind=kind, physical=True,
+                                       metrics={"6": 10} if route else {}, **fields))
+        self.assertTrue(shown("wan"))
+        self.assertTrue(shown("wan2"))
+        self.assertFalse(shown("lan1", connected=True, address="192.0.2.1"))
+        self.assertFalse(shown("lan1", route=True, link_up=False))
+        self.assertTrue(shown("lan1", route=True))
+        self.assertFalse(shown("eth0", route=True, master="bridge0"))
+        self.assertTrue(shown("wlan0", "wifi", wireless_mode="managed", connected=True))
+        self.assertFalse(shown("wlan0", "wifi", wireless_mode="managed", connected=False))
+        self.assertFalse(shown("wlan0", "wifi", route=True, wireless_mode="AP", connected=True))
+        self.assertFalse(shown("wg0", "wireguard", route=True))
+        self.assertTrue(shown("wwan0", "gsm"))
+
+    @patch("luci_adapter.network_inventory")
+    def test_visibility_overrides_and_usb_without_a_default_route(self, inventory):
+        inventory.return_value = [dict(name=name, kind="ethernet", physical=True, address="",
+                                       metrics={}, preferred=[], editable=False)
+                                  for name in ("lan1", "lan2", "wan", "usb0")]
+        with tempfile.TemporaryDirectory() as path:
+            adapter = LuCIAdapter(Features(None, path))
+            self.addCleanup(adapter.close)
+            adapter.snapshots = ([dict(id="mm:test", name="Example")], 0)
+            def visible():
+                return [x["iface"] for x in adapter.netpri_call("list", [], peer="usb0") if "iface" in x]
+            self.assertEqual(visible(), ["wan", "usb0", "modem_mm_test"])
+            adapter.netpri_call("setvisibility", ["lan1", "wan"], peer="usb0")
+            self.assertEqual(visible(), ["lan2", "usb0", "modem_mm_test"])
+            inventory.return_value[0]["metrics"] = {"4": 20}
+            self.assertTrue(next(x["visible"] for x in adapter.route_list() if x["iface"] == "lan1"))
 
     def test_speedtest_uses_independent_urls_and_rejects_partial_upload(self):
         seen = []

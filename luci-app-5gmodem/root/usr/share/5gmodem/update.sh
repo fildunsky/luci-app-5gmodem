@@ -337,8 +337,9 @@ install)
 			# no network. Without this apk fetched every list first, and on a link where only a
 			# VPN gets out the install hung at "unpacking" for minutes.
 			run_install apk add --no-network "$@" >"$LOG" 2>&1 && return 0
-			grep -q 'unable to select packages' "$LOG" 2>/dev/null || return 1
-			logger -t 5gmodem "update: the package needs something not installed - fetching package lists"
+			# APK also needs cached indexes to resolve tagged world entries after a reboot.
+			grep -Eq 'unable to select packages|Not committing changes due to missing repository tags' "$LOG" 2>/dev/null || return 1
+			logger -t 5gmodem "update: missing dependencies or repository tags - fetching package lists"
 			echo deps > "$STEP"
 			apk_net add "$@" >"$LOG" 2>&1 && return 0
 			grep -q 'unable to select packages' "$LOG" 2>/dev/null || return 1

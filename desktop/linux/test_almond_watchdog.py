@@ -76,7 +76,7 @@ class UplinkHealthTest(unittest.TestCase):
 
 class RedialTest(unittest.TestCase):
     def setUp(self):
-        patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": lambda *_: None, "SmsInbox": Mock(),
+        patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": Mock(), "SmsInbox": Mock(),
                                       "default_routes": lambda: {4: [], 6: []}})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -111,6 +111,10 @@ class RedialTest(unittest.TestCase):
                 self.watchdog.tick()
         self.watchdog.backend.reset_failed_mbim.assert_called_once()
 
+    def test_radio_snapshot_is_private_and_reset_without_a_modem(self):
+        self.watchdog.publish(None, {4: [], 6: []})
+        GLOBALS["write_json"].assert_any_call(GLOBALS["RUN"] / "radio.json", {}, mode=0o600)
+
     def test_redials_only_after_a_connected_profile_loses_its_route_long_enough(self):
         self.watchdog.backend.read.return_value = {"id": "test", "state": "connected",
                                                     "connection_owner": "lcd", "sim_state": "ready"}
@@ -141,6 +145,19 @@ class InternetPriorityTest(unittest.TestCase):
             self.assertEqual(self.watchdog.config["preferred_uplink"], "wwan0")
             self.assertFalse(self.watchdog.restore_priority(None, self.routes))
             self.watchdog.backend.change_connection.assert_not_called()
+
+    def test_dhcp_metric_drift_skips_active_failover(self):
+        w = self.watchdog
+        w.config["uplink_order"] = ["wwan0", "wan"]
+        w.priority_devices = GLOBALS["route_devices"](self.routes)
+        w.health.change = {"base": 710, "applied": 100}
+        with patch.object(w, "prioritize") as apply:
+            self.assertFalse(w.restore_priority(None, self.routes))
+            apply.assert_not_called()
+            w.health.change = {}
+            self.assertTrue(w.restore_priority(None, self.routes))
+            apply.assert_called_once_with(None, "wwan0", self.routes, order=["wwan0", "wan"])
+            self.assertFalse(w.restore_priority(None, self.routes))
 
     def test_unmanaged_and_missing_routes_are_rejected(self):
         self.cards[0]["editable"] = False

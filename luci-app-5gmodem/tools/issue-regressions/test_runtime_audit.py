@@ -131,8 +131,9 @@ _send_pdu /dev/null +123 test
         self.assertEqual(result.stderr, '')
 
     def _queue_entry(self, born):
-        d = tempfile.mkdtemp()
-        f = os.path.join(d, '1.1.sms')
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        f = os.path.join(directory.name, '1.1.sms')
         with open(f, 'w') as fh:
             fh.write('to=+10000000000\nport=/dev/null\ntries=0\nborn=%s\ntext:\nhi' % born)
         return f
@@ -152,7 +153,7 @@ _send_one() { return 5; }
 _q_send_one "$F"; echo "rc=$?"
 ''', dict(os.environ, F=f))
         self.assertIn('rc=3', result.stdout)
-        self.assertIn('tries=0', open(f).read())
+        self.assertIn('tries=0', Path(f).read_text())
 
     def test_queue_entry_from_before_time_sync_is_kept(self):
         f = self._queue_entry(120)
@@ -163,7 +164,7 @@ _send_one() { return 1; }
 _q_send_one "$F"; echo "rc=$?"
 ''', dict(os.environ, F=f))
         self.assertIn('rc=1', result.stdout)
-        body = open(f).read()
+        body = Path(f).read_text()
         self.assertIn('born=1800000100', body)
         self.assertIn('tries=1', body)
 
@@ -213,12 +214,14 @@ _collect_ping
             source = source.replace('. "$RES/lib.sh" 2>/dev/null', ':')
             source = source.replace('. "$RES/atlock.sh" 2>/dev/null', ':')
             overrides = '''
+active_path() { echo 1-1; }
+openstick_netdev() { return 1; }
 _port() { echo /dev/test; }
 at_lock() { return 1; }
 sms_tool() { echo unexpected-AT >&2; }
 at_unlock() { echo unexpected-unlock >&2; }
 '''
-            source = source.replace('case "$1" in\nstatus)', overrides + '\ncase "$1" in\nstatus)')
+            source = source.replace('\ncase "$1" in', overrides + '\ncase "$1" in', 1)
             result = shell('set -- cancel\n' + source)
             self.assertEqual(json.loads(result.stdout), {'error': 'port busy'})
             self.assertEqual(result.stderr, '')

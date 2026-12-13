@@ -30,7 +30,8 @@ _qnw_list_bands() {
 		$1 ~ /^\+QNWPREFCFG:[[:space:]]*"/ && NF == 2 {
 			sub(/^\+QNWPREFCFG:[[:space:]]*/, "", $1)
 			sub(/[[:space:]]+$/, "", $1)
-			if ($1 != "\"" key "\"") next
+			tag = tolower($1)
+			if (tag != "\"" key "\"" && !(key == "gw_band" && tag == "\"wcdma\"")) next
 			if ($2 ~ /^[[:space:]]*\([^()]*\)[[:space:]]*$/) {
 				sub(/^[[:space:]]*\(/, "", $2)
 				sub(/\)[[:space:]]*$/, "", $2)
@@ -73,7 +74,13 @@ _qnw_list_write() {
 	if [ "$bands" = default ] && [ "${_QNW_ZERO_RESET:-0}" = 1 ]; then
 		wanted=0
 	else
-		supported=$(_qnw_list_supported "$key") || return 1
+		if [ "$key" = gw_band ]; then
+			bands3g_snapshot || return 1
+			supported=$_B3_SUPPORTED
+			current=$_B3_RAW
+		else
+			supported=$(_qnw_list_supported "$key") || return 1
+		fi
 		[ "$bands" = default ] && bands="$supported"
 		case "$bands" in ''|*[!0-9\ ]*) return 1 ;; esac
 		for band in $bands; do
@@ -82,11 +89,10 @@ _qnw_list_write() {
 		wanted=$(printf '%s\n' "$bands" | awk '{ for (i = 1; i <= NF; i++) print $i }' | sort -nu | xargs | tr ' ' ':')
 		[ -n "$wanted" ] || return 1
 	fi
-	current=$(_qnw_list_bands "$key" "\"$key\"") || return 1
-	[ -n "$current" ] || return 1
-	if [ "$key" = gw_band ] && [ "$wanted" != 0 ]; then
-		_qnw_3g_valid "$supported" "$current" || return 1
+	if [ -z "$current" ]; then
+		current=$(_qnw_list_bands "$key" "\"$key\"") || return 1
 	fi
+	[ -n "$current" ] || return 1
 	[ "${current// /:}" != "$wanted" ] || return 0
 	at_query "$_DEVICE" "AT+QNWPREFCFG=\"$key\",$wanted" >/dev/null 2>&1 || return 1
 	current=$(_qnw_list_bands "$key" "\"$key\"") || return 1
@@ -108,9 +114,18 @@ _qnw_3g_valid() {
 bands3g_style() { echo "mask"; }
 # The JSON renderer consumes both lists from the same probe.
 bands3g_snapshot() {
-	_B3_SUPPORTED=$(_qnw_list_supported gw_band) || return 1
-	_B3_ENABLED=$(_qnw_list_bands gw_band '"gw_band"') || return 1
-	_qnw_3g_valid "$_B3_SUPPORTED" "$_B3_ENABLED" || return 1
+	_B3_ADVERTISED=$(_qnw_list_supported gw_band) || _B3_ADVERTISED=
+	_B3_RAW=$(_qnw_list_bands gw_band '"gw_band"') || _B3_RAW=
+	_B3_SUPPORTED=$_B3_ADVERTISED
+	_B3_ENABLED=$_B3_RAW
+	[ -n "$_B3_SUPPORTED" ] || return 1
+	if ! _qnw_3g_valid "$_B3_SUPPORTED" "$_B3_RAW"; then
+		# Some profiles have a documented WCDMA list. Preserve active bands
+		# omitted by the capability reply only when the profile confirms them.
+		[ -n "$_DEFAULT_3G_BANDS" ] && [ "$_B3_RAW" != 0 ] || return 1
+		_qnw_3g_valid "$_DEFAULT_3G_BANDS" "$_B3_RAW" || return 1
+		_B3_SUPPORTED=$(printf '%s\n' $_B3_ADVERTISED $_B3_RAW | sort -nu | xargs)
+	fi
 	[ "$_B3_ENABLED" != 0 ] || _B3_ENABLED="$_B3_SUPPORTED"
 }
 getsupportedbands3g() {

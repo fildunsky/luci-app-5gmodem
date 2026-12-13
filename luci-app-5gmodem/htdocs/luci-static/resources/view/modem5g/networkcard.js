@@ -3,6 +3,26 @@
 
 // Shared Network card layout and signal presentation. Data access belongs to the host.
 
+// waiting_sim is a dialler flag. It can outlive a SIM insertion or a PIN prompt.
+function withSimStatus(sample) {
+	var reg = String(sample.registration == null ? '' : sample.registration).trim();
+	var state = sample.sim_state;
+	var ip = [sample.ipaddr, sample.ipaddr6].some(function(addr) {
+		return addr && addr !== '-' && addr !== '0.0.0.0' && addr !== '::';
+	});
+	if (!ip && /^(?:-|[0234])?$/.test(reg)) {
+		if (state === 'absent') { reg = 'SIM not inserted'; }
+		else if (state === 'locked') { reg = 'SIM is locked'; }
+	}
+	if (reg === 'SIM not inserted') {
+		// A cached operator can still be present until the next complete poll.
+		return Object.assign({}, sample, { registration: reg, conn_time: '-', conn_time_sec: null,
+			operator_name: '-', home_operator: '',
+			operator_mcc: '', operator_mnc: '', home_mcc: '', home_mnc: '', roaming: '0' });
+	}
+	return reg === 'SIM is locked' ? Object.assign({}, sample, { registration: reg }) : sample;
+}
+
 var QUAL_T = {
 	lte:  { rsrp: [ -110, -100, -90 ], rsrq: [ -17, -13, -10 ], sinr: [ 0, 10, 20 ], rssi: [ -85, -75, -65 ] },
 	nr:   { rsrp: [ -115, -105, -95 ], rsrq: [ -15, -13, -10 ], sinr: [ 0, 10, 20 ], rssi: [ -85, -75, -65 ] },
@@ -13,7 +33,15 @@ var QUAL_WIN = {
 	rsrp: [ -120, -70 ], rsrq: [ -20, -3 ], sinr: [ -5, 30 ], rssi: [ -100, -50 ],
 	csq: [ 0, 31 ], rscp: [ -120, -75 ], ecio: [ -24, 0 ]
 };
-var QUAL_COLOR = [ '#d95c5c', '#d97a3c', '#7fae3a', '#2fb885' ];
+// Keep this literal JSON so the Linux tray can use the card without a browser.
+var SIGNAL_STYLE = {
+	"colors": [ "#d95c5c", "#d97a3c", "#7fae3a", "#2fb885" ],
+	"steps": [ 1, 20, 40, 60, 80 ],
+	"ink": [ 0, 0, 0, 1, 2, 3 ],
+	"bars": [ [ 3.1, 24.4 ], [ 11.5, 18.8 ], [ 19.9, 13.6 ], [ 28, 8.1 ], [ 36.4, 2.4 ] ],
+	"width": 6.9, "bottom": 29.8
+};
+var QUAL_COLOR = SIGNAL_STYLE.colors;
 var QUAL_GRAD = [
 	'linear-gradient(90deg, #d95c5c, #f87171)',
 	'linear-gradient(90deg, #d97a3c, #fb923c)',
@@ -88,14 +116,14 @@ function qualPct(key, v, rat, rsrq) {
 	return pc < 0 ? 0 : (pc > 100 ? 100 : pc);
 }
 
-var SIG_BARS = [ [ 3.1, 24.4 ], [ 11.5, 18.8 ], [ 19.9, 13.6 ], [ 28, 8.1 ], [ 36.4, 2.4 ] ];
 function signalStep(p) {
 	p = parseInt(p, 10);
-	if (isNaN(p) || p <= 0) { return 0; }
-	return p < 20 ? 1 : p < 40 ? 2 : p < 60 ? 3 : p < 80 ? 4 : 5;
+	var step = 0;
+	while (step < SIGNAL_STYLE.steps.length && p >= SIGNAL_STYLE.steps[step]) { step++; }
+	return step;
 }
 function signalColor(step) {
-	return QUAL_COLOR[step < 3 ? 0 : step - 2];
+	return QUAL_COLOR[SIGNAL_STYLE.ink[step]];
 }
 function signalSet(svg, p) {
 	var st = signalStep(p);
@@ -106,8 +134,8 @@ function signalSet(svg, p) {
 	return svg;
 }
 function signalBars() {
-	return SIG_BARS.map(function(b) {
-		return { x: b[0], y: b[1], width: 6.9, height: Math.round((29.8 - b[1]) * 10) / 10, rx: 1.9 };
+	return SIGNAL_STYLE.bars.map(function(b) {
+		return { x: b[0], y: b[1], width: SIGNAL_STYLE.width, height: Math.round((SIGNAL_STYLE.bottom - b[1]) * 10) / 10, rx: 1.9 };
 	});
 }
 function signalSvg(p) {
@@ -548,8 +576,8 @@ function paintConnection(E, box, seconds, rx, tx) {
 		box._connectionParts = parts;
 	}
 	parts.clock.textContent = formatDuration(seconds);
-	parts.rx.textContent = rx;
-	parts.tx.textContent = tx;
+	parts.rx.textContent = rx || '—';
+	parts.tx.textContent = tx || '—';
 }
 
 function updateIndicator(E, _, id) {
@@ -620,6 +648,7 @@ return baseclass.extend({
 	formatPhone: formatPhone,
 	formatDuration: formatDuration,
 	paintBattery: paintBattery,
+	withSimStatus: withSimStatus,
 	paintConnection: paintConnection,
 	updateIndicator: updateIndicator,
 	paintUpdate: paintUpdate,

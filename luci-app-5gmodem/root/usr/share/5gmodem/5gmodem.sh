@@ -1288,10 +1288,14 @@ else
 fi
 
 SIM_STATE=""
+_cpin_ready=""
 T=$(echo "$O" | awk -F[,\ ] '/^\+CPIN:/ {print $0;exit}' | xargs)
 if [ -n "$T" ]; then
 	case "$T" in
-		"+CPIN: READY"|*PIN2*|*PUK2*) : ;;
+		"+CPIN: READY"|*PIN2*|*PUK2*) _cpin_ready=ready ;;
+		"+CPIN: SIM PIN") SIM_STATE="SIM PIN required" ;;
+		"+CPIN: SIM PUK") SIM_STATE="SIM PUK required" ;;
+		"+CPIN: NOT INSERTED"|"+CPIN: SIM ABSENT"|"+CPIN: SIM_ABSENT") SIM_STATE="SIM not inserted" ;;
 		*EMPTY_EUICC*) SIM_STATE="eSIM has no profile";;
 		*) SIM_STATE=$(echo "$T" | cut -f2 -d: | xargs);;
 	esac
@@ -1581,7 +1585,7 @@ _sanv _SN_ALIAS _SN_CPORT BS_DIST TEMPS BATTERY BATTERY_CHG
 _SN_SIMWAIT='"sim_state":"unknown","waiting_sim":false'
 if [ -r "$RES/simwait.sh" ]; then
 	. "$RES/simwait.sh"
-	_SN_SIMWAIT=$(simwait_status "$SEC")
+	_SN_SIMWAIT=$(simwait_status "$SEC" "$REG" "${_cpin_ready:-$SIM_STATE}")
 	_SN_SIMWAIT=${_SN_SIMWAIT#\{}
 	_SN_SIMWAIT=${_SN_SIMWAIT%\}}
 fi
@@ -1938,7 +1942,10 @@ _qmi_refresh() {
 		f && /ECIO:/ { if (match($0, /-?[0-9.]+/)) ecio = substr($0, RSTART, RLENGTH) }
 		END { if (rscp != "" || psc != "") printf "%s|%s|%s|%s", rscp, ecio, psc, lac }
 	')
-	_qr_nb=$(printf '%s\n' "$_qr_cl" | awk '
+	if [ "$PROFILE_MBIM_NAS" = 1 ] && [ -r "$RES/qmi-lte-cells.awk" ]; then
+		_qr_nb=$(printf '%s\n' "$_qr_cl" | awk -f "$RES/qmi-lte-cells.awk" "$RES/lte-earfcn.tsv" -)
+	else
+		_qr_nb=$(printf '%s\n' "$_qr_cl" | awk '
 		function emit() {
 			if (pci == "") return
 			printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"%s\",\"serving\":%s}",
@@ -1969,6 +1976,7 @@ _qmi_refresh() {
 		/RSSI:/ { if (match($0, /-?[0-9.]+/)) rssi = substr($0, RSTART, RLENGTH); next }
 		END { emit() }
 	')
+	fi
 
 	printf '%s' "$_qr_ca" > "$_qr_p.ca.tmp" && mv "$_qr_p.ca.tmp" "$_qr_p.ca"
 	printf '%s' "$_qr_nb" > "$_qr_p.nb.tmp" && mv "$_qr_p.nb.tmp" "$_qr_p.nb"
@@ -2242,13 +2250,30 @@ _qmi_neighbors() {
 	_qn_nb=$(cat "$_QS_P.nb")
 	if [ -z "$NEIGHBORS" ]; then
 		NEIGHBORS="$_qn_nb"
-	elif [ "$VIDPID" = "usb/03f09d1d" ]; then
+	elif [ "$PROFILE_MBIM_NAS" = 1 ]; then
 		# The AT profile has no neighbour RSSI. Prefer the richer QMI sample
 		# only while its serving cell still matches the current AT reading.
 		_qn_serv=$(printf '%s' "$_qn_nb" | tr '}' '\n' \
 			| sed -n 's/.*"earfcn":"\([0-9][0-9]*\)".*"pci":"\([0-9][0-9]*\)".*"serving":1.*/\1:\2/p' | head -1)
 		[ "$_qn_serv" = "$EARFCN:$PCI" ] && NEIGHBORS="$_qn_nb"
 	fi
+	return 0
+}
+
+_profile_lte_serving() {
+	local serving ch pci bn
+	serving=$(printf '%s' "$NEIGHBORS" | tr '}' '\n' | sed -n '/"serving":1/p' | head -1)
+	ch=$(printf '%s' "$serving" | sed -n 's/.*"earfcn":"\([0-9]*\)".*/\1/p')
+	pci=$(printf '%s' "$serving" | sed -n 's/.*"pci":"\([0-9]*\)".*/\1/p')
+	[ -n "$ch" ] && [ -n "$pci" ] || return 0
+	case "$EARFCN" in ''|-|"$ch") ;; *) return 0 ;; esac
+	case "$PCI" in ''|-|"$pci") ;; *) return 0 ;; esac
+	EARFCN=$ch
+	PCI=$pci
+	case "$PBAND" in
+		''|-) bn=$(earfcn2band "$ch"); [ -z "$bn" ] || PBAND=$(band4g "$bn") ;;
+	esac
+	case "$MODE" in LTE|4G|LTE-A) [ -z "$PBAND" ] || MODE="$MODE | $PBAND" ;; esac
 	return 0
 }
 
@@ -2263,6 +2288,11 @@ _qmi_fill() {
 	esac
 
 	_qmi_neighbors
+	if [ "$PROFILE_MBIM_NAS" = 1 ]; then
+		case "$MODE" in
+			LTE*|4G*) _profile_lte_serving ;;
+		esac
+	fi
 	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ] && [ -s "$_QS_P.temp" ]; then
 		TEMP="$(cat "$_QS_P.temp") &deg;C"
 	fi
@@ -2541,14 +2571,14 @@ if { [ "$IFPROTO" = modemmanager ] || [ -n "$_MM_OWNS" ]; } && command -v mmcli 
 				idle)             REG=0 ;;
 			esac
 		fi
-		if [ -z "$REG" ]; then
+		case "$REG" in ''|-|0|2|3|4)
 			case "$(_mmv "modem.generic.state"):$(_mmv "modem.generic.state-failed-reason"):$(_mmv "modem.generic.unlock-required")" in
 				failed:sim-missing:*) REG="SIM not inserted" ;;
 				failed:sim-error:*)   REG="SIM failure" ;;
 				locked:*:sim-pin)     REG="SIM PIN required" ;;
 				locked:*:sim-puk)     REG="SIM PUK required" ;;
 			esac
-		fi
+		;; esac
 		[ -z "$MODE" ]    && MODE=$(_mmv "modem.generic.access-technologies.value[1]" | tr 'a-z' 'A-Z')
 		[ -z "$MODEL" ]   && MODEL=$(uci -q get "5gmodem.$_hl_sec.model")
 		[ -z "$MODEL" ]   && MODEL=$(model_alias "$(_mmv "modem.generic.model")")

@@ -300,14 +300,27 @@ simwait_blocked() {
 
 simwait_status() {
 	local state=unknown stamp=0 waiting=false
-	case "$1" in ''|*[!A-Za-z0-9_-]*) echo '{"sim_state":"unknown","waiting_sim":false}'; return ;; esac
-	if [ -r "$SIMWAIT_DIR/$1.status" ]; then
+	case "$1" in ''|*[!A-Za-z0-9_-]*) set -- "" "${2-}" "${3-}" ;; esac
+	if [ -n "$1" ] && [ -r "$SIMWAIT_DIR/$1.status" ]; then
 		read -r state stamp < "$SIMWAIT_DIR/$1.status"
 	fi
 	case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
 	[ "$(uptime_s)" -ge "$stamp" ] && [ $(( $(uptime_s) - stamp )) -le 90 ] || state=unknown
 	case "$state" in absent|ready|locked) ;; pin) state=locked ;; *) state=unknown ;; esac
-	[ ! -f "$SIMWAIT_DIR/$1" ] || waiting=true
+	[ -z "$1" ] || [ ! -f "$SIMWAIT_DIR/$1" ] || waiting=true
+	# Snapshot callers can supply a live registration and CPIN result.
+	# Never change the dialler's files or interpret a pending retry as absence.
+	case "${2-}" in
+		1|5|6|7|9|10) state=ready ;;
+		'SIM not inserted') state=absent ;;
+		'SIM PIN required'|'SIM PUK required') state=locked ;;
+		''|-|0|2|3|4)
+			case "${3-}" in
+				ready) state=ready ;;
+				'SIM not inserted') state=absent ;;
+				'SIM PIN required'|'SIM PUK required') state=locked ;;
+			esac ;;
+	esac
 	printf '{"sim_state":"%s","waiting_sim":%s}\n' "$state" "$waiting"
 }
 

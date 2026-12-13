@@ -1,0 +1,26 @@
+[Unit]
+Description=5gmodem direct USB connection
+Wants=ModemManager.service
+After=ModemManager.service NetworkManager.service
+ConditionPathExists=/etc/5gmodem-direct/%i.json
+
+[Service]
+ExecStart=/usr/bin/python3 -EsB /usr/lib/5gmodem-direct/desktop/linux/direct_service.py run %i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+KillMode=mixed
+RuntimeDirectory=5gmodem-direct
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/etc/5gmodem-direct
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

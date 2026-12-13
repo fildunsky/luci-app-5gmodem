@@ -5068,8 +5068,8 @@ msgstr "Layanan IPv6"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "Pada kartu uplink yang sedang membawa lalu lintas, tampilkan alamat eksternal alih-alih alamat yang diberikan operator."
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "Hanya layanan ini yang ditanyai - tidak ada cadangan diam-diam. Layanan yang juga mengembalikan negara (seperti ip-api.com) akan menampilkan bendera di samping alamat. Layanan asing sering tidak menjawab melalui jaringan seluler Rusia; layanan Yandex menjawab di sana."
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "Hanya layanan ini yang ditanyai - tidak ada cadangan diam-diam. Layanan yang juga mengembalikan negara (seperti country.is) akan menampilkan bendera di samping alamat. Layanan asing sering tidak menjawab melalui jaringan seluler Rusia; layanan Yandex menjawab di sana."
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "Ditanyai hanya jika router benar-benar memiliki rute bawaan IPv6 - jika tidak, permintaan hanya akan menggantung hingga waktu habis."
@@ -7820,3 +7820,33 @@ msgstr "Modem tidak mengonfirmasi perubahan penguncian sel."
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "Penguncian tersimpan (belum dikonfirmasi): %s"
+
+msgid "Sign in to the USB modem"
+msgstr "Masuk ke panel modem USB"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "Mengunduh laporan pengukuran modem, perangkat USB, dan port. SMS dan kata sandi tidak disertakan."
+
+msgid "Hide the network and cell identifiers"
+msgstr "Sembunyikan ID jaringan dan sel"
+
+msgid "Radio measurements"
+msgstr "Pengukuran radio"
+
+msgid "Modem access"
+msgstr "Akses modem"
+
+msgid "Connect"
+msgstr "Hubungkan"
+
+msgid "Disconnect"
+msgstr "Putuskan"
+
+msgid "Managed by another connection"
+msgstr "Koneksi dikelola di luar 5gmodem"
+
+msgid "Automatic reconnection"
+msgstr "Sambungkan ulang otomatis"
+
+msgid "Band selection is read-only."
+msgstr "Pilihan pita frekuensi hanya dapat dilihat."

@@ -288,7 +288,7 @@ Object.keys(_sscDefault).forEach(function(k) {
 	} catch (e) {}
 });
 var _svcToKind = { ssclash: 'go', clash: 'legacy', nikki: 'nikki' };
-function sscKindForSvc(svc) { return _svcToKind[svc] || null; }
+function sscKindForSvc(svc) { return L.env.desktop ? null : (_svcToKind[svc] || null); }
 
 var SSCLASH_ICON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
 	'<path d="M6 7.5c0 3 2.5 4.5 6 4.5s6 1.5 6 4.5M18 16.5c0-3-2.5-4.5-6-4.5S6 10.5 6 7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
@@ -464,11 +464,19 @@ function sscChooseProfile(kind) {
 	}).catch(function(err) { ui.addNotification(null, E('p', [ String(err.message || err) ]), 'error'); });
 }
 
+function panelUrl(kind, st) {
+	var defaults = _sscDefault[kind];
+	var host = window.location.hostname;
+	var port = Number(st.port);
+	if (!(port > 0 && port <= 65535 && port % 1 === 0)) { port = defaults.port; }
+	var scheme = st.scheme === 'https' ? 'https' : 'http';
+	return scheme + '://' + host + ':' + port + (st.path || defaults.path);
+}
 function ssClashBtn(kind) {
 	var st = _ssc[kind];
 	var br = PANEL_BRAND[kind] || PANEL_BRAND.go;
 	var host = window.location.hostname;
-	var url = st.scheme + '://' + host + ':' + st.port + (st.path || '/');
+	var url = panelUrl(kind, st);
 	if (kind === 'nikki') {
 		url += '?host=' + encodeURIComponent(host) +
 			'&hostname=' + encodeURIComponent(host) +
@@ -668,6 +676,11 @@ var SVC_KNOWN = {
 	zapret: { name: 'Zapret', glyph: '☢️', port: 7681 },
 	zerotier: { name: 'ZeroTier', img: 'zt.png' }
 };
+if (L.env.desktop) {
+	SVC_KNOWN.ssclash = { name: 'SSClash-Go', icon: SSCLASH_ICON };
+	SVC_KNOWN.clash = { name: 'SSClash', icon: SSCLASH_ICON };
+	SVC_KNOWN.nikki = { name: 'Nikki', icon: NIKKI_ICON };
+}
 function isDarkUI(el) {
 	var c = getComputedStyle(el || document.body).color;
 	var m = String(c).match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
@@ -685,6 +698,11 @@ function svcRankEl(icon) {
 function svcName(service) { return (SVC_KNOWN[service] && SVC_KNOWN[service].name) || service; }
 function svcIcon(service) {
 	var k = SVC_KNOWN[service];
+	if (k && k.icon) {
+		var icon = E('span', { 'class': 'netpri-ssclash-ic' });
+		icon.innerHTML = k.icon;
+		return icon;
+	}
 	if (k && k.img) {
 		return E('img', { 'class': 'netpri-ic', 'src': mutil.icon('icons/5gmodem/' + k.img),
 			'width': 16, 'height': 16, 'alt': '' });
@@ -705,19 +723,22 @@ function _sBottom(r) {
 function svcCard(service) {
 	var r = _svcState[service];
 	var k = SVC_KNOWN[service];
+	var panel = L.env.desktop && _svcToKind[service];
 	var dot = E('span', { 'class': 'netpri-svcdot ' + _sDot(r),
 		'title': (r === undefined) ? service : (r.running ? _('%s is running').format(service) : _('%s is stopped').format(service)) });
 	var attrs = {
 		'class': 'btn cbi-button netpri-btn netpri-status', 'data-svc': service,
 		'data-wkey': 's:' + service,
 		'data-tooltip': (r && r.ip) ? _('%s address of this router: %s').format(svcName(service), r.ip)
-			: ((k && k.port) ? _('Open %s').format(svcName(service)) : service)
+			: ((panel || (k && k.port)) ? _('Open %s').format(svcName(service)) : service)
 	};
-	if (k && k.port) {
+	if (panel || (k && k.port)) {
 		attrs['click'] = function(ev) {
 			ev.preventDefault();
 			if (_npSwallowClick()) { return; }
-			window.open('//' + window.location.hostname + ':' + k.port + '/', '_blank');
+			var url = panel ? panelUrl(panel, _svcState[service] || {}) :
+				'//' + window.location.hostname + ':' + k.port + '/';
+			window.open(url, '_blank', 'noopener');
 		};
 	} else {
 		attrs['click'] = function(ev) { ev.preventDefault(); _npSwallowClick(); };
@@ -748,7 +769,8 @@ function _svcAggTick() {
 		var j; try { j = JSON.parse(out || '{}'); } catch (e) { return; }
 		_svcAgg.services.forEach(function(svc) {
 			var r = (j.svc || {})[svc] || {};
-			_svcState[svc] = { running: !!r.running, version: r.version || '', ip: r.ip || '' };
+			_svcState[svc] = { running: !!r.running, version: r.version || '', ip: r.ip || '',
+				port: r.port, scheme: r.scheme };
 			updateSvcCard(svc);
 		});
 		_svcAgg.kinds.forEach(function(kind) {
@@ -869,6 +891,24 @@ function loadList() {
 }
 
 function lastList() { return _npLast; }
+
+// Linux probes run asynchronously. Read the cached result before the next
+// regular 15 s poll. Bound the retries when probing is unavailable.
+function desktopHealthCheck(refresh) {
+	var timer = null, attempt = 0, delays = [800, 2000, 4000];
+	return function(list) {
+		if (!list || !list.some(function(row) { return row.has_route && row.health === 'unknown'; })) {
+			if (timer !== null) { window.clearTimeout(timer); }
+			timer = null;
+			attempt = 0;
+		} else if (timer === null && attempt < delays.length) {
+			timer = window.setTimeout(function() {
+				timer = null;
+				refresh();
+			}, delays[attempt++]);
+		}
+	};
+}
 
 function activeIface(list) {
 	var lv = null;
@@ -1138,7 +1178,10 @@ function _npEnd(ev) {
 	_npApplying = true;
 	var _npDone = function() { _npApplying = false; };
 	setTimeout(_npDone, 4000);
-	L.resolveDefault(fs.exec(BIN, [ 'order' ].concat(order)), {}).then(function() {
+	L.resolveDefault(fs.exec(BIN, [ 'order' ].concat(order)), {}).then(function(res) {
+		if (L.env.desktop && res.code) {
+			ui.addNotification(null, E('p', [ res.stderr || _('Could not switch to the selected interface.') ]), 'error');
+		}
 		loadList().then(function(l2) { if (commit) { commit(l2); } _npDone(); });
 	}, _npDone);
 }
@@ -1498,7 +1541,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40121,
+	API: 40200,
 	mount: function() {
 		var wrap = E('div', { 'class': 'netpri-mount' });
 		try { window.localStorage.removeItem('netpri-last'); } catch (e) {}
@@ -1508,8 +1551,13 @@ return baseclass.extend({
 			else { wrap.appendChild(fresh); }
 			refreshStCard();
 		};
+		var quickCheck = L.env.desktop && desktopHealthCheck(function() {
+			if (document.hidden || !document.body.contains(wrap) || _npDrag || _npApplying) { return; }
+			loadList().then(apply);
+		});
 		var apply = function(list) {
 			if (_npDrag || _npApplying) { return; }
+			if (quickCheck) { quickCheck(list); }
 			if (list && (list.length || list._visibility || (list._ok && _npEmptyStreak >= 2))) { redraw(list); }
 		};
 		if (L.env.desktop) {
@@ -1540,6 +1588,7 @@ return baseclass.extend({
 		var pollFn = function() {
 			if (document.body.contains(wrap)) { seen = true; }
 			else if (seen) {
+				if (quickCheck) { quickCheck(null); }
 				window._npListPoll = false;
 				poll.remove(pollFn);
 				_npPollsStop();

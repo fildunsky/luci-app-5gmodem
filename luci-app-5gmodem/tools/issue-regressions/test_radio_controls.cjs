@@ -48,7 +48,8 @@ const button = (n, initial, now) => ({
   m.reply = '1\n';
   await m.tick();
   assert.deepEqual(m.notices, [['Network mode set: 3G', 'info']]);
-  assert.deepEqual(m.reads, [['getmode', '1-1'], ['getmode', '1-1']]);
+  // Reads and writes address the same tab, even while the default is switching.
+  assert.deepEqual(m.reads, [['getmode', 'for=1-1'], ['getmode', 'for=1-1']]);
 
   const rapid = page();
   await rapid.applyNetModeAT(1, '3G');

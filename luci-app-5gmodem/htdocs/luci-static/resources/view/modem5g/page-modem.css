@@ -185,3 +185,36 @@
 .tg-modem-zapn-st { font-size: 12.5px; color: var(--tg-muted); min-height: 1.4em; }
 .tg-modem-zapn-st.ok { color: #22a559; }
 .tg-modem-zapn-st.bad { color: #e5484d; }
+
+.tg-modem-account {
+  display:flex;
+  align-items:flex-end;
+  flex-wrap:wrap;
+  gap:12px;
+  padding:12px 0;
+  margin:0;
+}
+.tg-modem-account label {
+  display:grid;
+  gap:6px;
+  flex:1 1 190px;
+  min-width:0;
+  margin:0;
+  text-align:left;
+}
+.tg-modem-account input.cbi-input-text,
+#desktop-connection select.cbi-input-select {
+  min-width:0;
+  width:100%;
+  margin:0;
+  box-sizing:border-box;
+}
+.tg-modem-account small { flex:1 0 100%; color:var(--tg-muted); }
+.tg-modem-account button.cbi-button { margin:0; }
+#desktop-connection .tg-dialer {
+  display:flex;
+  flex:1 0 100%;
+  min-width:0;
+  align-items:flex-end;
+  gap:12px;
+}

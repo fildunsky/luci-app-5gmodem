@@ -88,6 +88,13 @@ sms_tool() {
 ubus() { printf '{"%s": true}\n' "$TEST_LINK"; }
 logger() { :; }
 uqmi() { :; }
+# Never open a host MBIM proxy when probing a synthetic slot.
+mbimcli() {
+    case "$*" in
+        *--ms-query-device-slot-mappings) echo "Executor '0': slot '0'" ;;
+        *) echo "unexpected mbimcli" >> "$TEST_CALLS"; return 1 ;;
+    esac
+}
 qmicli() { printf 'qmicli %s\n' "$*" >> "$TEST_CALLS"; }
 ifdown() { printf 'ifdown %s\n' "$*" >> "$TEST_CALLS"; }
 ifup() { printf 'ifup %s\n' "$*" >> "$TEST_CALLS"; }

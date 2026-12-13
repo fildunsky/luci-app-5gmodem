@@ -13,7 +13,7 @@ from gi.repository import GdkPixbuf, Rsvg
 
 ICONS = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/htdocs/luci-static/resources/icons/5gmodem"
 OPERATORS = {"default": "sim", "25001": "mts", "25002": "megafon", "25011": "yota",
-             "25020": "t2", "25099": "beeline"}
+             "25020": "t2", "25062": "tbank", "25099": "beeline"}
 SIZE = 32
 
 

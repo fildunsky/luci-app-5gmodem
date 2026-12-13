@@ -1,6 +1,13 @@
+# Shared proxy capabilities. The Linux adapter reads these declarations too.
+PROFILE_MBIM_NAS=1
+PROFILE_QMI_AT_CONFIG=1
+PROFILE_IDLE_MBIM_RESET=1
+PROFILE_TS_SENSORS=pa,pa_1
+
 _hp_temperature() {
 	local port proto devnum cache now stamp cached_dev value ttl
-	[ -r "$RES/hp-thermal.uc" ] && command -v socat >/dev/null 2>&1 || return 0
+	[ -r "$RES/hp-thermal.uc" ] || return 0
+	[ -r "$RES/hp-qmi-connect.sh" ] || command -v socat >/dev/null 2>&1 || return 0
 	[ -n "$_POLL_AM" ] && [ -n "$_MKEY" ] || return 0
 	proto=$(uci -q get "network.$(_qmi_target_iface).proto")
 	proto_in mm "$proto" && qmi_channel_free || return 0
@@ -31,8 +38,17 @@ _hp_temperature() {
 		trap - EXIT
 		flock -n 6 || exit 0
 		ucode_fs_available || exit 0
-		value=$(socat -T 3 ABSTRACT-CONNECT:mbim-proxy \
-			"EXEC:/usr/bin/ucode $RES/hp-thermal.uc $port" 2>&1 6>&-) || value="-"
+		value=""
+		rc=127
+		if [ -r "$RES/hp-qmi-connect.sh" ]; then
+			value=$(sh "$RES/hp-qmi-connect.sh" "$port" mbim-proxy "$PROFILE_TS_SENSORS" 2>&1 6>&-)
+			rc=$?
+			[ "$rc" = 0 ] || value="-"
+		fi
+		if { [ "$rc" = 126 ] || [ "$rc" = 127 ]; } && command -v socat >/dev/null 2>&1; then
+			value=$(socat -T 3 ABSTRACT-CONNECT:mbim-proxy \
+				"EXEC:/usr/bin/ucode $RES/hp-thermal.uc $port" 2>&1 6>&-) || value="-"
+		fi
 		case "$value" in
 			''|-) value="-" ;;
 			*) [ "$value" -ge -40 ] 2>/dev/null && [ "$value" -le 125 ] 2>/dev/null || value="-" ;;

@@ -215,6 +215,42 @@ zx_battery() { return 1; }
         self.assertEqual(data['conn_time'], '0d, 00:02:08')
         self.assertEqual(len(requests), 4)
 
+    def test_mobile_counters_only_fill_missing_values_on_connected_zx(self):
+        body = dict(ppp_status='ppp_connected', network_type='LTE', hardware_version='GW510U-TEST',
+                    lte_rsrp='-80', realtime_rx_bytes='0', realtime_time='000009')
+        setup = """
+_vidpid_for() { echo 19d2:0581; }
+_tk() { echo test; }
+zx_wan_stats() { echo '88|100|2048'; }
+zte_metrics_json 1-2
+"""
+        result, _, _ = self.run_action(setup, [{'body': body}], metrics=True)
+        row = json.loads(result.stdout)
+        self.assertEqual((row['conn_time_sec'], row['rx_bytes'], row['tx_bytes']), ('9', '0', '2048'))
+        result, _, _ = self.run_action(setup, [{'body': dict(body, ppp_status='ppp_disconnected')}], metrics=True)
+        row = json.loads(result.stdout)
+        self.assertNotIn('tx_bytes', row)
+        self.assertNotIn('conn_time_sec', row)
+
+    def test_zx_stats_keep_missing_fields_in_place_and_ignore_noise(self):
+        source = function('zx_wan_stats', 'hilink.sh') + r"""
+cat() { echo mock; }
+adb() { return 1; }
+_adb_foreign() { return 1; }
+_adb_to() {
+    case "$2" in
+        devices) printf 'mock\tdevice\n' ;;
+        -s) printf 'unexpected\r\n%s\r\n' "$test_row" ;;
+    esac
+}
+test_row='000081||4096'
+zx_wan_stats 1-1
+test_row='broken|1024|unknown'
+zx_wan_stats 1-1
+"""
+        result = shell(source)
+        self.assertEqual(result.stdout.splitlines(), ['81||4096', '|1024|'])
+
 
 if __name__ == '__main__':
     unittest.main()

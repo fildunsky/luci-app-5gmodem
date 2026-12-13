@@ -1,2 +1,3 @@
 #!/bin/sh
+PROFILE_USB_CONTEXT=fm350
 . /usr/share/5gmodem/modem/usb/0e8d7127

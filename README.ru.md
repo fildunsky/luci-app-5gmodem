@@ -18,6 +18,8 @@
 
 ### APK · OpenWrt 25.12
 
+На Photonicat 2 с заводской PhotonicatWrt 26.10.0 и APK используйте [установщик для Photonicat 2](#photonicat-2--photonicatwrt-26100-apk) ниже.
+
 ```sh
 (
   set -eu
@@ -37,6 +39,25 @@
   apk add --upgrade luci-app-5gmodem
 )
 ```
+
+### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
+
+Выполните этот блок по SSH на роутере. Перед установкой проверяются контрольные суммы [скрипта](install-photonicat2.sh) и ключа 5gmodem. Для Lite замените последний аргумент на `luci-app-5gmodem-lite`.
+
+```sh
+(
+  set -eu
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  wget -O "$script" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh
+  printf '%s  %s\n' c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c "$script" | sha256sum -c -
+  sh "$script" luci-app-5gmodem
+)
+```
+
+Скрипт пропускает недоступный индекс `telephony` только на время установки. Если для Full не хватает `adb`, `luci-proto-mbim` или `mbim-utils`, он берёт их из репозиториев OpenWrt 25.12.6 с меткой. Сохраните эти записи для дальнейших обновлений APK. Для Lite достаточно штатных зависимостей.
+
+Перед установкой скрипт проверяет план и останавливается, если APK собирается удалить пакеты, изменить модули ядра или обновить посторонние пакеты. Скрипт не меняет `lpac`, настройки eSIM и заводской список репозиториев. Пока индекс `telephony` недоступен, общие команды `apk update` и `apk upgrade` могут завершаться ошибкой. Для обновления 5gmodem повторите блок выше.
 
 ### OPKG · OpenWrt 24.10
 

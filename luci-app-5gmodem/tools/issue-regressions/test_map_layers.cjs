@@ -40,6 +40,19 @@ function fixture(response, options, stored = {}) {
   attach() {widget.attach(map, lf);} };
 }
 async function main() {
+ const view = name => fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/', name), 'utf8');
+ assert.equal(mutil.externalMapLayersEnabled, false);
+ assert.match(view('gps.js'), /if \(mutil\.externalMapLayersEnabled\) \{\s*st\.measurements = measurementlayers\.build/);
+ const settings = view('5gsettings.js');
+ const accountBlock = settings.slice(settings.indexOf('if (mutil.externalMapLayersEnabled)'), settings.indexOf('var ext = m.section'));
+ const renderSettings = new Function('mutil', 'mapaccount', 'tel', 'form', 'var o; ' + accountBlock);
+ const actions = [];
+ const accountBuilder = {build() { actions.push('status'); return {}; }};
+ const section = {option(type, name) { actions.push(name); return {}; }};
+ renderSettings(mutil, accountBuilder, section, {});
+ assert.deepEqual(actions, [], 'paused map services must not query status or render controls');
+ renderSettings({externalMapLayersEnabled:true}, accountBuilder, section, {});
+ assert.deepEqual(actions, ['status', '_map_account']);
  const accountCalls = [];
  const account = new Function('baseclass', 'rpc', 'E', '_', accountSource)(
   {extend: x => x}, {declare: ({method}) => async service => {
@@ -138,6 +151,7 @@ async function main() {
  assert.equal(servingCell('5G SA').url, undefined);
  assert.equal(servingCell('-').url, undefined);
  assert.match(servingCell('5G NSA | B3 / n78').url, /tech=3&num=257$/);
+ assert.match(servingCell('5G | 4G').url, /tech=3&num=257$/);
  assert.match(mutil.fourcellsServingCell({...snapshot, mode:'LTE', enbid:'999', cid_dec:'-'}).url, /num=999$/);
  assert.equal(mutil.fourcellsServingCell({...snapshot, operator_mnc:'', mode:'LTE'}).url, undefined);
 

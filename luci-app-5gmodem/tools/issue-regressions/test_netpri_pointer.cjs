@@ -38,3 +38,29 @@ async function checkStaleReply() {
 }
 
 checkStaleReply().catch(error => { console.error(error); process.exitCode = 1; });
+
+const timers = new Map();
+const healthCheck = new Function('window',
+    source.slice(source.indexOf('function desktopHealthCheck('), source.indexOf('function activeIface('))
+    + '\nreturn desktopHealthCheck;')({
+    setTimeout(cb, delay) { timers.set(delay, cb); return delay; },
+    clearTimeout(id) { timers.delete(id); }
+});
+const first = [{has_route:true, health:'unknown'}];
+const retry = healthCheck(() => retry(first));
+retry([{has_route:false, health:'unknown'}]);
+assert.equal(timers.size, 0);
+retry(first);
+retry(first);
+for (const delay of [800, 2000, 4000]) {
+    assert.deepEqual([...timers.keys()], [delay]);
+    const fn = timers.get(delay);
+    timers.delete(delay);
+    fn();
+}
+assert.equal(timers.size, 0);
+retry([{has_route:true, health:'up'}]);
+retry(first);
+assert.equal(timers.size, 1);
+retry(null);
+assert.equal(timers.size, 0);

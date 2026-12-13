@@ -5068,8 +5068,8 @@ msgstr "IPv6 服务"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "在当前承载流量的那条上行的卡片上，显示外部地址而不是运营商分配的地址。"
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "只会查询这一个服务——没有任何暗中的备用。若服务同时返回国家（例如 ip-api.com），地址旁会显示国旗。国外服务在俄罗斯的蜂窝网络下常常没有响应，那里 Yandex 的服务可用。"
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "只会查询这一个服务——没有任何暗中的备用。若服务同时返回国家（例如 country.is），地址旁会显示国旗。国外服务在俄罗斯的蜂窝网络下常常没有响应，那里 Yandex 的服务可用。"
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "只有当路由器确实存在 IPv6 默认路由时才会查询——否则请求只会一直挂到超时。"
@@ -7820,3 +7820,33 @@ msgstr "调制解调器未确认小区锁定更改。"
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "已保存的锁定（未确认）：%s"
+
+msgid "Sign in to the USB modem"
+msgstr "登录 USB 调制解调器"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "下载调制解调器测量数据、USB 设备和端口列表。不含短信或密码。"
+
+msgid "Hide the network and cell identifiers"
+msgstr "隐藏网络和小区标识符"
+
+msgid "Radio measurements"
+msgstr "无线测量数据"
+
+msgid "Modem access"
+msgstr "调制解调器访问"
+
+msgid "Connect"
+msgstr "连接"
+
+msgid "Disconnect"
+msgstr "断开连接"
+
+msgid "Managed by another connection"
+msgstr "此连接由 5gmodem 以外的程序管理"
+
+msgid "Automatic reconnection"
+msgstr "自动重新连接"
+
+msgid "Band selection is read-only."
+msgstr "频段选择仅供查看。"

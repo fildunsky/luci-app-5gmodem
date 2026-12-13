@@ -21,6 +21,26 @@ def shim():
 
 
 class UpdateOffline(unittest.TestCase):
+    def test_cold_tag_index_retries_only_the_package_list_error(self):
+        body = re.search(r'apk_install\(\) \{(.*?)\n\t\t\}', SRC, re.S).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            for error, retry in [('Not committing changes due to missing repository tags.', True),
+                                 ('UNTRUSTED signature', False), ('No space left on device', False)]:
+                stub = '''
+F=app.apk
+logger() { :; }
+run_install() { echo "$ERROR"; return 1; }
+apk_net() { echo "$*" > "$RETRY"; }
+'''
+                path = Path(d) / 'retry'
+                path.unlink(missing_ok=True)
+                result = shell(stub + body + '\napk_install', dict(os.environ, ERROR=error,
+                    LOG=d+'/log', STEP=d+'/step', RETRY=str(path), MTK_FILE=''))
+                self.assertEqual(result.returncode == 0, retry, result.stderr)
+                self.assertEqual(path.exists(), retry)
+                if retry:
+                    self.assertEqual(path.read_text().strip(), 'add app.apk')
+
     def test_offline_install_first_then_lists(self):
         body = re.search(r'apk_install\(\) \{(.*?)\n\t\t\}', SRC, re.S).group(1)
         lines = [l.strip() for l in body.splitlines() if l.strip().startswith(('run_install', 'apk', 'echo deps'))]

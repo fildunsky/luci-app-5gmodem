@@ -1,17 +1,13 @@
 """Adapt ModemManager's inbox to the native Almond LCD SMS page."""
 
 from datetime import datetime
-from hashlib import sha256
 import json
 
 from gi.repository import GLib
 
 from almond_backend import write_json
 from modem import MESSAGING
-
-
-def fingerprint(*values):
-    return sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+from sms_common import fingerprint, owner_key
 
 
 def read_json(path, default):
@@ -47,8 +43,7 @@ class SmsInbox:
         owner = None
         seen_changed = False
         if inbox is not None:
-            identity = modem.get("details", {}).get("identity", {})
-            owner = fingerprint(modem["statistics_id"], identity.get("iccid"))
+            owner = owner_key(modem)
             for record in inbox:
                 sender, timestamp, text = (record[k] for k in ("sender", "timestamp", "text"))
                 rows[record["id"]] = {
@@ -96,6 +91,7 @@ class SmsInbox:
             write_json(self.seen_path, self.seen, mode=0o600)
         unread = {key for key in (row["key"] for row in rows.values()) if key not in seen}
         snapshot = {
+            "source": fingerprint(modem["id"], owner) if owner else None,
             "messages": None if inbox is None else sorted(rows.values(), key=lambda row: row["time"], reverse=True),
             "unread": sorted(unread),
             "refresh": self.refresh,

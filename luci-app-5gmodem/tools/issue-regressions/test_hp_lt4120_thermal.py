@@ -67,6 +67,22 @@ printf '%s' "$TEMP"
             time.sleep(0.01)
         self.fail(f"Probe did not publish {expected!r}")
 
+    def test_full_connector_without_socat_uses_mbim_and_profile_sensors(self):
+        self.settings["SOCAT"] = "no"
+        (self.root / "hp-qmi-connect.sh").write_text(
+            'test "$1:$2:$3" = "$FIXTURE/cdc-wdm0:mbim-proxy:pa,pa_1" || exit 1\n'
+            'echo 31 >&2\n')
+        self.assertEqual(self.poll(), "")
+        self.wait_cache("100 5 31")
+        self.assertEqual(self.poll(), "31 &deg;C")
+        self.assertFalse(self.calls.exists())
+
+    def test_unavailable_native_arch_still_allows_existing_socat(self):
+        (self.root / "hp-qmi-connect.sh").write_text('exit 127\n')
+        self.assertEqual(self.poll(), "")
+        self.wait_cache("100 5 28")
+        self.assertEqual(self.calls.read_text().splitlines(), ["28"])
+
     def test_reads_without_an_at_port_and_reuses_the_fresh_sample(self):
         self.assertEqual(self.poll(), "")
         self.wait_cache("100 5 28")

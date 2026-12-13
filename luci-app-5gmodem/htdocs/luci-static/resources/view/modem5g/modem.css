@@ -23,7 +23,8 @@
 	display: inline-flex; align-items: center; gap: .4em;
 }
 .modembar .modemtabs-bar .modemtab .modemtab-ic {
-	width: 16px; height: 16px; flex: 0 0 auto; display: block;
+	--tg-icon-size: 16px;
+	width: var(--tg-icon-size); height: var(--tg-icon-size); flex: 0 0 auto; display: block;
 }
 .modembar .modemtabs-bar .modemtab span {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -246,8 +247,10 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 }
 .netpribar .netpribar-title .netpri-gear:hover { opacity: 1; }
 .netpribar .netpri-btn .netpri-name { display: flex; align-items: center; gap: .35em; }
-.netpribar .netpri-btn .netpri-ic { display: block; width: 16px; height: 16px; flex: 0 0 auto; }
-.netpribar .netpri-btn .netpri-ic { border-radius: 4px; }
+.netpribar .netpri-btn .netpri-ic {
+  --tg-icon-size: 16px;
+  display: block; width: var(--tg-icon-size); height: var(--tg-icon-size); flex: 0 0 auto; border-radius: 4px;
+}
 .netpribar .netpri-btn .netpri-ip { font-size: .78em; font-weight: 400; opacity: .75; font-variant-numeric: tabular-nums; }
 .netpribar .netpri-btn .netpri-ip.empty { opacity: .4; }
 .netpribar .netpri-btn.active {
@@ -526,8 +529,9 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 #simicon {
-  width: 36px !important;
-  height: 36px !important;
+  --tg-icon-size: 36px;
+  width: var(--tg-icon-size) !important;
+  height: var(--tg-icon-size) !important;
   flex: 0 0 auto;
 }
 
@@ -2568,7 +2572,7 @@ html.tg-theme-cyberpunk .tginfo-simslot .cbi-button.tg-slot-empty {
   body.tg-mv .netpribar .netpri-row > .netpri-btn { padding: .4em .5em; }
   body.tg-mv .netpribar .netpri-btn .netpri-name { font-size: .9em; padding-left: 6px; margin-left: -6px; }
   body.tg-mv .netpribar .netpri-btn .netpri-ip { font-size: .72em; }
-  body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-ic,
+  body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-ic { --tg-icon-size: 14px; }
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-ssclash-ic,
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-pingbadge,
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-pingico,

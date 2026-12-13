@@ -5068,8 +5068,8 @@ msgstr "Dịch vụ IPv6"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "Trên thẻ của đường lên đang mang lưu lượng, hiển thị địa chỉ bên ngoài thay vì địa chỉ do nhà mạng cấp."
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "Chỉ truy vấn dịch vụ này - không có phương án dự phòng ngầm. Dịch vụ nào trả về cả quốc gia (như ip-api.com) sẽ có cờ hiển thị cạnh địa chỉ. Các dịch vụ nước ngoài thường không phản hồi qua mạng di động Nga; dịch vụ của Yandex thì có."
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "Chỉ truy vấn dịch vụ này - không có phương án dự phòng ngầm. Dịch vụ nào trả về cả quốc gia (như country.is) sẽ có cờ hiển thị cạnh địa chỉ. Các dịch vụ nước ngoài thường không phản hồi qua mạng di động Nga; dịch vụ của Yandex thì có."
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "Chỉ truy vấn khi router thực sự có tuyến mặc định IPv6 - nếu không, yêu cầu sẽ chỉ treo đến khi hết thời gian chờ."
@@ -7820,3 +7820,33 @@ msgstr "Modem chưa xác nhận thay đổi khóa ô di động."
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "Khóa đã lưu (chưa xác nhận): %s"
+
+msgid "Sign in to the USB modem"
+msgstr "Đăng nhập vào modem USB"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "Tải xuống số liệu modem, danh sách thiết bị USB và cổng. Không bao gồm SMS hay mật khẩu."
+
+msgid "Hide the network and cell identifiers"
+msgstr "Ẩn mã mạng và mã ô"
+
+msgid "Radio measurements"
+msgstr "Thông số vô tuyến"
+
+msgid "Modem access"
+msgstr "Truy cập modem"
+
+msgid "Connect"
+msgstr "Kết nối"
+
+msgid "Disconnect"
+msgstr "Ngắt kết nối"
+
+msgid "Managed by another connection"
+msgstr "Kết nối được quản lý bên ngoài 5gmodem"
+
+msgid "Automatic reconnection"
+msgstr "Tự động kết nối lại"
+
+msgid "Band selection is read-only."
+msgstr "Chỉ có thể xem các băng tần đã chọn."

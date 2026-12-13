@@ -5068,8 +5068,8 @@ msgstr "IPv6 サービス"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "現在通信を運んでいる上り回線のカードに、事業者が割り当てたアドレスではなく外部アドレスを表示します。"
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "問い合わせるのはこのサービスだけで、黙って別のサービスに切り替えることはありません。国も返すサービス (ip-api.com など) なら、アドレスの横に国旗を表示します。国外のサービスはロシアのモバイル回線では応答しないことが多く、Yandex のサービスは応答します。"
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "問い合わせるのはこのサービスだけで、黙って別のサービスに切り替えることはありません。国も返すサービス (country.is など) なら、アドレスの横に国旗を表示します。国外のサービスはロシアのモバイル回線では応答しないことが多く、Yandex のサービスは応答します。"
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "ルーターに IPv6 の既定経路が実際にあるときだけ問い合わせます。ない場合は、タイムアウトまで待つだけになるためです。"
@@ -7820,3 +7820,33 @@ msgstr "モデムからセルロック変更の確認が得られませんでし
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "保存済みのロック（未確認） %s"
+
+msgid "Sign in to the USB modem"
+msgstr "USB モデムにログイン"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "モデムの測定値、USB デバイス、ポートの情報をダウンロードします。SMS とパスワードは含まれません。"
+
+msgid "Hide the network and cell identifiers"
+msgstr "ネットワーク ID とセル ID を隠す"
+
+msgid "Radio measurements"
+msgstr "無線測定値"
+
+msgid "Modem access"
+msgstr "モデムへのアクセス"
+
+msgid "Connect"
+msgstr "接続"
+
+msgid "Disconnect"
+msgstr "切断"
+
+msgid "Managed by another connection"
+msgstr "5gmodem 以外が管理する接続です"
+
+msgid "Automatic reconnection"
+msgstr "自動再接続"
+
+msgid "Band selection is read-only."
+msgstr "周波数帯の選択は表示のみです。"

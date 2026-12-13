@@ -1,0 +1,26 @@
+[Unit]
+Description=5gmodem OpenStick secondary QMI channel
+ConditionPathExistsGlob=/sys/bus/rpmsg/devices/*.DATA6_CNTL.*
+
+[Service]
+Type=simple
+RuntimeDirectory=5gmodem-radio
+ExecStart=/usr/bin/python3 -EsB /opt/5gmodem/desktop/linux/openstick_radio.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=char-rpmsg rw
+DeviceAllow=/dev/wwan0at0 rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_QIPCRTR
+MemoryMax=42M
+TasksMax=5
+
+[Install]
+WantedBy=multi-user.target

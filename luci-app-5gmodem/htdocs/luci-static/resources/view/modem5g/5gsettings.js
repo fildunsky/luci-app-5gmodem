@@ -1006,10 +1006,88 @@ function wlList(cfg, persist) {
 	return L;
 }
 
+// Both hosts render the same widget options. Only their storage and host controls differ.
+function widgetOptions(each) {
+	each('widget_netpri', 'netpri', _('Internet priority'), _('Uplink switch — modems / Wi-Fi / WAN'));
+	each('widget_status', 'status', _('Ping monitor'), _('Ping cards (host with a green/red dot and latency)'));
+	each('widget_services', 'services', _('Service monitor'), _('Service status cards (running/stopped)'));
+	each('widget_speedtest', 'speedtest', _('Speed test'), _('Speed-test card'));
+}
+
+function previewRank(v) {
+	return (v === '1') ? 'num' : (v === 'icon') ? 'icon' : '';
+}
+
+function previewBox(kind, tip, rank) {
+	return E('div', { 'class': 'netpribar tg-wprev', 'data-wprev': kind, 'title': tip,
+		'click': function(ev) {
+			var cb = ev.currentTarget.parentNode.querySelector('input[type="checkbox"]');
+			if (cb) { cb.click(); }
+		} }, [ widgetPreview(kind, rank) ]);
+}
+
+function widgetAnimator(curRank) {
+	// the previews live: a fake ping, service restarts and speed test (animTick), only
+	// while the Appearance tab is on screen; the timer ends with the page
+	var anim = { timer: null, t: 0, root: null };
+	var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+	function animShown() {
+		if (document.hidden || !anim.root || !anim.root.isConnected) { return false; }
+		var sec = anim.root.querySelector('[data-tgset="look"]');
+		return !!sec && sec.style.display !== 'none';
+	}
+	function animStop() {
+		if (anim.timer) { window.clearTimeout(anim.timer); }
+		anim.timer = null;
+		document.removeEventListener('visibilitychange', animKick);
+	}
+	function animStep() {
+		anim.timer = null;
+		if (!anim.root || !anim.root.isConnected) { animStop(); return; }
+		if (!animShown()) { return; }
+		var dirty = animTick(++anim.t), rank = curRank();
+		anim.root.querySelectorAll('.tg-wprev').forEach(function(pv) {
+			var kind = pv.getAttribute('data-wprev');
+			if (kind === 'speedtest') {
+				var c = pv.querySelector('.netpri-st');
+				if (c) { stApply(c); }
+			} else if (dirty[kind]) {
+				dom.content(pv, widgetPreview(kind, rank));
+			}
+		});
+		anim.timer = window.setTimeout(animStep, ANIM_MS);
+	}
+	function animKick() {
+		if (anim.root && !anim.root.isConnected) { animStop(); return; }
+		if (reduceMotion || anim.timer || !animShown()) { return; }
+		anim.timer = window.setTimeout(animStep, ANIM_MS);
+	}
+	document.addEventListener('visibilitychange', animKick);
+
+	anim.kick = animKick;
+	return anim;
+}
+
+if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') {
+	return view.extend({
+		load: function() {
+			return L.env.renderWebSettings({
+				options: widgetOptions, preview: previewBox, rank: previewRank,
+				animate: widgetAnimator, dark: uiIsDark, pingIcon: pingIcon,
+				serviceIcon: svcIconEl, removeButton: wlRemoveBtn
+			});
+		},
+		render: function(page) { return page; },
+		handleSave: null,
+		handleReset: null,
+		handleSaveApply: null
+	});
+}
+
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ extip, healthform, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ extip, healthform, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1205,7 +1283,7 @@ return view.extend({
 		function curRank() {
 			var v = rankOpt ? rankOpt.formvalue(sid0()) : null;
 			if (v == null) { v = uci.get('5gmodem', sid0(), 'netpri_rank'); }
-			return (v === '1') ? 'num' : (v === 'icon') ? 'icon' : '';
+			return previewRank(v);
 		}
 		function refreshPreviews() {
 			var rank = curRank(), dark = uiIsDark();
@@ -1218,42 +1296,7 @@ return view.extend({
 				if (tile && v != null) { tile.classList.toggle('tg-wtile-off', v !== '1'); }
 			});
 		}
-		// the previews live: a fake ping, service restarts and speed test (animTick), only
-		// while the Appearance tab is on screen; the timer ends with the page
-		var anim = { timer: null, t: 0, root: null };
-		var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-		function animShown() {
-			if (document.hidden || !anim.root || !anim.root.isConnected) { return false; }
-			var sec = anim.root.querySelector('[data-tgset="look"]');
-			return !!sec && sec.style.display !== 'none';
-		}
-		function animStop() {
-			if (anim.timer) { window.clearTimeout(anim.timer); }
-			anim.timer = null;
-			document.removeEventListener('visibilitychange', animKick);
-		}
-		function animStep() {
-			anim.timer = null;
-			if (!anim.root || !anim.root.isConnected) { animStop(); return; }
-			if (!animShown()) { return; }
-			var dirty = animTick(++anim.t), rank = curRank();
-			anim.root.querySelectorAll('.tg-wprev').forEach(function(pv) {
-				var kind = pv.getAttribute('data-wprev');
-				if (kind === 'speedtest') {
-					var c = pv.querySelector('.netpri-st');
-					if (c) { stApply(c); }
-				} else if (dirty[kind]) {
-					dom.content(pv, widgetPreview(kind, rank));
-				}
-			});
-			anim.timer = window.setTimeout(animStep, ANIM_MS);
-		}
-		function animKick() {
-			if (anim.root && !anim.root.isConnected) { animStop(); return; }
-			if (reduceMotion || anim.timer || !animShown()) { return; }
-			anim.timer = window.setTimeout(animStep, ANIM_MS);
-		}
-		document.addEventListener('visibilitychange', animKick);
+		var anim = widgetAnimator(curRank);
 
 		function tileFlag(name, kind, title, tip) {
 			var opt = wdg.option(form.Flag, name, title);
@@ -1263,11 +1306,7 @@ return view.extend({
 			var orig = opt.renderWidget;
 			opt.renderWidget = function(section_id) {
 				var w = orig.apply(this, arguments);
-				var pv = E('div', { 'class': 'netpribar tg-wprev', 'data-wprev': kind, 'title': tip,
-					'click': function(ev) {
-						var cb = ev.currentTarget.parentNode.querySelector('input[type="checkbox"]');
-						if (cb) { cb.click(); }
-					} }, [ widgetPreview(kind, curRank()) ]);
+				var pv = previewBox(kind, tip, curRank());
 				if ((uci.get('5gmodem', section_id, name) || '1') === '0') {
 					window.requestAnimationFrame(function() {
 						var t = pv.closest('.cbi-value');
@@ -1281,10 +1320,7 @@ return view.extend({
 			};
 			return opt;
 		}
-		tileFlag('widget_netpri', 'netpri', _('Internet priority'), _('Uplink switch — modems / Wi-Fi / WAN'));
-		tileFlag('widget_status', 'status', _('Ping monitor'), _('Ping cards (host with a green/red dot and latency)'));
-		tileFlag('widget_services', 'services', _('Service monitor'), _('Service status cards (running/stopped)'));
-		tileFlag('widget_speedtest', 'speedtest', _('Speed test'), _('Speed-test card'));
+		widgetOptions(tileFlag);
 
 		o = wdg.option(ListDropdown, 'netpri_rank', _('Card background'));
 		o.value('0', _('None'));
@@ -1607,9 +1643,11 @@ return view.extend({
 				});
 		};
 
-		var mapsNode = mapaccount.build();
-		o = tel.option(form.DummyValue, '_map_account');
-		o.render = function() { return mapsNode; };
+		if (mutil.externalMapLayersEnabled) {
+			var mapsNode = mapaccount.build();
+			o = tel.option(form.DummyValue, '_map_account');
+			o.render = function() { return mapsNode; };
+		}
 
 		var ext = m.section(form.TypedSection, '5gmodem', _('External IP'),
 			_('Where the router asks what its address looks like from the outside. The speed-test card uses the same service.'));
@@ -1640,8 +1678,8 @@ return view.extend({
 		o.default = '300';
 
 		o = ext.option(form.Value, 'extip_url', _('IPv4 service'),
-			_('Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there.'));
-		o.value('http://ip-api.com/line/?fields=countryCode,query', 'ip-api.com (IP + ' + _('country') + ')');
+			_('Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there.'));
+		o.value('https://api.country.is/', 'country.is (IP + ' + _('country') + ')');
 		o.value('https://api.ipify.org', 'ipify (api.ipify.org)');
 		o.value('https://ifconfig.me/ip', 'ifconfig.me');
 		o.value('https://icanhazip.com', 'icanhazip.com');
@@ -1649,8 +1687,8 @@ return view.extend({
 		o.value('https://ipinfo.io/ip', 'ipinfo.io');
 		o.value('https://ipv4-internet.yandex.net/api/v0/ip', 'Yandex - RU (' + _('mobile') + ')');
 		o.value('https://ip.beget.ru', 'Beget - RU (' + _('mobile') + ')');
-		o.default = 'http://ip-api.com/line/?fields=countryCode,query';
-		o.placeholder = 'http://ip-api.com/line/?fields=countryCode,query';
+		o.default = 'https://api.country.is/';
+		o.placeholder = 'https://api.country.is/';
 		o.rmempty = true;
 
 		o = ext.option(form.Value, 'extip_url6', _('IPv6 service'),
@@ -1664,9 +1702,9 @@ return view.extend({
 
 		o = ext.option(form.Value, 'extip_cc_url', _('Country lookup'),
 			_('Used only when the service above returns an address but no country: the flag is then resolved by a second request, for the country alone. Use {ip} as the address placeholder.'));
-		o.value('http://ip-api.com/line/{ip}?fields=countryCode', 'ip-api.com');
+		o.value('https://api.country.is/{ip}', 'country.is');
 		o.value('https://ipapi.co/{ip}/country/', 'ipapi.co');
-		o.placeholder = 'http://ip-api.com/line/{ip}?fields=countryCode';
+		o.placeholder = 'https://api.country.is/{ip}';
 		o.rmempty = true;
 
 		o = ext.option(form.Value, 'extip_ua', _('User-Agent'),
@@ -1686,8 +1724,9 @@ return view.extend({
 			var fld = (btn.closest && btn.closest('.cbi-value-field')) || btn.parentNode;
 			var box = fld.querySelector('.extip-res');
 			if (!box) { box = E('div', { 'class': 'extip-res' }); fld.appendChild(box); }
-			var u4 = this.section.formvalue(section_id, 'extip_url') || 'http://ip-api.com/line/?fields=countryCode,query';
+			var u4 = this.section.formvalue(section_id, 'extip_url') || 'https://api.country.is/';
 			var u6 = this.section.formvalue(section_id, 'extip_url6') || '';
+			var cc = this.section.formvalue(section_id, 'extip_cc_url') || 'https://api.country.is/{ip}';
 			var ua = this.section.formvalue(section_id, 'extip_ua') || '';
 			var line = function(fam, res) {
 				var d = {};
@@ -1704,7 +1743,7 @@ return view.extend({
 			};
 			btn.disabled = true;
 			dom.content(box, E('div', { 'class': 'extip-res-wait' }, _('Checking…')));
-			return L.resolveDefault(fs.exec_direct(EXTIPBIN, [ 'probe', u4, '4', ua ]), '')
+			return L.resolveDefault(fs.exec_direct(EXTIPBIN, [ 'probe', u4, '4', ua, cc ]), '')
 				.then(function(r4) {
 					var out = [ line('extIPv4', r4) ];
 					if (!u6) { return out; }
@@ -1924,7 +1963,7 @@ return view.extend({
 				li.className = on ? 'cbi-tab' : 'cbi-tab-disabled';
 				li.firstChild.setAttribute('aria-selected', String(on));
 			});
-			animKick();
+			anim.kick();
 		}
 		var _tabT = null;
 		function schedTabs() {
@@ -2060,7 +2099,7 @@ return view.extend({
 				E('div', { 'class': 'tg-modem-form tg-set-form' }, [ formNode ])
 			]);
 			// the page is put in the document after render() returns
-			window.setTimeout(animKick, 300);
+			window.setTimeout(anim.kick, 300);
 			return anim.root;
 		});
 	},

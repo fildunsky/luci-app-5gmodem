@@ -42,10 +42,10 @@ The test runs in a subshell with all fds redirected on the subshell itself; rpcd
 ### Public IP and country during the test
 
 - Geo requests run in parallel with the measurement and write to files the sampling loops pick up. Sequential geo requests before the download (6+5+4 s max-time) used to eat up to 15 s on cellular, so the bar moved while the number stayed 0.
-- Yandex first (`https://ipv4-internet.yandex.net/api/v0/ip`, returns a JSON string `"1.2.3.4"`; the older `yandex.ru/internet/api/v0/ip` setting is replaced): it answers in a fraction of a second and is always reachable. Foreign services (ip-api, ipify, ifconfig.me, icanhazip, ident.me, cloudflare) all stay silent from RU cellular until timeout (checked on MegaFon with working ping/DNS/ya.ru), and the card showed the modem's CGNAT address (10.78.71.235) as if it were public. Then the configured service (default `http://ip-api.com/line/?fields=countryCode,query`) refines IP and adds the country, then the backup service, then a country lookup by IP (`{ip}` placeholder) for public addresses only.
+- The speed test queries Yandex first for a quick IPv4 result on mobile networks. The configured IPv4 service then supplies the address and, when available, the country. If both services fail, the speed test tries ipify and retries Yandex. The flag is looked up only for a public IP.
 - Clash fallback: the router's own traffic bypasses the tunnel (tproxy only intercepts LAN forwarding), so geo services may only answer via clash's HTTP/mixed port. The tproxy port is not an HTTP proxy and is never used.
 - If no public IP is found, the modem/route source address is shown and flagged as non-public (HiLink: the route source is the internal 192.168.43.x).
-- `_parse_ip` validates octets and excludes private/CGNAT/link-local ranges; a bare four-group grep picked garbage from HTML error pages and produced a wrong flag. `_parse_cc` understands a bare two-letter answer (ip-api `/line`) and JSON `countryCode`/`country_code`.
+- Both the speed test and the external address card use `extip-common.sh` for service settings, IPv4 parsing and country codes. `_parse4` excludes private, CGNAT and link-local addresses. `_parsecc` accepts a two-letter response or a JSON `country`, `countryCode` or `country_code` field.
 - `_geo` is a function because a User-Agent with spaces would split in `${VAR:+-A $VAR}`.
 - A final snapshot of IP/country is taken after the upload because geo may finish after the last tick.
 
@@ -68,15 +68,15 @@ The test runs in a subshell with all fds redirected on the subshell itself; rpcd
 
 ## extip.sh
 
-Verbs: `get [iface]` (instant: cache plus background refresh when stale), `now [iface]` (blocking refresh), `flush`, `probe <url> [4|6] [ua]` (one-off check from the settings page, bypassing cache and the enable switch).
+Verbs: `get [iface]` (instant: cache plus background refresh when stale), `now [iface]` (blocking refresh), `flush`, `probe <url> [4|6] [ua] [country-url]` (one-off check from the settings page, bypassing cache and the enable switch).
 
-- On for new installations (`extip_enabled=1` and `extip_in_netpri=1`, set by `55-5gmodem-extip-defaults.sh`), off on upgraded configs that never set it (an absent `extip_enabled` means off). It queries a third-party service. Only the configured service is asked, with no fallbacks; the choice of service is also a choice of who sees the address. The only extra request is the country lookup (`extip_cc_url`, default `http://ip-api.com/line/{ip}?fields=countryCode`) when the service returns a bare IP (ipify, ifconfig.me), and it is visible in the settings.
-- Defaults: IPv4 `http://ip-api.com/line/?fields=countryCode,query`, IPv6 `https://api6.ipify.org`, TTL 300 s (minimum 30). IPv6 is queried only if an IPv6 default route exists, otherwise every cycle waits for a timeout.
+- New installations enable the card and the priority bar display. Upgrades keep the existing choice. The external address card queries the configured service without a fallback. If it returns an IPv4 address without a country, the card uses `extip_cc_url` (default `https://api.country.is/{ip}`) to look up the flag. Upgrades clear only the exact old built-in ip-api.com HTTP presets saved by LuCI. Custom URLs, including HTTP services, are preserved.
+- The default IPv4 service is `https://api.country.is/`. The IPv6 service `https://api6.ipify.org` is queried only when there is an IPv6 default route. The default cache lifetime is 300 seconds with a minimum of 30 seconds.
 - Two channels: the default route (what address the router is seen from) and a named interface (`curl --interface`), because the modem card must show the modem's address even when another uplink is primary. If the named interface is the primary one, the shared cache is used with no request. Each channel has its own cache (`_setscope`).
 - Cache key (`_rkey`): gateway + device of the default route; for an interface channel its own address plus the primary device. A changed uplink or a redial invalidates the answer before TTL; an interface that became primary moves to the shared cache.
 - Fetching via a specific interface needs curl; `uclient-fetch` (present in every OpenWrt build, supports `-4/-6`, `-U`, timeout) has no interface binding, so without curl the interface channel stays empty rather than showing a neighbouring uplink's address.
 - `_spawn` detaches fds for the background refresh; a plain `&` kept the XHR open until rpcd's 30 s timeout.
-- IPv4 parsing validates octets (same reason as in speedtest.sh).
+- IPv6 parsing validates the entire address, including both sides of a single `::` in compressed notation.
 - Yandex (`*-internet.yandex.net`) answers `"127.0.0.1"` unless the request has `Origin: https://yandex.ru`; `extip.sh` and `speedtest.sh` send it for these hosts only (checked 2026-11-01). Without curl the header cannot be sent, so this service reports no answer. The API is undocumented: if it returns loopback again, check the source by hand first.
 
 ## extip.js

@@ -31,20 +31,7 @@ _service_name() {
 	esac
 }
 
-_parse_ip() {
-	echo "$1" | grep -oE '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' \
-		| grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' \
-		| awk -F. '$1<=255&&$2<=255&&$3<=255&&$4<=255 && $1!=0&&$1!=10&&$1!=127&&$1<224 && !($1==169&&$2==254) && !($1==172&&$2>=16&&$2<=31) && !($1==192&&$2==168) && !($1==100&&$2>=64&&$2<=127) {print; exit}'
-}
-
-_parse_cc() {
-	_g="$1"
-	_c=$(echo "$_g" | grep -oE '^[A-Za-z][A-Za-z]$' | head -1)
-	[ -n "$_c" ] || _c=$(echo "$_g" \
-		| grep -oiE '"country_?code"[ :]*"[A-Za-z][A-Za-z]"' \
-		| grep -oE '[A-Za-z][A-Za-z]"$' | tr -d '"' | head -1)
-	echo "$_c" | tr 'a-z' 'A-Z'
-}
+. /usr/share/5gmodem/extip-common.sh
 
 _tobytes() {
 	echo "$1" | awk '{
@@ -90,8 +77,11 @@ _tombps() {
 }
 
 _geo() {
-	_gt="$1"; _gu="$2"
-	set -- --max-time "$_gt" -s
+	_gt="$1"; _gu="$2"; _gp="$3"
+	case "$_gu" in http://*|https://*) ;; *) return 1 ;; esac
+	set -- --max-time "$_gt" -fs
+	[ "$_gu" != "$URL4_DEFAULT" ] || set -- "$@" -4
+	[ -z "$_gp" ] || set -- "$@" -x "$_gp"
 	[ -n "$GEOUA" ] && set -- "$@" -A "$GEOUA"
 	case "$_gu" in *-internet.yandex.net/*) set -- "$@" -H "Origin: https://yandex.ru" ;; esac
 	curl "$@" "$_gu" 2>/dev/null
@@ -115,14 +105,10 @@ start)
 	case "$SECS" in ''|*[!0-9]*) SECS=15 ;; esac
 	UPURL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_up_url)
 	[ -n "$UPURL" ] || UPURL="$UPURL_DEFAULT"
-	IPURL=$(uci -q get 5gmodem.@5gmodem[0].extip_url)
-	[ -n "$IPURL" ] || IPURL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_ip_url)
-	[ -n "$IPURL" ] || IPURL="http://ip-api.com/line/?fields=countryCode,query"
-	CCURL=$(uci -q get 5gmodem.@5gmodem[0].extip_cc_url)
-	[ -n "$CCURL" ] || CCURL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_cc_url)
-	[ -n "$CCURL" ] || CCURL="http://ip-api.com/line/{ip}?fields=countryCode"
+	IPURL=$(_url4)
+	CCURL=$(_ccurl)
 	GEOUA=$(uci -q get 5gmodem.@5gmodem[0].extip_ua)
-	CCFALLBACK="http://ip-api.com/line/?fields=countryCode,query"
+	IPFALLBACK="https://api.ipify.org"
 	YAIPURL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_ru_ip_url)
 	[ "$YAIPURL" = "https://yandex.ru/internet/api/v0/ip" ] && YAIPURL=""
 	[ -n "$YAIPURL" ] || YAIPURL="https://ipv4-internet.yandex.net/api/v0/ip"
@@ -140,18 +126,17 @@ start)
 		GEOLOC="/tmp/5gmodem/st_loc.$$"
 		: > "$GEOIP"; : > "$GEOCC"; : > "$GEOLOC"
 		(
-			_fast=$(_parse_ip "$(_geo 3 "$YAIPURL")")
+			_fast=$(_parse4 "$(_geo 3 "$YAIPURL")")
 			[ -n "$_fast" ] && printf '%s' "$_fast" > "$GEOIP" 2>/dev/null
 			_g=$(_geo 6 "$IPURL")
-			_pub=$(_parse_ip "$_g"); _cc=$(_parse_cc "$_g")
+			_pub=$(_parse4 "$_g"); _cc=""
+			[ -z "$_pub" ] || _cc=$(_parsecc "$_g")
 			[ -n "$_pub" ] || _pub="$_fast"
-			if [ -z "$_pub" ]; then
-				_g2=$(_geo 5 "$CCFALLBACK")
-				_pub=$(_parse_ip "$_g2")
-				[ -n "$_cc" ] || _cc=$(_parse_cc "$_g2")
+			if [ -z "$_pub" ] && [ "$IPURL" != "$IPFALLBACK" ]; then
+				_pub=$(_parse4 "$(_geo 5 "$IPFALLBACK")")
 			fi
 			if [ -z "$_pub" ]; then
-				_pub=$(_parse_ip "$(_geo 6 "$YAIPURL")")
+				_pub=$(_parse4 "$(_geo 6 "$YAIPURL")")
 			fi
 			_local=0
 			if [ -z "$_pub" ]; then
@@ -169,7 +154,7 @@ start)
 			printf '%s' "$_local" > "$GEOLOC" 2>/dev/null
 			if [ -z "$_cc" ] && [ -n "$_pub" ] && [ "$_local" = 0 ]; then
 				_ccu=$(echo "$CCURL" | sed "s|{ip}|$_pub|g")
-				_cc=$(_parse_cc "$(_geo 4 "$_ccu")")
+				_cc=$(_parsecc "$(_geo 4 "$_ccu")")
 				[ -n "$_cc" ] && printf '%s' "$_cc" > "$GEOCC" 2>/dev/null
 			fi
 			if [ -z "$_cc" ] && [ -n "$_pub" ] && [ "$_local" = 0 ]; then
@@ -177,13 +162,7 @@ start)
 				_pp=$(sed -n 's/^\(mixed-port\|port\) *: *\([0-9]*\).*/\2/p' \
 					/opt/clash/config.yaml /etc/clash/config.yaml 2>/dev/null | head -1)
 				if [ -n "$_pp" ] && [ "$_pp" != "0" ]; then
-					if [ -n "$GEOUA" ]; then
-						_cc=$(_parse_cc "$(curl --max-time 5 -s -A "$GEOUA" \
-							-x "http://127.0.0.1:$_pp" "$_ccu" 2>/dev/null)")
-					else
-						_cc=$(_parse_cc "$(curl --max-time 5 -s \
-							-x "http://127.0.0.1:$_pp" "$_ccu" 2>/dev/null)")
-					fi
+					_cc=$(_parsecc "$(_geo 5 "$_ccu" "http://127.0.0.1:$_pp")")
 					[ -n "$_cc" ] && printf '%s' "$_cc" > "$GEOCC" 2>/dev/null
 				fi
 			fi

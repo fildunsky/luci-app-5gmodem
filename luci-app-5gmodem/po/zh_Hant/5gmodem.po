@@ -5068,8 +5068,8 @@ msgstr "IPv6 服務"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "在目前承載流量的那條上行的卡片上，顯示外部位址而不是電信業者分配的位址。"
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "只會查詢這一個服務——沒有任何暗中的備援。若服務同時回傳國家（例如 ip-api.com），位址旁會顯示國旗。國外服務在俄羅斯的行動網路下常常沒有回應，那裡 Yandex 的服務可用。"
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "只會查詢這一個服務——沒有任何暗中的備援。若服務同時回傳國家（例如 country.is），位址旁會顯示國旗。國外服務在俄羅斯的行動網路下常常沒有回應，那裡 Yandex 的服務可用。"
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "只有當路由器確實存在 IPv6 預設路由時才會查詢——否則請求只會一直掛到逾時。"
@@ -7820,3 +7820,33 @@ msgstr "數據機未確認基地台鎖定變更。"
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "已儲存的鎖定（未確認）：%s"
+
+msgid "Sign in to the USB modem"
+msgstr "登入 USB 數據機"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "下載數據機測量資料、USB 裝置和連接埠清單。不含簡訊或密碼。"
+
+msgid "Hide the network and cell identifiers"
+msgstr "隱藏網路和基地台識別碼"
+
+msgid "Radio measurements"
+msgstr "無線電測量資料"
+
+msgid "Modem access"
+msgstr "數據機存取權"
+
+msgid "Connect"
+msgstr "連線"
+
+msgid "Disconnect"
+msgstr "中斷連線"
+
+msgid "Managed by another connection"
+msgstr "此連線由 5gmodem 以外的程式管理"
+
+msgid "Automatic reconnection"
+msgstr "自動重新連線"
+
+msgid "Band selection is read-only."
+msgstr "頻段選擇僅供檢視。"

@@ -6,6 +6,8 @@ from gi.repository import GLib, Gtk, Pango
 
 from features import DOWNLOAD_DEFAULT, UPLOAD_DEFAULT
 from luci_adapter import TEMPLATES, modem_path
+from luci_host import EMBEDDED
+from service_cards import DEFAULT_CARD_BACKGROUND, SERVICES, presets
 
 DOWNLOADS = (
     ("Cloudflare", DOWNLOAD_DEFAULT),
@@ -110,7 +112,7 @@ class NativePages:
         if self.page is not None:
             self.page.destroy()
             self.page = None
-        embedded = key in ("detail", "gps")
+        embedded = key in EMBEDDED
         self.app.canvas.set_visible(embedded)
         if embedded:
             return
@@ -213,7 +215,7 @@ class NativePages:
         for text, key in (("Интернет-приоритеты", "widget_netpri"), ("Пинг", "widget_status"), ("Спидтест", "widget_speedtest")):
             toggle(text, key)
         self.choice(page, "Фон карточек", (("Без фона", "0"), ("Номер приоритета", "1"), ("Иконки", "icon")),
-                    main.get("netpri_rank", "0"), lambda value: self.set_config(status, netpri_rank=value))
+                    main.get("netpri_rank", DEFAULT_CARD_BACKGROUND), lambda value: self.set_config(status, netpri_rank=value))
         hosts = [item["host"] for item in self.adapter.uci("get", {"config": "5gmodem"})["values"].values()
                  if item[".type"] == "pingwidget" and "host" in item]
         text = entry_line("github.com, yandex.ru", ", ".join(hosts))
@@ -227,6 +229,29 @@ class NativePages:
 
         text.connect("changed", lambda _widget: self.delay("ping", save_hosts))
         row(page, "Сервисы для пинга", text)
+        def add_host(button):
+            value = button.get_active_id()
+            if value and value not in text.get_text().replace(",", " ").split():
+                text.set_text((text.get_text().strip() + ", " + value).lstrip(", "))
+            button.set_active(-1)
+        hosts_menu = Gtk.ComboBoxText()
+        for host, title in presets().items():
+            hosts_menu.append(host, title)
+        hosts_menu.connect("changed", add_host)
+        row(page, "Добавить проверку", hosts_menu)
+        heading(page, "Сервисы")
+        toggle("Карточки сервисов", "widget_services", "0")
+        for key, (title, _) in SERVICES.items():
+            section = "linux_service_" + key
+            switch = Gtk.Switch(active=section in self.adapter.config)
+            def service(widget, _param, name=section, service_id=key):
+                if widget.get_active():
+                    self.adapter.config[name] = {".name": name, ".type": "svcwidget", "service": service_id}
+                else:
+                    self.adapter.config.pop(name, None)
+                self.adapter.save()
+            switch.connect("notify::active", service)
+            row(page, title, switch)
         heading(page, "Спидтест")
         for title, key, choices, default in (
             ("Источник загрузки", "speedtest_url", DOWNLOADS, DOWNLOAD_DEFAULT),
@@ -304,6 +329,8 @@ class NativePages:
                 if not entry["visible"]:
                     hidden.add(iface)
                 title = entry.get("sub") or iface
+                if entry.get("type") == "wifi" and entry.get("label") != title:
+                    title = entry["label"] + " · " + title
                 check = Gtk.CheckButton(label=title, active=entry["visible"])
                 panel.pack_start(check, False, False, 0)
 

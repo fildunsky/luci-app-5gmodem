@@ -1270,9 +1270,10 @@ strip_ok_var() {
 
 model_alias() {
 	case "${2:-}" in
+		03f0:9d1d|usb/03f09d1d) echo "HP lt4120"; return ;;
 		03f0:0857|03f0:0a57|usb/03f00857|usb/03f00a57) echo "HP lt4220"; return ;;
 	esac
-	set -- "$(at_strip_ok "$1")"
+	set -- "$(at_strip_ok "$1")" "${3:-}"
 	case "$1" in
 		*VOS_5G*|*RXMG1*|*SG500M2*) echo "Compal RXM-G1" ;;
 		# every Samsung phone and tablet shares this USB tethering name; the model needs USB debugging
@@ -1281,6 +1282,11 @@ model_alias() {
 		SIMCOM\ *) echo "SIMCom ${1#SIMCOM }" ;;
 		*DW5821e*[Ee][Ss][Ii][Mm]*) echo "Dell DW5821e eSIM" ;;
 		*DW5821e*) echo "Dell DW5821e" ;;
+		*\ Snapdragon\ *)
+			case "$1:$2" in
+				HP\ lt*|*:product) echo "${1%% Snapdragon *}" ;;
+				*) echo "$1" ;;
+			esac ;;
 		L8[0-9]0*" LTE Module") echo "Fibocom ${1% LTE Module}" ;;
 		*" LTE Module") echo "${1% LTE Module}" ;;
 		*" Technologies Co.,Ltd. "*) echo "${1%% Technologies Co.,Ltd. *} ${1#* Technologies Co.,Ltd. }" ;;

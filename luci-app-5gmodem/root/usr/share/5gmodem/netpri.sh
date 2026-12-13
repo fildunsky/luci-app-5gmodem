@@ -459,7 +459,7 @@ MF_EOF
 		if [ -n "$_m" ] && [ -n "$_mvp" ] && [ -n "$vidpid" ] && [ "$_mvp" != "$vidpid" ]; then
 			_m=""
 		fi
-		[ -n "$_m" ] && { echo "$_m"; return; }
+		[ -n "$_m" ] && { model_alias "$_m" "$vidpid"; return; }
 	fi
 	if [ -n "$lmmodel" ] && [ "$lmmodel" != "$prod" ]; then echo "$lmmodel"; return; fi
 	if [ -z "$prod" ] && [ -n "$sec" ]; then prod=$(uci5g_get "$sec" product); fi

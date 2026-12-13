@@ -1,0 +1,652 @@
+'use strict';
+
+(() => {
+    const byId = id => document.getElementById(id);
+    const root = document.documentElement;
+    const device = root.dataset.mode === 'stick';
+    const form = byId('login');
+    const storage = 'modem-web-token';
+    let token = sessionStorage.getItem(storage);
+    const stick = device || sessionStorage.getItem('modem-peer') === '1';
+    if (stick) root.dataset.mode = 'stick';
+    const home = '/detail';
+    const legacy = '/cgi-bin/luci/admin/modem/5gmodem/';
+    const pages = new Set(Array.from(document.querySelectorAll('#sections a'), a => a.pathname));
+    function pageUrl(value) {
+        if (!value) return null;
+        try {
+            const url = new URL(value, location.origin);
+            if (url.origin !== location.origin) return null;
+            const path = url.pathname.startsWith(legacy) ? '/' + url.pathname.slice(legacy.length) : url.pathname;
+            if (pages.has(path)) return path + url.search + url.hash;
+        } catch (_) { /* no matching application page */ }
+        return null;
+    }
+    const sections = byId('sections');
+    const style = byId('menu-style');
+    const menuKey = '5gmodem.web.menu';
+    function setMenuStyle(icons) {
+        sections.classList.toggle('icons', icons);
+        style.setAttribute('aria-expanded', String(!icons));
+        style.title = icons ? 'Развернуть названия разделов' : 'Свернуть меню до значков';
+        style.setAttribute('aria-label', style.title);
+    }
+    try { setMenuStyle(localStorage.getItem(menuKey) !== 'text'); } catch (_) {}
+    style.onclick = () => {
+        const icons = !sections.classList.contains('icons');
+        setMenuStyle(icons);
+        try { localStorage.setItem(menuKey, icons ? 'icons' : 'text'); } catch (_) {}
+    };
+    window.addEventListener('storage', e => {
+        if (e.key === menuKey || e.key === null) setMenuStyle(e.newValue !== 'text');
+    });
+    const access = fetch('/access').then(res => res.json());
+    const theme = matchMedia('(prefers-color-scheme: dark)');
+    const setTheme = () => root.dataset.darkmode = String(theme.matches);
+    setTheme();
+    theme.addEventListener('change', setTheme);
+
+    const post = (url, data) => fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data), credentials: 'omit'
+    });
+    function clear() {
+        sessionStorage.removeItem(storage);
+        // Preserve layout preferences across logins, never reuse cached messages.
+        for (const key of Object.keys(localStorage)) {
+            if (/^(sms|5gm-sms|5gmodem[.-]sms|tg-sms)/i.test(key)) localStorage.removeItem(key);
+        }
+    }
+    function expired() {
+        clear();
+        location.replace('/');
+    }
+    window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+    byId('leave').onclick = () => {
+        sessionStorage.removeItem('modem-peer');
+        clear();
+        byId('app').hidden = true;
+        post('/logout', {token}).finally(() => location.replace('/'));
+    };
+    async function settings(ui) {
+        const view = document.createElement('div');
+        view.className = 'tg-set';
+        const response = await post('/widgets', {token});
+        if (response.status === 401) return expired();
+        if (response.status === 403) {
+            view.textContent = 'Откройте 5gmodem Web из меню приложений компьютера или войдите на стике как администратор.';
+            return view;
+        }
+        if (!response.ok) throw new Error();
+        const {config, choices, presets, services, stick: onDevice} = await response.json();
+        view.textContent = '';
+        function add(parent, tag, text, cls) {
+            const node = document.createElement(tag);
+            if (cls) node.className = cls;
+            if (text) node.textContent = text;
+            parent.appendChild(node);
+            return node;
+        }
+        const head = add(view, 'div', '', 'web-setting-head');
+        add(head, 'h2', 'Настройки');
+        const status = add(head, 'span', onDevice ? 'На модеме' : 'На компьютере');
+        status.setAttribute('role', 'status');
+        const look = add(view, 'div', '', 'tg-set-sec web-look');
+        look.dataset.tgset = 'look';
+        const tiles = add(look, 'div', '', 'cbi-section-node');
+        const layout = add(view, 'div', '', 'web-settings');
+        const alignmentLink = sections.querySelector('[data-web-page="align"]');
+        const rank = () => ui.rank(config.netpri_rank);
+        const animator = ui.animate(rank);
+        let queue = Promise.resolve(), seq = 0;
+        function save() {
+            const num = ++seq;
+            const update = JSON.parse(JSON.stringify(config));
+            status.textContent = 'Сохранение…';
+            queue = queue.then(async () => {
+                const reply = await post('/widgets', {token, config: update});
+                if (reply.status === 401) return expired();
+                if (!reply.ok) throw new Error();
+                alignmentLink.hidden = update.align_enabled !== '1';
+                if (num === seq) status.textContent = onDevice ? 'Сохранено на модеме' : 'Сохранено на компьютере';
+            }).catch(() => {
+                if (num === seq) status.textContent = 'Не сохранено. Проверьте адреса и соединение.';
+            });
+        }
+        const groups = {};
+        ui.options((key, kind, title, tip) => {
+            const tile = add(tiles, 'div', '', 'cbi-value');
+            tile.dataset.name = key;
+            const label = add(tile, 'label', title, 'cbi-value-title');
+            const fields = add(tile, 'div', '', 'cbi-value-field');
+            const box = add(fields, 'input', '', 'cbi-checkbox');
+            box.type = 'checkbox';
+            box.name = box.id = label.htmlFor = key;
+            const panel = add(layout, 'section');
+            add(panel, 'strong', title);
+            groups[kind] = add(panel, 'div', '', 'web-fields');
+            function sync() {
+                box.checked = config[key] === '1';
+                tile.classList.toggle('tg-wtile-off', !box.checked);
+                panel.hidden = !box.checked;
+            }
+            box.onchange = () => {
+                config[key] = box.checked ? '1' : '0';
+                sync();
+                save();
+            };
+            sync();
+            fields.appendChild(ui.preview(kind, tip, rank()));
+        });
+        function refresh() {
+            const dark = ui.dark(), current = rank();
+            tiles.querySelectorAll('.tg-wprev').forEach(el => {
+                const pv = ui.preview(el.dataset.wprev, el.title, current);
+                pv.classList.toggle('netpri-dark', dark);
+                el.replaceWith(pv);
+            });
+        }
+        function select(parent, options, value, title) {
+            const el = add(parent, 'select');
+            el.setAttribute('aria-label', title);
+            Object.entries(options).forEach(([v, name]) => el.add(new Option(name, v)));
+            el.value = value;
+            return el;
+        }
+        function field(parent, key, title) {
+            const label = add(parent, 'label');
+            add(label, 'span', title);
+            const el = select(label, choices[key], config[key], title);
+            el.name = key;
+            el.onchange = () => {
+                config[key] = el.value;
+                if (key === 'netpri_rank') refresh();
+                if (key === 'speedtest_url' && el.value === 'internetometer') {
+                    config.speedtest_up_url = el.value;
+                    view.querySelector('[name=speedtest_up_url]').value = el.value;
+                }
+                save();
+            };
+        }
+        const routes = groups.netpri;
+        field(routes, 'netpri_rank', 'Фон карточек');
+        add(routes, 'small', onDevice ? 'Показывать маршрут мобильной сети.' :
+            'Менять приоритет можно на странице «Сеть» для активных подключений NetworkManager.');
+        const controls = groups.services;
+        Object.entries(services).forEach(([key, title]) => {
+            const line = add(controls, 'label', '', 'web-check');
+            const check = add(line, 'input');
+            check.type = 'checkbox';
+            check.name = key;
+            check.checked = config.services.includes(key);
+            line.append(ui.serviceIcon(key));
+            add(line, 'span', title);
+            check.onchange = () => {
+                config.services = config.services.filter(v => v !== key);
+                if (check.checked) config.services.push(key);
+                save();
+            };
+        });
+        add(controls, 'small', 'Карточки показывают состояние служб на этом устройстве.');
+        const checks = groups.status;
+        const hosts = add(checks, 'div', '', 'web-hosts');
+        const predefined = select(checks, {'':'Выберите сервис', ...presets}, '', 'Готовые проверки');
+        predefined.className = 'web-presets';
+        predefined.onchange = () => {
+            if (predefined.value) {
+                host.value = predefined.value;
+                form.requestSubmit();
+                predefined.value = '';
+            }
+        };
+        const form = add(checks, 'form', '', 'web-ping');
+        const host = add(form, 'input');
+        host.required = true;
+        host.maxLength = 253;
+        host.placeholder = 'Домен или IPv4';
+        host.setAttribute('aria-label', host.placeholder);
+        const plus = add(form, 'button', 'Добавить');
+        const modes = {click:'По нажатию', 30:'30 секунд', 60:'1 минута', 300:'5 минут'};
+        function rows() {
+            hosts.replaceChildren();
+            plus.disabled = predefined.disabled = config.pings.length >= 10;
+            for (const opt of predefined.options) opt.disabled = config.pings.some(p => p.host === opt.value);
+            config.pings.forEach((p, index) => {
+                const row = add(hosts, 'div', '', 'tg-wl-row');
+                row.append(ui.pingIcon(p.host));
+                add(row, 'span', p.host);
+                const interval = select(row, modes, p.mode, 'Интервал для ' + p.host);
+                interval.onchange = () => { p.mode = interval.value; save(); };
+                const del = ui.removeButton(() => { config.pings.splice(index, 1); rows(); save(); });
+                row.appendChild(del);
+                del.setAttribute('aria-label', 'Убрать ' + p.host);
+            });
+        }
+        host.oninput = () => host.setCustomValidity('');
+        form.onsubmit = ev => {
+            ev.preventDefault();
+            const value = host.value.trim().toLowerCase();
+            if (!/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/.test(value) || !value.includes('.') || value.includes('..')
+                || config.pings.some(p => p.host === value) || config.pings.length >= 10) {
+                host.setCustomValidity('Укажите новый домен или публичный IPv4 без протокола и порта.');
+                host.reportValidity();
+                return;
+            }
+            config.pings.push({host: value, mode:'click'});
+            host.value = '';
+            rows();
+            save();
+        };
+        rows();
+        add(checks, 'small', 'Если ICMP недоступен, проверяем HTTPS. Периодические проверки работают на странице «Сеть».');
+        const speed = groups.speedtest;
+        field(speed, 'speedtest_url', '↓ Источник загрузки');
+        field(speed, 'speedtest_up_url', '↑ Сервер отдачи');
+        add(speed, 'small', 'Запускается вручную. До 25 МБ на загрузку и 4 МБ на отдачу за тест.');
+        const external = add(layout, 'section');
+        const title = add(external, 'label', '', 'web-toggle');
+        const enabled = add(title, 'input');
+        enabled.type = 'checkbox';
+        enabled.name = 'extip_enabled';
+        enabled.checked = config.extip_enabled === '1';
+        add(title, 'strong', 'Внешний IP и страна');
+        const ip = add(external, 'div', '', 'web-fields');
+        ip.hidden = !enabled.checked;
+        enabled.onchange = () => {
+            config.extip_enabled = enabled.checked ? '1' : '0';
+            ip.hidden = !enabled.checked;
+            save();
+        };
+        field(ip, 'extip_url', 'Адрес IPv4');
+        field(ip, 'extip_cc_url', 'Если страна не указана');
+        field(ip, 'extip_ttl', 'Обновление');
+        const show = add(ip, 'label', '', 'web-check');
+        const box = add(show, 'input');
+        box.type = 'checkbox';
+        box.checked = config.extip_in_netpri === '1';
+        box.onchange = () => { config.extip_in_netpri = box.checked ? '1' : '0'; save(); };
+        add(show, 'span', 'Показывать в приоритетах');
+        add(ip, 'small', 'Внешний сервис получает проверяемый IP. При наличии IPv6 его адрес проверяет ipify.');
+        if (choices.extip_cc_url.local) {
+            add(ip, 'small', 'Локальная база IPFire Location · CC BY-SA 4.0. Для определения страны адрес никуда не отправляется.');
+        }
+        const tele = add(layout, 'section', '', 'web-tele');
+        tele.id = 'tele';
+        const advanced = add(layout, 'section');
+        add(advanced, 'strong', 'Продвинутые настройки');
+        const tools = add(advanced, 'div', '', 'web-fields');
+        const alignment = add(tools, 'label', '', 'web-check');
+        const showAlign = add(alignment, 'input');
+        showAlign.type = 'checkbox';
+        showAlign.name = 'align_enabled';
+        showAlign.checked = config.align_enabled === '1';
+        alignmentLink.hidden = !showAlign.checked;
+        add(alignment, 'span', alignmentLink.textContent);
+        add(tools, 'small', 'Показывать вкладку с графиком сигнала и звуковой подсказкой для настройки внешней антенны.');
+        showAlign.onchange = () => {
+            config.align_enabled = showAlign.checked ? '1' : '0';
+            save();
+        };
+        if (!device) {
+            const panel = add(layout, 'section');
+            add(panel, 'strong', 'Доступ к 5gmodem Web');
+            add(panel, 'small', 'Этот пароль защищает вход в 5gmodem Web. Он не меняет пароль модема.');
+            const fields = add(panel, 'form', '', 'web-fields access-fields');
+            const option = await access;
+            function secret(title, current) {
+                const input = add(fields, 'input');
+                input.placeholder = title;
+                input.type = 'password';
+                input.maxLength = 512;
+                input.autocomplete = current ? 'current-password' : 'new-password';
+                input.setAttribute('aria-label', title);
+                return input;
+            }
+            const old = option.mode === 'password' ? secret('Текущий пароль', true) : null;
+            const first = secret('Новый пароль'), second = secret('Повторите пароль');
+            const submit = add(fields, 'button', old ? 'Изменить пароль' : 'Задать пароль');
+            if (old) add(fields, 'small', 'Чтобы отключить пароль, введите текущий и оставьте оба новых поля пустыми.');
+            fields.onsubmit = async ev => {
+                ev.preventDefault();
+                if (first.value !== second.value || (!old && !first.value)) {
+                    status.textContent = 'Проверьте новый пароль и его подтверждение.';
+                    return;
+                }
+                if (!first.value && !confirm('Разрешить доступ к 5gmodem Web без пароля?')) return;
+                submit.disabled = true;
+                try {
+                    const reply = await post('/password', {token, old:old?.value || '', password:first.value});
+                    if (reply.ok) {
+                        sessionStorage.setItem(storage, (await reply.json()).token);
+                        location.reload();
+                    } else status.textContent = reply.status === 401 ? 'Проверьте текущий пароль.' : 'Не удалось сохранить пароль.';
+                } finally { submit.disabled = false; }
+            };
+        }
+        try {
+            const reply = await post('/telemetry', {token});
+            if (reply.status === 401) return expired();
+            if (!reply.ok) throw new Error();
+            telemetrySettings(await reply.json());
+        } catch (_) {
+            tele.textContent = 'Не удалось прочитать настройки телеметрии.';
+        }
+        function telemetrySettings(state) {
+            const inputs = {};
+            const top = add(tele, 'label', '', 'web-toggle');
+            const enabled = add(top, 'input');
+            enabled.type = 'checkbox';
+            inputs.enabled = enabled;
+            add(top, 'strong', 'Телеметрия');
+            const body = add(tele, 'div', '', 'web-fields');
+            const path = add(body, 'small', 'Снимок активного модема каждые 10 секунд');
+            add(path, 'code', state.path);
+            if (onDevice) add(body, 'small', 'На стике используются текущие данные открытой страницы «Сеть».');
+            function checkbox(parent, key, title) {
+                const label = add(parent, 'label', '', 'web-check');
+                const input = add(label, 'input');
+                input.type = 'checkbox';
+                add(label, 'span', title);
+                inputs[key] = input;
+            }
+            checkbox(body, 'http', 'Публиковать по HTTP без пароля');
+            const url = add(body, 'small', 'Доступно всем, кто может подключиться к этому серверу.');
+            add(url, 'code', location.origin + state.http_path);
+            const fields = add(body, 'div', '', 'web-fields');
+            add(fields, 'strong', 'Добавлять в снимок');
+            checkbox(fields, 'publish_ip', 'IP-адреса подключения');
+            checkbox(fields, 'publish_phone', 'Номер телефона SIM');
+            checkbox(fields, 'publish_gps', 'Координаты включённого GPS');
+            const broker = add(body, 'details');
+            add(broker, 'summary', 'MQTT и Home Assistant');
+            const mqtt = add(broker, 'div', '', 'web-fields');
+            const result = add(tele, 'small');
+            result.setAttribute('role', 'status');
+            let discovery, mq;
+            if (state.mqtt_available || state.config.mqtt) {
+                mq = add(mqtt, 'small');
+                add(mqtt, 'small', 'Подключение без TLS. Используйте доверенную локальную сеть.');
+                for (const [key, title, type] of [
+                    ['mqtt_host', 'Брокер'], ['mqtt_port', 'Порт', 'number'], ['mqtt_user', 'Пользователь'],
+                    ['mqtt_pass', 'Пароль', 'password'], ['name', 'Устройство'], ['mqtt_topic', 'Тема']
+                ]) {
+                    const line = add(mqtt, 'label');
+                    add(line, 'span', title);
+                    const input = inputs[key] = add(line, 'input');
+                    input.type = type || 'text';
+                    input.autocomplete = type === 'password' ? 'new-password' : 'off';
+                    input.maxLength = 256;
+                    if (type === 'number') { input.min = 1; input.max = 65535; }
+                }
+                checkbox(mqtt, 'mqtt', 'Отправлять через MQTT');
+                discovery = add(mqtt, 'button', 'Объявить в Home Assistant');
+                discovery.type = 'button';
+                discovery.onclick = () => update({discover:true});
+            }
+            if (!state.mqtt_available) {
+                add(mqtt, 'small', 'Для MQTT установите python3-paho-mqtt и перезапустите 5gmodem Web.');
+            }
+            function sync() {
+                const cfg = state.config;
+                body.hidden = !cfg.enabled;
+                url.hidden = !cfg.http;
+                for (const [key, input] of Object.entries(inputs)) {
+                    if (input.type === 'checkbox') input.checked = cfg[key];
+                    else if (key === 'mqtt_pass') {
+                        input.value = '';
+                        input.placeholder = state.password ? 'Сохранён' : '';
+                    } else input.value = cfg[key];
+                }
+                if (mq) {
+                    inputs.mqtt.disabled = !cfg.mqtt && (!cfg.mqtt_host || !state.mqtt_available);
+                    discovery.disabled = !cfg.mqtt || !state.mqtt_available || state.mqtt_status === 'sending';
+                    mq.textContent = {ok:'Опубликовано', failed:'Не удалось отправить', sending:'Отправка…'}[state.mqtt_status] || '';
+                }
+                result.textContent = state.file_error ? 'Не удалось записать файл телеметрии.' : '';
+            }
+            async function update(data) {
+                for (const field of tele.querySelectorAll('input, button')) field.disabled = true;
+                try {
+                    const response = await post('/telemetry', {token, ...data});
+                    if (response.status === 401) return expired();
+                    if (!response.ok) throw new Error();
+                    state = await response.json();
+                    if (data.config) status.textContent = 'Сохранено';
+                } catch (_) {
+                    status.textContent = 'Проверьте параметры телеметрии и соединение.';
+                } finally {
+                    for (const field of tele.querySelectorAll('input, button')) field.disabled = false;
+                    sync();
+                }
+                if (state.mqtt_status === 'sending') {
+                    setTimeout(() => { if (tele.isConnected && !enabled.disabled) update({}); }, 1500);
+                }
+            }
+            for (const [key, field] of Object.entries(inputs)) {
+                field.name = 'tele_' + key;
+                field.onchange = () => update({config:{[key]:field.type === 'checkbox' ? field.checked :
+                    field.type === 'number' ? Number(field.value) : field.value}});
+            }
+            sync();
+        }
+        animator.root = view;
+        window.requestAnimationFrame(() => { refresh(); animator.kick(); });
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.requestAnimationFrame(refresh));
+        return view;
+    }
+    function start() {
+        sessionStorage.setItem(storage, token);
+        byId('gate').hidden = true;
+        byId('app').hidden = false;
+        const name = root.dataset.page;
+        if (name === 'diagnostics' && !device) {
+            window.desktopModemAccount = async function() {
+                const info = await post('/usb-panel', {token}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+                const usb = !!info.path;
+                if (!usb && !(await access).peer && !stick) return null;
+                const panel = document.createElement('form');
+                panel.className = 'tg-modem-account';
+                function field(text, type, value) {
+                    const label = document.createElement('label');
+                    label.append(document.createTextNode(text));
+                    const input = document.createElement('input');
+                    input.type = type;
+                    input.autocomplete = type === 'password' ? 'current-password' : 'username';
+                    input.className = 'cbi-input-text';
+                    input.required = true;
+                    input.maxLength = 512;
+                    input.value = value;
+                    label.append(input);
+                    panel.append(label);
+                    return input;
+                }
+                const disconnect = stick && !usb;
+                const user = !disconnect && field('Логин модема', 'text', usb ? 'admin' : 'root');
+                const pass = !disconnect && field('Пароль модема', 'password', '');
+                if (usb) pass.required = false;
+                const button = document.createElement('button');
+                button.type = 'submit';
+                button.className = 'cbi-button cbi-button-action';
+                button.textContent = disconnect ? 'Отключить сеанс' : 'Войти';
+                const hint = document.createElement('small');
+                hint.setAttribute('role', 'status');
+                hint.textContent = usb ? 'Вход в панель ' + info.name + '. Пароль не сохраняется.'
+                    : disconnect ? 'Панель USB-модема подключена. Выход сохранит мобильное соединение.'
+                    : 'Вход в панель USB-модема на время сеанса. Пароль не сохраняется.';
+                panel.append(button, hint);
+                panel.onsubmit = async ev => {
+                    ev.preventDefault();
+                    if (button.disabled) return;
+                    button.disabled = true;
+                    try {
+                        const reply = await post(usb ? '/usb-panel' : disconnect ? '/detach' : '/attach',
+                            disconnect ? {token} : {token, path: info.path, login: user.value.trim(), password: pass.value});
+                        if (!reply.ok) {
+                            hint.textContent = reply.status === 429 ? 'Подождите минуту и попробуйте ещё раз.'
+                                : 'Не удалось подключиться. Проверьте доступность модема, логин и пароль.';
+                            return;
+                        }
+                        const result = await reply.json();
+                        if (usb) {
+                            hint.textContent = 'Вход выполнен. Данные обновятся при следующем опросе.';
+                            return;
+                        }
+                        clear();
+                        sessionStorage.setItem(storage, result.token);
+                        if (stick) sessionStorage.removeItem('modem-peer');
+                        else sessionStorage.setItem('modem-peer', '1');
+                        location.reload();
+                    } catch (_) {
+                        hint.textContent = 'Не удалось связаться с модемом.';
+                    } finally {
+                        if (pass) pass.value = '';
+                        button.disabled = false;
+                    }
+                };
+                return panel;
+            };
+        }
+        const env = {
+            resource: '/luci-static/resources', media: '/luci-static/bootstrap', scriptname: '/cgi-bin/luci',
+            requestpath: ['admin', 'modem', '5gmodem', name], documentroot: '/www', ubuspath: '/ubus',
+            sessionid: token, token, pollinterval: 5, desktop: true, standalone: true,
+            nodespec: {satisfied: true, readonly: false}
+        };
+        if (name === 'diagnostics' && !stick) env.dialer = {
+            active: 'Сначала отключите соединение с модемом.',
+            confirm: 'Подтвердите смену способа подключения в системном окне.',
+            waiting: 'Ожидание модема…',
+            direct: 'После переключения проверьте APN и метрику. Системный DNS останется без изменений.',
+            manager: 'Управление модемом перейдёт к ModemManager. Настройки прямого подключения будут удалены.'
+        };
+        if (name === 'sendat') env.atConsole = (modem, port) => {
+            const route = modem && modem.at_console;
+            const qmi = /^mbim-qmi-([0-9]+)$/.exec(route);
+            if (port) return {
+                label: route === 'manager' ? 'ModemManager' : 'USB',
+                note: route === 'manager' ? 'Доступ к AT-командам зависит от настроек ModemManager.' :
+                    'Команды отправляются через USB выбранному модему.'
+            };
+            const note = !modem ? 'Модем пока не обнаружен.' :
+                qmi ? 'В режиме MBIM модем не предоставляет AT-порт. Последовательные порты есть в USB-конфигурации ' + qmi[1] + ' (QMI). Смена конфигурации прервёт соединение.' :
+                route === 'mbim' ? 'В текущей конфигурации MBIM нет доступного канала AT.' :
+                route === 'qmi' ? 'Для этого подключения QMI программа не нашла отдельный AT-порт.' :
+                'У выбранного модема нет доступного AT-порта.';
+            return {note, retry: 'Проверить ещё раз', status: 'AT недоступен'};
+        };
+        if (name === 'sendussd') {
+            env.ussdUnavailable = 'Выбранный способ подключения модема не поддерживает USSD.';
+            env.ussdUnknown = 'Не удалось проверить поддержку USSD. Обновите страницу.';
+        }
+        if (name === 'sms' && !stick) env.usbInbox = {
+            direct: 'В режиме прямого подключения доступно чтение входящих SMS.',
+            note: 'SMS по USB доступны для чтения. Для отправки и удаления войдите в панель модема на вкладке «Модем».',
+            label: 'Загрузить новые SMS',
+            confirm: 'Модем отметит все новые SMS прочитанными при загрузке. Продолжить?'
+        };
+        if (name === 'settings') env.renderWebSettings = ui => settings(ui).catch(() => {
+            const error = document.createElement('p');
+            error.textContent = 'Не удалось прочитать настройки.';
+            return error;
+        });
+        window.L = new LuCI(env);
+        // Keep the LuCI runtime and RPC namespace intact. Only application
+        // links (including the SMS envelope) have short Web addresses.
+        const luciUrl = L.url.bind(L);
+        L.url = (...args) => {
+            const value = luciUrl(...args);
+            return pageUrl(value) || value;
+        };
+        L.require('request').then(request => request.addInterceptor(res => {
+            if (res.status === 401) expired();
+            if (stick && name === 'gps' && res.ok && res.url.includes('/cgi-bin/cgi-exec')) {
+                try {
+                    const state = res.json();
+                    if (state.source === 'qmi') {
+                        const banner = byId('internet');
+                        banner.textContent = state.loc_status ? 'Пока нет координат. Приёмник продолжает поиск спутников.'
+                            : state.error === 'loc' ? 'Приёмник остановил поиск. Попробуйте включить GPS снова.' : '';
+                        banner.hidden = !banner.textContent;
+                    }
+                } catch (_) { /* plain text command output */ }
+            }
+        }));
+        L.require(root.dataset.module).catch(error => { byId('view').textContent = String(error); });
+        if (stick && name === 'stats') {
+            byId('internet').classList.add('note');
+            byId('internet').textContent = 'Графики и трафик за время наблюдения в этом сеансе. Данные хранятся в памяти.';
+            byId('internet').hidden = false;
+        }
+    }
+    function show(mode, opt) {
+        const modem = mode === 'device';
+        const setup = mode === 'setup';
+        byId('app').hidden = true;
+        byId('gate').hidden = false;
+        form.hidden = false;
+        byId('prompt').textContent = setup
+            ? 'Задайте пароль для этого приложения.' + (opt.lan ? ' Без пароля всем устройствам в этой локальной сети будут доступны SMS и управление модемом.' : ' Без пароля доступ получат все пользователи компьютера.')
+            : modem ? 'Для доступа к USB-модему введите данные его панели управления.' : 'Введите пароль приложения.';
+        byId('credentials').hidden = !modem;
+        byId('confirmation').hidden = !setup;
+        byId('enter').textContent = setup ? 'Задать пароль' : modem ? 'Подключить' : 'Войти';
+        byId('password-label').textContent = setup ? 'Новый пароль' : modem ? 'Пароль модема' : 'Пароль';
+        byId('password').autocomplete = setup ? 'new-password' : 'current-password';
+        byId('password').required = true;
+        byId('skip').hidden = !setup;
+        byId('skip').textContent = 'Продолжить без пароля';
+        byId('skip').onclick = () => login(mode, '');
+        form.onsubmit = ev => {
+            ev.preventDefault();
+            if (setup && byId('password').value !== byId('repeat').value) {
+                byId('error').textContent = 'Пароли не совпадают.';
+                return;
+            }
+            login(mode, byId('password').value);
+        };
+    }
+    async function login(mode, password) {
+        byId('skip').disabled = byId('enter').disabled = true;
+        byId('error').textContent = '';
+        try {
+            const response = await post('/login', {
+                login: byId('user').value, password, setup: mode === 'setup', token
+            });
+            if (!response.ok) {
+                form.hidden = false;
+                byId('error').textContent = response.status === 429 ? 'Подождите минуту и попробуйте ещё раз.'
+                    : response.status === 401 ? 'Проверьте данные для входа.' : 'Не удалось выполнить вход.';
+                return;
+            }
+            token = (await response.json()).token;
+            clear();
+            sessionStorage.removeItem('modem-peer');
+            sessionStorage.setItem(storage, token);
+            const next = sessionStorage.getItem('modem-next');
+            sessionStorage.removeItem('modem-next');
+            location.replace(pageUrl(next) || home);
+        } catch (_) {
+            form.hidden = false;
+            byId('error').textContent = 'Не удалось открыть интерфейс. Обновите страницу.';
+        } finally {
+            byId('password').value = byId('repeat').value = '';
+            byId('skip').disabled = byId('enter').disabled = false;
+        }
+    }
+    if (token && root.dataset.page) {
+        start();
+    } else if (root.dataset.page) {
+        sessionStorage.setItem('modem-next', location.pathname + location.search + location.hash);
+        location.replace('/');
+    } else {
+        access.then(async opt => {
+            if (token && (await post('/ready', {token})).ok) return location.replace(home);
+            clear();
+            if (opt.mode === 'open') return login('open', '');
+            show(opt.mode, opt);
+        }).catch(() => {
+            form.hidden = false;
+            byId('error').textContent = 'Сервер недоступен. Обновите страницу.';
+        });
+    }
+})();

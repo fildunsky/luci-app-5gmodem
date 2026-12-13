@@ -46,7 +46,7 @@ find "$SHARE" -type f | while read -r f; do
 		*.lmo|*.dat|*.tsv|*.list|*.txt|*/certs/*|*/licenses/*) continue ;;
 	esac
 	sed -i -e "s,/tmp/,$WORK/tmp/,g" -e "s,/usr/share/5gmodem,$SHARE,g" \
-		-e "s,/var/lock/,$WORK/tmp/,g" "$f"
+		-e "s,/var/lock,$WORK/tmp,g" "$f"
 done
 
 for a in $("$BB" --list); do

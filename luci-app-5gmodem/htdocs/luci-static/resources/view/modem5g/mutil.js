@@ -46,9 +46,24 @@ function bandTitle(n, is5g) {
 	return parts.join(' - ');
 }
 
-function formatModeDisplay(mv) {
+function formatModeDisplay(mv, row) {
 	if (!mv) { return mv; }
 	var t = ratLabel(mv);
+	// A data provider may report the RAT and the physical carriers separately.
+	// Keep fully formatted vendor strings and repeated bands on different channels.
+	if (row && /^(?:4G\+?|5G(?:\s*\|\s*4G\+?)?)$/.test(t)) {
+		var carrier = function(v) { return (String(v || '').match(/^([Bn]\d{1,3})\b/) || [])[1]; };
+		var primary = carrier(row.pband);
+		if (primary) {
+			var labels = [ primary ];
+			for (var i = 1; i <= 4; i++) {
+				var extra = carrier(row['s' + i + 'band']);
+				if (extra && !/deactiv|inactiv/i.test(row['s' + i + 'state'] || '')) { labels.push(extra); }
+			}
+			if (t === '4G' && labels.length > 1 && labels.every(function(b) { return b[0] === 'B'; })) { t = '4G+'; }
+			t += ' | ' + labels.join(' + ');
+		}
+	}
 	var m = t.match(/^(5G|4G\+|4G|H\+|H|3G|2G|E)(\b|\s|$)/);
 	if (!m) { return t; }
 	var label = m[1];
@@ -70,7 +85,7 @@ function cellVal(v) {
 function fourcellsServingCell(j) {
 	if (!j || j.error || +j.age > 30) { return {}; }
 	var mode = String(j.mode || '').toUpperCase().split('|')[0].trim();
-	var technology = /^(?:5G|NR5G|NR)[ _-]*NSA\b/.test(mode) ? 'lte' :
+	var technology = /^(?:5G|NR5G|NR)[ _-]*NSA\b/.test(mode) || /^5G\s*\|\s*4G\b/i.test(j.mode) ? 'lte' :
 		/^(?:5G|NR5G|NR)(?:\b|_)/.test(mode) ? 'nr' :
 		/^(?:LTE|4G)(?:\b|_)/.test(mode) ? 'lte' :
 		/^(?:WCDMA|UMTS|HSPA|HSDPA|HSUPA|DC-HSPA|3G)\b/.test(mode) ? 'wcdma' :
@@ -347,7 +362,7 @@ return baseclass.extend({
 			uci.get('5gmodem', section, 'product') === 'HandsomeMod Device';
 	},
 	icon: function(p) { return icons.url(p); },
-	API: 40121,
+	API: 40200,
 	signalSvg: networkcard.signalSvg,
 	signalSet: networkcard.signalSet,
 	QUAL_T: networkcard.QUAL_T,
@@ -364,6 +379,7 @@ return baseclass.extend({
 	ratLabel: ratLabel,
 	formatModeDisplay: formatModeDisplay,
 	cellVal: cellVal,
+	externalMapLayersEnabled: false,
 	fourcellsServingCell: fourcellsServingCell,
 	decHexPair: decHexPair,
 	caSplitBand: caSplitBand,

@@ -67,6 +67,7 @@ function fixture() {
 	});
 	vm.runInContext([
 		'String.prototype.format = function(n) { return this.replace("%d", n); };',
+		cut('var smsDirect = false;', '// what the backend'),
 		cut('var lp = {};', 'function deleteProgress('),
 		'lp.items = E("div");',
 		cut('function setSelMode(', '/* ---------- conversations ---------- */'),
@@ -120,6 +121,30 @@ test('read-only conversations cannot select or delete messages', () => {
 	f.context.renderThread(false);
 	assert.equal(f.context.th.selBtn.style.display, 'none');
 	assert.equal(f.select().length, 0);
+	assert.equal(f.deleteSelected(), undefined);
+	assert.deepEqual(f.calls, []);
+});
+
+test('USB previews use their own notice and keep deletion disabled', () => {
+	const f = fixture();
+	f.context.L.env = { usbInbox: { note: 'USB' } };
+	f.context.smsReadOnly = true;
+	assert.match(f.context.readOnlyText(), /Android/);
+	f.context.usbUnread = 0;
+	assert.equal(f.context.readOnlyText(), 'USB');
+	f.context.renderThread(false);
+	assert.equal(f.context.th.selBtn.style.display, 'none');
+	assert.equal(f.deleteSelected(), undefined);
+	assert.deepEqual(f.calls, []);
+});
+
+test('direct MBIM and QMI inboxes can be marked locally but not deleted', () => {
+	const f = fixture();
+	f.context.L.env = { usbInbox: { direct: 'Direct' } };
+	f.context.smsReadOnly = f.context.smsDirect = true;
+	assert.equal(f.context.readOnlyText(), 'Direct');
+	f.context.renderThread(false);
+	assert.equal(f.context.th.selBtn.style.display, 'none');
 	assert.equal(f.deleteSelected(), undefined);
 	assert.deepEqual(f.calls, []);
 });

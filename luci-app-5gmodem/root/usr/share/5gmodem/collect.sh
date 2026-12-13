@@ -1901,6 +1901,17 @@ report() {
 
 	run 20 "Band management: path" "$RES/bands.sh" mgmtinfo
 	run 25 "Band management: what the app sees" "$RES/bands.sh" getinfo
+	# Inspect the same vendor snapshot LuCI uses, without another AT transaction.
+	run 5 "Band management: cached 3G lists" sh -c '
+		p=$(uci -q get 5gmodem.@5gmodem[0].active_modem)
+		case "$p" in ""|*[!0-9A-Za-z.:_-]*) exit 0 ;; esac
+		f="/tmp/5gmodem/bands_$p"
+		[ -s "$f" ] || { echo "no band snapshot"; exit 0; }
+		for field in capability3g current_gw_band "supported3g[*].band" "enabled3g[*]" retry3g; do
+			printf "%s = " "$field"
+			jsonfilter -i "$f" -e "@.$field" 2>/dev/null | tr -cd "0-9 \n" | xargs
+		done
+	'
 	run 10 "Current metrics (what the card shows)" sh -c '
 		. /usr/share/5gmodem/lib.sh 2>/dev/null
 		p=$(uci -q get 5gmodem.@5gmodem[0].active_modem)

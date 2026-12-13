@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_runtime_audit import function, shell
+from test_runtime_audit import SHARE, function, shell
 
 
 class HpQmiNeighbors(unittest.TestCase):
@@ -19,12 +19,40 @@ class HpQmiNeighbors(unittest.TestCase):
             if cached:
                 Path(prefix + '.nb').write_text(qmi)
             env = dict(os.environ, _QS_P=prefix, VIDPID=vidpid, PCI=pci,
+                       PROFILE_MBIM_NAS='1' if vidpid == 'usb/03f09d1d' else '',
                        EARFCN=earfcn, NEIGHBORS=neighbors)
             result = shell(function('_qmi_neighbors', '5gmodem.sh') +
                            '\n_qmi_neighbors\nprintf "%s" "$NEIGHBORS"', env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, '')
             return result.stdout, qmi
+
+    def test_hp_serving_without_measurements_and_duplicate_pci_on_a_different_frequency(self):
+        report = """Intrafrequency LTE Info
+    EUTRA Absolute RF Channel Number: '1300'
+    Serving Cell ID: '12'
+Interfrequency LTE Info
+    Frequency [0]
+        EUTRA Absolute RF Channel Number: '3150'
+        Cell [0]
+            Physical Cell ID: '12'
+            RSRP: '-89'
+"""
+        helpers = '\n'.join(function(name, '5gmodem.sh') for name in
+                            ('_profile_lte_serving', 'earfcn2band', 'band4g'))
+        result = shell(helpers + '''
+MODE=LTE
+NEIGHBORS=$(printf '%s' "$REPORT" | busybox awk -f "$RES/qmi-lte-cells.awk" "$RES/lte-earfcn.tsv" -)
+_profile_lte_serving
+printf '%s %s %s\n' "$EARFCN" "$PCI" "$MODE"
+printf '[%s]' "$NEIGHBORS"
+''', dict(os.environ, REPORT=report, RES=str(SHARE)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, raw = result.stdout.split('\n', 1)
+        self.assertTrue(first.startswith('1300 12 LTE | B3'), first)
+        import json
+        serving, neighbor = json.loads(raw)
+        self.assertEqual((serving['rsrp'], neighbor['rsrp'], neighbor['band']), ('', '-89', '7'))
 
     def test_hp_gets_real_neighbor_rssi(self):
         result, qmi = self.run_sample()

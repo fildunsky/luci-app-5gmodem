@@ -494,7 +494,7 @@ return view.extend({
 					if (self.ussdSessionActive) { ex.waiting(); }
 					return;
 				}
-				if (st.native === 'openstick') {
+				if (st.native === 'openstick' || st.native === 'linux') {
 					ex.answer(self.formatReply('', { stdout: body, stderr: decB64(st.err) }));
 					self.setSession(st.continue === true);
 					if (self.ussdSessionActive) { ex.waiting(); }
@@ -642,7 +642,7 @@ return view.extend({
 	ussdTransport: function() {
 		var amp = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 		var ams = 'm_' + amp.replace(/[^A-Za-z0-9]/g, '_');
-		if (mutil.isOpenStick(uci, ams) || (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004'))
+		if (this._linuxNative || mutil.isOpenStick(uci, ams) || (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004'))
 			return { native: true, section: ams };
 		var port = uci.get('5gmodem', ams, 'ussd_port') || uci.get('5gmodem', 'sms', 'ussdport');
 		var mm = uci.get('5gmodem', 'sms', 'ussd_via_mm') == '1';
@@ -784,7 +784,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -804,6 +804,7 @@ return view.extend({
 		loadPageCss();
 		var self = this;
 		var main = this.renderMain(loadResults);
+		if (L.env && L.env.standalone) { return main; }
 		// The settings block is drawn at once with placeholders; the form (it loads port lists from
 		// the router) goes in when ready, so it never holds the page back. The panel is a <details>
 		// around the settings form; the form goes into a folding block like on the Network page.
@@ -829,13 +830,18 @@ return view.extend({
 		var model = String(st.model || '');
 		var rat = String(st.rat || '').split('|')[0].trim();
 		var notSupported = (String(st.supported) === '0');
+		var unavailable = L.env && L.env.standalone && String(st.supported) !== '1';
 		var noAtPort = notSupported && st.reason === 'no_at_port';
 		var smsOnly = !notSupported && (String(st.sms_only) === '1');
-		var csfb = !notSupported && !smsOnly && /^(LTE|5G)/i.test(rat);
+		var csfb = !(L.env && L.env.standalone) && !notSupported && !smsOnly && /^(LTE|5G)/i.test(rat);
 		var via3g = (uci.get('5gmodem', tp.section, 'ussd_3g') == '1');
 
 		var kind = 'ok', pillText = _('USSD works'), main = _('Ready to send USSD codes'), loc = '', isub = rat, alert = '';
-		if (noAtPort) {
+		if (unavailable) {
+			// A missing transport doesn't establish a modem firmware limitation.
+			kind = 'warn'; pillText = _('USSD unavailable'); isub = '!';
+			main = st.hint || (notSupported ? L.env.ussdUnavailable : L.env.ussdUnknown);
+		} else if (noAtPort) {
 			kind = 'warn'; pillText = _('USSD unavailable'); main = _('Modem AT port not found'); isub = '!';
 		} else if (notSupported) {
 			kind = 'warn'; pillText = _('USSD unavailable'); isub = '!';
@@ -865,7 +871,7 @@ return view.extend({
 		var head = E('div', { 'class': 'cbi-section tg-pg-head tg-ussd-head' }, [
 			E('h3', { 'class': 'tg-pg-title tg-ussd-title' }, [
 				E('span', {}, 'USSD'),
-				E('span', { 'class': 'tg-proto-badge' }, badge),
+				L.env && L.env.standalone && !tp.mm ? '' : E('span', { 'class': 'tg-proto-badge' }, badge),
 				pill(kind, pillText, 'tg-ussd-pillm')
 			]),
 			E('div', { 'class': 'tginfo-general' }, [
@@ -878,7 +884,7 @@ return view.extend({
 				E('div', { 'class': 'tginfo-right' }, [ pill(kind, pillText) ])
 			])
 		]);
-		return { head: head, alert: alert ? E('div', { 'class': 'alert-message warning tg-ussd-alert' }, [
+		return { head: head, unavailable: unavailable, alert: alert ? E('div', { 'class': 'alert-message warning tg-ussd-alert' }, [
 			icon('warn', 17), E('div', {}, alert) ]) : '' };
 	},
 
@@ -910,8 +916,10 @@ return view.extend({
 				return JSON.parse((r && (r.stdout || r)) || '{}') || {};
 			} catch (e) { return {}; }
 		})();
+		this._linuxNative = !!(L.env && L.env.standalone && st.linux_native);
 		var tp = this.ussdTransport();
 		var hd = this.renderHead(st, tp);
+		if (hd.unavailable) { return E('div', { 'class': 'tg-ussd' }, [ hd.head ]); }
 
 		/* ---------- chat ---------- */
 		var c = this._c = {};

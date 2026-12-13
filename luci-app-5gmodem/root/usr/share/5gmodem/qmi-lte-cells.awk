@@ -1,0 +1,50 @@
+# qmicli --nas-get-cell-location-info, after lte-earfcn.tsv. The serving
+# channel and PCI may be present even when no serving measurements follow.
+FILENAME != "-" { lo[++nb]=$1; hi[nb]=$2; bands[nb]=$3; next }
+function key(ch, p) {
+    return ch SUBSEP p
+}
+function band(ch, i) {
+    for (i=1; i<=nb; i++) if (lo[i]+0 <= ch && ch <= hi[i]+0) return bands[i]
+    return ""
+}
+function emit(ch, p, serving, k) {
+    k=key(ch,p)
+    printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"%s\",\"serving\":%d}", (nout++ ? "," : ""),band(ch),ch,p,rp[k],rq[k],ri[k],serving
+}
+/^Intrafrequency LTE Info/ { sec=1; ch=p=""; next }
+/^Interfrequency LTE Info/ { sec=2; ch=p=""; next }
+/^[^ \t]/ { sec=0 }
+!sec { next }
+/Frequency \[/ { ch=p=""; next }
+/Cell \[/ { p=""; next }
+{
+    field=$0
+    sub(/^[ \t]+/,"",field)
+    sub(/:.*/,"",field)
+    split($0,v,"'")
+    n=v[2]
+    if (field=="EUTRA Absolute RF Channel Number") {
+        ch=p=""
+        if (n ~ /^[0-9]+$/ && n+0<=262143) ch=n+0
+        if (sec==1) sc=ch
+    } else if (field=="Serving Cell ID" && sec==1) {
+        sp=(n ~ /^[0-9]+$/ && n+0<=503) ? n+0 : ""
+    } else if (field=="Physical Cell ID") {
+        p=""
+        if (ch=="" || n !~ /^[0-9]+$/ || n+0>503) next
+        p=n+0
+        k=key(ch,p)
+        if (!(k in seen)) { seen[k]=1; channels[++nc]=ch; ids[nc]=p }
+    } else if (p!="" && n ~ /^-?[0-9]+([.][0-9]+)?$/) {
+        if (field=="RSRP" && n+0>=-160 && n+0<=-20) rp[k]=n
+        if (field=="RSRQ" && n+0>=-50 && n+0<=0) rq[k]=n
+        if (field=="RSSI" && n+0>=-130 && n+0<=0) ri[k]=n
+    }
+}
+END {
+    if (sc=="" || sp=="") exit
+    emit(sc,sp,1)
+    for (i=1; i<=nc; i++)
+        if (sc!=channels[i] || sp!=ids[i]) emit(channels[i],ids[i],0)
+}

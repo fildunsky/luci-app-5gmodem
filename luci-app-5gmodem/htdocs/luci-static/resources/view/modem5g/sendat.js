@@ -64,6 +64,7 @@ function hms() {
 }
 
 function atPort() {
+	if (L.env && L.env.atConsole) { return window._sendatLmPort || ''; }
 	if (window._sendatLmPort === 'ccci') { return window._sendatLmPort; }
 	var port = uci.get('5gmodem', 'sms', 'atport');
 	if (!port) {
@@ -322,11 +323,14 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
 		window._sendatLmPort = '';
+		window._sendatLmModel = window._sendatLmVp = '';
+		this._consoleModem = null;
+		var self = this;
 		// one round to the router: the modem list is asked together with the files, not after them
 		var lmP = L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/listmodems.sh', []), '[]');
 		return Promise.all([
@@ -343,6 +347,7 @@ return view.extend({
 							window._sendatLmPort = m.tty[0];
 						}
 						if (m.path === act) {
+							self._consoleModem = m;
 							if (m.backend === 'fg360') { window._sendatLmPort = m.path; }
 							window._sendatLmVp = String(m.vidpid || '').toLowerCase();
 							window._sendatLmModel = String(m.model || '');
@@ -356,16 +361,17 @@ return view.extend({
 
 	renderHead: function() {
 		var port = atPort();
+		var info = L.env && L.env.atConsole && L.env.atConsole(this._consoleModem, port);
 		var model = String(window._sendatLmModel || '');
 		var ico = E('div', { 'class': 'tginfo-signal tg-at-ico' + (port ? '' : ' bad') });
 		ico.innerHTML = svg('term', 36);
 		ico.appendChild(E('medium', {}, 'AT'));
 		var kind = port ? 'ok' : 'bad';
-		var text = port ? _('AT port') : _('Modem AT port not found');
+		var text = port ? _('AT port') : (info ? info.status : _('Modem AT port not found'));
 		return E('div', { 'class': 'cbi-section tg-pg-head tg-at-head' }, [
 			E('h3', { 'class': 'tg-pg-title tg-at-title' }, [
 				E('span', {}, 'AT'),
-				port ? E('span', { 'class': 'tg-proto-badge' }, port) : '',
+				port ? E('span', { 'class': 'tg-proto-badge' }, info ? info.label : port) : '',
 				pill(kind, text, 'tg-at-pillm')
 			]),
 			E('div', { 'class': 'tginfo-general' }, [
@@ -373,7 +379,7 @@ return view.extend({
 				E('div', { 'class': 'tginfo-status' }, [
 					model ? E('div', { 'class': 'tginfo-reg' }, _('Modem') + ' ' + model) : '',
 					E('div', { 'class': 'tginfo-op tg-at-main' }, _('AT command console')),
-					E('div', { 'class': 'tginfo-loc' }, _('Commands go through atcmd.sh: the port and the command form are checked on the router. The reply is awaited up to %d seconds.').format(AT_TIMEOUT))
+					E('div', { 'class': 'tginfo-loc' }, info ? info.note : _('Commands go through atcmd.sh: the port and the command form are checked on the router. The reply is awaited up to %d seconds.').format(AT_TIMEOUT))
 				]),
 				E('div', { 'class': 'tginfo-right' }, [ pill(kind, text) ])
 			])
@@ -403,6 +409,13 @@ return view.extend({
 	render: function (loadResults) {
 		modemtabs.attach();
 		loadPageCss();
+		if (L.env && L.env.atConsole && !atPort()) {
+			return E('div', { 'class': 'tg-at' }, [
+				this.renderHead(),
+				E('button', { 'type': 'button', 'class': 'btn cbi-button',
+					'click': function() { window.location.reload(); } }, L.env.atConsole(this._consoleModem, '').retry)
+			]);
+		}
 		var self = this;
 		this._hist = [];
 		this._histPos = null;

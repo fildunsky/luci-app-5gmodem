@@ -14,6 +14,16 @@ for _pair in "speedtest_ip_url extip_url" "speedtest_cc_url extip_cc_url"; do
 	uci -q delete "5gmodem.$_sect.$_old" && _moved=1
 done
 
+# Saving unrelated LuCI options could also persist the built-in HTTP defaults.
+# Drop only those exact presets so both consumers use the current defaults.
+for _key in extip_url extip_cc_url; do
+	case "$_key:$(_g "$_key")" in
+		'extip_url:http://ip-api.com/line/?fields=countryCode,query'|\
+		'extip_cc_url:http://ip-api.com/line/{ip}?fields=countryCode')
+			uci -q delete "5gmodem.$_sect.$_key" && _moved=1 ;;
+	esac
+done
+
 [ "$_moved" = 1 ] && uci -q commit 5gmodem
 
 exit 0

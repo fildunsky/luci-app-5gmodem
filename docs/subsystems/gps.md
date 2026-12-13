@@ -407,9 +407,10 @@ the QMI LOC service. Foxconn-specific AT GPS controls are not selected for them.
 
 ### Optional external map layers
 
-The 4Cells and Speedmetrics layers and sign-in are paused. Settings → Telemetry
-still offers logout for each saved account. Logout removes that service's
-locally saved credentials and session without contacting the provider.
+The 4Cells and Speedmetrics layers and sign-in are paused. GPS and Settings →
+Telemetry share the `externalMapLayersEnabled` flag in `mutil.js`. While it is
+off, the account and proxy controls stay hidden and opening Settings does not
+query account status. Saved settings are preserved.
 
 The preserved sign-in implementation has separate forms under Settings →
 Telemetry for 4Cells and Speedmetrics when enabled.
@@ -420,7 +421,7 @@ services and migrate to separate entries on the next successful sign-in. A
 failed sign-in keeps the saved credentials and sessions. 4Cells uses
 access/refresh tokens and Speedmetrics uses a cookie session.
 
-When direct HTTPS from the router is unavailable, set **Map proxy** under
+When the integration is enabled and direct HTTPS from the router is unavailable, set **Map proxy** under
 **Settings → Telemetry → 4Cells / Speedmetrics** and save it. The same setting
 can be entered using UCI:
 

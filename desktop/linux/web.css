@@ -1,0 +1,149 @@
+[hidden],
+#app .cbi-page-actions, #app .tg-sms-set, #app [data-blk="ussdset"],
+#app [data-blk="ttl"],
+
+html[data-mode=stick] .tg-stats-ctl, html[data-mode=linux] .tg-stats-ctl > :not(:first-child),
+#app .tg-stats-tiles > :first-child, #stats-charts > :has(#chart-ping) { display:none !important }
+body { margin:0; padding:0; background:var(--background-color); }
+#gate { display:grid; min-height:100vh; min-height:100dvh; place-items:center; background:#f3f6f9; color:#192534 }
+#login { width:min(340px,88vw); padding:32px; border:1px solid #dfe6ed; box-shadow:0 12px 52px #1529420d; margin:0;
+  background:#fff; border-radius:18px; box-sizing:border-box }
+#login h1 { margin:12px 0 4px; font-size:26px; letter-spacing:-.8px; line-height:1.2; color:inherit }
+#login p { font-size:14px; line-height:1.45; color:#596676; margin:6px 0 22px }
+#login label { display:block; float:none; padding:0; width:auto; text-align:left; font-weight:500; color:inherit }
+#login input, #login button { width:100%; min-width:0; height:42px; margin:6px 0 16px; padding:0 12px;
+  font-size:16px; border-radius:8px; border:1px solid #b9c5d3; box-sizing:border-box; color:inherit; background:transparent }
+#login button { background:#1266c5; border:none; font-weight:600; color:white; margin-bottom:0; cursor:pointer }
+#login button:disabled { opacity:.6; cursor:progress }
+#error:not(:empty) { margin-top:14px; color:#c45232 }
+.shell { max-width:1100px; margin:auto; padding:0 16px; box-sizing:border-box }
+#top { padding-top:16px; margin-bottom:16px; --bar-text:#273545; --bar-muted:#59697a;
+  --bar-line:#dce2e8; --bar-bg:#fff; --bar-active:#117454; --bar-selected:#e2f5ee; --bar-hover:#f1f4f7 }
+html[data-darkmode=true] :is(#top, #login) { --bar-line:#424950 }
+html[data-darkmode=true] #top { --bar-text:#ebeff3; --bar-muted:#bcc6d1;
+  --bar-bg:#24282c; --bar-active:#64deb2; --bar-selected:#22493e; --bar-hover:#333b41 }
+/* Follow the rounded plate inside the SVG's transparent margin. */
+html[data-darkmode=true] :is(#brand, #login) img {
+  border-radius:26.5625%; outline:1px solid var(--bar-line); outline-offset:-2px }
+html[data-darkmode=true] #login img { outline-offset:-3px }
+.web-bar, #top nav, #top a, #top button { display:flex; align-items:center; box-sizing:border-box }
+.web-bar { gap:6px; padding:7px 10px; background:var(--bar-bg); border:1px solid var(--bar-line);
+  border-radius:13px; box-shadow:0 2px 6px #15294208 }
+#top nav { justify-content:flex-start; gap:2px; margin:0; padding:0 }
+#top a, #top button { position:relative; justify-content:center; padding:0 9px; height:40px; margin:0;
+  min-width:40px; border:0; border-radius:8px; cursor:pointer; font:inherit; font-size:14px; font-weight:500;
+  line-height:1.25; text-transform:none; text-decoration:none; white-space:nowrap; box-shadow:none;
+  background:none; color:var(--bar-muted) }
+#top svg { display:block; flex:none; margin:0; padding:0; width:20px; height:20px; fill:none;
+  stroke:currentColor; stroke-width:1.85; stroke-linecap:round; stroke-linejoin:round }
+#top #brand { color:var(--bar-text); padding:0 3px; margin-right:12px; gap:8px; font-size:18px; letter-spacing:-.55px; font-weight:700 }
+#brand span span { color:var(--bar-muted); font-weight:500 }
+#top #leave, #top #menu-style { width:40px; flex:none }
+#top #menu-style { margin-left:auto }
+#top nav a:hover, #top button:hover { color:var(--bar-text); background:var(--bar-hover) }
+#top nav a[aria-current] { color:var(--bar-active); background:var(--bar-selected); text-shadow:0 0 .45px currentColor }
+#top :is(a,button):focus-visible { outline:2px solid var(--bar-active); outline-offset:1px }
+#top nav a span { display:block; max-width:9em; overflow:hidden }
+#top nav a svg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) scale(.72); opacity:0 }
+#top nav.icons a span { max-width:0; opacity:0 }
+#top nav.icons a svg { transform:translate(-50%,-50%) scale(1); opacity:1 }
+#menu-style[aria-expanded=false] svg { transform:rotate(180deg) }
+@media (prefers-reduced-motion:no-preference) {
+  #menu-style svg { transition:transform .24s ease-in-out }
+  #top nav a span { transition:max-width .24s ease-in-out, opacity .1s ease-out .14s }
+  #top nav a svg { transition:opacity .1s, transform .2s }
+  #top nav.icons a span { transition-delay:0s }
+  #top nav.icons a svg { transition-delay:.12s }
+}
+@media (max-width:1023px) {
+  #top { padding-top:10px; margin-bottom:12px }
+  .web-bar { display:grid; grid-template-columns:1fr auto auto; padding:4px 8px; gap:3px }
+  #top #brand { justify-self:start }
+  #top nav { grid-row:2; grid-column:1/-1; border-top:1px solid var(--bar-line); padding-top:4px }
+  #top nav a { padding-inline:7px }
+}
+@media (max-width:700px) {
+  #top nav { flex-wrap:wrap; row-gap:0 }
+  /* Keep the same two lines when changing tabs or collapsing their labels. */
+  #top nav:not(.icons)::before { content:""; flex-basis:100%; height:0; order:1 }
+  #top nav:not(.icons) a:nth-of-type(n+6) { order:2 }
+  #top nav a { flex:1 0 auto; padding:0 3px; height:40px; min-width:32px }
+  #top nav.icons { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) }
+  #top nav.icons a { width:100%; min-width:0; padding:0 }
+}
+@media (max-width:380px) {
+  .web-bar { padding-inline:5px }
+  #top nav a { font-size:13px; padding:0 2px }
+}
+#internet { padding:.65rem .9rem; margin-bottom:12px; background:#e9a6291c; border-left:3px solid #e8a52a; border-radius:4px; font-size:14px }
+#maincontent { padding-bottom:22px }
+@media (max-width:820px) {
+  .shell { padding:0 10px }
+}
+@media (prefers-color-scheme:dark) {
+  #gate { background:#14191f; color:#e4e9f2 }
+  #login { background:#212931; border-color:#3e4752 }
+  #login p { color:#aab8ca }
+  #login input { border-color:#536271 }
+}
+#internet.note { background:#378be111; border-color:#378be1 }
+.web-setting-head, .web-toggle, .web-ping, .web-fields label { display:flex; align-items:center; gap:10px }
+.web-setting-head { justify-content:space-between; margin:4px 0 16px; flex-wrap:wrap }
+.web-setting-head h2, .web-settings form, .web-settings label { margin:0; padding:0 }
+.web-look { margin:0 0 16px }
+.web-look .cbi-section-node { margin:0; padding:0 }
+.web-look label { cursor:pointer; font-size:14px; margin:0; line-height:1.35 }
+.web-look .cbi-value-field input[type=checkbox] { width:18px; height:18px; margin:0; accent-color:#208b6a; cursor:pointer }
+.web-hosts .tg-wl-row > span:nth-child(2) { overflow-wrap:anywhere; font-size:14px }
+.web-hosts .tg-wl-ico { --tg-icon-size:16px }
+.web-settings { columns:360px; column-gap:12px }
+.web-settings section { break-inside:avoid; box-sizing:border-box; width:100%; margin:0 0 12px; border:1px solid #8796a85e; border-radius:12px; padding:16px; min-width:0 }
+.web-settings section:not([hidden]) { display:inline-block; vertical-align:top }
+.web-settings [hidden] { display:none !important }
+.web-settings .web-toggle { cursor:pointer; font-size:17px }
+.web-settings .web-fields, .web-hosts { display:grid; gap:12px; margin-top:14px; min-width:0; grid-template-columns:100% }
+.web-settings .web-hosts { margin:0 }
+.web-fields label { justify-content:space-between; font-size:14px }
+.web-fields label.web-check { justify-content:flex-start }
+.web-settings input, .web-settings button, .web-settings select { font:inherit; margin:0; min-width:0; width:auto; color:inherit; box-sizing:border-box }
+.web-settings input[type=checkbox] { width:18px; height:18px; flex:none; accent-color:#208b6a }
+.web-settings select, .web-settings input:not([type]), .web-settings button:not(.tg-wl-rm) { border:1px solid #8796a877; border-radius:6px; padding:7px 10px; height:36px; background:transparent; font-size:14px }
+.web-settings select { max-width:55%; padding-right:20px }
+.web-settings button { cursor:pointer; flex:none }
+.web-settings button:hover { background:#80a8cc24 }
+.web-settings .web-ping > :first-child { flex:1; min-width:0; overflow-wrap:anywhere; font-size:14px }
+.web-settings small, .web-setting-head span { font-size:13px; line-height:1.55; opacity:.76 }
+html[data-darkmode=true] .web-settings { color-scheme:dark }
+@media (max-width:480px) {
+  .web-fields label:not(.web-check) { display:grid; grid-template-columns:100%; gap:4px }
+  .web-fields label select { max-width:100%; width:100% }
+  .web-settings section { padding:12px }
+}
+
+#login button.secondary { background:transparent; color:inherit; border:1px solid #8796a85e; margin-top:10px }
+#login #error { overflow-wrap:anywhere }
+#top button { white-space:nowrap }
+.web-settings .access-fields { display:grid; gap:10px }
+.web-settings .access-fields input { min-width:0; max-width:100%; width:100%; height:38px; border:1px solid #8796a85e; border-radius:6px; background:transparent; padding:0 10px }
+
+/* LuCI notifications inherit Bootstrap's light text on a light Linux shell. */
+html[data-darkmode=false] #app .alert-message,
+html[data-darkmode=false] #app .alert-message p {
+  color: #233d56;
+}
+html[data-darkmode=false] #app .alert-message button { color: #233d56; opacity: 1; }
+.web-settings section > strong { display:block; font-size:17px }
+.web-settings section > strong + small { display:block; margin-top:8px }
+.web-settings select.web-presets { width:100%; max-width:100% }
+.web-tele code { display:block; font-size:12px; margin-top:4px; white-space:normal; overflow-wrap:anywhere; color:inherit }
+.web-tele .web-fields .web-fields { margin-top:0; gap:9px }
+.web-tele details { border-top:1px solid #8796a848; padding-top:12px }
+.web-tele summary { cursor:pointer; font-weight:600; font-size:14px }
+.web-tele details[open] summary { margin-bottom:10px }
+.web-tele input:not([type=checkbox]) { padding:7px; width:55%; border:1px solid #8796a877; border-radius:6px; background:transparent }
+.web-tele small:empty { display:none }
+.web-tele small[role=status]:not(:empty) { display:block; margin-top:10px }
+.tg-at-head .tginfo-status .tginfo-loc { white-space:normal; overflow-wrap:anywhere; line-height:1.45 }
+.tg-sms .tg-sms-usb { flex-wrap:wrap }
+.tg-sms .tg-sms-usb > div { flex:1 1 190px }
+.tg-sms .tg-sms-usb button { margin:0; max-width:100%; white-space:normal }

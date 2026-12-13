@@ -2,14 +2,14 @@
 
 import * as fs from 'fs';
 
-// Read QMI TS over direct QMUX or through a QMI/MBIM proxy stream from socat.
+// Read QMI TS over direct QMUX or through a QMI/MBIM proxy stream.
 // Only the resulting temperature goes to stderr.
 const basic_connect = 'a289cc33bcbb8b4fb6b0133ec2aae6df';
 const proxy_control = '838cf7fb8d0d4d7f871ed71dbefbb39b';
 const qmi = 'd1a30bc2f97a6e43bf65c7e24fb0f0d3';
 const ts = 0x17, qmi_msg = 1;
 const command_done = 0x80000003, indication = 0x80000007;
-const sensors = ['pa', 'pa_1'];
+const sensors = ARGV[2] ? split(ARGV[2], ',') : ['pa', 'pa_1'];
 let transaction = 0, qmi_transaction = 0, cid = 0, strongest = null;
 let pending = {};
 const direct = ARGV[1] == 'qmi';

@@ -1,0 +1,111 @@
+# Linux adapter for the installed OpenWrt HiLink functions. The caller has
+# verified an on-link USB interface. Do not query or change the host UCI.
+umask 077
+CFG=5gmodem
+UA=5gmodem
+CACHE_DIR=.
+. ./shared.sh || exit 1
+_addr_for() { printf '%s' "$PEER"; }
+_netdev_for() { printf '%s' "$USB_INTERFACE"; }
+_srcip_for() { printf 'if!%s' "$USB_INTERFACE"; }
+_hl_src() { _srcip_for; }
+uci() {
+    [ "$1 $2" = '-q get' ] || return 1
+    case "$3" in
+        *.vidpid) printf '%s' "$USB_ID" ;;
+        *.kind) echo hilink ;;
+        *.netdev) _netdev_for ;;
+        *.at_port) [ -n "$PROFILE_PORT" ] && printf '%s' "$PROFILE_PORT" ;;
+        *.active_modem) printf '%s' "$USB_PATH" ;;
+        *) return 1 ;;
+    esac
+}
+olax_mt60_usb() { return 1; }
+logger() { :; }
+# Measurements collected by the Linux USB adapter. No shell command is
+# forwarded to a modem. The OpenWrt web profile parses the replies.
+at_query() {
+    [ -n "$PROFILE_PORT" ] && [ "$1" = "$PROFILE_PORT" ] || return 1
+    case "$2" in
+        AT+ZEMSCIQ=1) printf '%s\n' "$ZEMSCIQ" ;;
+        AT+ZSINR) printf '%s\n' "$ZSINR" ;;
+        AT+ZRSSI) printf '%s\n' "$ZRSSI" ;;
+        AT+CGACT\?) printf '%s\n' "$CGACT" ;;
+        *) return 1 ;;
+    esac
+}
+# The OpenWrt wrapper closes high-numbered shell descriptors unsupported by dash.
+_adb_to() {
+    case "$2" in devices|-s) ;; *) return 1 ;; esac
+    _at_t="$1"; shift
+    _5GM_ADB=1 timeout "$_at_t" adb "$@" 2>/dev/null
+}
+curl() {
+    # Never follow a proxy, system curlrc or redirects away from this USB modem.
+    command curl -q --noproxy '*' --proto '=http' --max-filesize 1048576 --connect-timeout 2 "$@" --interface "if!$USB_INTERFACE"
+}
+# The ZTE metrics parser reads individual JSON fields. Only simple scalar
+# selectors are used here. OpenWrt uses its native jsonfilter.
+jsonfilter() {
+    "$PYTHON" -ISc 'import json,sys
+data=json.load(sys.stdin)
+for key in sys.argv[1].removeprefix("@.").split("."):
+    data = data.get(key) if isinstance(data, dict) else None
+if isinstance(data,(str,int,float)):
+    print(data)' "$2" 2>/dev/null
+}
+_web_user() { printf '%s' "$WEB_USER"; }
+_web_pass() { printf '%s' "$WEB_PASS"; }
+_web_set() { [ "$1" ] && [ "$operation" = login ]; }
+operation="$1"; shift
+if [ "$operation" = login ]; then
+    IFS= read -r WEB_USER && IFS= read -r WEB_PASS || exit 1
+    case "$USB_ID" in
+        19d2:*) _zte_login "$PEER" "$USB_PATH" >/dev/null || exit 1 ;;
+        *) _sess_new "$PEER" "$USB_INTERFACE" "$USB_PATH" >/dev/null || exit 1
+           _hl_login "$PEER" "$USB_INTERFACE" "$USB_PATH" >/dev/null || exit 1 ;;
+    esac
+    echo ok; exit 0
+fi
+# A read or failed action must never try factory credentials.
+_hl_login() { return 1; }
+_zte_login() { return 1; }
+_zte_login_jar() { return 1; }
+_tenda_login() { return 1; }
+if [ "$WEB_API" = zte ]; then
+    case "$operation" in
+        getmode) zte_getmode "$USB_PATH"; exit $? ;;
+        setmode) zte_setmode "$1" "$USB_PATH"; exit $? ;;
+        smsread)
+            zte_sms_list "$1" "$USB_PATH" || exit 1
+            # A locked web panel returns an empty scalar instead of the messages array.
+            printf '%s' "$_zs_r" | grep -Eq '"messages"[[:space:]]*:[[:space:]]*\['
+            exit $? ;;
+        smssend) zte_sms_send "$1" "$2" "$USB_PATH"; exit $? ;;
+        smsdel) zte_sms_delete "$1" "$USB_PATH"; exit $? ;;
+        restart) _zte_post_auth "$PEER" 'goformId=REBOOT_DEVICE' "$USB_PATH" >/dev/null && echo OK; exit $? ;;
+    esac
+fi
+case "$operation" in
+    metrics)
+        case "$USB_ID" in
+            19d2:0565) yota_metrics_json "$USB_PATH" || zte_metrics_json "$USB_PATH" ;;
+            19d2:*) zte_metrics_json "$USB_PATH" ;;
+            *) metrics_json "$USB_PATH" ;;
+        esac ;;
+    restart) api_post /api/device/control '<Control>1</Control>' "$USB_PATH" | xval response ;;
+    smsread) sms_list "$1" "$USB_PATH" ;;
+    smssend) sms_send "$1" "$2" "$USB_PATH" ;;
+    smsdel) sms_delete "$1" "$USB_PATH" ;;
+    ussd) hl_ussd "$1" "$USB_PATH" ;;
+    getmode|getbands|getbands3g|getbands2g|supbands|supbands2g|supbands3g)
+        "hl_$operation" "$USB_PATH" ;;
+    setmode|setbands|setbands3g|setbands2g)
+        # A failed read must not reset the other radio technologies to auto.
+        before=$(api_get /api/net/net-mode "$USB_PATH") || exit 1
+        for tag in NetworkMode NetworkBand LTEBand; do
+            case "$(printf '%s' "$before" | xval "$tag")" in ''|*[!0-9A-Fa-f]*) exit 1 ;; esac
+        done
+        "hl_$operation" "$1" "$USB_PATH" ;;
+    *) exit 1 ;;
+esac

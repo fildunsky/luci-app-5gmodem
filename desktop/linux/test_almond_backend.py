@@ -5,8 +5,8 @@ import unittest
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn, lt4120_band
-from almond_backend import lt4120_temperature, parse_lt4120_cells
+from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn
+from profile_probes import ts_temperature, parse_mbim_cells, mbim_band
 from modem import BEARER, LTE, MODEM, NR, SIGNAL, ModemManager, measurements, network_modem
 
 
@@ -22,6 +22,19 @@ class AlmondBackendTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "tele.json"
         self.backend = AlmondBackend(self.path)
+
+    def test_one_name_for_tab_network_card_and_telemetry(self):
+        from features import Features
+        from luci_adapter import LuCIAdapter, metrics
+        modem = network_modem({MODEM: {"Model": "HP lt4120 Snapdragon X5 LTE"}}, "usb/03f09d1d")
+        modem.update(id="mm:test", transport="mm", capabilities=[])
+        adapter = LuCIAdapter(Features(None, self.path.parent))
+        self.addCleanup(adapter.close)
+        adapter.snapshots = ([modem], 0)
+        self.backend.telemetry.publish(modem)
+        self.assertEqual(adapter.modems()[0]["model"], "HP lt4120")
+        self.assertEqual(metrics(modem, 0)["modem"], "HP lt4120")
+        self.assertEqual(json.loads(self.path.read_text())["model"], "HP lt4120")
 
     def test_signal_uses_openwrt_scale_instead_of_modemmanager_percentage(self):
         interfaces = {
@@ -47,6 +60,8 @@ class AlmondBackendTest(unittest.TestCase):
 
     def test_lt4120_neighbors_are_keyed_by_channel_and_pci(self):
         report = """Intrafrequency LTE Info:
+    Tracking Area Code: '123'
+    Global Cell ID: '456'
     EUTRA Absolute RF Channel Number: '1300'
     Serving Cell ID: '12'
     Cell [0]:
@@ -70,12 +85,12 @@ LTE Info Neighboring GERAN:
     Cell [0]:
         RSSI: '-70.0' dBm
 """
-        self.assertEqual(parse_lt4120_cells(report), (
-            {"earfcn": 1300, "pci": 12},
+        self.assertEqual(parse_mbim_cells(report), (
+            {"earfcn": 1300, "pci": 12, "tac": 123, "id": 456, "rsrp": -81.0},
             [{"earfcn": 1300, "pci": 0, "band": "B3", "rsrp": -103.5, "rsrq": -14.5},
              {"earfcn": 1650, "pci": 12, "band": "B3", "rssi": -85.2}],
         ))
-        self.assertEqual(parse_lt4120_cells(report.replace("Serving Cell ID: '12'", "")), ({}, []))
+        self.assertEqual(parse_mbim_cells(report.replace("Serving Cell ID: '12'", "")), ({}, []))
 
     def test_only_a_usb_modem_becomes_a_candidate_and_can_reappear(self):
         manager = ModemManager()
@@ -104,13 +119,22 @@ LTE Info Neighboring GERAN:
         self.assertEqual(connection["ipv4"], "192.0.2.1")
         self.assertEqual(connection["seconds"], 120)
 
+    @patch('modem.time', return_value=1000)
+    def test_mm_time_between_samples_and_after_reconnect(self, now):
+        from modem import bearer_seconds
+        for duration, start, expected in [(0, 991, 9), (29, 961, 39), (29, 1002, 29),
+                                          (29, 90, 29), (0, 999, 1), (12, 0, 12)]:
+            self.assertEqual(bearer_seconds({'duration': duration, 'start-date': start}), expected)
+        self.assertEqual(bearer_seconds({'duration': 33}), 33)
+        self.assertIsNone(bearer_seconds({}))
+
     def test_telemetry_removes_stale_values_and_keeps_counters_in_bytes_per_second(self):
         tele = Telemetry(self.path)
         model = {**MODEM_ROW, "name": "Test modem", "mode": "5G | 4G", "signal": 0, "state": "connected",
                  "phone": "000000000000000",
                  "metrics": measurements(LTE, {"Lte": {"rssi": -69.0, "rsrp": -92.4, "snr": 11.1}}),
                  "connection": {"interface": "wwan0", "rx_bytes": 100, "tx_bytes": 200}}
-        with patch("almond_backend.monotonic", side_effect=[10, 15, 20]):
+        with patch("telemetry.monotonic", side_effect=[10, 15, 20]):
             tele.publish(model)
             self.assertEqual(json.loads(self.path.read_text()),
                              {"model": "Test modem", "sig": 0, "mode": "5G NSA", "sim_state": "ready",
@@ -146,25 +170,25 @@ LTE Info Neighboring GERAN:
     def test_lt4120_band_requires_shared_mbim_proxy_and_unambiguous_lte_band(self):
         socket = "00000000: 00000002 00000000 00010000 0001 01 123 @mbim-proxy\n"
         result = CompletedProcess([], 0, "Active Band Class: 'eutran-7'\n", "")
-        with (patch("almond_backend.which", return_value="/usr/bin/qmicli"),
-              patch("almond_backend.Path.resolve", return_value=Path("/fake/cdc_mbim")),
-              patch("almond_backend.Path.read_text", return_value=socket) as sockets,
-              patch("almond_backend.run", return_value=result) as command):
-            self.assertEqual(lt4120_band("cdc-wdm0"), "B7")
+        with (patch("profile_probes.which", return_value="/usr/bin/qmicli"),
+              patch("profile_probes.Path.resolve", return_value=Path("/fake/cdc_mbim")),
+              patch("profile_probes.Path.read_text", return_value=socket) as sockets,
+              patch("profile_probes.run", return_value=result) as command):
+            self.assertEqual(mbim_band("cdc-wdm0"), "B7")
             self.assertEqual(command.call_args.args[0],
                              ["/usr/bin/qmicli", "-p", "--device-open-mbim", "-d", "/dev/cdc-wdm0",
                               "--nas-get-rf-band-info"])
             result.stdout += "Active Band Class: 'eutran-3'\n"
-            self.assertIsNone(lt4120_band("cdc-wdm0"))
+            self.assertIsNone(mbim_band("cdc-wdm0"))
             command.reset_mock()
             sockets.return_value = socket.replace("00010000", "00000000")
-            self.assertIsNone(lt4120_band("cdc-wdm0"))
+            self.assertIsNone(mbim_band("cdc-wdm0"))
             command.assert_not_called()
 
     def test_publishes_only_fresh_reported_band_for_the_matching_modem(self):
         modem = {**MODEM_ROW, "state": "connected", "mode": "4G", "details": {"usb_id": "03f0:9d1d"}}
-        with patch("almond_backend.lt4120_band", side_effect=["B7", None]) as query, \
-                patch("almond_backend.monotonic", side_effect=[10, 15, 26]):
+        with patch("profile_probes.mbim_band", side_effect=["B7", None]) as query, \
+                patch("profile_probes.monotonic", side_effect=[10, 15, 26]):
             for expected in ("B7", "B7", None):
                 sample = dict(modem)
                 self.backend.fill_band(sample)
@@ -179,20 +203,20 @@ LTE Info Neighboring GERAN:
 
     def test_temperature_requires_the_active_mbim_proxy_and_rejects_fault_readings(self):
         result = CompletedProcess([], 0, "28.0\n", "")
-        with patch("almond_backend.mbim_proxy_ready", return_value=False) as proxy, \
-                patch("almond_backend.run", return_value=result) as command:
-            self.assertIsNone(lt4120_temperature("cdc-wdm0"))
+        with patch("profile_probes.mbim_proxy_ready", return_value=False) as proxy, \
+                patch("profile_probes.run", return_value=result) as command:
+            self.assertIsNone(ts_temperature("cdc-wdm0", ["pa", "pa_1"]))
             command.assert_not_called()
             proxy.return_value = True
-            self.assertEqual(lt4120_temperature("cdc-wdm0"), 28)
+            self.assertEqual(ts_temperature("cdc-wdm0", ["pa", "pa_1"]), 28)
             self.assertEqual(command.call_args.args[0][-3:], ["/dev/cdc-wdm0", "pa", "pa_1"])
             result.stdout = "-273.0\n"
-            self.assertIsNone(lt4120_temperature("cdc-wdm0"))
+            self.assertIsNone(ts_temperature("cdc-wdm0", ["pa", "pa_1"]))
 
     def test_hp_temperature_is_cached_then_removed_on_probe_failure(self):
         modem = {**MODEM_ROW, "state": "connected", "details": {"usb_id": "03f0:9d1d"}}
-        with patch("almond_backend.lt4120_temperature", side_effect=[28, None]) as query, \
-                patch("almond_backend.monotonic", side_effect=[10, 15, 41, 50]):
+        with patch("profile_probes.ts_temperature", side_effect=[28, None]) as query, \
+                patch("profile_probes.monotonic", side_effect=[10, 15, 41, 50]):
             for expected in (28, 28, None, None):
                 sample = dict(modem)
                 self.backend.fill_temperature(sample)

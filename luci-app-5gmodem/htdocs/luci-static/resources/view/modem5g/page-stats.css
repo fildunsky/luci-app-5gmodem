@@ -119,6 +119,7 @@
 .tg-stats-tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .tg-stats-tr .tg-hist-card { gap: 6px; }
 .tg-stats-trname { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.tg-stats-trname img { --tg-icon-size: 18px; width: var(--tg-icon-size); height: var(--tg-icon-size); }
 .tg-stats-trname b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-stats-split { display: flex; height: 8px; border-radius: 5px; overflow: hidden; background: var(--tg-track); }
 .tg-stats-split .rx { background: var(--tg-stats-rx); }

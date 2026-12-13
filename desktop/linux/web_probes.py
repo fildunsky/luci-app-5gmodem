@@ -1,0 +1,267 @@
+"""Small bounded network measurements for Linux, including systems without curl."""
+from functools import lru_cache
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
+from ipaddress import ip_address
+import json
+from pathlib import Path
+import re
+import socket
+import ssl
+from subprocess import run, SubprocessError
+from time import monotonic
+from urllib.parse import urlsplit
+
+from radio_common import RES
+
+PROBES = "https://yandex.ru/internet/api/v0/get-probes"
+YANDEX = "https://ipv4-internet.yandex.net/api/v0/ip"
+COUNTRY = "https://api.country.is/"
+CLOUD = "https://speed.cloudflare.com/__down?bytes=1000000000"
+DATABASE = next((base for base in (Path(__file__).parent, Path("/usr/share/tor"))
+                 if (base / 'geoip').is_file()), None)
+CHOICES = {
+    "speedtest_url": {
+        "internetometer": "Интернетометр · Яндекс CDN",
+        "https://speedtest.selectel.ru/1GB": "Selectel",
+        "http://mirror.yandex.ru/archlinux/iso/latest/archlinux-x86_64.iso": "Яндекс · зеркало",
+        "http://speedtest.tele2.net/1GB.zip": "Tele2",
+        CLOUD: "Cloudflare",
+        "https://speed.hetzner.de/1GB.bin": "Hetzner",
+        "http://mirror.yandex.ru/debian/ls-lR.gz": "Яндекс · экономичный",
+    },
+    "speedtest_up_url": {
+        "internetometer": "Интернетометр · Яндекс CDN",
+        "https://speed.cloudflare.com/__up": "Cloudflare",
+        "https://speedtest.rt.ru/backend/empty.php": "Ростелеком · LibreSpeed",
+        "https://yandex.ru/internet/api/v1/upload": "Яндекс",
+        "https://librespeed.org/backend/empty.php": "LibreSpeed",
+        "https://www.librespeed.fi/backend/empty.php": "LibreSpeed · Helsinki",
+    },
+    "extip_url": {COUNTRY: "country.is · IP и страна", YANDEX: "Яндекс · IPv4",
+                  "https://api.ipify.org": "ipify", "https://ip.beget.ru": "Beget"},
+    "extip_cc_url": {"https://api.country.is/{ip}": "country.is", "https://ipapi.co/{ip}/country/": "ipapi.co",
+                     "": "Без дополнительного запроса"},
+    "extip_ttl": {"60": "1 минута", "300": "5 минут", "900": "15 минут", "1800": "30 минут"},
+}
+ERRORS = (OSError, ValueError, HTTPException, SubprocessError)
+if DATABASE:
+    CHOICES["extip_cc_url"] = {"local": "Локальная база IPFire", **CHOICES["extip_cc_url"]}
+LIMIT = 25_000_000
+UPLOAD = 4_000_000
+
+
+@lru_cache(maxsize=1)
+def tls():
+    bundle = Path('/etc/ssl/certs/ca-certificates.crt')
+    return ssl.create_default_context(cafile=str(bundle) if bundle.is_file() else None)
+
+
+def public(address):
+    ip = ip_address(address)
+    if not ip.is_global or ip.is_multicast:
+        raise ValueError("Non-public address")
+    return str(ip)
+
+
+def resolve(host, port, family=socket.AF_INET):
+    for af, _, _, _, addr in socket.getaddrinfo(host, port, family, socket.SOCK_STREAM):
+        try:
+            return af, public(addr[0])
+        except ValueError:
+            continue
+    raise OSError("No public address")
+
+
+def connection(url, family=socket.AF_INET, target=None, bind=None):
+    """Connect to the verified address, keeping the hostname for SNI. Never follow redirects."""
+    parts = urlsplit(url)
+    secure = parts.scheme == 'https'
+    port = 443 if secure else 80
+    host = parts.hostname
+    if not host or parts.scheme not in ('http', 'https') or parts.port or parts.username is not None:
+        raise ValueError('Invalid endpoint')
+    af, address = target or resolve(host, port, family)
+    sock = socket.socket(af, socket.SOCK_STREAM)
+    client = HTTPSConnection(host, context=tls(), timeout=4) if secure else HTTPConnection(host, timeout=4)
+    try:
+        sock.settimeout(4)
+        if bind:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, bind.encode() + b'\0')
+        sock.connect((address, port))
+        client.sock = tls().wrap_socket(sock, server_hostname=host) if secure else sock
+        client.auto_open = False
+        return client, (parts.path or '/') + ('?' + parts.query if parts.query else '')
+    except Exception:
+        sock.close()
+        raise
+
+
+def fetch(url, family=socket.AF_INET, bind=None, size=8192):
+    client, path = connection(url, family, bind=bind)
+    try:
+        headers = {'User-Agent': '5gmodem'}
+        if url == YANDEX:
+            headers['Origin'] = 'https://yandex.ru'
+        client.request('GET', path, headers=headers)
+        with client.getresponse() as reply:
+            if reply.status != 200:
+                raise ValueError('No result')
+            data = reply.read(size + 1)
+            if len(data) > size:
+                raise ValueError('Oversized response')
+            return data
+    finally:
+        client.close()
+
+
+def parse_location(raw, country_only=False):
+    text = raw.decode().strip()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = text
+    if isinstance(data, dict):
+        code = data.get('country') or data.get('country_code') or data.get('countryCode')
+        value = data.get('ip') or data.get('address')
+    else:
+        code, value = (data, None) if country_only else ('', data)
+    cc = code.upper() if isinstance(code, str) and re.fullmatch('[a-zA-Z]{2}', code) else ''
+    if country_only:
+        return cc
+    return public(value) if isinstance(value, str) else '', cc
+
+
+def local_country(address, base):
+    """Binary search the sorted range file. Keep memory usage independent of its size."""
+    ip = ip_address(address)
+    parse = int if ip.version == 4 else lambda s: int(ip_address(s.decode()))
+    with (base / ('geoip' if ip.version == 4 else 'geoip6')).open('rb') as f:
+        hi = f.seek(0, 2)
+        lo = 0
+        while lo < hi:
+            mid = (lo + hi) // 2
+            start = max(lo, mid - 256)
+            f.seek(start)
+            line = start + f.read(mid - start).rfind(b'\n') + 1
+            f.seek(line)
+            entry = f.readline(257)
+            if not entry or len(entry) > 256:
+                return ''
+            if entry.startswith(b'#'):
+                lo = f.tell()
+                continue
+            first, last, code = entry.strip().split(b',')
+            if int(ip) < parse(first):
+                hi = line
+            elif int(ip) > parse(last):
+                lo = f.tell()
+            else:
+                return code.decode() if re.fullmatch(b'[A-Z]{2}', code) else ''
+    return ''
+
+
+def country(cfg, ip, bind):
+    service = cfg['extip_cc_url']
+    if not service:
+        return ''
+    if service == 'local':
+        return local_country(ip, DATABASE) if DATABASE else ''
+    return parse_location(fetch(service.replace('{ip}', ip), bind=bind), True)
+
+
+def external(config, bind=None):
+    url = config['extip_url']
+    result = {}
+    try:
+        ip, cc = parse_location(fetch(url, bind=bind))
+        if ip and ip_address(ip).version == 4:
+            result.update(ip=ip, src=urlsplit(url).hostname, cc=cc)
+            if not cc:
+                result['cc'] = country(config, ip, bind)
+    except ERRORS:
+        pass
+    try:
+        routes = Path('/proc/net/ipv6_route').read_text().splitlines()
+        if any(line.startswith('0'*32 + ' 00 ') and line.split()[-1] != 'lo' and
+               (not bind or line.split()[-1] == bind) for line in routes):
+            ip, _ = parse_location(fetch('https://api6.ipify.org', socket.AF_INET6, bind))
+            if ip and ip_address(ip).version == 6:
+                result.update(ip6=ip, src6='api6.ipify.org', cc6='')
+                result['cc6'] = country(config, ip, bind)
+    except ERRORS:
+        pass
+    return result
+
+
+def ping(host):
+    try:
+        af, addr = resolve(host, 443, socket.AF_UNSPEC)
+        try:
+            reply = run(['ping', '-n', '-c', '1', '-W', '2', addr], timeout=3,
+                        capture_output=True, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
+            match = re.search(rb'time[=<]([0-9.]+)\s*ms', reply.stdout)
+            if not reply.returncode and match:
+                return dict(ok=1, ms=round(float(match[1])), via='icmp', ip=addr)
+        except ERRORS:
+            pass
+        start = monotonic()
+        client, path = connection('https://' + host, target=(af, addr))
+        try:
+            client.request('HEAD', path)
+            with client.getresponse():
+                return dict(ok=1, ms=round((monotonic() - start)*1000), via='https', ip=addr)
+        finally:
+            client.close()
+    except ERRORS:
+        return {'ok': 0, 'ms': None}
+
+
+def probes():
+    raw = fetch(PROBES, size=250000)
+    out = run(['awk', '-f', str(RES / 'speedtest-probes.awk')], input=raw,
+              timeout=2, check=True, capture_output=True)
+    down, up = out.stdout.decode().splitlines()
+    return down, up
+
+
+def transfer(url, upload, stop, update):
+    if not url or stop.is_set():
+        return None
+    limit = UPLOAD if upload else LIMIT
+    if url == CLOUD:
+        url = url.split('?')[0] + '?bytes=' + str(limit)
+    client, path = connection(url)
+    sent = 0
+    start = monotonic()
+    try:
+        if upload:
+            client.putrequest('POST', path)
+            client.putheader('Content-Length', str(limit))
+            client.putheader('Content-Type', 'application/octet-stream')
+            client.endheaders()
+            chunk = bytes(65536)
+            while sent < limit:
+                if stop.is_set() or monotonic() - start > 12:
+                    return None
+                data = chunk[:limit-sent]
+                client.send(data)
+                sent += len(data)
+                update(sent, monotonic()-start)
+        else:
+            client.request('GET', path)
+        with client.getresponse() as reply:
+            if not 200 <= reply.status < 300:
+                return None
+            if not upload:
+                while sent < limit and monotonic() - start < 12:
+                    if stop.is_set():
+                        return None
+                    chunk = reply.read1(min(65536, limit-sent))
+                    if not chunk:
+                        break
+                    sent += len(chunk)
+                    update(sent, monotonic()-start)
+        elapsed = monotonic() - start
+        return round(sent * 8 / elapsed / 1e6, 1) if sent and elapsed > 0 else None
+    finally:
+        client.close()

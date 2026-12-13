@@ -1,0 +1,259 @@
+"""One set of web network tools per Linux host, shared by every modem adapter."""
+import json
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+from threading import Event, Lock, Thread
+from time import monotonic
+
+from service_cards import DEFAULT_CARD_BACKGROUND, SERVICES, presets, service_status
+from web_net import ipv4
+from web_probes import CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, external, ping, probes, transfer
+
+CHOICES = {**PROBE_CHOICES, 'netpri_rank': {'0': 'Нет', '1': 'Номер приоритета', 'icon': 'Значки'}}
+
+BIN = '/usr/share/5gmodem/'
+FLAGS = ('widget_services', 'widget_netpri', 'widget_status', 'widget_speedtest', 'extip_enabled',
+         'extip_in_netpri', 'align_enabled')
+MODES = ('click', '30', '60', '300')
+
+
+def validate(config):
+    if not isinstance(config, dict) or set(config) != set(FLAGS) | set(CHOICES) | {'pings', 'services'}:
+        raise ValueError('Unexpected settings')
+    if any(config[key] not in ('0', '1') for key in FLAGS):
+        raise ValueError('Invalid switch')
+    if any(not isinstance(config[k], str) or config[k] not in CHOICES[k] for k in CHOICES):
+        raise ValueError('Unknown service')
+    services = config['services']
+    if (not isinstance(services, list) or not all(isinstance(s, str) and s in SERVICES for s in services)
+            or len(services) != len(set(services))):
+        raise ValueError('Unknown service')
+    pings = config['pings']
+    if not isinstance(pings, list) or len(pings) > 10:
+        raise ValueError('Too many hosts')
+    seen = set()
+    for item in pings:
+        if not isinstance(item, dict) or set(item) != {'host', 'mode'} or item['mode'] not in MODES:
+            raise ValueError('Invalid ping settings')
+        host = item['host']
+        if not isinstance(host, str) or not re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]', host):
+            raise ValueError('Invalid host')
+        if host in seen or '.' not in host or '..' in host:
+            raise ValueError('Invalid or duplicate host')
+        seen.add(host)
+    return config
+
+
+class Widgets:
+    def __init__(self, path, stick):
+        self.path = Path(path)
+        self.stick = stick
+        self.lock = Lock()
+        self.pending = {}
+        self.cache = {}
+        self.stop = Event()
+        self.result = {'running': 0, 'ok': 0}
+        self.busy = False
+        self.generation = 0
+        self.order = ''
+        defaults = {'align_enabled': '0', 'services': [], 'widget_services': '0',
+                    'netpri_rank': DEFAULT_CARD_BACKGROUND}
+        self.config = {**{k: '1' for k in FLAGS}, **{k: next(iter(v)) for k, v in CHOICES.items()}, **defaults,
+                       'extip_ttl': '300', 'extip_url': YANDEX if stick else COUNTRY,
+                       'pings': [{'host': h, 'mode': 'click'} for h in ('github.com', 'google.com', 'yandex.ru')]}
+        try:
+            saved = json.loads(self.path.read_bytes())
+            if isinstance(saved, dict):
+                self.config = validate({**defaults, **saved})
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def settings(self, change=None):
+        with self.lock:
+            if change is not None:
+                config = validate(change)
+                self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+                with NamedTemporaryFile('w', dir=self.path.parent, delete=False) as tmp:
+                    temp = Path(tmp.name)
+                    try:
+                        json.dump(config, tmp)
+                        tmp.close()
+                        temp.replace(self.path)
+                    finally:
+                        temp.unlink(missing_ok=True)
+                self.config = config
+                self.cache.clear()
+                self.generation += 1
+            return dict(config=self.config, choices=CHOICES, stick=self.stick,
+                        presets=presets(), services={key: spec[0] for key, spec in SERVICES.items()})
+
+    def merge(self, sections):
+        cfg = self.config
+        vals = {k: v for k, v in sections.items() if v.get('.type') not in ('pingwidget', 'svcwidget')}
+        vals['main'] = {**vals['main'], **{k: v for k, v in cfg.items() if k not in ('pings', 'services')}}
+        if self.order:
+            vals['main']['widget_order'] = self.order
+        for i, item in enumerate(cfg['pings']):
+            name = 'web_ping_' + str(i)
+            vals[name] = {'.type': 'pingwidget', '.name': name, '.index': len(vals), **item}
+        for i, key in enumerate(cfg['services']):
+            name = 'web_service_' + str(i)
+            vals[name] = {'.type': 'svcwidget', '.name': name, '.index': len(vals), 'service': key}
+        return vals
+
+    def cached(self, key, ttl, function, pending, wait=0):
+        with self.lock:
+            deadline, row = self.cache.get(key, (0, {}))
+            if monotonic() < deadline:
+                return row
+            if key not in self.pending and len(self.pending) < 6:
+                gen = self.generation
+                def run():
+                    result = {}
+                    try:
+                        result = function()
+                    except ERRORS:
+                        pass
+                    finally:
+                        with self.lock:
+                            self.pending.pop(key, None)
+                            if self.generation == gen:
+                                self.cache[key] = monotonic() + (ttl if result else min(60, ttl)), result
+                self.pending[key] = Thread(target=run, daemon=True)
+                self.pending[key].start()
+            worker = self.pending.get(key)
+        if wait and worker:
+            worker.join(wait)
+            with self.lock:
+                if key not in self.pending and key in self.cache:
+                    return self.cache[key][1]
+        return pending
+
+    def location(self, interface=None, *, cached_only=False):
+        cfg = self.config
+        if cfg['extip_enabled'] != '1':
+            return {}
+        try:
+            route = tuple(tuple(line.split()[:4]) + (line.split()[6],)
+                          for line in Path('/proc/net/route').read_text().splitlines()
+                          if len(line.split()) >= 7 and line.split()[1] == '00000000')
+            addr = str(ipv4(interface)) if interface else ''
+        except OSError:
+            return {}
+        # Invalidate on a reconnect or a changed default route, even inside the TTL.
+        key = ('ip', interface, addr, route)
+        if cached_only:
+            with self.lock:
+                expires, data = self.cache.get(key, (0, {}))
+                return data if expires > monotonic() else {}
+        return self.cached(key, int(cfg['extip_ttl']), lambda: external(cfg, interface), {}, wait=1)
+
+    def check(self, host):
+        if self.config['widget_status'] != '1' or not any(p['host'] == host for p in self.config['pings']):
+            raise ValueError('Host not configured')
+        return self.cached(('ping', host), 3, lambda: ping(host), {'pending': 1, 'busy': 1})
+
+    def speed(self, action):
+        with self.lock:
+            if action == 'stop':
+                self.stop.set()
+                return ''
+            if action == 'status':
+                return self.result.copy()
+            if action != 'start' or self.config['widget_speedtest'] != '1':
+                raise ValueError('Speed test unavailable')
+            if not self.busy:
+                self.busy = True
+                self.stop.clear()
+                self.result = dict(running=1, phase='down', secs=12)
+                Thread(target=self.measure, args=(self.config,), daemon=True).start()
+            return ''
+
+    def measure(self, cfg):
+        urls = [cfg['speedtest_url'], cfg['speedtest_up_url']]
+        label = CHOICES['speedtest_url'][urls[0]]
+        values = {}
+        try:
+            self.location()
+            if 'internetometer' in urls:
+                try:
+                    node = probes()
+                except ERRORS:
+                    node = ('', '')
+                urls = [node[i] if value == 'internetometer' else value for i, value in enumerate(urls)]
+            for phase, url in zip(('down', 'up'), urls):
+                if self.stop.is_set():
+                    break
+                with self.lock:
+                    self.result = dict(running=1, phase=phase, service=label, secs=12, **values)
+                def update(size, elapsed):
+                    if elapsed > 0:
+                        with self.lock:
+                            self.result['live_' + phase] = round(size*8/elapsed/1e6, 1)
+                            self.result['elapsed'] = round(elapsed, 2)
+                try:
+                    value = transfer(url, phase == 'up', self.stop, update)
+                except ERRORS:
+                    value = None
+                values[phase + '_mbps'] = value
+        finally:
+            ext = self.location()
+            with self.lock:
+                self.result = dict(running=0, ok=int(any(v is not None for v in values.values())),
+                                   service=label, pub_ip=ext.get('ip', ''), cc=ext.get('cc', ''), **values)
+                if self.stop.is_set():
+                    self.result = {'running': 0, 'cancelled': 1}
+                self.busy = False
+
+
+class Dashboard:
+    """Attach machine-wide measurements without granting access to another host."""
+    def __init__(self, adapter, widgets):
+        self.inner = adapter
+        self.widgets = widgets
+        self.interfaces = set()
+
+    def __getattr__(self, key):
+        return getattr(self.inner, key)
+
+    def uci(self, method, params):
+        row = self.inner.uci(method, params)
+        if method == 'get' and params.get('config') == '5gmodem' and 'main' in row.get('values', {}):
+            return {'values': self.widgets.merge(row['values'])}
+        return row
+
+    def exec(self, command, args, overrides=None):
+        args = args or []
+        verb = args[0] if args else ''
+        if command == BIN + 'netpri.sh' and verb == 'svcall':
+            cfg = self.widgets.config
+            return service_status(args[1], cfg['services'] if cfg['widget_services'] == '1' else [])
+        if command == BIN + 'netpri.sh' and verb == 'ping' and len(args) == 2:
+            return self.widgets.check(args[1])
+        if command == BIN + 'netpri.sh' and verb == 'worder':
+            order = ' '.join(args[1:])
+            if re.fullmatch(r'[a-z0-9_ :.\-]{0,512}', order):
+                self.widgets.order = order
+            return ''
+        if command == BIN + 'speedtest.sh':
+            return self.widgets.speed(verb)
+        if command == BIN + 'extip.sh':
+            iface = args[1] if len(args) > 1 else None
+            if verb == 'get' and (not iface or iface in self.interfaces):
+                if self.widgets.config['extip_enabled'] != '1':
+                    return {}
+                if iface and hasattr(self.inner, 'peer_location'):
+                    remote = self.inner.peer_location(iface)
+                    if remote is not None:
+                        return remote
+                return self.widgets.location(iface)
+            return {}
+        row = self.inner.exec(command, args, overrides)
+        if self.widgets.stick and command == BIN + '5gmodem.sh' and verb == 'cached':
+            self.widgets.stick_sample = (row, monotonic())
+        if self.widgets.stick and command == BIN + 'gps.sh' and verb in ('status', 'off'):
+            self.widgets.stick_gps = (row, monotonic())
+        if command == BIN + '5gmodem.sh' and isinstance(row, dict) and row.get('iface'):
+            self.interfaces.add(row['iface'])
+        return row

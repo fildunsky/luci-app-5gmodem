@@ -13,15 +13,22 @@ from subprocess import run, SubprocessError
 from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from gi.repository import GLib
+try:
+    from gi.repository import GLib
+    PLATFORM_ERRORS = (GLib.Error,)
+except ImportError:  # The headless OpenStick backend needs only the standard library.
+    PLATFORM_ERRORS = ()
 
-from luci_adapter import TEMPLATES
+REQUEST_ERRORS = (ValueError, KeyError, TypeError, IndexError, OSError, SubprocessError) + PLATFORM_ERRORS
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "luci-app-5gmodem"
 STATIC = PACKAGE / "htdocs/luci-static"
+ASSET_TYPES = frozenset({".js", ".css", ".svg", ".png", ".gif", ".webp", ".woff2"})
 MENU = PACKAGE / "root/usr/share/luci/menu.d/luci-app-5gmodem.json"
-PAGES = {"detail", "sms", "sendussd", "gps", "stats", "sendat", "settings"}
+TEMPLATES = PACKAGE / "root/etc/5gmodem/modem"
+EMBEDDED = {"esim", "detail", "diagnostics", "gps"}
+PAGES = EMBEDDED | {"sms", "sendussd", "stats", "sendat", "settings"}
 VIEW_ROOT = "/admin/modem/5gmodem/"
 FILES = "/etc/5gmodem/modem/"
 GPS_CONTROLS = Path(__file__).with_name("gps-controls.js")
@@ -31,6 +38,23 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' http
        "connect-src 'self' https://cdn.jsdelivr.net https://tiles.openfreemap.org "
        "https://s3.amazonaws.com https://elevation-tiles-prod.s3.amazonaws.com; "
        "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
+
+
+def webkit_icon_style(webkit, manager):
+    # WebKitGTK rasterizes masks inside SVG images at CSS resolution even
+    # on HiDPI screens. Give the mask twice the pixels at the same layout size.
+    css = """
+    @media (min-resolution: 1.5dppx) {
+      img:is(#simicon, .tg-esim-himg, .tg-esim-pic img, .tg-stats-trname img, .modemtab-ic, .netpri-ic) {
+        width: calc(2 * var(--tg-icon-size, 16px)) !important;
+        height: calc(2 * var(--tg-icon-size, 16px)) !important;
+        max-width: none !important;
+        zoom: 0.5 !important;
+      }
+    }
+    """
+    manager.add_style_sheet(webkit.UserStyleSheet.new(
+        css, webkit.UserContentInjectedFrames.TOP_FRAME, webkit.UserStyleLevel.USER, None, None))
 
 
 def checkout(explicit):
@@ -44,6 +68,9 @@ def checkout(explicit):
 
 
 def russian_catalog():
+    bundled = Path(__file__).with_name("catalog.json")
+    if bundled.is_file():
+        return json.loads(bundled.read_text())
     try:
         result = run(["msgfmt", "-o", "-", str(PACKAGE / "po-ru/5gmodem.po")],
                      capture_output=True, check=True, timeout=5)
@@ -160,7 +187,7 @@ L.require({json.dumps(module)}).catch(error => {{
             return None
         for root in roots:
             path = safe_child(root, relative)
-            if path and path.is_file() and path.suffix in (".js", ".css", ".svg", ".png", ".gif", ".webp", ".woff2"):
+            if path and path.is_file() and path.suffix in ASSET_TYPES:
                 return path
         return None
 
@@ -169,7 +196,7 @@ L.require({json.dumps(module)}).catch(error => {{
             try:
                 value = self.adapter.exec(values["command"], values.get("params"), values.get("env"))
                 return {"code": 0, "stdout": output(value), "stderr": ""}
-            except (ValueError, OSError, KeyError, IndexError, GLib.Error) as error:
+            except REQUEST_ERRORS as error:
                 return {"code": 1, "stdout": "", "stderr": str(error)}
         path = values.get("path", "")
         if method == "read" and path == "/tmp/5gmodem/listmodems.cache":
@@ -211,7 +238,7 @@ L.require({json.dumps(module)}).catch(error => {{
                 value = self.maps.call(method, params)
             else:
                 status = 3
-        except (ValueError, OSError, TypeError, KeyError, IndexError, GLib.Error):
+        except REQUEST_ERRORS:
             status = 3
         return {"jsonrpc": "2.0", "id": ident, "result": [status, value] if status == 0 else [status]}
 
@@ -226,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "strict-origin" if self.path_inside() == "/cgi-bin/luci" + VIEW_ROOT + "gps" else "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         try:
@@ -246,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path_inside() or ""
         if path.startswith("/cgi-bin/luci" + VIEW_ROOT):
             page = path.rsplit("/", 1)[-1]
-            if page in ("detail", "gps"):
+            if page in EMBEDDED:
                 return self.reply(200, host.page(page).encode(), "text/html;charset=utf-8")
         if path == "/desktop-gps-controls.js":
             return self.reply(200, GPS_CONTROLS.read_bytes(), "text/javascript;charset=utf-8")
@@ -280,6 +307,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/cgi-bin/cgi-download":
                 result = host.file("read", {"path": form["path"][0]})
                 return self.reply(200, result["data"].encode())
-        except (ValueError, KeyError, OSError, TypeError, IndexError, GLib.Error):
+        except REQUEST_ERRORS:
             return self.reply(400)
         return self.reply(404)

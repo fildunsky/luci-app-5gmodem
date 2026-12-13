@@ -18,6 +18,8 @@ Installation and upgrades add the bundled public key and register the signed 5gm
 
 ### APK · OpenWrt 25.12
 
+On a Photonicat 2 running stock PhotonicatWrt 26.10.0 with APK, use the [Photonicat 2 installer](#photonicat-2--photonicatwrt-26100-apk) below.
+
 ```sh
 (
   set -eu
@@ -37,6 +39,25 @@ Installation and upgrades add the bundled public key and register the signed 5gm
   apk add --upgrade luci-app-5gmodem
 )
 ```
+
+### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
+
+Use this block once on the router over SSH. It checks the [installer](install-photonicat2.sh) and the 5gmodem key before installation. For Lite, change the last argument to `luci-app-5gmodem-lite`.
+
+```sh
+(
+  set -eu
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  wget -O "$script" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh
+  printf '%s  %s\n' c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c "$script" | sha256sum -c -
+  sh "$script" luci-app-5gmodem
+)
+```
+
+The installer skips the unavailable `telephony` index for this operation. If Full needs `adb`, `luci-proto-mbim` or `mbim-utils`, it uses tagged OpenWrt 25.12.6 feeds for those packages. Keep those feed entries for future APK updates. Lite uses the native dependencies.
+
+The installer checks the transaction first and stops on removals, kernel module changes or unrelated upgrades. It leaves `lpac`, eSIM settings and the factory feed list alone. System-wide `apk update` and `apk upgrade` may still fail while the `telephony` index is unavailable. Run the block above again to update 5gmodem.
 
 ### OPKG · OpenWrt 24.10
 

@@ -1,0 +1,34 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          5gmodem-web
+# Required-Start:    $local_fs $network dbus
+# Required-Stop:     $local_fs $network dbus
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: 5gmodem Web on the private LAN port
+### END INIT INFO
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+base=/opt/5gmodem-web
+pid=/run/5gmodem-web.pid
+export XDG_CONFIG_HOME=/var/lib
+umask 077
+case "${1:-}" in
+    start)
+        start-stop-daemon --start --quiet --oknodo --background --make-pidfile --pidfile "$pid" \
+            --startas /etc/init.d/5gmodem-web -- run ;;
+    run)
+        trap 'if [ -n "${child:-}" ]; then kill "$child" 2>/dev/null || true; wait "$child" || true; fi; exit 0' TERM INT
+        while :; do
+            /usr/bin/python3 -EsB "$base/desktop/linux/web.py" --lan lan1 --luci-source "$base/desktop/vendor/luci" &
+            child=$!
+            wait "$child" || true
+            child=
+            sleep 5
+        done ;;
+    stop)
+        start-stop-daemon --stop --quiet --oknodo --retry TERM/10/KILL/2 --remove-pidfile --pidfile "$pid" ;;
+    restart) "$0" stop; "$0" start ;;
+    status) start-stop-daemon --status --pidfile "$pid" ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 2 ;;
+esac

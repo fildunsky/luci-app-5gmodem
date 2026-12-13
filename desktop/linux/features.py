@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 
 from gi.repository import Gio, GLib
 
-from android_details import DEX_COMMAND, RES
+from android_details import DEX_COMMAND
+from radio_common import RES
 from modem import LOCATION, MESSAGING, MODEM, SMS, USSD
 
 PROPS = "org.freedesktop.DBus.Properties"
@@ -52,6 +53,74 @@ def routes():
     return rows
 
 
+def _wireless_links():
+    """Get station mode and current SSID in one query, without a scan."""
+    modes, names = {}, {}
+    try:
+        report = command("iw", "dev", text=True, errors="replace", timeout=2)
+        name = None
+        for line in report.stdout.splitlines():
+            field, _, value = line.lstrip().partition(" ")
+            if field == "Interface":
+                name = value.strip()
+            elif field.startswith("phy#") or field == "Unnamed/non-netdev":
+                name = None
+            elif field == "type" and name:
+                modes[name] = value.strip()
+            elif field == "ssid" and name:
+                # iw escapes non-ASCII bytes, including UTF-8 network names.
+                data = re.sub(rb'\\x([0-9a-fA-F]{2})', lambda m: bytes([int(m[1], 16)]), value.encode())
+                names[name] = data.decode("utf-8", "replace")
+    except (OSError, TimeoutExpired):
+        pass
+    return modes, names
+
+
+def _nm_ssid(name):
+    """Read the associated AP, never the editable connection profile name."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+        def get(path, interface, method, args):
+            return bus.call_sync(NM, path, interface, method, args, None,
+                                 Gio.DBusCallFlags.NONE, 800, None).unpack()[0]
+
+        path = get(NM_ROOT, NM, "GetDeviceByIpIface", GLib.Variant("(s)", (name,)))
+        ap = get(path, PROPS, "Get", GLib.Variant("(ss)", (NM + ".Device.Wireless", "ActiveAccessPoint")))
+        if ap and ap != "/":
+            raw = get(ap, PROPS, "Get", GLib.Variant("(ss)", (NM + ".AccessPoint", "Ssid")))
+            return bytes(raw).decode("utf-8", "replace")
+    except (GLib.Error, TypeError, ValueError):
+        pass
+    return ""
+
+
+def uplink_label(row):
+    if row["kind"] == "wifi":
+        return row.get("ssid") or "Wi-Fi"
+    return "WAN" if row["name"] in ("wan", "wan6") else row["name"]
+
+
+def uplink_visible(row, cellular=False):
+    """WAN and modems stay available during recovery. Other LANs need a default route."""
+    name = row["name"]
+    kind = row.get("kind")
+    if cellular or kind in ("gsm", "cdma"):
+        return True
+    if row.get("master") or kind in ("wireguard", "tun", "ip-tunnel", "vpn", "wifi-p2p"):
+        return False
+    if kind == "wifi":
+        if row.get("wireless_mode") not in (None, "managed"):
+            return False
+        if row.get("wireless_mode") == "managed" and row.get("connected"):
+            return True
+    if re.fullmatch(r"wan[0-9]*", name, re.I):
+        return True
+    if name.startswith(("tun", "tap", "wg", "awg", "zt", "vti", "xfrm", "gre", "tailscale")):
+        return False
+    return bool(row["metrics"]) and row.get("link_up", True)
+
+
 def network_inventory():
     """Include physical devices and NetworkManager profiles even without a gateway."""
     current = {row["name"]: row for row in routes()}
@@ -73,18 +142,34 @@ def network_inventory():
     except (OSError, TimeoutExpired):
         pass
     physical = {name for name in addresses if Path("/sys/class/net", name, "device").exists()}
+    stations = {name for name, (kind, state) in devices.items()
+                if kind == "wifi" and (state == "connected" or name in current)}
+    wireless, ssids = _wireless_links() if stations else ({}, {})
     names = dict.fromkeys([*current, *devices, *sorted(physical)])
     rows = []
     for name in names:
         kind, state = devices.get(name, ("", ""))
         row = current.get(name, {"name": name, "metrics": {}, "preferred": []})
         link = addresses.get(name, {})
+        # NM may expose the management port as a GSM device in addition to
+        # the kernel data interface. Only the latter can have IP routes.
+        if kind in ("gsm", "cdma") and not link and name not in current:
+            continue
         ip = next((entry["local"] for entry in link.get("addr_info", [])
                    if entry.get("scope") == "global" and entry.get("family") == "inet"), "")
         if not ip:
             ip = next((entry["local"] for entry in link.get("addr_info", [])
                        if entry.get("scope") == "global" and entry.get("family") == "inet6"), "")
-        rows.append({**row, "kind": kind, "address": ip,
+        ssid = ""
+        if name in stations and wireless.get(name) in (None, "managed"):
+            ssid = ssids.get(name) or _nm_ssid(name)
+            if not ssid.isprintable() or not ssid.strip():
+                ssid = ""
+        rows.append({**row, "kind": kind, "address": ip, "ssid": ssid,
+                     "connected": state == "connected", "master": link.get("master"),
+                     "wireless_mode": wireless.get(name),
+                     "link_up": link.get("operstate") not in ("DOWN", "LOWERLAYERDOWN")
+                                and "NO-CARRIER" not in link.get("flags", []),
                      "editable": bool(row["metrics"] and state == "connected"),
                      "physical": name in physical or kind in ("gsm", "cdma", "ethernet", "wifi")})
     return rows
@@ -139,6 +224,27 @@ def set_route_priority(name, order=None, explicit=None, minimum=0, pinned=()):
             preferred_order[family] = [
                 iface for iface in order if any(row["name"] == iface and family in row["metrics"] for row in rows)
             ]
+    # A GSM Reapply can lose the bearer. Place the other uplinks on either
+    # side of its current metric, preserving their entire drag order.
+    ranks = {}
+    for family, ifaces in preferred_order.items():
+        anchors = [key for key in ifaces if key in pinned]
+        floor = max(minimum, 0 if family == "4" else 1)
+        if len(anchors) > 1:
+            raise ValueError("Нельзя менять порядок двух закреплённых маршрутов.")
+        if anchors:
+            anchor = anchors[0]
+            idx = ifaces.index(anchor)
+            metric = next(row["metrics"][family] for row in rows if row["name"] == anchor)
+            if idx and metric < floor + idx:
+                floor = 0 if family == "4" else 1
+            if idx and metric < floor + idx:
+                raise ValueError("Недостаточно свободных метрик перед модемом.")
+            step = min(10, (metric - floor) // idx) if idx else 10
+            ranks[family] = {key: floor + step * i if i < idx else metric + 10 * (i - idx)
+                             for i, key in enumerate(ifaces)}
+        else:
+            ranks[family] = {key: floor + 10 * i for i, key in enumerate(ifaces)}
     changes = []
     for row in [selected, *(row for row in rows if row != selected)]:
         if row["name"] in pinned:
@@ -151,7 +257,8 @@ def set_route_priority(name, order=None, explicit=None, minimum=0, pinned=()):
         if order:
             for family, ifaces in preferred_order.items():
                 if row["name"] in ifaces:
-                    metrics[family] = (0 if family == "4" else 1) + 10 * ifaces.index(row["name"])
+                    metrics[family] = ranks[family][row["name"]]
+        metrics = {k: v for k, v in metrics.items() if row["metrics"].get(k) != v}
         if not metrics:
             continue
         if any(metric > 2_147_483_647 for metric in metrics.values()):
@@ -392,7 +499,7 @@ class Features:
         if action == "routes.list":
             return routes()
         if action == "routes.prefer":
-            return set_route_priority(data["name"], data.get("order"), data.get("metrics"))
+            return set_route_priority(data["name"], data.get("order"), data.get("metrics"), pinned=data.get("pinned", ()))
         if action == "service.ping":
             return ping(data["host"])
         if action == "service.speed":
@@ -401,6 +508,8 @@ class Features:
             raise ValueError("Выберите подключённый модем.")
         if action == "stats.get":
             return self.history.get(modem["statistics_id"], [])
+        if action in ("radio.restart", "modem.restart") and modem["transport"] == "mm":
+            return self.mm_action(modem["id"], action, data)
         capability = {"gps.get": "gps", "gps.stop": "gps", "sms.list": "sms_read",
                       "sms.send": "sms_write", "sms.delete": "sms_write",
                       "ussd.start": "ussd", "ussd.reply": "ussd", "ussd.cancel": "ussd",
@@ -458,6 +567,16 @@ class Features:
     def mm_action(self, modem_id, action, data):
         manager, path, item, objects = self.managed(modem_id)
         call = manager.call
+        if action == "modem.restart":
+            call(path, MODEM, "Reset", timeout=35000)
+            return {"success": True}
+        if action == "radio.restart":
+            # Use the modem owner's D-Bus methods. Never toggle the host WWAN switch.
+            if item[MODEM].get("State", 0) < 6:
+                raise ValueError("Радиомодуль ещё не готов.")
+            call(path, MODEM, "Enable", GLib.Variant("(b)", (False,)), timeout=35000)
+            call(path, MODEM, "Enable", GLib.Variant("(b)", (True,)), timeout=35000)
+            return {"success": True}
         if action == "at.send":
             cmd = data["command"].strip()
             if not re.fullmatch(r"AT[ -~]{0,510}", cmd, re.IGNORECASE):
@@ -484,13 +603,10 @@ class Features:
             return self.mm_gps(manager, path, item, action)
         messages = item.get(MESSAGING, {}).get("Messages", [])
         if action == "sms.list":
-            rows = []
-            for message in messages:
-                sms = objects.get(message, {}).get(SMS)
-                if sms and sms.get("State") != 2:
-                    rows.append({"id": message, "number": sms.get("Number", ""),
-                                 "text": sms.get("Text", ""), "time": sms.get("Timestamp", ""),
-                                 "outgoing": sms.get("PduType") in (2, 33, 34)})
+            rows = [{"id": message, "number": sms.get("Number") or "?",
+                     "text": sms["Text"], "time": sms.get("Timestamp") or "",
+                     "outgoing": sms.get("State") in (4, 5) or sms.get("PduType") in (2, 33, 34)}
+                    for message, sms in manager.messages(objects, item)]
             return sorted(rows, key=lambda row: row["time"], reverse=True)
         if action == "sms.delete":
             if data["id"] not in messages:

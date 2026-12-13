@@ -114,6 +114,23 @@ simwait_status modem
 ''')
         self.assertEqual(json.loads(output), {'sim_state': 'absent', 'waiting_sim': True})
 
+    def test_live_sim_for_display_without_changing_the_dialler(self):
+        output = self.run_shell("""
+STATE=absent
+check && exit 1
+simwait_status modem 2 ready
+simwait_status modem 1
+simwait_status modem 2 'SIM PIN required'
+simwait_status modem
+simwait_status '' 2 'SIM not inserted'
+simwait_status '' 'SIM not inserted'
+simwait_status '' 2
+""")
+        rows = [json.loads(line) for line in output.splitlines()]
+        self.assertEqual([r['sim_state'] for r in rows],
+                         ['ready', 'ready', 'locked', 'absent', 'absent', 'absent', 'unknown'])
+        self.assertEqual([r['waiting_sim'] for r in rows], [True] * 4 + [False] * 3)
+
     def test_unknown_does_not_create_wait(self):
         self.run_shell('STATE=unknown; check; [ ! -f "$SIMWAIT_DIR/modem" ]')
 

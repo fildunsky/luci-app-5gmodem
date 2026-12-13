@@ -170,7 +170,6 @@ function serviceIcon(lf, kind, point) {
 }
 
 return baseclass.extend({
-	enabled: false,
 	tile:fetchTile,
 	build: function(options) {
 		options = options || {};

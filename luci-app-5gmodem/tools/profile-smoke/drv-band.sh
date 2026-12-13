@@ -2,6 +2,12 @@ PROFILE="$1"
 . "$SMOKE_HERE/prelude.sh"
 . "$SMOKE_WORK/fw_band.sh"
 . "$SMOKE_SHARE/lib.sh"
+# Keep the simulated port in-process. The test clock skips sleeps and
+# must not race the real at_query timeout or lock a host serial port.
+at_query() {
+	[ "$1" = "$SMOKE_DEV" ] || return 1
+	"$SMOKE_BIN/sms_tool" ${AT_QUERY_RAW:+-D} -d "$1" at "$2"
+}
 RES="$SMOKE_SHARE/modemband"
 _AMP="9-9"
 _bs_am="9-9"

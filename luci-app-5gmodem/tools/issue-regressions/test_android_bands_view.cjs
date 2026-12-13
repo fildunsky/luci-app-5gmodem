@@ -8,13 +8,70 @@ const bands = fs.readFileSync(path.join(dir, 'bandsui.js'), 'utf8');
 const sharedCard = fs.readFileSync(path.join(dir, 'networkcard.js'), 'utf8');
 
 // The frequency block and its polling are no longer switched off for Android phones.
-assert.match(detail, /_freq\.style\.display = _remote \? 'none' : ''/);
+assert.match(detail, /_freq\.style\.display = showFrequencyBlock\(json\) \? '' : 'none'/);
 assert.doesNotMatch(detail, /if \(json\.backend !== 'android'\) \{ bandsui\.pollTick\(\); \}/);
-const freqCondition = detail.match(/freqBlk\.style\.display = (.*) \? 'none' : '';/)[1];
-assert.equal(!!vm.runInNewContext(freqCondition, { json: { backend: 'android' }, isHilink: false }), false);
-assert.equal(!!vm.runInNewContext(freqCondition, { json: { backend: 'router' }, isHilink: false }), true);
+const freq = { staticNote: false };
+freq.bandsui = { isStaticNote: () => freq.staticNote };
+vm.runInNewContext(detail.slice(detail.indexOf('var HL_DEBUG_ON'), detail.indexOf('function renderWebPassHint')), freq);
+for (const vidpid of ['19d2:0581', '19d2:0536']) {
+  assert.equal(freq.hilinkHasDebug({ vidpid }), false);
+  assert.equal(freq.showFrequencyBlock({ backend: 'hilink', vidpid, hl_modes: '1' }), true);
+}
+for (const vidpid of ['12d1:0000', '19d2:0558']) {
+  assert.equal(freq.hilinkHasDebug({ vidpid }), true);
+  assert.equal(freq.hilinkHasDebug({ vidpid, can_debug: false }), false);
+}
+const groups = {};
+const state = { bandsReadOnly: true, document: { getElementById(id) {
+  const b = groups[id] = { style: {} };
+  return { style: {}, querySelectorAll: () => [b] };
+} } };
+vm.runInNewContext(bands.slice(bands.indexOf('function applyBandsReadOnly('), bands.indexOf('var _applyBusy')), state);
+state.applyBandsReadOnly(true);
+assert.equal(groups['modesw-btns'].disabled, false);
+assert.equal(groups['bands-lte'].disabled, true);
+state.applyBandsReadOnly();
+assert.equal(groups['modesw-btns'].disabled, true);
+
+// Linux may discover the USB modem after the first empty page poll.
+let calls = 0;
+const cold = {ctx:{pagePath:()=> 'web_1-1'}, _bandsPollN:0, loadBands(){ calls++; }};
+vm.runInNewContext(bands.slice(bands.indexOf('function _bandsFor('), bands.indexOf('var _bandsWarmed')), cold);
+vm.runInNewContext(bands.slice(bands.indexOf('var _bandsPollBusy'), bands.indexOf('function hwTick(')), cold);
+assert.deepEqual([...cold._bandsFor()], ['for=web_1-1']);
+cold.pollTick(false);
+assert.equal(calls, 0);
+cold.pollTick(true);
+assert.equal(calls, 1);
+cold.pollTick(true);
+assert.equal(calls, 1);
+const stick = { backend: 'router', openstick: true, hl_modes: '1' };
+const hilink = { backend: 'hilink', vidpid: '0000:0000' };
+assert.equal(freq.showFrequencyBlock(hilink), false);
+assert.equal(freq.showFrequencyBlock({ ...hilink, hl_modes: '1' }), true);
+assert.equal(freq.showFrequencyBlock({ backend: 'hilink', vidpid: '12d1:0000' }), true);
+for (const staticNote of [false, true, true]) {
+  // Loading modes without bands sets a static note before the next network poll.
+  freq.staticNote = staticNote;
+  assert.equal(freq.showFrequencyBlock(stick), true);
+  assert.equal(freq.showFrequencyBlock({ ...stick, hl_modes: '0' }), false);
+  assert.equal(freq.showFrequencyBlock({ backend: 'router', hl_modes: '1' }), false);
+  assert.equal(freq.showFrequencyBlock({ backend: 'android' }), true);
+  assert.equal(freq.showFrequencyBlock({ backend: 'qmi' }), true);
+}
 // The phone has no modem restart: that block stays hidden.
-assert.match(detail, /_rbb\.style\.display = \(_remote \|\| json\.backend === 'android'\) \? 'none' : ''/);
+const restart = (modem, desktop) => ({...freq.modemRestarts(modem, desktop)});
+const none = {radio:false, full:false};
+for (const desktop of [false,true]) {
+  assert.deepEqual(restart({backend:'android'}, desktop), none);
+  assert.deepEqual(restart(stick, desktop), none);
+  assert.deepEqual(restart({backend:'modemmanager'}, desktop), {radio:true,full:true});
+}
+assert.deepEqual(restart({...stick,radio_restart:true},false),none);
+assert.deepEqual(restart({...stick,radio_restart:true},true),{radio:true,full:false});
+assert.deepEqual(restart(hilink,false),{radio:false,full:true});
+assert.deepEqual(restart(hilink,true),none);
+assert.deepEqual(restart({...hilink,can_restart:true},true),{radio:false,full:true});
 
 const nodes = new Map();
 const element = (tag, attributes, children) => {

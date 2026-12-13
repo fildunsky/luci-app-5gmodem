@@ -463,6 +463,8 @@ proto_fibocom_setup modem
     def test_netdev_hook_only_starts_enabled_owner(self):
         source = (ROOT / 'root/etc/hotplug.d/net/30-5gmodem-netdev').read_text()
         source = source.replace('. /lib/netifd/netifd-proto.sh;', ':;')
+        # The hook backgrounds ifup with redirected output. Wait for the stub to finish writing.
+        source += '\nwait\n'
         with tempfile.TemporaryDirectory() as temp:
             source = source.replace('/tmp/5gmodem', temp)
             prefix = '''

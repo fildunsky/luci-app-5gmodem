@@ -2216,3 +2216,33 @@ msgstr ""
 
 msgid "Log out"
 msgstr ""
+
+msgid "Sign in to the USB modem"
+msgstr ""
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr ""
+
+msgid "Hide the network and cell identifiers"
+msgstr ""
+
+msgid "Radio measurements"
+msgstr ""
+
+msgid "Modem access"
+msgstr ""
+
+msgid "Connect"
+msgstr ""
+
+msgid "Disconnect"
+msgstr ""
+
+msgid "Managed by another connection"
+msgstr ""
+
+msgid "Automatic reconnection"
+msgstr ""
+
+msgid "Band selection is read-only."
+msgstr ""

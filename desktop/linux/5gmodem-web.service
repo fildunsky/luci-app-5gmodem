@@ -1,0 +1,26 @@
+[Unit]
+Description=5gmodem USB web interface
+After=openstick-panel.service network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=5gmodem-web
+StateDirectory=5gmodem-web
+WorkingDirectory=/opt/5gmodem
+ExecStart=/usr/bin/python3 -EsB /opt/5gmodem/desktop/linux/web.py --on-stick --luci-source /opt/5gmodem/desktop/vendor/luci
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=70M
+TasksMax=24
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

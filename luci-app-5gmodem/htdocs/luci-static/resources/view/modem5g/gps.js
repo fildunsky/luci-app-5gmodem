@@ -252,7 +252,7 @@ function createGPSClock(now) {
 
 return view.extend({
 	load: function() {
-		return fresh.check(40121, [ modemtabs, mutil ]).then(function() {
+		return fresh.check(40200, [ modemtabs, mutil ]).then(function() {
 			return L.resolveDefault(uci.load('5gmodem'));
 		});
 	},
@@ -352,7 +352,7 @@ return view.extend({
 			else if (st.map.hasLayer(st[key])) { st.map.removeLayer(st[key]); }
 		}
 		var externalLayers = null;
-		if (maplayers.enabled) {
+		if (mutil.externalMapLayersEnabled) {
 			st.measurements = measurementlayers.build({ fetch: maplayers.tile, report: function(code, retryAfter) { externalLayers.measurementStatus(code, retryAfter); } });
 			externalLayers = maplayers.build({ measurements: st.measurements, onExplore: function() { setFollow(false); }, getServingCell: function() {
 				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args(['cached', '10'])), '{}').then(function(out) {

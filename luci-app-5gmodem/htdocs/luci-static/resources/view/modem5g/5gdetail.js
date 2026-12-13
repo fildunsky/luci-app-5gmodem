@@ -265,15 +265,16 @@ function paintIpRow(kind) {
 	var st = extip.state(_extScope);
 	var ext = v4 ? st.ip : st.ip6;
 	var src = v4 ? st.src : st.src6;
+	var country = v4 || st.cc6 == null ? st.cc : st.cc6;
 	var srcTxt = src ? (' (' + src + ')') : '';
 	var same = !!(ext && ext === local);
 	val.classList.toggle('has-ext', !!(ext && !same));
 	row.style.display = '';
 	// Called twice per poll tick: keep the nodes (and an open tooltip) when nothing changed.
-	if (sameRender(val, [ local, ext || '', st.cc || '', srcTxt ].join('|'))) { return; }
+	if (sameRender(val, [ local, ext || '', country || '', srcTxt ].join('|'))) { return; }
 	var extEl = function(tip) {
 		return E('span', { 'class': 'tginfo-extip', 'data-tooltip': tip },
-			extip.withFlag(ext, st.cc));
+			extip.withFlag(ext, country));
 	};
 	var kids;
 	if (!ext) {
@@ -369,6 +370,9 @@ var CELL_ROWS = [
 		return mutil.cellVal(j.volte); } },
 	{ id: 'pband', always: true, text: function(j) {
 		var b = mutil.cellVal(j.pband);
+		if (j.uarfcn && j.radio_metrics) {
+			return [ b, j.psc != null ? 'PSC ' + j.psc : '', 'UARFCN ' + j.uarfcn ].filter(Boolean).join(' | ');
+		}
 		var p = mutil.cellVal(j.pci), e = mutil.cellVal(j.earfcn);
 		if (!b) { return p ? ('- | ' + p + (e ? ' ' + e : '')) : '-'; }
 		return (p && e) ? (b + ' | ' + p + ' ' + e) : b; } },
@@ -1137,28 +1141,39 @@ function renderDebugBtn(json) {
 	var head = document.getElementById('modemname');
 	if (!head) { return; }
 	var btn = document.getElementById('dbgmode-btn');
-	if (json.backend !== 'hilink' || !hilinkHasDebug(json) || HL_DEBUG_ON[String(json.vidpid || '')]) { if (btn) { btn.remove(); } return; }
+	if (json.backend !== 'hilink' || !hilinkHasDebug(json)) { if (btn) { btn.remove(); } return; }
 	if (btn) { return; }
 	head.appendChild(E('button', {
 		'id': 'dbgmode-btn',
 		'class': 'btn cbi-button',
 		'style': 'float:right; font-size:70%; padding:.15em .6em; margin-left:.8em;',
 		'title': _('Switch the modem into the mode with AT ports: TAC, bands, EARFCN, USSD and the AT console become available. The mode resets when the modem reboots.'),
-		'click': ui.createHandlerFn(this, function() {
-			setModemBusy(_('Switching the modem into the mode with AT ports…'));
-			L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'autosetup',
-				(pageModemPath || uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '') ]), {});
-			reloadWhenDebugReady();
-		})
+		'click': ui.createHandlerFn(this, function(ev) { switchToDebug(ev.currentTarget); })
 	}, _('debug')));
 }
 
 var HL_DEBUG_ON = { '19d2:0581': 1, '19d2:0536': 1 };
-var HL_DEBUG_CAN = { '19d2:1557': 1, '19d2:0581': 1, '19d2:0558': 1, '19d2:0536': 1 };
+var HL_DEBUG_CAN = { '19d2:1557': 1, '19d2:0558': 1 };
 
 function hilinkHasDebug(json) {
 	var vp = String(json.vidpid || '');
+	if (json.can_debug === false || HL_DEBUG_ON[vp]) { return false; }
 	return !vp || vp.indexOf('12d1:') === 0 || !!HL_DEBUG_CAN[vp];
+}
+
+// A mode-only response sets a static band note. Keep the controls visible
+// on later polls even when the note itself no longer needs updating.
+function showFrequencyBlock(json) {
+	if (json.backend === 'router') { return !!json.openstick && json.hl_modes === '1'; }
+	if (json.backend === 'hilink' && !bandsui.isStaticNote() && !hilinkHasDebug(json)) { return json.hl_modes === '1'; }
+	return true;
+}
+
+function modemRestarts(json, desktop) {
+	if (json.backend === 'android') { return { radio: false, full: false }; }
+	if (json.backend === 'router') { return { radio: !!(desktop && json.radio_restart), full: false }; }
+	if (json.backend === 'hilink') { return { radio: false, full: !desktop || !!json.can_restart }; }
+	return { radio: true, full: true };
 }
 
 function renderWebPassHint(json) {
@@ -1330,6 +1345,7 @@ function renderApnLine(json) {
 }
 
 function switchToDebug(btn) {
+	if (L.env.desktop) { return; }
 	if (btn) { btn.disabled = true; }
 	setModemBusy(_('Switching the modem into the mode with AT ports…'));
 	L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'autosetup',
@@ -1359,12 +1375,17 @@ function mapPinButton(c4, label) {
 }
 
 function rebootModem(hard) {
+	if (L.env.desktop && !pageModemPath) {
+		ui.addNotification(null, E('p', _('No modem connected')), 'error');
+		return;
+	}
 	if (hard) { setModemBusy(_('The modem is restarting…'), 90); }
 	return execW('/usr/share/5gmodem/reboot_modem.sh', [ hard ? 'hard' : 'soft' ]).then(function(res) {
 		var d = {}; try { d = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
-		if (d.success === false) {
+		if (d.success === false || (L.env.desktop && d.success !== true)) {
 			if (hard) { clearModemBusy(true); }
-			ui.addNotification(null, E('p', d.error === 'AT port busy' ? _('The modem AT port is busy, try again') : _('Modem AT port not found')), 'error');
+			ui.addNotification(null, E('p', L.env.desktop ? _('Failed to restart the modem')
+				: d.error === 'AT port busy' ? _('The modem AT port is busy, try again') : _('Modem AT port not found')), 'error');
 			return;
 		}
 		if (!hard) {
@@ -1440,8 +1461,24 @@ function applyTTL(has6) {
 	});
 }
 
+function simProblem(reg) {
+	switch (reg) {
+	case 'SIM not inserted': return _('SIM not inserted');
+	case 'SIM is locked': return _('SIM is locked');
+	case 'SIM PIN required': return _('SIM PIN required');
+	case 'SIM PUK required': return _('SIM PUK required');
+	case 'SIM failure': return _('SIM failure');
+	case 'SIM busy': return _('SIM busy');
+	case 'SIM wrong': return _('SIM wrong');
+	case 'eSIM has no profile': return _('The active eSIM has no profile: switch to the physical SIM or download a profile');
+	case 'Network personalization PIN required': return _('Network personalization PIN required');
+	default: return '';
+	}
+}
+
 function connStageText(json) {
 	var reg = String(json.registration || '').trim();
+	if (simProblem(reg)) { return simProblem(reg); }
 	var sig = String(json.signal || '').trim();
 	var cs  = String(json.conn_status || '').toLowerCase();
 	var hasSig = sig && sig != '-' && sig != '0';
@@ -1720,7 +1757,7 @@ function buildSimpleUI() {
 		]));
 	}
 	var rb = document.getElementById('rebootn');
-	if (rb && rb.parentNode && !document.getElementById('doctorn')) {
+	if (!L.env.desktop && rb && rb.parentNode && !document.getElementById('doctorn')) {
 		var drow = E('tr', { 'id': 'doctorn', 'class': 'tr' }, [
 			E('td', { 'class': 'td left', 'width': '33%', 'style': 'vertical-align:middle' }, [ _('Internet not working?') ]),
 			E('td', { 'class': 'td left tginfo-modesw', 'style': 'vertical-align:middle' }, [
@@ -1846,7 +1883,8 @@ function updateSimpleLine(json) {
 	var regOk = (reg === '1' || reg === '5');
 	var hasIp = !!(json.ipaddr && json.ipaddr !== '-');
 	var st, txt;
-	if (regOk && hasIp)   { st = 'on';      txt = _('Internet is working'); }
+	if (simProblem(reg))  { st = 'off';     txt = simProblem(reg); }
+	else if (regOk && hasIp) { st = 'on';  txt = _('Internet is working'); }
 	else if (regOk)       { st = 'unknown'; txt = _('Registered on the network, connecting…'); }
 	else if (reg === '7') { st = 'unknown'; txt = _('SMS only — no data connection'); }
 	else if (json.tether) { st = (json.tether_state === 'ready') ? 'on' : 'unknown'; txt = tetherText(json); }
@@ -1856,7 +1894,7 @@ function updateSimpleLine(json) {
 		if (hasIp) { st = 'on'; txt = _('Internet is working'); }
 		else { st = 'unknown'; txt = noAtStatusText(json); }
 	}
-	if (json.error === 'busy' && !regOk && !hasIp) {
+	if (json.error === 'busy' && !regOk && !hasIp && !simProblem(reg)) {
 		st = 'unknown'; txt = _('Collecting data from the modem…');
 	}
 	lamp.className = 'netpri-svcdot ' + st;
@@ -1962,6 +2000,9 @@ function applyMetrics(json) {
 						return;
 					}
 					foreignTicks = 0;
+					// Web may have requested the band list before the first USB snapshot.
+					var firstDevice = L.env.desktop && _afpDone && (!_lastJson || _lastJson.error === 'no_modem');
+					json = networkcard.withSimStatus(json);
 					_lastJson = json;
 					updateSimpleLine(json);
 					try { mobileview.tick(json); } catch (e) {}
@@ -2005,7 +2046,10 @@ function applyMetrics(json) {
 								: (String(json.hasports) === '1')
 									? _('The modem is on the USB bus, but its AT port is not answering: it is busy or the modem is stuck. If this lasts, restart the modem with the Restart modem buttons below.')
 									: _('A device is present on the USB bus, but it does not respond to AT commands. It looks like a mobile phone. It can share internet, but signal, operator and SMS management are unavailable.');
-							if (_onbus && json.tether) { tetherAdminLink(_ns, json); }
+							if (L.env.desktop && json.panel_available) {
+								_ns.textContent = '';
+								_ns.appendChild(E('a', { href: L.url('admin/modem/5gmodem/diagnostics') }, _('Sign in to the USB modem')));
+							} else if (_onbus && json.tether) { tetherAdminLink(_ns, json); }
 						}
 						if (_none) { _none.style.display = ''; }
 						return;
@@ -2013,9 +2057,14 @@ function applyMetrics(json) {
 					if (_none) { _none.style.display = 'none'; }
 					if (_mib) { _mib.style.display = ''; }
 					var _remote = (json.backend === 'router');
-					if (_cell) { _cell.style.display = _remote ? 'none' : ''; }
-					if (_freq) { _freq.style.display = _remote ? 'none' : ''; }
-					if (_rbb) { _rbb.style.display = (_remote || json.backend === 'android') ? 'none' : ''; }
+					if (_cell) { _cell.style.display = _remote && !json.radio_metrics ? 'none' : ''; }
+					if (_freq) { _freq.style.display = showFrequencyBlock(json) ? '' : 'none'; }
+					var restarts = modemRestarts(json, L.env.desktop);
+					if (_rbb) { _rbb.style.display = restarts.radio || restarts.full ? '' : 'none'; }
+					var hardBtn = document.getElementById('rb-full-btn');
+					if (hardBtn) { hardBtn.style.display = restarts.full ? '' : 'none'; }
+					var radioBtn = document.getElementById('rb-radio-btn');
+					if (radioBtn) { radioBtn.style.display = restarts.radio ? '' : 'none'; }
 					if (_ttl) { _ttl.style.display = ''; }
 					histShow(!_remote);
 					if (!_remote) {
@@ -2041,7 +2090,7 @@ function applyMetrics(json) {
 						if (_fresh && (_reg === '1' || _reg === '5' || (!isNaN(_sig) && _sig > 0) || _noAtUp)) { clearModemBusy(); }
 					}
 
-			bandsui.pollTick();
+					bandsui.pollTick(firstDevice);
 				fillAntPorts(json.antports, json.rxdiv, json.backend === 'fg360', json.antenna_mode);
 
 					var t;
@@ -2060,7 +2109,8 @@ function applyMetrics(json) {
 						if (_ctExp === null || Math.abs(_ctCand - _ctExp) > 3) {
 							_connBase = { sec: _ctCand, at: Date.now() };
 						}
-						if (json.conn_time == '' || json.conn_time == '-') {
+						if (json.conn_time == '' || json.conn_time == '-' ||
+							(json.conn_time == null && json.conn_time_sec == null && !json.rx && !json.tx)) {
 							_connBase = null;
 						var _msg = connStageText(json);
 						view.innerHTML = String.format('<img style="width: 16px; height: 16px; vertical-align: middle;" src="%s"/> ', wicon)
@@ -2082,16 +2132,8 @@ function applyMetrics(json) {
 						var _roam = (json.roaming == '1') || json.registration == '5' || json.registration == '7';
 						var _iconName = _visited;
 						var _iconPlmn = String(json.operator_mcc || '') + String(json.operator_mnc || '');
-						var _simProb = {
-							'SIM not inserted': _('SIM not detected: reinsert the card'),
-							'SIM PIN required': _('SIM PIN required'),
-							'SIM PUK required': _('SIM PUK required'),
-							'SIM failure': _('SIM failure'),
-							'SIM busy': _('SIM busy'),
-							'SIM wrong': _('SIM wrong'),
-							'eSIM has no profile': _('The active eSIM has no profile: switch to the physical SIM or download a profile'),
-							'Network personalization PIN required': _('Network personalization PIN required')
-						}[String(json.registration || '')];
+						var _simProb = json.registration === 'SIM not inserted'
+							? _('SIM not detected: reinsert the card') : simProblem(json.registration);
 						if (_visited.length <= 1) {
 							view.textContent = _simProb || '-';
 						} else if (_roam && _home.length > 1 &&
@@ -2128,8 +2170,8 @@ function applyMetrics(json) {
 							pv.textContent = mutil.formatPhone(json.phone);
 							pv.style.display = '';
 							pv.setAttribute('data-hadata', '1');
-						} else if (json.backend === 'fg360' || pv.getAttribute('data-hadata') !== '1') {
-							if (json.backend === 'fg360') {
+						} else if (json.backend === 'fg360' || json.sim_state === 'absent' || pv.getAttribute('data-hadata') !== '1') {
+							if (json.backend === 'fg360' || json.sim_state === 'absent') {
 								pv.textContent = '';
 								pv.removeAttribute('data-hadata');
 							}
@@ -2160,16 +2202,7 @@ function applyMetrics(json) {
 						}
 						else {
 						sv.style.visibility = "visible";
-						view.textContent = ({
-							'SIM not inserted': _('SIM not inserted'),
-							'SIM PIN required': _('SIM PIN required'),
-							'SIM PUK required': _('SIM PUK required'),
-							'SIM failure': _('SIM failure'),
-							'SIM busy': _('SIM busy'),
-							'SIM wrong': _('SIM wrong'),
-							'eSIM has no profile': _('The active eSIM has no profile: switch to the physical SIM or download a profile'),
-							'Network personalization PIN required': _('Network personalization PIN required')
-						})[String(json.registration)] || json.registration;
+						view.textContent = simProblem(json.registration) || json.registration;
 						if (json.registration == '0') { 
 							view.textContent = _('Not registered');
 						}
@@ -2204,7 +2237,7 @@ function applyMetrics(json) {
 							_mibR.setAttribute('data-rat', mutil.ratFill(mv));
 						}
 						if (mv && mv != '-') {
-							var mtext = mutil.formatModeDisplay(mv).replace(/[&<>]/g, function(c) {
+							var mtext = mutil.formatModeDisplay(mv, json).replace(/[&<>]/g, function(c) {
 								return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c];
 							});
 							var _mh = mtext
@@ -2311,8 +2344,6 @@ function applyMetrics(json) {
 						renderNa(json);
 						renderTemps(json);
 						renderAndroidSlots(json);
-						var _rr = document.getElementById('rb-radio-btn');
-						if (_rr) { _rr.style.display = (json.backend === 'hilink' || json.backend === 'android') ? 'none' : ''; }
 						renderProtoChip(json);
 						renderVidPid(json);
 						renderApnLine(json);
@@ -2371,9 +2402,14 @@ function applyMetrics(json) {
 						var mmBtn = document.getElementById('bandnote-mm-btn');
 						var xmmBtn = document.getElementById('bandnote-xmm-btn');
 						var dbgBtn = document.getElementById('bandnote-dbg-btn');
-						var freqBlk = document.querySelector('[data-blk="freq"]');
-						if (freqBlk) { freqBlk.style.display = ((json.backend === 'router' && !json.openstick) || ((isHilink && !hilinkHasDebug(json) || json.openstick) && json.hl_modes !== '1')) ? 'none' : ''; }
-						if (bandsui.isTakeover()) {
+						if (json.openstick || (isHilink && !hilinkHasDebug(json))) {
+							document.getElementById('bandnote-text').textContent =
+								bandsui.isReadOnly() ? _('Band selection is read-only.') :
+								_('This modem does not let the router change bands. Only the network mode can be switched.');
+							if (mmBtn) { mmBtn.style.display = 'none'; }
+							if (xmmBtn) { xmmBtn.style.display = 'none'; }
+							if (dbgBtn) { dbgBtn.style.display = 'none'; }
+						} else if (bandsui.isTakeover()) {
 							document.getElementById('bandnote-text').textContent =
 								_('Changing bands briefly interrupts the connection: the app hands the modem to ModemManager, applies the change and reconnects (up to a minute).');
 							if (mmBtn) { mmBtn.style.display = 'none'; }
@@ -2621,7 +2657,7 @@ simDialog: baseclass.extend({
 			var json = {};
 			try { json = JSON.parse(content) || {}; } catch (e) {}
 
-			if (!json.imei || String(json.imei).length < 3) {
+			if (![json.imei, json.imsi, json.iccid].some(function(v) { return v && String(v).length >= 3; })) {
 				if (!poll.active()) poll.start();
 				ui.addNotification(null, E('p', {}, _('The modem port is busy, try again in a few seconds')), 'warning');
 				return;
@@ -2694,7 +2730,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40121, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40200, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -2830,6 +2866,7 @@ simDialog: baseclass.extend({
 
 		var json = JSON.parse(data);
 
+		json = networkcard.withSimStatus(json);
 		window._lastJson = json;
 
 			if(!json.hasOwnProperty('error')){
@@ -2875,16 +2912,29 @@ simDialog: baseclass.extend({
 
 			pollTickFn = function() {
 				if (document.hidden) { return Promise.resolve(); }
+				var requestedPath = pageModemPath;
 				var _mArgs = [ 'cached', ifaceProtoIsMM ? '6' : '10' ];
 				if (pageModemPath) { _mArgs.push('for=' + pageModemPath); }
 				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _mArgs), '')
 					.then(function(res) {
 						var _mj = null;
 						try { _mj = JSON.parse(res); } catch (e) {}
+						if (L.env.desktop && _mj) {
+							if (requestedPath !== pageModemPath) { return; }
+							// An already open window can outlive a USB port or its owner.
+							var next = _mj.error === 'not_active' ? _mj.replacement_path :
+								(!requestedPath && !_mj.error && _mj.path);
+							if (next && next !== requestedPath) { switchModemInPlace(next); return; }
+						}
 						if (_mj) { applyMetrics(_mj); }
 					});
 				};
 				if (!_netOnly) { poll.add(pollTickFn); }
+				if (!_netOnly && L.env.desktop) {
+					document.addEventListener('visibilitychange', function() {
+						if (!document.hidden && poll.active()) { pollTickFn(); }
+					});
+				}
 				window.__5gmInPlaceSwitch = function(p) { switchModemInPlace(p); };
 
 		} catch (err) {
@@ -3020,13 +3070,14 @@ simDialog: baseclass.extend({
 						E('button', {
 							'id': 'rb-radio-btn',
 							'class': 'btn cbi-button cbi-button-remove',
-							'data-tooltip': _('Radio restart (CFUN=4→1): quickly re-registers on the network without re-enumerating USB. Try this first.'),
+							'data-tooltip': L.env.desktop ? _('Restart radio') : _('Radio restart (CFUN=4→1): quickly re-registers on the network without re-enumerating USB. Try this first.'),
 							'click': ui.createHandlerFn(this, function() { return rebootModem(false); })
 						}, _('Restart radio')),
 						' ',
 						E('button', {
+							'id': 'rb-full-btn',
 							'class': 'btn cbi-button cbi-button-remove',
-							'data-tooltip': _('Full restart (CFUN=1,1): the modem reboots and re-enumerates on USB. Slower, connection drops ~1 min; use when the radio restart did not help.'),
+							'data-tooltip': L.env.desktop ? _('Full restart') : _('Full restart (CFUN=1,1): the modem reboots and re-enumerates on USB. Slower, connection drops ~1 min; use when the radio restart did not help.'),
 							'click': ui.createHandlerFn(this, function() { return rebootModem(true); })
 						}, _('Full restart')),
 						' ',

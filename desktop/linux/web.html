@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru" data-peer="1" data-mode="@MODE@" data-page="@PAGE@" data-module="@MODULE@">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>5gmodem Web</title>
+  <link rel="icon" href="/5gmodem.svg">
+  <link rel="stylesheet" href="/luci-static/bootstrap/cascade.css">
+  <link rel="stylesheet" href="/luci-static/bootstrap/mobile.css">
+  <link rel="stylesheet" href="/web.css?v=8">
+  @SCRIPTS@
+  <script defer src="/web.js?v=7"></script>
+</head>
+<body>
+  <section id="gate">
+    <form id="login" hidden method="post">
+      <img src="/5gmodem.svg" width="48" height="48" alt="">
+      <h1>5gmodem Web</h1>
+      <p id="prompt"></p>
+      <div id="credentials" hidden>
+        <label for="user">Логин модема</label>
+        <input id="user" autocomplete="username" value="root" maxlength="128">
+      </div>
+      <label id="password-label" for="password">Пароль</label>
+      <input id="password" type="password" autocomplete="current-password" maxlength="512">
+      <div id="confirmation" hidden>
+        <label for="repeat">Повторите пароль</label>
+        <input id="repeat" type="password" autocomplete="new-password" maxlength="512">
+      </div>
+      <button type="submit" id="enter">Войти</button>
+      <button type="button" class="secondary" id="skip" hidden>Продолжить без пароля</button>
+      <div id="error" role="alert"></div>
+    </form>
+  </section>
+  <div id="app" hidden>
+    <div id="top" role="banner" class="shell">
+      <div class="web-bar">
+        <a id="brand" href="/detail" aria-label="5gmodem Web"><img src="/5gmodem.svg" width="32" height="32" alt=""><span>5gmodem <span>Web</span></span></a>
+        <nav id="sections" class="icons" aria-label="Разделы">@NAV@</nav>
+        <button id="menu-style" type="button" aria-controls="sections" aria-expanded="false" aria-label="Развернуть названия разделов" title="Развернуть названия разделов">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 6-6 6 6 6m8-12-6 6 6 6"/></svg>
+        </button>
+        <button id="leave" type="button" title="Выйти" aria-label="Выйти">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-13 5 5-5 5m5-5H9"/></svg>
+        </button>
+      </div>
+    </div>
+    <main id="maincontent" class="shell">
+      <div id="web-modems" hidden></div>
+      <p id="internet" hidden></p>
+      <div id="view"></div>
+    </main>
+  </div>
+</body>
+</html>

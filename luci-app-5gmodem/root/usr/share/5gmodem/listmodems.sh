@@ -322,10 +322,7 @@ PORTREC_EOF
 	fi
 	if [ -z "$model" ]; then
 		_prodraw=$(cat "$n/product" 2>/dev/null)
-		model=$(model_alias "$_prodraw" "$vp")
-		case "$model" in
-			*\ Snapdragon\ *) model=$(printf '%s' "$model" | sed 's/ Snapdragon .*$//') ;;
-		esac
+		model=$(model_alias "$_prodraw" "$vp" product)
 
 		case "$_prodraw" in
 			*Generic\ Mobile\ Broadband*|*HSUSB\ Device*|*Mobile\ Broadband\ Adapter*)

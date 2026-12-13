@@ -22,4 +22,8 @@ id=$(/usr/bin/ucode -e '
 	if (length(header) != 20 || substr(header, 0, 4) != chr(127) + "ELF") exit(1);
 	printf("%d-%d-%d-%d", ord(header, 4), ord(header, 5), ord(header, 18), ord(header, 19));
 ') || exit 1
+if [ "$2" = mbim-proxy ]; then
+	[ -x "/usr/share/5gmodem/qmi-connectors/$id" ] || exit 127
+	exec "/usr/share/5gmodem/qmi-connectors/$id" "$1" mbim-proxy "$3"
+fi
 exec "/usr/share/5gmodem/qmi-connectors/$id" "$1"

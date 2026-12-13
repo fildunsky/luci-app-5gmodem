@@ -90,9 +90,9 @@ export function draw(area, data, tile, radio_card) {
 	let uplinks = data.uplinks ?? [];
 	let primary = filter(uplinks, u => index(u.primary, '4') >= 0)[0] ??
 	              filter(uplinks, u => index(u.primary, '6') >= 0)[0];
-	let name = modem.name ? split(modem.name, ' Snapdragon ')[0] : 'Нет USB-модема';
+	let name = modem.name || 'Нет USB-модема';
 	tile(cell(area, cells.status), {label: name, value: state_text, tone: modem.state == 'connected' ? 2 : 1}, 'status');
-	tile(cell(area, cells.operator), {label: modem.operator ?? '—', value: mode, sim: modem.operator_code ?? '', tone: 1}, 'operator');
+	tile(cell(area, cells.operator), {label: modem.operator ?? '—', value: mode, sim: modem.sim_operator_code ?? modem.operator_code ?? '', tone: 1}, 'operator');
 	if (link.ipv4 || !link.ipv6)
 		tile(cell(area, [0, 1, link.ipv6 ? 2 : 4, 1]),
 		     {label: 'IPv4', value: link.ipv4 ?? '—', reading: true, tone: 1}, 'ip');

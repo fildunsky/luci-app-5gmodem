@@ -39,7 +39,8 @@
 .tg-esim-prof.on { border-left: 3px solid var(--tg-esim-ok); }
 .tg-esim-pic { color: var(--tg-muted); display: grid; place-items: center; }
 .tg-esim-pic svg { display: block; }
-.tg-esim-pic img { display: block; width: 32px; height: 32px; object-fit: contain; }
+.tg-esim-himg { --tg-icon-size: 36px; width: var(--tg-icon-size); height: var(--tg-icon-size); }
+.tg-esim-pic img { --tg-icon-size: 32px; display: block; width: var(--tg-icon-size); height: var(--tg-icon-size); object-fit: contain; }
 .tg-esim-prof.on .tg-esim-pic { color: var(--tg-esim-ok); }
 .tg-esim-pinfo { min-width: 0; }
 .tg-esim-pinfo b { font-size: 14px; overflow-wrap: anywhere; }

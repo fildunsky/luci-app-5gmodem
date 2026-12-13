@@ -872,7 +872,7 @@ if [ "$1" = "json" ] && [ -z "$_BJ_REFRESH" ]; then
 	if [ "$_BJP" = "mbimp" ] && grep -q '"readonly": *1' "$_BJF" 2>/dev/null; then
 		_BJTTL=15
 	fi
-	grep -q '"nolive": *1' "$_BJF" 2>/dev/null && _BJTTL=15
+	grep -Eq '"(nolive|retry3g)": *1' "$_BJF" 2>/dev/null && _BJTTL=15
 	_bj_idok() {
 		[ -s "$_BJF" ] && [ "$_BJP" = "$(cat "$_BJF.p" 2>/dev/null)" ] \
 		   && { _bjc=$(cat "$_BJF.m" 2>/dev/null); [ -z "$_BJMDL" ] || [ -z "$_bjc" ] || [ "$_BJMDL" = "$_bjc" ]; }
@@ -2477,6 +2477,11 @@ case $1 in
 
 		if command -v bands3g_snapshot >/dev/null 2>&1; then
 			if bands3g_snapshot; then T3="$_B3_SUPPORTED"; else T3=""; fi
+			if [ -n "$_DEFAULT_3G_BANDS" ] && [ "$_PORT_OK" = 1 ]; then
+				json_add_string capability3g "$_B3_ADVERTISED"
+				json_add_string current_gw_band "$_B3_RAW"
+				[ -n "$T3" ] || json_add_int retry3g 1
+			fi
 		else
 			T3=$(getsupportedbands3g)
 		fi

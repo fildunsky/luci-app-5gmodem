@@ -12,8 +12,18 @@ from threading import Event, Lock
 from time import monotonic, time
 from uuid import uuid4
 
-from features import DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url
-from android_details import RES
+from features import DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url, uplink_label, uplink_visible
+from radio_common import RES, sim_fields
+from profile_bands import band_call, shared_view
+from profile_catalog import capabilities as profile_capabilities, key_for
+from diagnostics import diagnostic
+from linux_esim import Esim
+from usb_sms import Inbox as USBInbox
+from sms_common import decorate_inbox, shared_inbox, request_seen, owner_key, fingerprint
+from service_cards import DEFAULT_CARD_BACKGROUND, service_status
+from connection import NetworkError, link_control, owner_priority
+from direct_client import control as direct_control
+from uplink_health import uplinks
 from gi.repository import GLib
 
 CONFIG = RES.parents[2] / "etc/config/5gmodem"
@@ -49,34 +59,92 @@ def port_for(modem):
     return "/dev/5gmodem/" + modem_path(modem)
 
 
+def at_console(modem):
+    transport = modem["transport"]
+    if "at" in modem["capabilities"]:
+        return "manager" if transport == "mm" else "usb"
+    if modem.get("control") == "mbim":
+        config = profile_capabilities(key_for(modem)).get("PROFILE_QMI_AT_CONFIG")
+        return "mbim-qmi-" + config if config else "mbim"
+    if transport == "direct" and modem["control"] == "qmi":
+        return "qmi"
+    return "none"
+
+
+def protocol(modem):
+    if modem["transport"] == "direct":
+        return modem["control"]
+    return "dhcp" if modem["transport"] in ("adb", "hilink") else "modemmanager"
+
+
 def metrics(modem, at):
     path = modem_path(modem)
-    conn = modem.get("connection", {})
     details = modem.get("details", {})
+    if modem["transport"] == "hilink":
+        row = dict(modem["luci"], path=path, age=str(round(at)), ts=int(time() - at))
+        return sim_fields(row, details, modem.get("sim_state"))
+    conn = modem.get("connection", {})
     android = modem.get("transport") == "adb"
     row = dict(modem.get("luci", {}))
-    row.update({k: str(v) for k, v in modem["metrics"]["values"].items()})
-    row.update(path=path, modem=modem["name"], backend="android" if android else "modemmanager",
-               protocol="dhcp" if android else "modemmanager", iface_proto="ADB" if android else "modemmanager",
+    row.update({k: str(v) for k, v in modem["metrics"]["values"].items() if v is not None})
+    row.update(path=path, modem=modem["name"], backend="android" if android else protocol(modem),
+               protocol=protocol(modem), iface_proto="ADB" if android else protocol(modem),
                onbus="1", age=str(round(at)),
-               signal=str(modem["signal"]) if modem["signal"] is not None else "-",
-               operator_name=modem.get("operator") or "-", mode=row.get("mode") or modem.get("mode") or "-",
-               vidpid=details.get("usb_id") or "", ipaddr=conn.get("ipv4") or "-",
+               signal=str(modem["signal"]) if modem["signal"] is not None else row.get("signal", "-"),
+               operator_name=modem.get("operator") or row.get("operator_name") or "-", mode=row.get("mode") or modem.get("mode") or "-",
+               vidpid=details.get("usb_id") or "", ipaddr=conn.get("ipv4") or "-", iface=conn.get("interface") or "",
                ipaddr6=conn.get("ipv6") or "-", connt="connected" if conn else "-",
                conn_time="connected" if "seconds" in conn else "-", conn_time_sec=str(conn.get("seconds", 0)),
-               no_at="1" if android else "0", android_sim_switch="0",
+               no_at="1" if android or "at" not in modem.get("capabilities", []) else "0", android_sim_switch="0",
                registration=row.get("registration") or
-               ("1" if modem.get("state") in ("connected", "registered") else "2"))
+               (("5" if modem.get("roaming") else "1")
+                if modem.get("state") in ("connected", "registered", "connecting") else "2"))
     for key in ("rx", "tx"):
         count = conn.get(key + "_bytes")
         if count is not None:
             row[key] = f"{count} B"
-    row["neighbors"] = details.get("neighbors", [])
+    row["neighbors"] = details.get("neighbors", modem.get("neighbors", row.get("neighbors", [])))
+    if not android:
+        cell = modem.get("serving_cell", {})
+        # The tower belongs to the visited network, even on an MVNO or while roaming.
+        network = modem.get("operator_code") or ""
+        if re.fullmatch(r"[0-9]{5,6}", network):
+            row.update(operator_mcc=network[:3], operator_mnc=network[3:])
+        if modem.get("sim_operator_code"):
+            row["sim_operator_code"] = modem["sim_operator_code"]
+        if modem.get("home_plmn") and re.fullmatch(r"[0-9]{5,6}", modem["home_plmn"]):
+            row.update(home_mcc=modem["home_plmn"][:3], home_mnc=modem["home_plmn"][3:])
+        if modem.get("sim_state"):
+            row.update(sim_state=modem["sim_state"], waiting_sim=modem["sim_state"] == "absent")
+            if row["waiting_sim"] and modem["transport"] in ("mm", "direct") and not conn:
+                # The shared Network page uses the registration string for the SIM warning.
+                row.update(registration="SIM not inserted", operator_name="-")
+        if modem.get("sim_slot"):
+            row["simslot"] = str(modem["sim_slot"])
+        if details.get("firmware"):
+            row["firmware"] = details["firmware"]
+        if modem.get("primary_port"):
+            row["cport"] = modem["primary_port"]
+        row["bus_path"] = modem.get("bus_path", "")
+        for key, field in (("id", "cid"), ("tac", "tac"), ("lac", "lac")):
+            if key == "lac" and cell.get("tac"):
+                continue
+            if cell.get(key) is not None:
+                row[field + "_dec"] = str(cell[key])
+                row[field + "_hex"] = format(cell[key], "X")
+        for key in ("earfcn", "pci"):
+            if cell.get(key) is not None:
+                row[key] = str(cell[key])
+        # The profile may include frequency and bandwidth for the same carrier.
+        if modem.get("band") and (row.get("pband") or "-").split()[0] != modem["band"]:
+            row["pband"] = modem["band"]
+        if modem.get("mode") in ("4G", "4G+", "5G | 4G") and cell.get("id") and cell["id"] < 2**28:
+            row.setdefault("enbid", str(cell["id"] >> 8))
+        if modem.get("temp") is not None:
+            row["mtemp"] = str(modem["temp"]) + " &deg;C"
     row["ts"] = int(time() - at)
     row["conn_time"] = str(conn["seconds"]) if "seconds" in conn else "-"
-    row["phone"] = details.get("phone") or row.get("phone") or ""
-    row.update({key: value for key, value in details.get("identity", {}).items() if value})
-    return row
+    return sim_fields(row, details, modem.get("sim_state"))
 
 
 def ping_result(result):
@@ -92,11 +160,16 @@ class LuCIAdapter:
         self.snapshots = ([], monotonic())
         self.snapshot_seen = False
         self.active = None
+        self.local_dialer = False
+        self.handoff = None
+        self.esim = Esim()
         self.gps = {}
         self.gps_lock = Lock()
         self.speed = None
         self.speed_stopped = False
+        self.sms_lock = Lock()
         self.sms_cache = {}
+        self.sms_shown = {}
         self.sms_jobs = {}
         self.ussd_jobs = {}
         self.executor = ThreadPoolExecutor(max_workers=4)
@@ -115,6 +188,7 @@ class LuCIAdapter:
                 self.config.update(previous)
         except (ValueError, OSError):
             pass
+        self.config["main"].setdefault("netpri_rank", DEFAULT_CARD_BACKGROUND)
         features.settings["collect"] = self.config["main"].get("show_stats") != "0"
 
     def update(self, snapshot):
@@ -131,9 +205,10 @@ class LuCIAdapter:
     def modems(self):
         return [{
             "path": modem_path(modem), "model": modem["name"], "vidpid": modem.get("details", {}).get("usb_id"),
-            "backend": "android" if modem["transport"] == "adb" else "modemmanager",
-            "proto": "dhcp" if modem["transport"] == "adb" else "modemmanager",
+            "backend": {"adb":"android","hilink":"hilink"}.get(modem["transport"], protocol(modem)),
+            "proto": protocol(modem),
             "operator": modem.get("operator"), "comm_port": port_for(modem),
+            "at_console": at_console(modem),
             "tty": [port_for(modem)] if "at" in modem["capabilities"] else [],
         } for modem in self.snapshots[0]]
 
@@ -150,13 +225,15 @@ class LuCIAdapter:
             device = self.modem()
             values["main"]["active_modem"] = modem_path(device) if device else ""
             values["sms"]["sms_via_mm"] = "1" if device and device["transport"] == "mm" else "0"
+            if device and device['transport'] == 'direct' and 'sms_read' in device['capabilities']:
+                values['sms']['readport'] = port_for(device)
             values["sms"]["ussd_via_mm"] = "1" if device and "ussd" in device["capabilities"] else "0"
             for modem in self.modems():
                 name = "m_" + re.sub(r"[^A-Za-z0-9]", "_", modem["path"])
                 values[name] = {".name": name, ".type": "modem", ".index": len(values),
                                 "path": modem["path"], "model": modem["model"],
                                 "backend": modem["backend"], "proto": modem["proto"],
-                                "kind": "tether" if modem["backend"] == "android" else "serial",
+                                "kind": {"android": "tether", "hilink": "hilink"}.get(modem["backend"], "serial"),
                                 "tether": "android" if modem["backend"] == "android" else ""}
             return {"values": values}
         if method == "changes":
@@ -231,6 +308,21 @@ class LuCIAdapter:
         self.features.settings["collect"] = self.config["main"].get("show_stats") != "0"
 
     def call_device(self, operation, data, modem):
+        if modem and modem["transport"] == "direct" and operation.startswith("ussd."):
+            from direct_client import request
+            if "ussd" not in modem["capabilities"]:
+                raise ValueError("USSD недоступен.")
+            return request(modem["primary_port"], operation, modem["id"], [owner_key(modem), data.get("code", "")])
+        if modem and modem["transport"] == "direct" and operation.startswith("sms."):
+            if operation != 'sms.list':
+                raise ValueError('SMS storage is read-only')
+            from direct_client import request
+            try:
+                return request(modem['primary_port'], 'inbox', modem['id'], [owner_key(modem)])['messages']
+            except NetworkError as exc:
+                raise ValueError('SMS unavailable') from exc
+        if modem and modem["transport"] == "hilink":
+            return self.features.provider.web.device(modem).dispatch(operation, data)
         # The phone probe owns its own ADB shell session. It does not hold the
         # ModemManager operation lock or delay USB/telephony telemetry.
         if operation.startswith("gps.") and modem and modem["transport"] == "adb":
@@ -295,7 +387,7 @@ class LuCIAdapter:
                 "sats": fix.get("used"), "acc": fix.get("accuracy"), "utcms": fix.get("at"), "utc": utc,
                 "age": 0, "ts": int(time()), **fix}
 
-    def route_list(self):
+    def route_list(self, peer=None):
         prefs = self.config["main"]
         hidden = set(prefs.get("desktop_hidden", []))
         shown = set(prefs.get("desktop_shown", []))
@@ -311,39 +403,67 @@ class LuCIAdapter:
             modem = selected.get(name)
             if modem:
                 matched.add(modem["id"])
-            kind = "modem" if modem or row["kind"] in ("gsm", "cdma") else (
+            kind = "modem" if modem or name == peer or row["kind"] in ("gsm", "cdma") else (
                 "wifi" if row["kind"] == "wifi" else "wan")
             has_route = bool(row["metrics"])
-            default_visible = has_route or row["physical"] or modem is not None
+            default_visible = uplink_visible(row, kind == "modem")
+            managed = modem is not None and modem.get("transport") in ("mm", "direct") and modem.get("state") == "connected"
             output.append(dict(iface=name, sub=name, metric=row["metrics"].get("4", row["metrics"].get("6")),
-                               metrics=row["metrics"], route_editable=row["editable"], has_route=has_route,
-                               type=kind, label=(modem.get("operator") if modem else None) or name,
+                               metrics=row["metrics"], route_editable=row["editable"] or (managed and has_route), has_route=has_route,
+                               type=kind, label=(modem.get("operator") or name) if modem else uplink_label(row),
                                ip=row["address"], live=name == primary,
-                               visible=name in shown or (default_visible and name not in hidden)))
+                               default_visible=default_visible,
+                               visible=(name in shown or default_visible) and name not in hidden))
         for modem in devices:
             if modem["id"] not in matched:
                 path = modem_path(modem)
                 name = "modem_" + path
                 output.append(dict(iface=name, sub=modem["name"], label=modem.get("operator") or modem["name"],
-                                   type="modem", visible=name not in hidden, route_editable=False,
+                                   type="modem", live=False, default_visible=True,
+                                   visible=name not in hidden, route_editable=False,
                                    metrics={}, has_route=False))
         return output
 
-    def netpri_call(self, action, args):
+    def netpri_call(self, action, args, peer=None):
+        if action == "svcall":
+            enabled = self.config["main"].get("widget_services") == "1"
+            selected = [s.get("service") for s in self.config.values() if s.get(".type") == "svcwidget"]
+            return service_status(args[0], selected if enabled else [])
         if action == "ping":
             return ping_result(self.features.dispatch("service.ping", {"host": args[0]}, None))
         if action == "order":
-            clicked = "--select" in args
             order = [arg for arg in args if arg != "--select"]
-            self.features.dispatch("routes.prefer", {"name": order[0], "order": None if clicked else order}, None)
+            editable = {r["iface"] for r in self.route_list(peer) if r["visible"] and r["route_editable"]}
+            if not order or len(order) != len(set(order)) or not set(order) <= editable:
+                raise ValueError("Проверьте список доступных интерфейсов.")
+            owner = next((m for m in self.snapshots[0] if "dial" in m), None)
+            if owner:
+                owner_priority(owner, order)
+            else:
+                pinned = [m["connection"]["interface"] for m in self.snapshots[0]
+                          if m.get("transport") in ("mm", "direct") and m.get("connection", {}).get("interface")]
+                self.features.dispatch("routes.prefer", {"name": order[0], "order": order,
+                                                         "pinned": pinned}, None)
             return ""
         if action == "worder":
             self.config["main"]["widget_order"] = " ".join(args)
             self.save()
             return ""
         if action == "setvisibility":
-            shown = [row["iface"] for row in self.route_list() if row["iface"] not in args]
-            self.native_settings(desktop_hidden=args, desktop_shown=shown)
+            # Record overrides only. An unchecked LAN may become an uplink later.
+            hidden = set(self.config["main"].get("desktop_hidden", []))
+            shown = set(self.config["main"].get("desktop_shown", []))
+            for row in self.route_list(peer):
+                name = row["iface"]
+                if (name not in args) == row["visible"]:
+                    continue
+                hidden.discard(name)
+                shown.discard(name)
+                if name in args and row["default_visible"]:
+                    hidden.add(name)
+                elif name not in args and not row["default_visible"]:
+                    shown.add(name)
+            self.native_settings(desktop_hidden=sorted(hidden), desktop_shown=sorted(shown))
             return ""
         if action == "setmetric":
             name, family, value = args
@@ -352,9 +472,10 @@ class LuCIAdapter:
             self.features.dispatch("routes.prefer", {"name": name, "metrics": {family: int(value)}}, None)
             return ""
         if action == "visibility":
-            return [{**row, "proto": "dhcp"} for row in self.route_list()]
+            return [{**row, "proto": "modemmanager" if row["type"] == "modem" and row["iface"] != peer
+                     else "dhcp"} for row in self.route_list(peer)]
         if action == "list":
-            rows = self.route_list()
+            rows = uplinks.decorate(self.route_list(peer))
             hidden = next((row["iface"] for row in rows if row["live"] and not row["visible"]), "")
             return [row for row in rows if row["visible"]] + [{"visibility": True, "hidden_active": hidden}]
         return {}
@@ -419,12 +540,26 @@ class LuCIAdapter:
 
     def sms_call(self, action, args, modem):
         if not modem or "sms_read" not in modem.get("capabilities", []):
+            if action == "newcount":
+                return "0"
             return "used: 0, total: 0, read-only: 1" if action == "status" else {"msg": []}
         key = modem["id"]
+        mm = modem["transport"] == "mm"
+        direct = modem["transport"] == "direct"
         readonly = "sms_write" not in modem["capabilities"]
+        if action == "usb-import":
+            if modem["transport"] != "hilink" or args != ["for=" + modem_path(modem)]:
+                raise ValueError("Select the target USB modem")
+            with self.sms_lock:
+                stamp, rows = self.sms_cache.get((key, None), (0, []))
+                if not isinstance(rows, USBInbox) or not rows.unread or monotonic() - stamp > 30:
+                    raise ValueError("Refresh the SMS list first")
+                data = self.call_device("sms.import", {}, modem)
+                self.sms_cache[key, None] = monotonic(), data
+                return {"imported": True}
         if action == "send":
             result = self.call_device("sms.send", {"number": args[0], "text": args[1]}, modem)
-            self.sms_cache.pop(key, None)
+            self.invalidate_sms(key)
             return result
         if action == "delete-start":
             indexes = [int(index) for index in args[0].split(",")]
@@ -433,32 +568,87 @@ class LuCIAdapter:
             job = self.sms_jobs.get(key)
             if job and not job.done():
                 return {"state": "busy"}
-            self.sms_jobs[key] = self.executor.submit(self.delete_sms, modem, indexes)
+            shown = self.sms_shown.get(key, [])
+            self.sms_jobs[key] = self.executor.submit(self.delete_sms, modem, indexes, shown)
             return {"state": "running"}
         if action == "delete-status":
             job = self.sms_jobs.get(key)
             if job and job.done():
                 return job.result()
             return {"state": "running"} if job else {"state": "none"}
-        if action not in ("status", "recv", "sent", "unseen"):
+        if action not in ("status", "recv", "sent", "unseen", "newcount", "seen", "seen-add", "markread"):
             return {"queue": []} if action == "queue-list" else {}
-        stamp, rows = self.sms_cache.get(key, (0, []))
-        if monotonic() - stamp > 4:
-            rows = self.call_device("sms.list", {}, modem)
-            self.sms_cache[key] = monotonic(), rows
-        if action == "status":
-            return f"Storage type: ME, used: {len(rows)}, total: {len(rows)}, read-only: {int(readonly)}"
-        if action == "unseen":
-            return {"unseen": sum(row.get("unseen", False) for row in rows)}
-        return {"read_only": readonly, "msg": [{
-            "index": int(row["id"].rsplit("/", 1)[-1]), "sender": row["number"],
-            "timestamp": row["time"], "content": row["text"],
-            "reference": 0, "part": 1, "total": 1, "read": int(not row.get("unseen", False)),
-        } for row in rows if row["outgoing"] == (action == "sent")]}
+        if action == "seen":
+            # The list supplies per-message native_read for each supported transport.
+            return {"keys": []}
+        if action in ("seen-add", "markread") and not (mm or direct):
+            return ""
+        shared = mm and "dial" in modem and action != "sent"
+        with self.sms_lock:
+            try:
+                if shared:
+                    rows = shared_inbox(modem)
+                else:
+                    cache_id = (key, owner_key(modem) if mm or direct else None)
+                    stamp, rows = self.sms_cache.get(cache_id, (None, []))
+                    if stamp is None or monotonic() - stamp > 4:
+                        rows = self.call_device("sms.list", {}, modem)
+                        self.sms_cache[cache_id] = monotonic(), rows
+                    if mm or direct:
+                        decorate_inbox(self.features, modem, rows)
+            except (ValueError, OSError, GLib.Error):
+                # An incomplete snapshot is not an empty inbox.
+                if action == "status":
+                    return "Storage type: MT, web: 1"
+                if action in ("recv", "sent"):
+                    return {"error": "SMS unavailable"}
+                return ""
+            usb = isinstance(rows, USBInbox)
+            if usb:
+                readonly = True
+                if action == "status":
+                    return (f"Storage type: {rows.store}, used: {rows.used}, total: {rows.capacity}, "
+                            f"web: 1, read-only: 1, usb-unread: {rows.unread}")
+                if action in ("unseen", "newcount"):
+                    return str(rows.unread) if action == "newcount" else {"unseen": rows.unread}
+            incoming = [row for row in rows if not row["outgoing"]]
+            if action in ("markread", "seen-add"):
+                indices = {r["id"].rsplit("/", 1)[-1]: r.get("key") for r in self.sms_shown.get(key, [])}
+                keys = {indices.get(i) for i in args} if action == "markread" else set(args)
+                changed = [r for r in incoming if r.get("unseen") and r["key"] in keys]
+                if shared:
+                    for row in changed:
+                        request_seen(row)
+                elif changed:
+                    decorate_inbox(self.features, modem, rows, keys)
+                return ""
+            if action == "status":
+                return (f"Storage type: MT, used: {len(incoming)}, web: 1, read-only: {int(readonly)}"
+                        + (", direct: 1" if direct else ""))
+            if action in ("unseen", "newcount"):
+                count = sum(bool(r.get("unseen")) for r in incoming)
+                return str(count) if action == "newcount" else {"unseen": count}
+            if action == "recv":
+                self.sms_shown[key] = [] if usb else [{"id": r["id"], "key": r.get("key")} for r in incoming]
+            return {"read_only": readonly, "msg": [{
+                "index": int(row["id"].rsplit("/", 1)[-1]), "sender": row["number"],
+                "timestamp": row["time"], "content": row["text"], "key": row.get("key"),
+                "reference": row.get("reference", 0), "part": row.get("part", 1), "total": row.get("total", 1),
+                "native_read": int(not row.get("unseen", False)),
+            } for row in rows if row["outgoing"] == (action == "sent")]}
 
-    def delete_sms(self, modem, indexes):
-        rows = self.call_device("sms.list", {}, modem)
-        messages = {int(row["id"].rsplit("/", 1)[-1]): row["id"] for row in rows}
+    def invalidate_sms(self, key):
+        with self.sms_lock:
+            self.sms_cache = {k: v for k, v in self.sms_cache.items() if k[0] != key}
+
+    def delete_sms(self, modem, indexes, shown):
+        if modem["transport"] == "mm":
+            latest = self.call_device("sms.list", {}, modem)
+            # ModemManager may reuse object numbers after a restart.
+            valid = {m["id"]: fingerprint(owner_key(modem), m["number"], m["time"], m["text"])
+                     for m in latest if not m["outgoing"]}
+            shown = [r for r in shown if r["id"] in valid and r.get("key") == valid[r["id"]]]
+        messages = {int(row["id"].rsplit("/", 1)[-1]): row["id"] for row in shown}
         ok, fail = [], []
         for index in indexes:
             try:
@@ -466,7 +656,7 @@ class LuCIAdapter:
                 ok.append(index)
             except (KeyError, ValueError, OSError, GLib.Error):
                 fail.append({"index": index})
-        self.sms_cache.pop(modem["id"], None)
+        self.invalidate_sms(modem["id"])
         return {"state": "done", "done": len(indexes), "ok": ok, "fail": fail}
 
     def ussd_call(self, action, args, modem):
@@ -485,15 +675,65 @@ class LuCIAdapter:
                 return {"status": "running", "stage": "sending"}
             try:
                 result = job.result()
-                return {"status": "done", "out": b64encode(result["text"].encode()).decode(), "err": ""}
-            except (ValueError, OSError, GLib.Error) as error:
-                return {"status": "done", "out": "", "err": b64encode(str(error).encode()).decode()}
+                return {"status": "done", "out": b64encode(result["text"].encode()).decode(), "err": "",
+                        "native": "linux", "continue": bool(result.get("reply"))}
+            except (ValueError, OSError, GLib.Error, NetworkError) as error:
+                return {"status": "done", "out": "", "native": "linux", "err": b64encode(str(error).encode()).decode()}
         if job and not job.done():
             return {"error": "A USSD request is already running"}
         mode, code = (args[2], args[3]) if action == "mm" else (action, args[1])
         operation = "ussd." + {"send": "start", "initiate": "start", "reply": "reply", "respond": "reply"}[mode]
         self.ussd_jobs[key] = self.executor.submit(self.call_device, operation, {"code": code}, modem)
         return {}
+
+    def connection_call(self, path, action, args):
+        # A handoff can temporarily remove the selected modem from both providers.
+        # Keep polling by its old ID. Never fall back to another device for writes.
+        if not path or args.count("for=" + path) != 1:
+            return {}
+        if action == "driver-status":
+            task = self.handoff
+            if not task or path != modem_path({"id": task.previous}):
+                raise NetworkError("Нет ожидающей смены подключения.")
+            try:
+                replacement = task.poll(self.snapshots[0])
+            except (OSError, NetworkError):
+                self.handoff = None
+                raise
+            if not replacement:
+                return {"pending": True, "authorized": task.future.done()}
+            self.handoff = None
+            if self.active in (None, path):
+                self.active = modem_path(replacement)
+            return {"pending": False}
+        modem = self.modem(path)
+        if not modem or path != modem_path(modem):
+            return {}
+        if self.handoff and action != "status":
+            # A closed tab may have stopped polling after authorization.
+            if not self.handoff.future.done() or (modem["id"] == self.handoff.previous
+                    and not self.handoff.future.exception() and monotonic() - self.handoff.started < 125):
+                raise NetworkError("Дождитесь смены подключения.")
+            self.handoff = None
+        extra = [v for v in args[1:] if v != "for=" + path]
+        switch = action == "driver"
+        if switch and (not self.local_dialer or modem is not self.modem() or len(extra) != 1):
+            raise NetworkError("Проверьте выбранный модем.")
+        op, params = ("status", []) if switch else (action, extra)
+        if modem["transport"] == "direct":
+            result = direct_control(modem, op, params)
+        else:
+            result = link_control(self.features.provider.modemmanager, modem, op, params)
+        if result and op == "status":
+            result["control"] = "at" if modem.get("control") == "fibocom" else modem.get("control", "")
+            if self.local_dialer:
+                import dialer
+                if switch:
+                    self.handoff = dialer.begin(self.executor, modem, result, extra)
+                    return {"pending": True}
+                if dialer.supported():
+                    result.update(dialer.choices(modem, result))
+        return result
 
     def exec(self, command, args, overrides=None):
         args = args or []
@@ -511,11 +751,44 @@ class LuCIAdapter:
         if not command.startswith("/usr/share/5gmodem/"):
             raise ValueError("Unsupported desktop command")
         command = command.removeprefix("/usr/share/5gmodem/")
+        if command == "esim.sh":
+            # The shared modem tab bar requests status without a per-page target.
+            if action == "status" and modem:
+                return self.esim.handle(None, modem, modem_path(modem), ["status-cached"])
+            if not action or not path:
+                return {"available": 0, "active": 0, "reason": "nomodem"}
+            return self.esim.handle(self.features.provider.modemmanager, modem, path,
+                                    [arg for arg in args if not arg.startswith("for=")])
+        if command == "mkiface.sh":
+            try:
+                with self.device_lock:
+                    return self.connection_call(path, action, args)
+            except (NetworkError, OSError, GLib.Error) as error:
+                return {"error": str(error), "error_device": True}
+        if command == "reboot_modem.sh":
+            if action in ("haspower", "hasusbpower"):
+                return ""
+            restart = {"soft": "radio.restart", "hard": "modem.restart"}.get(action)
+            if not restart or not path or not modem or modem_path(modem) != path or modem["transport"] not in ("mm", "hilink"):
+                return {"success": False}
+            try:
+                return self.call_device(restart, {}, modem)
+            except (ValueError, OSError, GLib.Error):
+                return {"success": False}
         if command == "listmodems.sh":
             return self.modems()
+        if command == "collect.sh":
+            row = metrics(modem, monotonic() - self.snapshots[1]) if modem else {"error": "no_modem"}
+            return diagnostic(args, row, modem)
         if command == "5gmodem.sh" and action in ("peek", "cached"):
             if action == "peek" and len(args) > 1:
                 modem = self.modem(args[1])
+            if action == "cached" and path and not modem:
+                # USB re-enumeration and a handoff from MM both change the
+                # device id. Only suggest a fresh selection to the Network page.
+                active = self.modem()
+                if active:
+                    return {"error": "not_active", "replacement_path": modem_path(active)}
             return metrics(modem, monotonic() - self.snapshots[1]) if modem else {}
         if command == "modemswitch.sh":
             if action == "active":
@@ -524,7 +797,19 @@ class LuCIAdapter:
                 self.active = args[1]
                 return ""
             if action == "ussdsupport":
-                return {"supported": int(bool(modem and "ussd" in modem["capabilities"])),
+                supported = bool(modem and "ussd" in modem["capabilities"])
+                reason = ""
+                if modem and not supported and modem["transport"] == "direct" and modem.get("control") == "mbim":
+                    if modem.get("sim_state") != "ready":
+                        reason = "SIM ещё не готова для USSD."
+                    elif "mbim_ussd" not in modem:
+                        reason = "Для USSD через MBIM обновите службу 5gmodem-direct."
+                    elif modem["mbim_ussd"] is False:
+                        reason = "Модем не объявляет службу USSD через MBIM."
+                    else:
+                        reason = "Не удалось получить список служб MBIM. Обновите страницу."
+                return {"supported": int(supported), "hint": reason,
+                        "linux_native": bool(modem and modem["transport"] != "mm"),
                         "model": modem["name"] if modem else "", "rat": modem.get("mode") if modem else ""}
             if action == "mmindex":
                 return modem["id"].rsplit("/", 1)[-1] if modem and modem["transport"] == "mm" else ""
@@ -542,8 +827,35 @@ class LuCIAdapter:
             return self.sms_call(action, args[1:], modem)
         if command == "ussd.sh":
             return self.ussd_call(action, args, modem)
-        if command == "atcmd.sh" and len(args) == 3 and modem and args[0] == port_for(modem):
+        if (command == "atcmd.sh" and len(args) == 3 and modem and args[0] == port_for(modem)
+                and "at" in modem["capabilities"]):
             return self.call_device("at.send", {"command": args[1]}, modem)["text"]
+        if command == "bands.sh" and action in ("json", "jsonrefresh", "mgmtjson", "getmode", "setmode", "setall", "applyresult"):
+            extra = [v for v in args[1:] if not v.startswith("for=")]
+            if modem and modem['transport'] == 'hilink':
+                return self.features.provider.web.device(modem).bands(action, extra)
+            if action == 'applyresult':
+                return {'state': 'none'}
+            if modem and modem['transport'] == 'direct' and modem.get('direct_bands'):
+                from direct_client import bands
+                if action in ('setall', 'setmode') and path != modem_path(modem):
+                    raise ValueError('Select the modem before applying changes')
+                try:
+                    return bands(modem, action, extra)
+                except NetworkError as error:
+                    raise ValueError(str(error)) from error
+            if action in ('setall', 'setmode') and not modem:
+                raise ValueError('Модем сменился. Обновите страницу.')
+            if modem and modem['transport'] == 'direct' and modem.get('profile_bands'):
+                data = shared_view(modem['profile_bands'])
+                if action in ('json', 'jsonrefresh'):
+                    return data
+                if action == 'mgmtjson':
+                    return dict(source='vendor', bands=data)
+            if not modem or modem["transport"] != "mm":
+                return {}
+            with self.device_lock:
+                return band_call(modem, action, extra)
         if command == "bands.sh" and action == "mtk-package-needed":
             return "0"
         if command == "setopt.sh" and action == "applyset":
@@ -553,7 +865,7 @@ class LuCIAdapter:
         if command == "update.sh" and action == "version":
             return {"current": "Linux"}
         if command in ("notmodem.sh", "buttons.sh", "extip.sh", "apn-update.sh", "telemetry.sh",
-                       "esim.sh", "reboot_modem.sh", "setopt.sh", "bands.sh", "simslot.sh", "stapark.sh"):
+                       "setopt.sh", "bands.sh", "simslot.sh", "stapark.sh"):
             return {}
         raise ValueError("This command is unavailable on Linux")
 
@@ -580,6 +892,7 @@ class LuCIAdapter:
         raise ValueError("Unsupported ModemManager request")
 
     def close(self):
+        self.esim.close()
         for state in self.gps.values():
             if state.get("cancel"):
                 state["cancel"].set()

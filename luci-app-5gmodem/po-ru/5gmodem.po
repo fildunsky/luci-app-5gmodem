@@ -5342,8 +5342,8 @@ msgstr "Сервис для IPv6"
 msgid "On the card of the uplink that currently carries the traffic, show the external address instead of the one assigned by the carrier."
 msgstr "На карточке аплинка, через который сейчас идёт трафик, показывать внешний адрес вместо выданного оператором."
 
-msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like ip-api.com) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
-msgstr "Спрашивается только он - никаких тихих запасных. Сервис, который отдаёт ещё и страну (как ip-api.com), даёт флаг рядом с адресом. Зарубежные сервисы с сотовой в РФ часто молчат - там отвечает яндексовский."
+msgid "Only this service is queried - there are no silent fallbacks. One that also returns the country (like country.is) gets a flag shown next to the address. Foreign services often stay silent over Russian cellular; the Yandex one answers there."
+msgstr "Спрашивается только он - никаких тихих запасных. Сервис, который отдаёт ещё и страну (как country.is), даёт флаг рядом с адресом. Зарубежные сервисы с сотовой в РФ часто молчат - там отвечает яндексовский."
 
 msgid "Queried only when the router actually has an IPv6 default route - otherwise the request would just sit there until it times out."
 msgstr "Спрашивается, только когда у роутера правда есть маршрут по умолчанию для IPv6 - иначе запрос просто висел бы до таймаута."
@@ -8105,3 +8105,33 @@ msgstr "Модем не подтвердил изменение фиксации
 
 msgid "Saved lock (unconfirmed): %s"
 msgstr "Сохранённая фиксация (без подтверждения) — %s"
+
+msgid "Sign in to the USB modem"
+msgstr "Войти в панель USB-модема"
+
+msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgstr "Скачивает отчёт с показателями модема, списком USB-устройств и портов. SMS и пароли в отчёт не попадают."
+
+msgid "Hide the network and cell identifiers"
+msgstr "Скрыть идентификаторы сети и соты"
+
+msgid "Radio measurements"
+msgstr "Показатели радиосети"
+
+msgid "Modem access"
+msgstr "Доступ к модему"
+
+msgid "Connect"
+msgstr "Подключить"
+
+msgid "Disconnect"
+msgstr "Отключить"
+
+msgid "Managed by another connection"
+msgstr "Соединение установлено вне 5gmodem"
+
+msgid "Automatic reconnection"
+msgstr "Автоматическое переподключение"
+
+msgid "Band selection is read-only."
+msgstr "Диапазоны доступны только для просмотра."

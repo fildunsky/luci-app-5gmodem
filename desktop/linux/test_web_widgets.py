@@ -1,0 +1,159 @@
+"""Network widget contracts. No live DNS, probes or system writes."""
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+import web_probes as probes
+from web_widgets import BIN, Dashboard, Widgets, validate
+
+
+class WidgetTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.state = self.base / "state.json"
+        self.widgets = Widgets(self.state, True)
+
+    def test_widget_background_upgrade(self):
+        self.assertEqual(self.widgets.config['netpri_rank'], 'icon')
+        original = dict(self.widgets.config, widget_speedtest='0')
+        del original['netpri_rank']
+        self.state.write_text(json.dumps(original))
+        widget = Widgets(self.state, True)
+        self.assertEqual(widget.config, dict(original, netpri_rank='icon'))
+        for value in ('0', '1', 'icon'):
+            widget.settings(dict(original, netpri_rank=value))
+            for stick in (False, True):
+                loaded = Widgets(self.state, stick)
+                self.assertEqual(loaded.merge({'main': {}})['main']['netpri_rank'], value)
+        with self.assertRaises(ValueError):
+            widget.settings(dict(original, netpri_rank='unknown'))
+
+    def test_alignment_is_opt_in_and_upgrade_preserves_other_choices(self):
+        saved = dict(self.widgets.config, widget_speedtest='0', netpri_rank='icon')
+        del saved['align_enabled']
+        self.state.write_text(json.dumps(saved))
+        for stick in (False, True):
+            widget = Widgets(self.state, stick)
+            self.assertEqual(widget.config, dict(saved, align_enabled='0'))
+            widget.settings(dict(saved, align_enabled='1'))
+            loaded = Widgets(self.state, stick)
+            self.assertEqual(loaded.merge({'main': {}})['main']['align_enabled'], '1')
+            self.assertEqual(loaded.config, dict(saved, align_enabled='1'))
+            with self.assertRaises(ValueError):
+                widget.settings(dict(saved, align_enabled='yes'))
+            loaded.settings(dict(saved, align_enabled='0'))
+
+    def test_roundtrip(self):
+        changes = deepcopy(self.widgets.config)
+        changes.update(widget_status="0", extip_ttl="60", pings=[dict(host="example.org", mode="30")])
+        self.widgets.settings(changes)
+        self.assertEqual(Widgets(self.state, True).config, changes)
+        with self.assertRaises(ValueError):
+            self.widgets.check("example.org")
+        with self.assertRaises(ValueError):
+            self.widgets.settings({**changes, "speedtest_up_url": "file:///example"})
+        self.assertEqual(Widgets(self.state, True).config, changes)
+        self.assertEqual(self.state.stat().st_mode & 0o077, 0)
+        for host in ("example.org:25", "test\n.com", "example..org", "user@example.org", "localhost"):
+            with self.assertRaises(ValueError):
+                validate({**changes, "pings": [dict(host=host, mode="click")]})
+
+    def test_uci_overlay_keeps_active_modem(self):
+        inner = Mock()
+        source = {"main": {"active_modem": "sample"}, "old": {".type": "pingwidget"}}
+        inner.uci.return_value = {"values": source}
+        api = Dashboard(inner, self.widgets)
+        row = api.uci("get", {"config": "5gmodem"})["values"]
+        self.assertEqual(row["main"]["active_modem"], "sample")
+        self.assertNotIn("old", row)
+        self.assertIn("old", source)
+        self.assertEqual(len([s for s in row if s.startswith("web_ping_")]), 3)
+        self.assertEqual(api.exec(BIN+"extip.sh", ["get", "unrelated"]), {})
+        inner.exec.return_value = dict(iface="usb0")
+        api.exec(BIN+"5gmodem.sh", ["peek"])
+        inner.peer_location.return_value = dict(cc="ZZ")
+        self.assertEqual(api.exec(BIN+"extip.sh", ["get", "usb0"]), dict(cc="ZZ"))
+        self.widgets.config["extip_enabled"] = "0"
+        self.assertEqual(api.exec(BIN+"extip.sh", ["get", "usb0"]), {})
+        inner.peer_location.assert_called_once_with("usb0")
+
+    def test_ping_cache_coalesces(self):
+        ready, done = Event(), Event()
+        host = self.widgets.config['pings'][0]['host']
+        def ping(_):
+            ready.set()
+            done.wait(2)
+            return {"ok": 1, "ms": 5}
+        with patch("web_widgets.ping", side_effect=ping) as check:
+            self.assertTrue(self.widgets.check(host)['busy'])
+            self.assertTrue(ready.wait(1))
+            self.assertTrue(self.widgets.check(host)['pending'])
+            worker = self.widgets.pending[("ping",host)]
+            done.set()
+            worker.join(1)
+            self.assertEqual(self.widgets.check(host)['ms'], 5)
+            check.assert_called_once_with(host)
+
+    def test_local_country_edges(self):
+        (self.base / 'geoip').write_text('# table\n100,120,AA\n129,200,BB\n201,203,??\n')
+        (self.base / 'geoip6').write_text('2001:db8::,2001:db8::ff,CC\n')
+        for ip, cc in [(99, ''), (100, 'AA'), (120, 'AA'), (121, ''), (129, 'BB'),
+                       (200, 'BB'), (201, ''), (220, ''), ('2001:db8::1', 'CC')]:
+            self.assertEqual(probes.local_country(ip, self.base), cc)
+
+    def test_no_private_targets_or_invented_flags(self):
+        for addr in ('127.0.0.1', '::1', '0.0.0.0', '192.0.2.1', '224.0.0.1', '169.254.1.1'):
+            with self.assertRaises(ValueError):
+                probes.public(addr)
+        with patch('web_probes.public', side_effect=lambda ip: ip), patch('web_probes.fetch', side_effect=[
+                b'"192.0.2.1"', OSError(), OSError()]), patch('web_probes.Path.read_text', return_value=''):
+            row = probes.external({**self.widgets.config, 'extip_cc_url': 'https://api.country.is/{ip}'})
+            self.assertEqual((row['ip'],row['cc']), ('192.0.2.1', ''))
+            self.assertEqual(probes.parse_location(b'{"ip":"192.0.2.2","country":"zz"}'), ('192.0.2.2', 'ZZ'))
+        self.assertEqual(probes.parse_location(b'unknown', True), '')
+
+    @patch('web_widgets.transfer', side_effect=[11, 3])
+    @patch('web_widgets.probes', return_value=('probe1', 'probe2'))
+    def test_separate_sources_and_stop(self, discover, transfer):
+        cfg = self.widgets.config
+        cfg['speedtest_up_url'] = 'https://speed.cloudflare.com/__up'
+        cfg['extip_enabled'] = '0'
+        self.widgets.measure(cfg)
+        self.assertEqual([c.args[:2] for c in transfer.call_args_list],
+                         [('probe1', False), (cfg['speedtest_up_url'], True)])
+        self.assertEqual(self.widgets.speed('status')['up_mbps'], 3)
+        self.widgets.speed('stop')
+        self.widgets.measure(cfg)
+        self.assertEqual(transfer.call_count, 2)
+        self.assertEqual(self.widgets.speed('status')['cancelled'], 1)
+
+    def test_server_rejecting_upload_never_counts(self):
+        client = Mock()
+        client.getresponse.return_value.__enter__ = Mock(return_value=Mock(status=413))
+        client.getresponse.return_value.__exit__ = Mock(return_value=False)
+        with patch('web_probes.connection', return_value=(client, '/')), patch('web_probes.UPLOAD', 16):
+            self.assertIsNone(probes.transfer('test', True, Event(), Mock()))
+            client.close.assert_called_once()
+
+
+class PanelSettings(unittest.TestCase):
+    def test_linux_ssclash_address_and_port(self):
+        from service_cards import panel_config
+        self.assertEqual(panel_config("addr=localhost:9091\n"), {"port": 9091, "scheme": "http"})
+        config = 'export SSCLASH_ADDR="[::1]:10001"\nSSCLASH_TLS_CERT=example.pem\n'
+        self.assertEqual(panel_config(config), {"port": 10001, "scheme": "https"})
+        for value in ("0", "99999", "9091/extra", "text"):
+            self.assertEqual(panel_config("addr=localhost:" + value), {})
+
+    def test_disabled_service_does_not_run_status(self):
+        from service_cards import service_status
+        from unittest.mock import patch
+        with patch("service_cards.run") as invoke:
+            self.assertEqual(service_status("ssclash", []), {"svc": {}})
+            invoke.assert_not_called()

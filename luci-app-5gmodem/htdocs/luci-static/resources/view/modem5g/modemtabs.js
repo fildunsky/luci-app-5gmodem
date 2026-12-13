@@ -120,16 +120,7 @@ function esimSeenKey() {
 }
 
 function esimHideRule(on) {
-	var st = document.getElementById('esim-tab-hide');
-	if (on) {
-		if (!st) {
-			st = E('style', { 'id': 'esim-tab-hide', 'type': 'text/css' },
-				'a[href*="5gmodem/esim"], li:has(> a[href*="5gmodem/esim"]) { display: none !important; }');
-			document.head.appendChild(st);
-		}
-	} else if (st && st.parentNode) {
-		st.parentNode.removeChild(st);
-	}
+	gateHideRule('esim-tab-hide', 'esim', on);
 }
 
 (function() {
@@ -153,6 +144,7 @@ function gpsSeenKey() {
 
 // hidden until this modem was seen with a GNSS receiver, see docs/subsystems/gps.md#tab
 function gpsSeenHide() {
+	if (L.env && L.env.standalone) { return; }
 	try {
 		// the base key holds the last answer for any modem: used until uci says which modem is active
 		gateHideRule('gps-tab-hide', 'gps', localStorage.getItem(gpsSeenKey()) !== '1');
@@ -168,16 +160,7 @@ function ussdSeenKey() {
 }
 
 function ussdHideRule(on) {
-	var st = document.getElementById('ussd-tab-hide');
-	if (on) {
-		if (!st) {
-			st = E('style', { 'id': 'ussd-tab-hide', 'type': 'text/css' },
-				'a[href*="5gmodem/sendussd"], li:has(> a[href*="5gmodem/sendussd"]) { display: none !important; }');
-			document.head.appendChild(st);
-		}
-	} else if (st && st.parentNode) {
-		st.parentNode.removeChild(st);
-	}
+	gateHideRule('ussd-tab-hide', 'sendussd', on);
 }
 
 (function() {
@@ -188,6 +171,9 @@ function ussdHideRule(on) {
 })();
 
 function gateHideRule(id, sub, on) {
+	// Standalone Web renders a fixed menu. Capability checks belong to each
+	// page and must not move links while the modem is being detected.
+	if (L.env && L.env.standalone) { return; }
 	var st = document.getElementById(id);
 	if (on) {
 		if (!st) {
@@ -209,6 +195,7 @@ function netonlyHideTabs(on) {
 }
 
 function applyGateTabs() {
+	if (L.env && L.env.standalone) { return Promise.resolve(); }
 	return L.resolveDefault(uci.load('5gmodem')).then(function() {
 		var ss = uci.sections('5gmodem', '5gmodem');
 		var sid = (ss && ss[0]) ? ss[0]['.name'] : null;
@@ -239,6 +226,7 @@ function applyGateTabs() {
 })();
 
 function applyUssdTabVisibility() {
+	if (L.env && L.env.standalone) { return Promise.resolve(); }
 	return L.resolveDefault(uci.load('5gmodem'))
 		.then(function() {
 			return L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'ussdsupport' ]), {});
@@ -254,6 +242,7 @@ function applyUssdTabVisibility() {
 }
 
 function applyEsimTabVisibility(tries) {
+	if (L.env && L.env.standalone) { return Promise.resolve(); }
 	return L.resolveDefault(uci.load('5gmodem'))
 		.then(function() {
 			return L.resolveDefault(fs.exec('/usr/share/5gmodem/esim.sh', [ 'status' ]), {});
@@ -274,6 +263,7 @@ function applyEsimTabVisibility(tries) {
 }
 
 function applyGpsTabVisibility() {
+	if (L.env && L.env.standalone) { return Promise.resolve(); }
 	var key;
 	return L.resolveDefault(uci.load('5gmodem'))
 		.then(function() {
@@ -320,7 +310,7 @@ function placeBar(el) {
 	var tries = 0;
 	(function place() {
 		if (el.parentNode) { return; }
-		var anchor = document.querySelector('#tabmenu')
+		var anchor = document.querySelector('#web-modems') || document.querySelector('#tabmenu')
 			|| document.querySelector('ul.cbi-tabmenu')
 			|| document.querySelector('.cbi-tabmenu');
 		if (anchor && anchor.parentNode) { anchor.parentNode.insertBefore(el, anchor); return; }
@@ -575,7 +565,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40121,
+	API: 40200,
 	renderBar: function() {
 		pageFadeIn();
 		return loadModems().then(function(st) {

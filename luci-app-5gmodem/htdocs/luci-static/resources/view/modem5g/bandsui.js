@@ -196,7 +196,7 @@ function clear3gRow() {
 
 function _bandsFor() {
 	var p = (ctx.pagePath && ctx.pagePath()) || '';
-	return p ? [ p ] : [];
+	return p ? [ 'for=' + p ] : [];
 }
 
 var _bandsWarmed = false;
@@ -638,7 +638,7 @@ function renderCellLock(state) {
 		cell.appendChild(E('button', {
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, function() {
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'json' ].concat(_bandsFor().map(function(p) { return 'for=' + p; }))), '')
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'json' ].concat(_bandsFor())), '')
 					.then(function(out) {
 						var m = {}; try { m = JSON.parse(out) || {}; } catch (e) {}
 						var ear = m.earfcn, pci = m.pci;
@@ -702,7 +702,7 @@ function renderCellLock5g(state) {
 	cell.appendChild(E('button', {
 		'class': 'btn cbi-button cbi-button-action',
 		'click': ui.createHandlerFn(this, function() {
-			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'json' ].concat(_bandsFor().map(function(p) { return 'for=' + p; }))), '')
+			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'json' ].concat(_bandsFor())), '')
 				.then(function(out) {
 					var m = {}; try { m = JSON.parse(out) || {}; } catch (e) {}
 					var ear = null, pci = null;
@@ -826,6 +826,12 @@ function renderFg360Power(enabled) {
 	}
 }
 
+function hideBandSwitches() {
+	[ 'bandnote-mm-btn', 'bandnote-xmm-btn', 'bandnote-dbg-btn' ].forEach(function(id) {
+		var b = document.getElementById(id); if (b) { b.style.display = 'none'; }
+	});
+}
+
 function applyVendorJson(j) {
 		var note = document.getElementById('bandnote');
 		renderFg360Power(j.fg360 && !j.readonly);
@@ -836,6 +842,9 @@ function applyVendorJson(j) {
 		render256qam(j.qam256);
 		renderUlca(j.ulca, j.ulca_saved);
 		var hasBands = (j.supported && j.supported.length) ||
+		               (j.supported3g && j.supported3g.length) ||
+		               (j.combos3g && j.combos3g.length) ||
+		               (j.supported2g && j.supported2g.length) ||
 		               (j.supported5gnsa && j.supported5gnsa.length) ||
 		               (j.supported5gsa && j.supported5gsa.length);
 		if (j.error || !hasBands) {
@@ -849,19 +858,16 @@ function applyVendorJson(j) {
 			if (note && j.needadb) {
 				var ntA = document.getElementById('bandnote-text');
 				if (ntA) { ntA.textContent = _('To manage bands and network mode, enable USB debugging and authorize this router on the phone.'); }
-				[ 'bandnote-mm-btn', 'bandnote-xmm-btn', 'bandnote-dbg-btn' ].forEach(function(id) {
-					var b = document.getElementById(id); if (b) { b.style.display = 'none'; }
-				});
+				hideBandSwitches();
 				note.style.display = '';
 				return;
 			}
 			if (note && j.nobandctl) {
 				var nt3 = document.getElementById('bandnote-text');
-				var nb3 = document.getElementById('bandnote-mm-btn');
 				var modesOnly = !j.error && renderNetModes(j);
 				if (nt3) { nt3.textContent = modesOnly ? _('This modem does not let the router change bands. Only the network mode can be switched.') : _('This modem does not let the router change bands or network mode.'); }
 				if (nt3 && j.needpkg === '5gmodem-mtk-at') { nt3.textContent = ''; nt3.appendChild(mtkPackagePrompt()); }
-				if (nb3) { nb3.style.display = 'none'; }
+				hideBandSwitches();
 				note.style.display = '';
 				if (modesOnly) { bandsReadOnly = false; applyBandsReadOnly(); }
 				return;
@@ -875,8 +881,12 @@ function applyVendorJson(j) {
 		_revealTries = 0;
 		bandsReadOnly = !!j.readonly;
 		bandsTakeover = !!j.takeover;
-		bandsStaticNote = !!(j.mm_at_static || j.noat_static);
+		bandsStaticNote = !!(j.mm_at_static || j.noat_static || (bandsReadOnly && j.mode_writable));
 		if (note) { note.style.display = (bandsReadOnly || bandsTakeover) ? '' : 'none'; }
+		if (note && bandsReadOnly && j.mode_writable) {
+			document.getElementById('bandnote-text').textContent = _('Band selection is read-only.');
+			hideBandSwitches();
+		}
 		if (note && j.mm_at_static) {
 			var nt = document.getElementById('bandnote-text');
 			var nb = document.getElementById('bandnote-mm-btn');
@@ -943,6 +953,8 @@ function applyVendorJson(j) {
 		[ 'bandsn', 'bands5gn', 'bandsactn' ].forEach(function(id) {
 			var e = document.getElementById(id); if (e) { e.style.display = ''; }
 		});
+		var lteRow = document.getElementById('bandsn');
+		if (lteRow) { lteRow.style.display = supLte.length ? '' : 'none'; }
 		var warnRow = document.getElementById('bandwarnn');
 		if (warnRow) { warnRow.style.display = j.bandwarn ? '' : 'none'; }
 
@@ -970,7 +982,7 @@ function applyVendorJson(j) {
 
 		renderSplitNr(j);
 		renderNetModes(j);
-		applyBandsReadOnly();
+		applyBandsReadOnly(!!j.mode_writable);
 		bandFilterAll();
 		_bandsRemember('vendor', j);
 }
@@ -1040,15 +1052,16 @@ function switchToXmm(btn) {
 	});
 }
 
-function applyBandsReadOnly() {
+function applyBandsReadOnly(modeWritable) {
 	var ro = bandsReadOnly;
 	[ 'bands-lte', 'bands-nr', 'bands-nr-sa', 'bands-3g', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
 		var c = document.getElementById(id);
 		if (!c) { return; }
+		var disabled = ro && !(id === 'modesw-btns' && modeWritable);
 		c.querySelectorAll('button:not(.tg-bandmore)').forEach(function(b) {
-			b.disabled = ro;
-			b.style.opacity = ro ? '.55' : '';
-			b.style.cursor = ro ? 'not-allowed' : '';
+			b.disabled = disabled;
+			b.style.opacity = disabled ? '.55' : '';
+			b.style.cursor = disabled ? 'not-allowed' : '';
 		});
 	});
 	var act = document.getElementById('bandsactn');
@@ -1168,8 +1181,9 @@ function applyBandsModemband(reset, confirmed) {
 		if (d.state === 'done') {
 			_applyReport(d);
 		} else {
-			_applyBusy = d.takeover ? { key: key, until: Date.now() + 300000 } : null;
+			_applyBusy = (d.takeover || d.busy) ? { key: key, until: Date.now() + (d.takeover ? 300000 : 120000) } : null;
 			_applyWatch({ id: String(d.id), key: key, left: d.takeover ? 100 : 40, told: false });
+			if (d.busy) { return; }
 		}
 		return loadBandsModemband(true);
 	}).catch(function(err) {
@@ -1364,8 +1378,9 @@ function onModemBusyCleared() {
 }
 
 var _bandsPollBusy = false;
-function pollTick() {
-	if ((_bandsPollN = (_bandsPollN + 1) % 3) !== 0 || _bandsPollBusy) { return; }
+function pollTick(firstDevice) {
+	_bandsPollN = firstDevice ? 0 : (_bandsPollN + 1) % 3;
+	if (_bandsPollN !== 0 || _bandsPollBusy) { return; }
 	_bandsPollBusy = true;
 	Promise.resolve(loadBands()).catch(function() {}).then(function() { _bandsPollBusy = false; });
 }
@@ -1397,7 +1412,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40121,
+	API: 40200,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

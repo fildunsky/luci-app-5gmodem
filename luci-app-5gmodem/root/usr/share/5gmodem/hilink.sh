@@ -1261,13 +1261,27 @@ ZX_EOF
 			[ -n "$_ztm" ] && printf '"temps":"%s",' "$_ztm" ;;
 	esac
 	_zct=$(_zj "$_r" realtime_time | awk '/^[0-9]+$/ { printf "%.0f", $0 + 0 }')
+	_zrx=$(_zj "$_r" realtime_rx_bytes | tr -cd '0-9')
+	_ztx=$(_zj "$_r" realtime_tx_bytes | tr -cd '0-9')
+	case "$_pps:$(_vidpid_for "$_HLP")" in
+		ppp_connected:19d2:0581|ppp_connected:19d2:0536)
+			if [ -z "$_zct" ] || [ -z "$_zrx" ] || [ -z "$_ztx" ]; then
+				_zstats=$(zx_wan_stats "$_HLP")
+				IFS='|' read -r _zsec _zdown _zup <<-EOF
+					$_zstats
+				EOF
+				_zct=${_zct:-$_zsec}
+				_zrx=${_zrx:-$_zdown}
+				_ztx=${_ztx:-$_zup}
+			fi ;;
+	esac
 	if [ -n "$_zct" ] && [ "$_pps" = ppp_connected ]; then
 		printf '"conn_time":"%s","conn_time_sec":"%s",' "$(printf "%dd, %02d:%02d:%02d" \
 			$(( _zct / 86400 )) $(( _zct / 3600 % 24 )) $(( _zct / 60 % 60 )) $(( _zct % 60 )))" "$_zct"
 	fi
-	_zrx=$(_zj "$_r" realtime_rx_bytes | tr -cd '0-9')
-	_ztx=$(_zj "$_r" realtime_tx_bytes | tr -cd '0-9')
 	[ -n "$_zrx$_ztx" ] && printf '"rx":"%s","tx":"%s",' "$(_human "$_zrx")" "$(_human "$_ztx")"
+	[ -n "$_zrx" ] && printf '"rx_bytes":"%s",' "$_zrx"
+	[ -n "$_ztx" ] && printf '"tx_bytes":"%s",' "$_ztx"
 	printf '"conn_status":"%s"' "$_pps"
 	printf '}\n'
 }
@@ -2237,11 +2251,13 @@ hl_setbands() {
 	_cur=$(api_get /api/net/net-mode "$2")
 	_nm=$(printf '%s' "$_cur" | xval NetworkMode)
 	[ -n "$_nm" ] || _nm="03"
+	# Changing LTE alone must not undo the current GSM/UMTS selection.
+	_nb=$(printf '%s' "$_cur" | xval NetworkBand)
+	case "$_nb" in ''|*[!0-9A-Fa-f]*) _nb="3FFFFFFF" ;; esac
 	if [ "$1" = "default" ] || [ -z "$1" ]; then
-		_lte=$(_hl_lte_allval "$2"); _nb="3FFFFFFF"
+		_lte=$(_hl_lte_allval "$2")
 	else
 		_lte=$(_bands_to_mask "$1") || { echo '{"success":false,"error":"bad band"}'; return 1; }
-		_nb="3FFFFFFF"
 		[ "$_lte" = "0" ] && return 1
 	fi
 	_r=$(api_post /api/net/net-mode \
@@ -2701,6 +2717,26 @@ mtk_temps() {
 		_mt_o=$(cat "$_mt_f")
 	fi
 	printf '%s' "$_mt_o"
+}
+
+# Some ZX297520 firmwares omit realtime_* from goform. Read the mobile
+# interface on the stick in one call. Host USB counters include panel traffic.
+zx_wan_stats() {
+	_zw_s=$(cat "/sys/bus/usb/devices/$1/serial" 2>/dev/null)
+	[ -n "$_zw_s" ] && command -v adb >/dev/null 2>&1 || return 1
+	_adb_foreign "$_zw_s" && return 1
+	case "$(_adb_to 4 devices)" in *"$_zw_s	device"*) ;; *) return 1 ;; esac
+	_adb_to 4 -s "$_zw_s" shell '
+		n=$(nv get default_wan_name 2>/dev/null)
+		case "$n" in ""|*[!A-Za-z0-9_.-]*) n=wan1 ;; esac
+		dir=/sys/class/net/$n/statistics
+		printf "%s|%s|%s\n" "$(nv get realtime_time 2>/dev/null)" \
+			"$(cat "$dir/rx_bytes" 2>/dev/null)" "$(cat "$dir/tx_bytes" 2>/dev/null)"
+	' | tr -d '\r' | awk -F'|' 'NF == 3 {
+		if ($1 ~ /^[0-9]+$/ && length($1) <= 9) printf "%.0f", $1
+		printf "|%s|%s\n", ($2 ~ /^[0-9]+$/ ? $2 : ""), ($3 ~ /^[0-9]+$/ ? $3 : "")
+		exit
+	}'
 }
 
 # WAN address of a ZX297520 stick over ADB: some firmwares (GW510-U) keep wan_ipaddr at 0.0.0.0
