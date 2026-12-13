@@ -1012,9 +1012,17 @@ if [ -n "$_bs_am" ] &&
 			_bands_flush
 			echo ok ;;
 		setall)
-			[ -z "$_SA_LTE" ] || _sa_fail_add lte unsupported ""
 			[ -z "$_SA_2G" ] || _sa_fail_add 2g unsupported ""
-			[ -z "$_SA_3G" ] || _sa_fail_add 3g unsupported ""
+			if [ -n "$_SA_LTE$_SA_3G" ]; then
+				if "$_bs_openstick" "$_bs_am" setbands "$_SA_LTE" "$_SA_3G" >/dev/null; then
+					[ -z "$_SA_LTE" ] || _SA_OKJ="${_SA_OKJ}${_SA_OKJ:+,}\"lte\""
+					[ -z "$_SA_3G" ] || _SA_OKJ="${_SA_OKJ}${_SA_OKJ:+,}\"3g\""
+					_bands_flush
+				else
+					[ -z "$_SA_LTE" ] || _sa_fail_add lte rejected ""
+					[ -z "$_SA_3G" ] || _sa_fail_add 3g rejected ""
+				fi
+			fi
 			[ -z "$_SA_NSA" ] || _sa_fail_add nsa unsupported ""
 			[ -z "$_SA_SA" ] || _sa_fail_add sa unsupported ""
 			if [ -n "$_SA_MODE" ]; then

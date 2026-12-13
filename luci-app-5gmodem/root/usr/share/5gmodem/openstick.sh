@@ -24,6 +24,9 @@ fi
 gateway=$(jsonfilter -s "$status" -e '@.route[@.target="0.0.0.0"].nexthop' | head -1)
 case "$gateway" in ''|*[!0-9.]*|0.0.0.0) exit 1 ;; esac
 ipaddr=$(jsonfilter -s "$status" -e '@["ipv4-address"][0].address')
+ipaddr6=$(ip -6 addr show dev "$net" scope global 2>/dev/null | awk '/inet6 /{print $2}' | cut -d/ -f1 | head -1)
+[ -n "$ipaddr6" ] || ipaddr6=$(jsonfilter -s "$status" -e '@["ipv6-address"][0].address' 2>/dev/null)
+[ -n "$ipaddr6" ] || ipaddr6=$(ubus call "network.interface.${iface}6" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)
 [ -n "$ipaddr" ] || exit 1
 
 login=$(uci -q get "5gmodem.$sec.web_user")
@@ -105,7 +108,15 @@ modem_status() {
 
 case "$action" in
 	snapshot|bands)
-		modem_status && ucode "$RES/openstick-api.uc" "$action" "" "$path" "$iface" "$net" "$gateway" "$ipaddr" < "$base/status" ;;
+		modem_status && ucode "$RES/openstick-api.uc" "$action" "" "$path" "$iface" "$net" "$gateway" "$ipaddr" "$ipaddr6" < "$base/status" ;;
+	setbands)
+		rm -f "$base/stamp"
+		json_init
+		[ -z "$3" ] || json_add_string lte "$3"
+		[ -z "$4" ] || json_add_string 3g "$4"
+		request POST bands "$(json_dump)" 25 || exit 1
+		rm -f "$base/stamp"
+		echo ok ;;
 	setmode)
 		case "$3" in 1) mode=auto ;; 8) mode=2g ;; 2) mode=3g ;; 4) mode=4g ;; *) exit 1 ;; esac
 		rm -f "$base/stamp"
