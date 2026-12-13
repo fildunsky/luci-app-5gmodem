@@ -7808,3 +7808,15 @@ msgstr "Tên người dùng"
 
 msgid "No AT port in the current USB mode."
 msgstr "Chế độ USB hiện tại không có cổng AT."
+
+msgid "The modem is still applying the previous change."
+msgstr "Modem vẫn đang áp dụng thay đổi trước đó."
+
+msgid "The modem did not confirm the network mode change."
+msgstr "Modem chưa xác nhận thay đổi chế độ mạng."
+
+msgid "The modem did not confirm the cell lock change."
+msgstr "Modem chưa xác nhận thay đổi khóa ô di động."
+
+msgid "Saved lock (unconfirmed): %s"
+msgstr "Khóa đã lưu (chưa xác nhận): %s"

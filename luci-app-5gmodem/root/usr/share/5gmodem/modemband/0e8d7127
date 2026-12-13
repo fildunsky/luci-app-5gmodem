@@ -59,16 +59,18 @@ set5gmode() {
 	_fm350_reapply_bands
 }
 
+_CELLLOCK_CYCLE=1
 setcelllock() {
+	local rc=0
 	case "$1" in
 		off)
 			_fibocom_band_at "AT+CFUN=4" >/dev/null 2>&1
 			sleep 2
-			_fibocom_band_at "AT+EMMCHLCK=0" >/dev/null 2>&1
+			_fibocom_band_at "AT+EMMCHLCK=0" >/dev/null 2>&1 || rc=1
 			sleep 1
 			_fibocom_band_at "AT+CFUN=1" >/dev/null 2>&1
 			sleep 8
-			_fm350_reapply_bands
+			_fm350_reapply_bands || :
 			;;
 		arfcn|cell)
 			_AR="$2"; _PC="$3"
@@ -78,14 +80,15 @@ setcelllock() {
 			_fibocom_band_at "AT+EMMCHLCK=0" >/dev/null 2>&1
 			sleep 1
 			if [ "$1" = "cell" ] && [ -n "$_PC" ]; then
-				_fibocom_band_at "AT+EMMCHLCK=1,7,0,$_AR,$_PC,3" >/dev/null 2>&1
+				_fibocom_band_at "AT+EMMCHLCK=1,7,0,$_AR,$_PC,3" >/dev/null 2>&1 || rc=1
 			else
-				_fibocom_band_at "AT+EMMCHLCK=1,7,0,$_AR,,3" >/dev/null 2>&1
+				_fibocom_band_at "AT+EMMCHLCK=1,7,0,$_AR,,3" >/dev/null 2>&1 || rc=1
 			fi
 			sleep 1
 			_fibocom_band_at "AT+CFUN=1" >/dev/null 2>&1
 			sleep 8
-			_fm350_reapply_bands
+			_fm350_reapply_bands || :
 			;;
 	esac
+	return "$rc"
 }

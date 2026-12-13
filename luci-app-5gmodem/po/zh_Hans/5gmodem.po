@@ -7808,3 +7808,15 @@ msgstr "用户名"
 
 msgid "No AT port in the current USB mode."
 msgstr "当前 USB 模式没有 AT 端口。"
+
+msgid "The modem is still applying the previous change."
+msgstr "调制解调器仍在应用上一次更改。"
+
+msgid "The modem did not confirm the network mode change."
+msgstr "调制解调器未确认网络模式更改。"
+
+msgid "The modem did not confirm the cell lock change."
+msgstr "调制解调器未确认小区锁定更改。"
+
+msgid "Saved lock (unconfirmed): %s"
+msgstr "已保存的锁定（未确认）：%s"

@@ -10,7 +10,9 @@ const sharedCard = fs.readFileSync(path.join(dir, 'networkcard.js'), 'utf8');
 // The frequency block and its polling are no longer switched off for Android phones.
 assert.match(detail, /_freq\.style\.display = _remote \? 'none' : ''/);
 assert.doesNotMatch(detail, /if \(json\.backend !== 'android'\) \{ bandsui\.pollTick\(\); \}/);
-assert.match(detail, /freqBlk\.style\.display = \(json\.backend === 'router' \|\|/);
+const freqCondition = detail.match(/freqBlk\.style\.display = (.*) \? 'none' : '';/)[1];
+assert.equal(!!vm.runInNewContext(freqCondition, { json: { backend: 'android' }, isHilink: false }), false);
+assert.equal(!!vm.runInNewContext(freqCondition, { json: { backend: 'router' }, isHilink: false }), true);
 // The phone has no modem restart: that block stays hidden.
 assert.match(detail, /_rbb\.style\.display = \(_remote \|\| json\.backend === 'android'\) \? 'none' : ''/);
 

@@ -21,6 +21,104 @@ _qnw_write() {
 	return 1
 }
 
+_qnw_list_bands() {
+	local reply
+	[ "${_PORT_OK:-1}" = 1 ] || return 1
+	[ -n "$_DEVICE" ] && [ -e "$_DEVICE" ] || return 1
+	reply=$(at_query "$_DEVICE" "AT+QNWPREFCFG=$2" 2>/dev/null) || return 1
+	printf '%s\n' "$reply" | tr '\r' '\n' | awk -F, -v key="$1" '
+		$1 ~ /^\+QNWPREFCFG:[[:space:]]*"/ && NF == 2 {
+			sub(/^\+QNWPREFCFG:[[:space:]]*/, "", $1)
+			sub(/[[:space:]]+$/, "", $1)
+			if ($1 != "\"" key "\"") next
+			if ($2 ~ /^[[:space:]]*\([^()]*\)[[:space:]]*$/) {
+				sub(/^[[:space:]]*\(/, "", $2)
+				sub(/\)[[:space:]]*$/, "", $2)
+			}
+			sub(/^[[:space:]]+/, "", $2)
+			sub(/[[:space:]]+$/, "", $2)
+			gsub(/[[:space:]]*:[[:space:]]*/, ":", $2)
+			if ($2 !~ /^(0|[1-9][0-9]*(:[1-9][0-9]*)*)$/) exit 1
+			count = split($2, bands, ":")
+			for (i = 1; i <= count; i++)
+				if (bands[i] > 512) exit
+			for (i = 1; i <= count; i++) print bands[i]
+			exit
+		}' | sort -nu | xargs
+}
+
+_qnw_list_supported() {
+	local bands
+	[ "${_PORT_OK:-1}" = 1 ] || return 1
+	# RG50xQ/RM5xxQ report multiple keys in one reply. Other firmware lists
+	# numeric capabilities in the test command. Never infer them from a mask.
+	if [ "$1" = gw_band ] && [ "${_QNW_ZERO_RESET:-0}" != 1 ]; then
+		bands=$(_qnw_list_bands "$1" '"ue_capability_band"') || bands=
+	fi
+	[ -n "$bands" ] || bands=$(_qnw_list_bands "$1" '?') || bands=
+	if [ "$1" = gw_band ] && [ -z "$bands" ]; then bands="${_DEFAULT_3G_BANDS:-}"; fi
+	case "$bands" in ''|0) return 1 ;; esac
+	printf '%s\n' "$bands"
+}
+
+_qnw_list_current() {
+	local bands
+	bands=$(_qnw_list_bands "$1" "\"$1\"") || return 1
+	[ -n "$bands" ] || return 1
+	if [ "$bands" = 0 ]; then _qnw_list_supported "$1"; else printf '%s\n' "$bands"; fi
+}
+
+_qnw_list_write() {
+	local key="$1" bands="$2" supported wanted current band
+	if [ "$bands" = default ] && [ "${_QNW_ZERO_RESET:-0}" = 1 ]; then
+		wanted=0
+	else
+		supported=$(_qnw_list_supported "$key") || return 1
+		[ "$bands" = default ] && bands="$supported"
+		case "$bands" in ''|*[!0-9\ ]*) return 1 ;; esac
+		for band in $bands; do
+			case " $supported " in *" $band "*) ;; *) return 1 ;; esac
+		done
+		wanted=$(printf '%s\n' "$bands" | awk '{ for (i = 1; i <= NF; i++) print $i }' | sort -nu | xargs | tr ' ' ':')
+		[ -n "$wanted" ] || return 1
+	fi
+	current=$(_qnw_list_bands "$key" "\"$key\"") || return 1
+	[ -n "$current" ] || return 1
+	if [ "$key" = gw_band ] && [ "$wanted" != 0 ]; then
+		_qnw_3g_valid "$supported" "$current" || return 1
+	fi
+	[ "${current// /:}" != "$wanted" ] || return 0
+	at_query "$_DEVICE" "AT+QNWPREFCFG=\"$key\",$wanted" >/dev/null 2>&1 || return 1
+	current=$(_qnw_list_bands "$key" "\"$key\"") || return 1
+	[ "${current// /:}" = "$wanted" ] && return 0
+	[ "$wanted" = 0 ] && [ -n "$current" ] && [ "$current" = "$(_qnw_list_supported "$key")" ]
+}
+
+_qnw_3g_valid() {
+	local band
+	case "$2" in
+		'') return 1 ;;
+		0) [ "${_QNW_ZERO_RESET:-0}" = 1 ]; return ;;
+	esac
+	for band in $2; do
+		case " $1 " in *" $band "*) ;; *) return 1 ;; esac
+	done
+}
+
+bands3g_style() { echo "mask"; }
+# The JSON renderer consumes both lists from the same probe.
+bands3g_snapshot() {
+	_B3_SUPPORTED=$(_qnw_list_supported gw_band) || return 1
+	_B3_ENABLED=$(_qnw_list_bands gw_band '"gw_band"') || return 1
+	_qnw_3g_valid "$_B3_SUPPORTED" "$_B3_ENABLED" || return 1
+	[ "$_B3_ENABLED" != 0 ] || _B3_ENABLED="$_B3_SUPPORTED"
+}
+getsupportedbands3g() {
+	bands3g_snapshot && printf '%s\n' "$_B3_SUPPORTED"
+}
+getbands3g() { _qnw_list_current gw_band; }
+setbands3g() { _qnw_list_write gw_band "$1"; }
+
 getsupportedbands() {
 	echo "$_DEFAULT_LTE_BANDS"
 }
@@ -96,6 +194,7 @@ setbands5gsa() {
 	_qnw_write nr5g_band "$T"
 }
 
+_CELLLOCK_READBACK=1
 getcelllock() {
 	_gcl_o=$(sms_tool -d $_DEVICE at "at+qnwlock=\"common/4g\"" 2>/dev/null | tr -d '\r' \
 		| sed -n 's/^+QNWLOCK: *"common\/4g", *//p' | head -1)
@@ -107,8 +206,8 @@ getcelllock() {
 	esac
 	_gcl_ar=$(echo "$_gcl_o" | awk -F, '{gsub(/ /,"",$2); print $2}')
 	_gcl_pc=$(echo "$_gcl_o" | awk -F, '{gsub(/ /,"",$3); print $3}')
-	case "$_gcl_ar" in ''|*[!0-9]*) echo "off"; return ;; esac
-	case "$_gcl_pc" in ''|*[!0-9]*) echo "off"; return ;; esac
+	case "$_gcl_ar" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
+	case "$_gcl_pc" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
 	echo "cell $_gcl_ar $_gcl_pc"
 }
 
@@ -126,7 +225,7 @@ setcelllock() {
 			echo "Unsupported"; return 1 ;;
 		*) return 1 ;;
 	esac
-	# sms_tool prints no ERROR line: a rejected command and a dead port both show only in the exit code
+	case "$_scl_o" in *ERROR*) _scl_rc=1 ;; esac
 	if [ "$_scl_rc" != 0 ]; then
 		logger -t 5gmodem "celllock: QNWLOCK failed (sms_tool exit $_scl_rc): $(echo "$_scl_o" | tr -d '\r' | tr '\n' ' ' | head -c 120)"
 		echo "Unsupported"; return 1
@@ -163,5 +262,7 @@ getmode() {
 setmode() {
 	_sm_w=$(_qmode_word "$1")
 	[ -n "$_sm_w" ] || { echo "ERROR: bad mode"; return 1; }
-	sms_tool -d $_DEVICE at "at+qnwprefcfg=\"mode_pref\",$_sm_w"
+	local reply
+	reply=$(sms_tool -d "$_DEVICE" at "at+qnwprefcfg=\"mode_pref\",$_sm_w" 2>&1) || return 1
+	case "$reply" in *ERROR*|*"No response"*) return 1 ;; esac
 }

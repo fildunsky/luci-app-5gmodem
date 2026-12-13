@@ -34,7 +34,7 @@ for _fa in "$@"; do
 done
 
 case "$1" in
-	json|jsonrefresh|mgmtinfo|mgmtjson|nratjson|getmode|getsupportedmodes|getcelllock|applyresult|txpowerjson)
+	json|jsonrefresh|mgmtinfo|mgmtjson|nratjson|getmode|getsupportedmodes|getcelllock|getcelllock5g|applyresult|txpowerjson)
 		case "$2" in
 			'') : ;;
 			*[!0-9A-Za-z.:_-]*) : ;;   # letters too: SoC and PCI modem paths (ccci, *.remoteproc, hex)
@@ -557,7 +557,7 @@ set5gmode() {
 
 _celllock_effective() {
 	_cle_now=$(getcelllock)
-	[ "$_cle_now" = "off" ] || { printf '%s\n' "$_cle_now"; return 0; }
+	[ "$_CELLLOCK_READBACK" != 1 ] && [ "$_cle_now" = "off" ] || { printf '%s\n' "$_cle_now"; return 0; }
 	_cle_sec=$(active_modem | sed 's/[^A-Za-z0-9]/_/g')
 	[ -n "$_cle_sec" ] || { printf '%s\n' "$_cle_now"; return 0; }
 	case "$(uci -q get "5gmodem.m_$_cle_sec.celllock")" in
@@ -568,6 +568,41 @@ _celllock_effective() {
 		return 0
 	fi
 	printf '%s\n' "$_cle_now"
+}
+
+_celllock_write() {
+	local reply rc wanted actual
+	case "$1" in
+		off) wanted=off ;;
+		cell) wanted="cell $2 $3" ;;
+		arfcn) wanted="arfcn $2" ;;
+		*) return 1 ;;
+	esac
+	reply=$(setcelllock "$@" 2>/dev/null)
+	rc=$?
+	_bands_flush
+	case "$reply" in *Unsupported*|*ERROR*) rc=1 ;; esac
+	if [ "$rc" != 0 ]; then
+		logger -t 5gmodem "celllock: write failed, keeping previous choice"
+		return 1
+	fi
+	if [ "$_CELLLOCK_READBACK" = 1 ]; then
+		actual=$(getcelllock 2>/dev/null)
+		if [ "$actual" != "$wanted" ]; then
+			logger -t 5gmodem "celllock: modem did not confirm the requested lock"
+			# The radio can be temporarily unavailable after an accepted write.
+			# Allow recovery, but never save the request as an active lock.
+			case "$actual" in ''|Unsupported) return 0 ;; *) return 1 ;; esac
+		fi
+	fi
+	[ -n "$_bs_am" ] || return 0
+	if [ "$wanted" = off ]; then
+		uci -q delete "5gmodem.$_bs_sec.celllock" 2>/dev/null
+	else
+		uci -q set "5gmodem.$_bs_sec.celllock=$wanted"
+	fi
+	uci -q commit 5gmodem
+	return 0
 }
 
 _celllock_remembered() {
@@ -584,28 +619,85 @@ _live_or_unsupported() {
 	if [ "$_PORT_OK" = "1" ]; then "$@"; else echo "Unsupported"; fi
 }
 
-_ri_cereg() {
-	if command -v at_query >/dev/null 2>&1; then
-		at_query "$_DEVICE" "AT+CEREG?" 5 3 2>/dev/null
-	else
-		sms_tool -d "$_DEVICE" at "AT+CEREG?" 2>/dev/null
-	fi
+# Claim the reconnect while the write still holds the AT lock. A later write
+# to the same modem supersedes a worker waiting for registration.
+_ri_claim() {
+	[ -n "$_bs_am" ] || return 1
+	_ri_token="/tmp/5gmodem/reconnect.$_bs_sec"
+	read -r _ri_owner _ < /proc/self/stat
+	printf '%s\n' "$_ri_owner" > "$_ri_token" || return 1
+	_ri_if=$(uci -q get "5gmodem.$_bs_sec.network")
+	case "$_ri_if" in ''|*[!A-Za-z0-9_-]*) _ri_if=""; return 1 ;; esac
+	: > "/tmp/5gmodem/bandrestore_$_ri_if" 2>/dev/null
 }
 
+_ri_current() {
+	local owner
+	read -r owner < "$_ri_token" && [ "$owner" = "$_ri_owner" ]
+}
+
+_ri_bound() {
+	local path
+	[ "$(uci -q get "5gmodem.$_bs_sec.network")" = "$_ri_if" ] || return 1
+	path=$(uci -q get "network.$_ri_if.modem_path")
+	[ -z "$path" ] || [ "$path" = "$_bs_am" ]
+}
+
+# Numeric mode IDs are profile-specific (e.g. 4 can mean NR or UMTS+LTE).
+_ri_domains() {
+	local entry label modes
+	modes=$(getsupportedmodes 2>/dev/null)
+	for entry in $modes; do
+		[ "${entry%%:*}" = "$1" ] && label=${entry#*:}
+	done
+	case "$label" in
+		2G|3G|2G+3G) echo CGREG ;;
+		4G) echo CEREG ;;
+		5G) echo C5GREG ;;
+		4G+5G) echo 'CEREG C5GREG' ;;
+		*)
+			case "$label" in ''|Auto) label="$modes" ;; esac
+			local domains=CEREG
+			case "$label" in *3G*|*2G*) domains="$domains CGREG" ;; esac
+			case "$label" in *5G*) domains="$domains C5GREG" ;; esac
+			echo "$domains" ;;
+	esac
+}
+
+_ri_registered() {
+	local domain reply
+	for domain in $_ri_checks; do
+		_ri_current || return 1
+		reply=$(at_query "$_DEVICE" "AT+$domain?" 5 3 2>/dev/null) || return 1
+		# A query reports <n>,<stat>. Ignore echoes, unrelated URCs and 10/11.
+		printf '%s\n' "$reply" | tr -d '\r' | grep -Eq "^\\+$domain:[[:space:]]*[0-9]+,[[:space:]]*[15]([[:space:]]*,|[[:space:]]*$)" && return 0
+	done
+	return 1
+}
+
+_ri_cycle() (
+	# If another worker already started teardown it will also bring the link
+	# back. Never leave it down when another request arrives during the pause.
+	flock -n 6 || return 0
+	_ri_bound && _ri_current || return 0
+	ubus call "network.interface.$_ri_if" down >/dev/null 2>&1
+	sleep 3
+	_ri_bound || return 0
+	[ "$(uci -q get "network.$_ri_if.auto")" = 0 ] && return 0
+	ubus call "network.interface.$_ri_if" up >/dev/null 2>&1 || ifup "$_ri_if" >/dev/null 2>&1
+)
+
 _reconnect_iface() {
-	_ri_sec=$(active_modem | sed 's/[^A-Za-z0-9]/_/g')
-	[ -n "$_ri_sec" ] || return
-	_ri_if=$(uci -q get "5gmodem.m_$_ri_sec.network")
-	[ -n "$_ri_if" ] || return
-	: > "/tmp/5gmodem/bandrestore_$_ri_if" 2>/dev/null
+	[ -n "$_ri_token" ] || _ri_claim
+	[ -z "$_AT_LOCK_HELD" ] || at_unlock
+	[ -n "$_ri_if" ] && _ri_current || return 0
+	_ri_checks=${1:-$(_ri_domains "$_ri_mode")}
 	_ri_n=0
 	_ri_t0=$(cut -d. -f1 /proc/uptime 2>/dev/null)
 	case "$_ri_t0" in ''|*[!0-9]*) _ri_t0=0 ;; esac
 	while [ "$_ri_n" -lt 40 ]; do
-		case "$(_ri_cereg | tr -d '\r' \
-			| sed -n 's/^+CEREG: *[0-9]*, *\([0-9]*\).*/\1/p' | head -1)" in
-			1|5) break ;;
-		esac
+		_ri_registered && break
+		_ri_current || return 0
 		sleep 2
 		_ri_n=$((_ri_n + 1))
 		_ri_t1=$(cut -d. -f1 /proc/uptime 2>/dev/null)
@@ -613,11 +705,11 @@ _reconnect_iface() {
 		[ "$((_ri_t1 - _ri_t0))" -ge 80 ] && break
 	done
 	# targeted down+up instead of ifup: see docs/subsystems/bands.md#reconnect-after-a-radio-cycle
-	ubus call "network.interface.$_ri_if" down >/dev/null 2>&1
-	sleep 3
-	# not for an interface the user switched off (mobile data off, airplane mode)
-	[ "$(uci -q get "network.$_ri_if.auto")" = 0 ] && return 0
-	ubus call "network.interface.$_ri_if" up >/dev/null 2>&1 || ifup "$_ri_if" >/dev/null 2>&1
+	_ri_cycle 6>"/tmp/5gmodem/reconnect.$_bs_sec.lock"
+	if [ "$_ri_n" -gt 0 ] && [ "$1" = CEREG ] && _ri_current; then
+		AT_QUERY_RAW=1 at_query "$_DEVICE" AT 3 2 2>/dev/null | grep -qw OK ||
+			logger -t 5gmodem "cell-lock: no AT response after locking, check the modem if it does not recover"
+	fi
 }
 
 _bands_live() {
@@ -628,11 +720,12 @@ _bands_kick() {
 }
 _bands_after_write() {
 	_bands_kick
-	case "$_BANDS_APPLY_LIVE" in
-		1)         return 0 ;;
-		reconnect) _reconnect_iface ;;
-		*)         /usr/share/5gmodem/reboot_modem.sh soft ${BANDS_ACTIVE_MODEM:+"for=$BANDS_ACTIVE_MODEM"} ;;
-	esac
+	if [ "$_BANDS_APPLY_LIVE" = reconnect ]; then
+		_reconnect_iface
+		return
+	fi
+	[ -z "$_AT_LOCK_HELD" ] || at_unlock
+	[ "$_BANDS_APPLY_LIVE" = 1 ] || /usr/share/5gmodem/reboot_modem.sh soft ${BANDS_ACTIVE_MODEM:+"for=$BANDS_ACTIVE_MODEM"}
 }
 _bands_flush() {
 	rm -f /tmp/5gmodem/bands_* 2>/dev/null
@@ -695,13 +788,14 @@ _bands_set_bg() {
 	_sbg_qmi=$?
 	[ "$_sbg_qmi" = 2 ] || return "$_sbg_qmi"
 	(
+		BANDS_ACTIVE_MODEM="$_bs_am"
 		_sbg_how="$1"; shift
 		case "$_sbg_how" in
 			band)      _band_write "$@" || _bands_same_now "$@" || _unpersist_bands ;;
-			after)     "$@" && { _bands_flush; at_unlock; _bands_after_write; } ;;
-			mode)      "$@" && { _persist_mode "$2"; _bands_flush; at_unlock; _bands_after_write; } ;;
-			reconnect) "$@"; _bands_flush; at_unlock; _reconnect_iface ;;
-			ulca)      "$@" && { _persist_ulca 1; _cfun_cycle; _bands_flush; at_unlock; _reconnect_iface; } ;;
+			after)     "$@" && { _bands_flush; _bands_after_write; } ;;
+			mode)      "$@" && { _ri_mode="$2"; _persist_mode "$2"; _bands_flush; _bands_after_write; } ;;
+			reconnect) "$@"; _bands_flush; _reconnect_iface ;;
+			ulca)      "$@" && { _persist_ulca 1; _cfun_cycle; _bands_flush; _reconnect_iface; } ;;
 			*)         "$@" ;;
 		esac
 		_bands_flush
@@ -1131,7 +1225,7 @@ case "$1:$2" in
 esac
 if [ -n "$_bs_at" ] && ! at_lock "$_bs_at" "$_bs_lock_wait" && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" != hilink ]; then
 	case "$1" in
-		mgmtinfo|getmode|getsupportedmodes|getcelllock|applyresult) : ;;
+		mgmtinfo|getsupportedmodes|applyresult) : ;;
 		restorebands)
 			case "$2" in prepare-fm350|retry-fm350) exit 4 ;; esac
 			at_lock "$_bs_at" 45 || logger -t 5gmodem "bands: port $_bs_at still busy, restoring bands without the queue" ;;
@@ -1427,8 +1521,11 @@ if [ -n "$_DEVICE" ] && [ "$_DEVICE" != "$_bs_at" ]; then
 		exit 4
 	fi
 	at_unlock
-	if ! at_lock "$_DEVICE" "$_bs_lock_wait" && [ "$1:$2" = restorebands:retry-fm350 ]; then
-		exit 4
+	if ! at_lock "$_DEVICE" "$_bs_lock_wait"; then
+		case "$1:$2" in
+			restorebands:retry-fm350) exit 4 ;;
+			getmode:*|getcelllock*:*|set*) echo "AT port $_DEVICE is busy, try again later"; exit 1 ;;
+		esac
 	fi
 fi
 
@@ -1637,8 +1734,8 @@ _mm_takeover_run() {
 	logger -t 5gmodem "band-set: MM takeover finished, $_mt_if is up"
 }
 
-_BW_TOK=/tmp/5gmodem/bandapply.tok
-_BW_PEND=/tmp/5gmodem/bandapply.pending
+_BW_TOK=/tmp/5gmodem/bandapply_$_bs_sec.tok
+_BW_PEND=/tmp/5gmodem/bandapply_$_bs_sec.pending
 _bw_serial_lock() {
 	_bsl_f=/var/lock/5gmodem_bandwrite.lock
 	[ -d /var/lock ] || _bsl_f=/tmp/5gmodem/bandwrite.lock
@@ -1677,6 +1774,10 @@ _band_write() {
 		rm -f "$_BW_PEND"
 		_bands_kick
 		return 0
+	fi
+	if [ "$_BANDS_APPLY_LIVE" = reconnect ]; then
+		_ri_mode=$(getmode 2>/dev/null)
+		_ri_claim
 	fi
 	at_unlock
 	sleep 5
@@ -1939,7 +2040,7 @@ case $1 in
 		fi
 		_needs_mm_takeover && _SA_TAKEOVER=1
 		_sa_res_write running
-		( _SA_RAN=""
+		( BANDS_ACTIVE_MODEM="$_bs_am"; _SA_RAN=""
 		  _band_write _sa_apply "mode=$_SA_MODE lte=$_SA_LTE nsa=$_SA_NSA sa=$_SA_SA 3g=$_SA_3G 2g=$_SA_2G"
 		  if [ -z "$_SA_RAN" ]; then
 			for _sa_w in "mode:$_SA_MODE" "lte:$_SA_LTE" "nsa:$_SA_NSA" "sa:$_SA_SA" "3g:$_SA_3G" "2g:$_SA_2G"; do
@@ -2269,14 +2370,10 @@ case $1 in
 		;;
 	"setcelllock5g")
 		if [ -n "$2" ]; then
-			( _cl5_out=$(setcelllock5g "$2" "$3" "$4" 2>/dev/null)
-			  case "$_cl5_out" in
-				*Unsupported*)
-					logger -t 5gmodem "celllock5g: this modem profile cannot write a 5G cell lock - nothing was sent"
-					exit 0 ;;
-			  esac
+			( _cl5_out=$(setcelllock5g "$2" "$3" "$4" 2>/dev/null) || exit 1
+			  case "$_cl5_out" in *Unsupported*|*ERROR*) exit 1 ;; esac
 			  _bands_flush
-			  _reconnect_iface
+			  _reconnect_iface "C5GREG CEREG"
 			  _bands_flush
 			) >/dev/null 2>&1 </dev/null &
 		fi
@@ -2286,34 +2383,10 @@ case $1 in
 		;;
 	"setcelllock")
 		if [ -n "$2" ]; then
-			_cl_sec=$(active_modem | sed 's/[^A-Za-z0-9]/_/g')
-			if [ -n "$_cl_sec" ]; then
-				_cl_sec="m_$_cl_sec"
-				case "$2" in
-					off) uci -q delete "5gmodem.$_cl_sec.celllock" 2>/dev/null ;;
-					*)   uci -q set "5gmodem.$_cl_sec.celllock=$2 $3 $4" ;;
-				esac
-				uci -q commit 5gmodem
-			fi
-			( _cl_out=$(setcelllock "$2" "$3" "$4" 2>/dev/null)
-			  _bands_flush
-			  case "$_cl_out" in
-				*Unsupported*)
-					[ -n "$_cl_sec" ] && { uci -q delete "5gmodem.$_cl_sec.celllock"; uci -q commit 5gmodem; }
-					logger -t 5gmodem "celllock: this modem profile cannot write a cell lock - the choice was not remembered"
-					exit 0 ;;
-			  esac
-			  _reconnect_iface
-			  _cl_at=$(uci -q get "5gmodem.$_cl_sec.at_port")
-			  [ -n "$_cl_at" ] || ! _sel_is_active || _cl_at=$(/usr/share/5gmodem/detect.sh 2>/dev/null)
-			  if [ -n "$_cl_at" ] && [ -e "$_cl_at" ]; then
-				_cl_ok=0
-				for _cl_i in 1 2 3 4 5 6; do
-					sleep 5
-					sms_tool -d "$_cl_at" at "AT" 2>/dev/null | grep -qi "OK" && { _cl_ok=1; break; }
-				done
-				[ "$_cl_ok" = 0 ] && logger -t 5gmodem "cell-lock: modem stopped answering AT after locking - power-cycle it from Frequency management if it does not recover"
-			  fi
+			( BANDS_ACTIVE_MODEM="$_bs_am"
+			  # Some profiles always cycle CFUN, even when the lock was rejected.
+			  _celllock_write "$2" "$3" "$4" || [ "$_CELLLOCK_CYCLE" = 1 ] || exit 1
+			  if [ "$2" = off ]; then _reconnect_iface; else _reconnect_iface CEREG; fi
 			  _bands_flush
 			) >/dev/null 2>&1 </dev/null &
 		fi
@@ -2402,7 +2475,11 @@ case $1 in
 		fi
 		json_close_array
 
-		T3=$(getsupportedbands3g)
+		if command -v bands3g_snapshot >/dev/null 2>&1; then
+			if bands3g_snapshot; then T3="$_B3_SUPPORTED"; else T3=""; fi
+		else
+			T3=$(getsupportedbands3g)
+		fi
 		if [ -n "$T3" ] && [ "x$T3" != "xUnsupported" ]; then
 			if [ "$(bands3g_style)" = "mask" ]; then
 				json_add_array supported3g
@@ -2415,7 +2492,7 @@ case $1 in
 				json_close_array
 				json_add_array enabled3g
 				if [ "$_PORT_OK" = "1" ]; then
-					for BAND in $(getbands3g); do
+					for BAND in ${_B3_ENABLED:-$(getbands3g)}; do
 						case "$BAND" in ''|*[!0-9]*) continue ;; esac
 						json_add_int "" "$BAND"
 					done

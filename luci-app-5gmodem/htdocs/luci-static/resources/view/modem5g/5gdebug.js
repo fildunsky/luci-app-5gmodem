@@ -242,7 +242,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40120, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40121, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -338,9 +338,8 @@ return view.extend({
 			var out = [];
 			if (p.celllock) {
 				var cl = String(p.celllock).split(' ');
-				out.push({ txt: cl[0] === 'cell'
-					? _('locked to cell %s/%s').format(cl[1], cl[2])
-					: _('locked to frequency %s').format(cl[1]), cls: 'bad' });
+				out.push({ txt: _('Saved lock (unconfirmed): %s').format('EARFCN ' + cl[1] +
+					(cl[0] === 'cell' ? ', PCI ' + cl[2] : '')), cls: 'warn' });
 			}
 			var isMM = mutil.isMMProto(p.proto);
 			if (p.mm_exclude === '0' && !isMM && p.proto) {

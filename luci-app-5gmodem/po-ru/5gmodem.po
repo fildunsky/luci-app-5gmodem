@@ -8093,3 +8093,15 @@ msgstr "Имя пользователя"
 
 msgid "No AT port in the current USB mode."
 msgstr "В текущем режиме USB нет AT-порта."
+
+msgid "The modem is still applying the previous change."
+msgstr "Модем ещё применяет предыдущее изменение."
+
+msgid "The modem did not confirm the network mode change."
+msgstr "Модем не подтвердил смену режима сети."
+
+msgid "The modem did not confirm the cell lock change."
+msgstr "Модем не подтвердил изменение фиксации соты."
+
+msgid "Saved lock (unconfirmed): %s"
+msgstr "Сохранённая фиксация (без подтверждения) — %s"

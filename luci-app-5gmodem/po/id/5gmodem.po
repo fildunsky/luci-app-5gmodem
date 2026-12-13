@@ -7808,3 +7808,15 @@ msgstr "Nama pengguna"
 
 msgid "No AT port in the current USB mode."
 msgstr "Tidak ada port AT dalam mode USB saat ini."
+
+msgid "The modem is still applying the previous change."
+msgstr "Modem masih menerapkan perubahan sebelumnya."
+
+msgid "The modem did not confirm the network mode change."
+msgstr "Modem tidak mengonfirmasi perubahan mode jaringan."
+
+msgid "The modem did not confirm the cell lock change."
+msgstr "Modem tidak mengonfirmasi perubahan penguncian sel."
+
+msgid "Saved lock (unconfirmed): %s"
+msgstr "Penguncian tersimpan (belum dikonfirmasi): %s"

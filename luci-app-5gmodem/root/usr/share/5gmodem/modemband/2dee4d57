@@ -60,6 +60,7 @@ getcelllock() {
 	fi
 }
 
+_CELLLOCK_CYCLE=1
 setcelllock() {
 	case "$1" in
 		off)

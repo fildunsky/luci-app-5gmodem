@@ -43,18 +43,31 @@ function _bandsOpActive() {
 	return _bandsAfterBusy && (Date.now() - _bandsOpAt) < 120000;
 }
 
+var _lockRequest = null;
+
 function _bandsOpStart(args, msg) {
-	if (_bandsOpActive()) { return false; }
+	if (_bandsOpActive()) {
+		ui.addNotification(null, E('p', _('The modem is still applying the previous change.')), 'info');
+		return false;
+	}
+	var request = _lockRequest = { path: _applyKeyNow() };
+	var lock = args[0] === 'setcelllock' || args[0] === 'setcelllock5g';
 	ctx.setModemBusy(msg);
 	_bandsAfterBusy = true;
 	_bandsOpAt = Date.now();
-	L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', args), {}).then(function(res) {
-		if (!res || typeof res.code !== 'number' || res.code === 0) { return; }
+	L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', args), null).then(function(res) {
+		if (_lockRequest !== request || request.path !== _applyKeyNow()) { return; }
+		if (res && res.code === 0) {
+			if (lock) {
+				_verifyRadio(request, args[0] === 'setcelllock' ? 'getcelllock' : 'getcelllock5g', args.slice(1).join(' '));
+			}
+			return;
+		}
 		_bandsAfterBusy = false;
-		if (args[0] === 'setcelllock') { _lockMem = null; }
 		ctx.clearModemBusy(true);
-		var why = String(res.stdout || res.stderr || '').trim();
-		ui.addNotification(null, E('p', [ _('Failed to set network mode') + (why ? ': ' + why : '') ]), 'error');
+		var why = String(res && (res.stdout || res.stderr) || '').trim();
+		var error = lock ? _('The modem did not confirm the cell lock change.') : _('Failed to set network mode');
+		ui.addNotification(null, E('p', [ error + (why ? ': ' + why : '') ]), 'error');
 	});
 	return true;
 }
@@ -211,7 +224,13 @@ function warmRenderBands() {
 	}
 	try {
 		if (c.t === 'mm') { applyMgmtMM(c.j); }
-		else if (c.t === 'vendor') { applyVendorJson(c.j); }
+		else if (c.t === 'vendor') {
+			// A browser snapshot cannot confirm that a lock survived a reboot.
+			if (/^(cell|arfcn) /.test(c.j.celllock || '') && !/ (readonly|remembered)$/.test(c.j.celllock)) {
+				c.j.celllock += ' remembered';
+			}
+			applyVendorJson(c.j);
+		}
 	} catch (e) {}
 }
 function _bandsRemember(t, j) {
@@ -533,10 +552,8 @@ function render5gMode(state) {
 }
 
 var _cellLockWritable = false;
-// Lock state for the Neighbour cells table: the last bands answer, else what this page just
-// sent (the bands block may be collapsed and never reload), else the uci stamp bands.sh keeps.
+// Only a modem reply can confirm the lock. UCI is a saved choice for recovery.
 var _cellLockState = null;
-var _lockMem = null;
 
 function _runBands(args, msg) {
 	return _bandsOpStart(args, msg);
@@ -544,20 +561,20 @@ function _runBands(args, msg) {
 
 function _parseLock(s) {
 	var p = String(s || '').split(' ');
-	if (p[0] === 'cell' && p[1]) { return { ear: p[1], pci: p[2] }; }
-	if (p[0] === 'arfcn' && p[1]) { return { ear: p[1], pci: null }; }
+	var saved = p[p.length - 1] === 'remembered';
+	if (p[0] === 'cell' && p[1]) { return { ear: p[1], pci: p[2], saved: saved }; }
+	if (p[0] === 'arfcn' && p[1]) { return { ear: p[1], pci: null, saved: saved }; }
 	return null;
 }
 
 function lockedCell() {
-	if (_lockMem !== null) { return _lockMem || null; }
 	if (_cellLockState !== null) { return _parseLock(_cellLockState); }
 	var st = '';
 	try {
 		var ap = (ctx.pagePath && ctx.pagePath()) || uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 		st = ap ? (uci.get('5gmodem', 'm_' + ap.replace(/[^A-Za-z0-9]/g, '_'), 'celllock') || '') : '';
 	} catch (e) {}
-	return _parseLock(st);
+	return _parseLock(st + ' remembered');
 }
 
 function lockCell(ear, pci) {
@@ -565,28 +582,23 @@ function lockCell(ear, pci) {
 		ui.addNotification(null, E('p', _('Cell EARFCN/PCI unknown yet - try again in a few seconds')), 'warning');
 		return;
 	}
-	if (_runBands([ 'setcelllock', 'cell', String(ear), String(pci) ],
-		_('Locking to cell EARFCN %s, PCI %s - the modem re-registers...').format(ear, pci))) {
-		_lockMem = { ear: String(ear), pci: String(pci) };
-	}
+	return _runBands([ 'setcelllock', 'cell', String(ear), String(pci) ],
+		_('Locking to cell EARFCN %s, PCI %s - the modem re-registers...').format(ear, pci));
 }
 
 function unlockCell() {
-	if (_runBands([ 'setcelllock', 'off' ],
-		_('Removing the lock - the modem restarts, connection drops for a while...'))) {
-		_lockMem = false;
-	}
+	return _runBands([ 'setcelllock', 'off' ],
+		_('Removing the lock - the modem restarts, connection drops for a while...'));
 }
 
 function renderCellLock(state) {
 	var _clp = String(state || '').split(' ');
 	_cellLockWritable = !!state && state !== 'Unsupported' && _clp[_clp.length - 1] !== 'readonly';
 	_cellLockState = state || null;
-	if (state && !_bandsOpActive()) { _lockMem = null; }
 	var row = document.getElementById('celllockn');
 	var cell = document.getElementById('celllock-cell');
 	if (!row || !cell) { return; }
-	if (!state) { row.style.display = 'none'; return; }
+	if (!state || state === 'Unsupported') { row.style.display = 'none'; return; }
 	row.style.display = '';
 	if (ctx.sameRender(cell, 'lock|' + state)) { return; }
 	cell.innerHTML = '';
@@ -598,6 +610,8 @@ function renderCellLock(state) {
 	if (!locked) {
 		txt = unlockable ? _('Lock state unknown - this modem does not report it')
 		                 : _('Not locked');
+	} else if (parts[parts.length - 1] === 'remembered') {
+		txt = _('Saved lock (unconfirmed): %s').format('EARFCN ' + parts[1] + (parts[0] === 'cell' ? ', PCI ' + parts[2] : ''));
 	} else if (parts[0] === 'cell') {
 		txt = _('Locked to cell: EARFCN %s, PCI %s').format(parts[1], parts[2]);
 	} else {
@@ -628,7 +642,7 @@ function renderCellLock(state) {
 					.then(function(out) {
 						var m = {}; try { m = JSON.parse(out) || {}; } catch (e) {}
 						var ear = m.earfcn, pci = m.pci;
-						if (!ear || ear === '-' || !pci || pci === '-') {
+						if (!ear || ear === '-' || pci == null || pci === '' || pci === '-') {
 							ui.addNotification(null, E('p',
 								_('Serving cell is unknown yet - try again in a few seconds')), 'warning');
 							return;
@@ -647,11 +661,6 @@ function renderCellLock(state) {
 		}, [ txt ]));
 	}
 
-	if (parts[parts.length - 1] === 'remembered') {
-		cell.appendChild(E('span', {
-			'style': 'opacity:.65; font-size:90%; margin-left:.6em'
-		}, _('(after modem restart the lock stays in effect, but the modem reports it as off)')));
-	}
 	cell.appendChild(E('div', {
 		'style': 'opacity:.65; font-size:90%; margin-top:.3em'
 	}, _('Any cell from the Neighbour cells table can be locked with the lock button in its row.')));
@@ -700,7 +709,7 @@ function renderCellLock5g(state) {
 					for (var i = 1; i <= 4; i++) {
 						if (!/^n[0-9]/.test(String(m['s' + i + 'band'] || ''))) { continue; }
 						var e1 = m['s' + i + 'earfcn'], p1 = m['s' + i + 'pci'];
-						if (!e1 || e1 === '-' || !p1 || p1 === '-') { continue; }
+						if (!e1 || e1 === '-' || p1 == null || p1 === '' || p1 === '-') { continue; }
 						ear = e1; pci = p1; break;
 					}
 					if (!ear) {
@@ -908,6 +917,7 @@ function applyVendorJson(j) {
 			}
 		} else if (row3g && !_has3gMM) {
 			row3g.style.display = 'none';
+			if (c3g) { c3g.innerHTML = ''; c3g.removeAttribute('data-sig'); }
 		}
 
 		var row2g = document.getElementById('bands2gn');
@@ -922,6 +932,7 @@ function applyVendorJson(j) {
 			}
 		} else if (row2g) {
 			row2g.style.display = 'none';
+			if (c2g) { c2g.innerHTML = ''; c2g.removeAttribute('data-sig'); }
 		}
 
 		var supLte = (j.supported || []).map(function(o) { return o.band; });
@@ -1050,9 +1061,15 @@ function _applyKeyNow() {
 	return (ctx.pagePath && ctx.pagePath()) || '';
 }
 
+var BAND_GROUPS = { lte: 'bands-lte', nsa: 'bands-nr', sa: 'bands-nr-sa', '3g': 'bands-3g', '2g': 'bands-2g' };
+
 function _applyReport(d) {
 	var names = { mode: _('Network mode'), lte: 'LTE', nsa: '5G NSA', sa: '5G SA', '3g': '3G', '2g': '2G' };
 	var parts = (d.failed || []).map(function(f) {
+		// If a write was rejected the next reply can match the old render
+		// signature even though the user has toggled the buttons since then.
+		var group = BAND_GROUPS[f.what] && document.getElementById(BAND_GROUPS[f.what]);
+		if (group) { group.removeAttribute('data-sig'); }
 		var why;
 		switch (String(f.why)) {
 		case 'badband': why = _('band %s is not supported by the modem').format(String(f.arg || '')); break;
@@ -1070,6 +1087,7 @@ function _applyWatch(w) {
 	window.setTimeout(function() {
 		if (_applyKeyNow() !== w.key) { return; }
 		L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ 'applyresult' ].concat(_bandsFor())), '').then(function(out) {
+			if (_applyKeyNow() !== w.key) { return; }
 			var d = null;
 			try { d = JSON.parse(String(out || '').trim()); } catch (e) { d = null; }
 			if (d && (d.state === 'none' || (d.id && String(d.id) !== w.id))) {
@@ -1086,6 +1104,25 @@ function _applyWatch(w) {
 			_applyWatch(w);
 		});
 	}, 3000);
+}
+
+// Send only edited groups. Untouched buttons can hold stale or partial lists.
+function _bandChanges(reset) {
+	var args = [ 'setall' ];
+	for (var type in BAND_GROUPS) {
+		var buttons = document.querySelectorAll('#' + BAND_GROUPS[type] + ' button[data-btype="' + type + '"]');
+		if (!buttons.length) { continue; }
+		var selected = [], changed = false;
+		buttons.forEach(function(b) {
+			var on = b.classList.contains('cbi-button-action');
+			if (on) { selected.push(b.getAttribute('data-band')); }
+			if (b.getAttribute('data-on0') !== (on ? '1' : '0')) { changed = true; }
+		});
+		if (!reset && !changed) { continue; }
+		if (!reset && !selected.length) { return null; }
+		args.push(type + '=' + (reset ? 'default' : selected.join(' ')));
+	}
+	return args;
 }
 
 function applyBandsModemband(reset, confirmed) {
@@ -1108,32 +1145,15 @@ function applyBandsModemband(reset, confirmed) {
 		]);
 		return Promise.resolve();
 	}
-	var lte = [], nsa = [], sa = [], three = [], two = [];
-	if (!reset) {
-		document.querySelectorAll('#bands-lte .cbi-button-action').forEach(function(b) { lte.push(b.getAttribute('data-band')); });
-		document.querySelectorAll('#bands-nr .cbi-button-action').forEach(function(b) { nsa.push(b.getAttribute('data-band')); });
-		document.querySelectorAll('#bands-nr-sa .cbi-button-action').forEach(function(b) { sa.push(b.getAttribute('data-band')); });
-		document.querySelectorAll('#bands-3g .cbi-button-action[data-btype="3g"]').forEach(function(b) { three.push(b.getAttribute('data-band')); });
-		document.querySelectorAll('#bands-2g .cbi-button-action[data-btype="2g"]').forEach(function(b) { two.push(b.getAttribute('data-band')); });
-		if (!lte.length && !nsa.length && !sa.length && !three.length && !two.length) {
-			ui.addNotification(null, E('p', _('Select at least one band')), 'error');
-			return Promise.resolve();
-		}
+	var args = _bandChanges(reset);
+	if (!args) {
+		ui.addNotification(null, E('p', _('Select at least one band')), 'error');
+		return Promise.resolve();
 	}
-	var hasLte = document.querySelector('#bands-lte .cbi-button') != null;
-	var hasNsa = document.querySelector('#bands-nr .cbi-button') != null;
-	var hasSa = document.querySelector('#bands-nr-sa button[data-band]') != null;
-	var hasThree = document.querySelector('#bands-3g [data-btype="3g"]') != null;
-	var hasTwo = document.querySelector('#bands-2g [data-btype="2g"]') != null;
-	var args = [ 'setall' ];
-	if (hasLte && (reset || lte.length)) { args.push('lte=' + (reset ? 'default' : lte.join(' '))); }
-	if (hasNsa && (reset || nsa.length)) { args.push('nsa=' + (reset ? 'default' : nsa.join(' '))); }
-	if (hasSa && (reset || sa.length)) { args.push('sa=' + (reset ? 'default' : sa.join(' '))); }
-	if (hasThree && (reset || three.length)) { args.push('3g=' + (reset ? 'default' : three.join(' '))); }
-	if (hasTwo && (reset || two.length)) { args.push('2g=' + (reset ? 'default' : two.join(' '))); }
 	if (args.length < 2) { return Promise.resolve(); }
 	var key = _applyKeyNow();
 	return execW('/usr/share/5gmodem/bands.sh', args).then(function(res) {
+		if (_applyKeyNow() !== key) { return; }
 		var d = null;
 		try { d = JSON.parse(String((res && res.stdout) || '').trim()); } catch (e) { d = null; }
 		if (!d || !d.id) {
@@ -1240,6 +1260,41 @@ function setNetMode(allowed, preferred, label) {
 }
 
 var _lastPoll = null;
+var _modeRequest = null;
+
+// The RPC starts a background job. Check live state, including when the frequency
+// block is collapsed, and discard replies for a previous action or modem tab.
+function _verifyRadio(request, verb, wanted, label) {
+	var mode = verb === 'getmode';
+	var waits = [ 1500, 3000, 6000, 10000, 15000 ];
+	function current() {
+		return request === (mode ? _modeRequest : _lockRequest) && request.path === _applyKeyNow();
+	}
+	function check() {
+		if (!current()) { return; }
+		L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ verb ].concat(_bandsFor())), '').then(function(out) {
+			if (!current()) { return; }
+			var value = String(out || '').trim();
+			if (!mode && /^(off|cell [0-9]+ [0-9]+|arfcn [0-9]+)( (remembered|unlockable|readonly))?$/.test(value)) {
+				if (verb === 'getcelllock') { renderCellLock(value); }
+				else { renderCellLock5g(value); }
+				if (value === wanted || value === wanted + ' remembered' || value === wanted + ' unlockable') { return; }
+			}
+			if (mode && value === wanted) {
+				var msg = E('p', _('Network mode set: %s').format(label));
+				if (ui.addTimeLimitedNotification) { ui.addTimeLimitedNotification(null, msg, 5000, 'info'); }
+				else { ui.addNotification(null, msg, 'info'); }
+				loadBandsModemband(true);
+				return;
+			}
+			if (waits.length) { window.setTimeout(check, waits.shift()); return; }
+			var warning = mode ? _('The modem did not confirm the network mode change.') : _('The modem did not confirm the cell lock change.');
+			ui.addNotification(null, E('p', warning), 'warning');
+			loadBandsModemband(true);
+		});
+	}
+	window.setTimeout(check, waits.shift());
+}
 
 function setNetModeAT(id, label) {
 	var j = _lastPoll;
@@ -1262,20 +1317,21 @@ function setNetModeAT(id, label) {
 }
 
 function applyNetModeAT(id, label) {
+	var request = _modeRequest = { path: (ctx && ctx.pagePath && ctx.pagePath()) || '', pending: true };
 	ui.showModal(null, E('p', { 'class': 'spinning' }, _('Applying network mode...')));
 	return execW('/usr/share/5gmodem/bands.sh', [ 'setmode', String(id) ]).then(function(res) {
+		if (request !== _modeRequest) { return; }
+		request.pending = false;
 		ui.hideModal();
-		if (res && typeof res.code === 'number' && res.code !== 0) {
-			ui.addNotification(null, E('p', [ _('Failed to set network mode') + ': ' + String(res.stdout || res.stderr || '').trim() ]), 'error');
+		if (!res || res.code !== 0) {
+			var why = String(res && (res.stdout || res.stderr) || '').trim();
+			ui.addNotification(null, E('p', [ _('Failed to set network mode') + (why ? ': ' + why : '') ]), 'error');
 			return;
 		}
-		if (ui.addTimeLimitedNotification) {
-			ui.addTimeLimitedNotification(null, E('p', _('Network mode set: %s').format(label)), 5000, 'info');
-		} else {
-			ui.addNotification(null, E('p', _('Network mode set: %s').format(label)), 'info');
-		}
-		window.setTimeout(loadBandsModemband, 4000);
+		_verifyRadio(request, 'getmode', String(id), label);
 	}).catch(function(err) {
+		if (request !== _modeRequest) { return; }
+		request.pending = false;
 		ui.hideModal();
 		ui.addNotification(null, E('p', _('Failed to set network mode') + ': ' + err.message), 'error');
 	});
@@ -1341,7 +1397,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40120,
+	API: 40121,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },
@@ -1385,7 +1441,9 @@ return baseclass.extend({
 		});
 		window.__hwSig = null;
 		window.setTimeout(loadBands, 300);
-		render5gMode(null); renderCaEnabled(null); renderCellLock(null); _lockMem = null;
+		if (_modeRequest && _modeRequest.pending) { ui.hideModal(); }
+		_modeRequest = _lockRequest = null;
+		render5gMode(null); renderCaEnabled(null); renderCellLock(null);
 		renderFg360Power(false);
 	}
 });

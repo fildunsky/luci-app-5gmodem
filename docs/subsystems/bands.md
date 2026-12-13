@@ -70,7 +70,7 @@ Set by the profile, measured on live hardware:
 
 ### One Apply, one restart (`_band_write`)
 
-The page sends LTE and NSA lists as two calls. Each used to restart the radio, and the second `CFUN=4` landed one second after the first `CFUN=1`, in the middle of dialing (RM551E-GL). Now writes are serialised by `/var/lock/5gmodem_bandwrite.lock`; each writer stores its token, releases the port, waits 5 s and restarts only if no newer write started; the pending flag carries success to the last writer.
+The vendor UI compares each numeric band group with its original selection. Apply sends only edited groups in one `setall` request. Reset explicitly requests defaults for all visible groups. Legacy individual writes still use `/var/lock/5gmodem_bandwrite.lock`. Each modem has its own pending flag and token so only the newest worker restarts it after the five-second settling period.
 
 ### `setall` / `applyresult`
 
@@ -88,7 +88,9 @@ Called from hotplug (`31-5gmodem-bands`) with `BANDS_ACTIVE_MODEM`. For each dom
 
 ## Reconnect after a radio cycle
 
-Cell lock, 5G mode and restore go through `AT+CFUN=4`. The modem re-registers on its own but the PDP context stays empty and the interface down (FM350: `CEREG: 2,1`, empty `CGACT`, no internet). `_reconnect_iface` sets the restore marker, waits for registration (bringing the interface up earlier fails and puts netifd into backoff), then does a targeted `ubus call network.interface.<if> down` + `up`, with `ifup` only as fallback:
+A radio change can leave an empty PDP context even after registration. The reconnect worker claims a per-modem token while the write still holds the AT lock, then releases the port. Registration checks take the lock only for one query at a time. The worker resolves numeric mode IDs through the profile's mode labels. It checks `CGREG` for 2G/3G, `CEREG` for LTE, and `C5GREG` for standalone 5G. Mixed modes try the applicable domains. Home and roaming registration both count.
+
+A newer request for that modem supersedes a worker still waiting for registration. Before the targeted `down` + `up` cycle the worker checks the interface binding and takes a short per-modem lock. If the interface is already going down, its owner finishes the cycle, respecting a changed binding or disabled autostart. The bounded wait still allows recovery if registration queries fail.
 
 - `ifup` on some builds triggers a full config reload ("hostapd: Reload all interfaces") and bounced every interface; on a two-modem router the other modem dropped in two of three runs.
 - A bare `up` is a no-op: after a CFUN cycle netifd still considers the interface up (fibocom/xmm RNDIS device does not disappear), so no re-dial happens: IP present, no internet (regression in 1.7.1 on FM350). `down` forces proto teardown.
@@ -98,9 +100,9 @@ Cell lock, 5G mode and restore go through `AT+CFUN=4`. The modem re-registers on
 `getcelllock` returns `Unsupported` | `off` | `arfcn <n>` | `cell <n> <pci>`, optionally followed by `readonly` (state readable, profile cannot change it: show without an Unlock button) or `remembered` (the modem is silent, value comes from our uci stamp). `setcelllock off | arfcn <n> | cell <n> <pci>`.
 
 - `_celllock_effective`: some firmware cannot read the lock (Intel XMM always says `off`; FM350-GL after reboot keeps the lock but `AT+EMMCHLCK?` answers 0, proven by the modem staying on EARFCN 1450 / PCI 359 until an explicit unlock). On `off` the uci stamp `celllock` is substituted and marked. Without a stamp and with a write-only profile (`_CELLLOCK_WRITEONLY`) `off unlockable` is returned so the Unlock button stays (once a user had to remove an XMM lock with three AT commands over SSH).
-- The stamp is written before the job and removed if the profile answered "Unsupported" (T99W175 showed "Locked" while the modem got nothing).
-- UI: the Neighbour cells table is the main place. Each row has a lock button (the serving row too); the locked row shows a filled lock that unlocks, and a line under the table repeats the lock with an Unlock button. The lock state there comes from the last bands answer, else from what the page just sent, else from the uci stamp, so it works with Frequency management collapsed. When the serving EARFCN/PCI differs from the lock after the job, the line warns that the lock has not taken effect (forum reports for FM350: the lock may drop by itself while the modem still reports it).
-- After a lock the modem may not come back from the CFUN cycle at all (Intel XMM 8087:095a: AT dead, card name replaced by command echo). The job waits and probes AT; USB power is not toggled automatically (a modem on a root-hub port of a VM-passthrough controller never returned after disable), the USB power reset stays a user button.
+- Save the UCI choice only after a successful write. Profiles with `_CELLLOCK_READBACK=1` also require a matching readback. For those profiles an explicit `off` takes precedence over a stale UCI choice. Profiles that cycle CFUN even on rejection set `_CELLLOCK_CYCLE=1` to allow reconnect without saving a failed request.
+- LuCI verifies the mode or lock via a fresh read on the same modem, even when Frequency management is collapsed. It ignores late replies after another selection or a tab change. A saved lock is labelled unconfirmed and remains removable. A confirmed lock is compared with the serving EARFCN and PCI, including PCI zero. A mismatch produces a warning in the neighbour table.
+- After a slow cell lock the worker probes AT through the standard queue. USB power is never toggled automatically.
 - The json cache is flushed after the write (EP06-E kept showing an already removed lock).
 - 5G cell lock is a separate contract (`getcelllock5g`/`setcelllock5g`, `off | cell <nr-arfcn> <pci>`): firmware keeps LTE and NR locks independently (T99W175 `AT^LTE_LOCK` / `AT^NR5G_LOCK`). No uci stamp for 5G: `_celllock_effective` applies the stamp to the 4G row only and a second stamp would show the 5G lock there.
 

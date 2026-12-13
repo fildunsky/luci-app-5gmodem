@@ -114,6 +114,12 @@ esac
         self.wait_reconnects(1)
         self.assertIn('+GTACT: 20,3,6,1,5,8,103,107,503,5078', (self.cache / 'gtact').read_text())
 
+    def test_ui_can_send_only_the_edited_list(self):
+        result = self.run_control('setall', 'lte=3')
+        self.assertEqual(json.loads(result.stdout)['applied'], ['lte'])
+        self.assertIn('AT+GTACT=20,3,6,1,5,8,501,5078,103', self.commands())
+        self.wait_reconnects(1)
+
     def test_lte_only_preserves_original_nr_encoding(self):
         result = self.run_control('setbands', '3')
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -139,6 +145,7 @@ esac
         self.assertEqual(self.run_control('setmode', '17').returncode, 0)
         self.wait_reconnects(1)
         self.assertIn('AT+GTRAT=17,3,6', self.commands())
+        self.assertEqual(self.run_control('getmode').stdout.strip(), '17')
         self.assertNotEqual(self.run_control('setmode', '14').returncode, 0)
         self.assertEqual(self.run_control('set5gmode', 'sa').returncode, 0)
         self.wait_reconnects(2)
