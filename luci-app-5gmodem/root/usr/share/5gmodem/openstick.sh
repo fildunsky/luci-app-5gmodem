@@ -96,16 +96,47 @@ modem_status() {
 	now=$(uptime_s)
 	then=$(cat "$base/stamp" 2>/dev/null)
 	case "$then" in ''|*[!0-9]*) then=0 ;; esac
-	if [ -s "$base/status" ] && [ "$now" -ge "$then" ] && [ "$((now - then))" -lt 4 ]; then
+	if [ "$1" != fresh ] && [ -s "$base/status" ] && [ "$now" -ge "$then" ] && [ "$((now - then))" -lt 4 ]; then
 		return 0
 	fi
 	request GET status || return 1
 	cp "$work/body" "$base/status" && printf '%s\n' "$now" > "$base/stamp"
 }
 
+band_mask() {
+	ucode "$RES/openstick-api.uc" band-mask "$@" < "$base/status"
+}
+
+set_bands() {
+	local wanted actual attempt
+	[ -n "$1$2" ] || return 1
+	modem_status fresh || return 1
+	wanted=$(band_mask "$1" "$2") || return 1
+	actual=$(band_mask) || return 1
+	[ "$actual" != "$wanted" ] || return 0
+	rm -f "$base/stamp"
+	request POST bands "$wanted" 25 || return 1
+	# ModemManager may still report the old mask immediately after the write.
+	# Retry the uncached read once, never the write.
+	for attempt in 1 2; do
+		[ "$attempt" = 1 ] || sleep 1
+		modem_status fresh && actual=$(band_mask) && [ "$actual" = "$wanted" ] && return 0
+	done
+	return 1
+}
+
 case "$action" in
 	snapshot|bands)
-		modem_status && ucode "$RES/openstick-api.uc" "$action" "" "$path" "$iface" "$net" "$gateway" "$ipaddr" < "$base/status" ;;
+		ipaddr6=""
+		if [ "$action" = snapshot ]; then
+			ipaddr6=$(ip -6 addr show dev "$net" scope global 2>/dev/null | awk '/inet6 / && !/tentative|deprecated/ {split($2,a,"/"); print a[1]; exit}')
+			[ -n "$ipaddr6" ] || ipaddr6=$(jsonfilter -s "$status" -e '@["ipv6-address"][0].address' 2>/dev/null)
+			[ -n "$ipaddr6" ] || ipaddr6=$(ubus call "network.interface.${iface}6" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)
+		fi
+		modem_status && ucode "$RES/openstick-api.uc" "$action" "" "$path" "$iface" "$net" "$gateway" "$ipaddr" "$ipaddr6" < "$base/status" ;;
+	setbands)
+		set_bands "$3" "$4" || exit 1
+		echo ok ;;
 	setmode)
 		case "$3" in 1) mode=auto ;; 8) mode=2g ;; 2) mode=3g ;; 4) mode=4g ;; *) exit 1 ;; esac
 		rm -f "$base/stamp"
