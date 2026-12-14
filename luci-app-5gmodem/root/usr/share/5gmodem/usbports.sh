@@ -1,16 +1,67 @@
 #!/bin/sh
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
+# Read only the literal USB header. Sourcing a modem profile here would
+# send AT commands before the ports are bound. Parser aliases are not IDs.
+usb_layout() {
+	local file key val seen at mbim ecm
+	case "$1:$2" in
+		????:????) case "$1$2" in *[!0-9a-f]*) return 1 ;; esac ;;
+		*) return 1 ;;
+	esac
+	file="/usr/share/5gmodem/modem/usb/$1$2"
+	[ -f "$file" ] && [ ! -L "$file" ] || return 1
+	_ul_count= _ul_boot= _ul_qmi= _ul_data= _ul_serial= _ul_target=
+	at= mbim= ecm= seen=
+	while IFS='=' read -r key val || [ -n "$key" ]; do
+		case "$key" in
+			''|\#*|PROFILE_USB_CONTEXT) continue ;;
+			PROFILE_USB_*|PROFILE_QMI_AT_CONFIG) ;;
+			PROFILE_*) continue ;;
+			*) break ;;
+		esac
+		case "$seen" in *"|$key|"*) return 1 ;; esac
+		seen="$seen|$key|"
+		if [ "$key" = PROFILE_USB_SERIAL ]; then
+			case "$val" in option1|native) _ul_serial=$val; continue ;; *) return 1 ;; esac
+		fi
+		case "$val" in ''|*[!0-9]*|0?*|????*) return 1 ;; esac
+		[ "$val" -le 255 ] || return 1
+		case "$key" in
+			PROFILE_USB_CONFIG_COUNT) _ul_count=$val ;;
+			PROFILE_USB_BOOT_CONFIG) _ul_boot=$val ;;
+			PROFILE_QMI_AT_CONFIG) _ul_qmi=$val ;;
+			PROFILE_USB_QMI_IFACE) _ul_data=$val ;;
+			PROFILE_USB_AT_IFACE) at=$val ;;
+			PROFILE_USB_MBIM_CONFIG) mbim=$val ;;
+			PROFILE_USB_ECM_IFACE) ecm=$val ;;
+			*) return 1 ;;
+		esac
+	done < "$file"
+	[ -n "$_ul_qmi$mbim" ] && [ "$mbim" != "$_ul_boot" ] && [ "$mbim" != "$_ul_qmi" ] || return 1
+	for val in "$_ul_boot" $_ul_qmi $mbim; do
+		[ "${val:-0}" -ge 1 ] && [ "$val" -le "${_ul_count:-0}" ] || return 1
+	done
+	_ul_target=${_ul_qmi:-$mbim}
+	if [ -z "$_ul_qmi" ]; then
+		[ -z "$_ul_serial$_ul_data$at$ecm" ] || return 1
+		_ul_serial=native
+		return 0
+	fi
+	[ -n "$_ul_serial" ] && [ -n "$_ul_data" ] && [ -n "$at" ] && [ "$at" != "$_ul_data" ] || return 1
+	[ -z "$ecm" ] || [ "$_ul_boot" != "$_ul_qmi" ]
+}
+
 driver_for() {
 	case "$1:$2" in
 		05c6:9025) echo "option1" ;;
 		05c6:9091|05c6:90b4) echo "option1" ;;
-		03f0:0857|03f0:0a57|03f0:9d1d) echo "option1" ;;
+		03f0:0857|03f0:0a57) echo "option1" ;;
 		413c:81d8|1bc7:1911) echo "option1" ;;
 		2c7c:6004|1bbb:0196) echo "option1" ;;
 		2cb7:0110|19d2:0581|19d2:0536) echo "option1" ;;
 		3466:3301) echo "option1" ;;
-		*)         echo "generic" ;;
+		*) if usb_layout "$1" "$2"; then echo "$_ul_serial"; else echo generic; fi ;;
 	esac
 }
 
@@ -27,8 +78,7 @@ data_iface_for() {
 	case "$1:$2" in
 		05c6:9025) echo 4 ;;
 		05c6:9091) echo 2 ;;
-		03f0:9d1d) echo 1 ;;
-		*)         echo "" ;;
+		*) if usb_layout "$1" "$2"; then echo "$_ul_data"; else echo ""; fi ;;
 	esac
 }
 
@@ -263,6 +313,7 @@ bind_ports() {
 	done
 
 	_bp_drv=$(driver_for "$1" "$2")
+	[ "$_bp_drv" != native ] || return 0
 	_load_driver "$_bp_drv"
 	_bp_path="/sys/bus/usb-serial/drivers/$_bp_drv/new_id"
 	if [ ! -w "$_bp_path" ] && [ "$_bp_drv" != "generic" ]; then
@@ -385,6 +436,25 @@ lt4220_bind_qmi() {
 	[ "${port##*/}" = qmi_wwan ]
 }
 
+profile_coldplug() {
+	local node="$1" current count
+	usb_layout "$2" "$3" || return 0
+	read -r count < "$node/bNumConfigurations" || return 0
+	[ "$count" = "$_ul_count" ] || return 0
+	read -r current < "$node/bConfigurationValue" || return 0
+	if [ "$current" != "$_ul_target" ]; then
+		# usb-modeswitch may leave the device unconfigured at boot.
+		[ "$current" = "$_ul_boot" ] || [ "$current" = 0 ] || return 0
+		pick_config "$node" "$_ul_target" || return 0
+		[ "$_ul_serial" = option1 ] || return 0
+		sleep 2
+		read -r current < "$node/bConfigurationValue" || return 0
+		[ "$current" = "$_ul_target" ] || return 0
+	fi
+	[ "$_ul_serial" = option1 ] || return 0
+	bind_ports "$2" "$3"
+}
+
 coldplug() {
 	for _cp_d in /sys/bus/usb/devices/*; do
 		[ -f "$_cp_d/idVendor" ] || continue
@@ -402,14 +472,13 @@ coldplug() {
 		case "$_cp_v:$_cp_p" in
 			05c6:9025|05c6:90d5|05c6:90d6|05c6:9091|05c6:90b4) bind_ports "$_cp_v" "$_cp_p" ;;
 			03f0:0a57|413c:81d8|1bc7:1911|2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) bind_ports "$_cp_v" "$_cp_p" ;;
-			05c6:9063) pick_config "$_cp_d" 3 ;;
 			03f0:0857)
 				if [ "$(cat "$_cp_d/bNumConfigurations" 2>/dev/null)" = 1 ]; then
 					lt4220_bind_qmi "$_cp_d"
 				else
 					lt4220_select_mbim "$_cp_d"
 				fi ;;
-			03f0:9d1d) pick_config "$_cp_d" 1; sleep 2; bind_ports "$_cp_v" "$_cp_p" ;;
+			*) profile_coldplug "$_cp_d" "$_cp_v" "$_cp_p" ;;
 		esac
 	done
 }

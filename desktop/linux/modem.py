@@ -11,6 +11,7 @@ from time import monotonic, sleep, time
 from gi.repository import Gio, GLib
 
 from profile_catalog import model_alias, physical_profile, control_type
+from serial_at import reserved_port
 from modem_snapshot import owner_snapshot
 from direct_client import devices as direct_devices, observer_measurements
 from web_modems import WebModems, web_first
@@ -296,10 +297,13 @@ class ModemManager:
                         pass
                     else:
                         item["serving_cell"] = parse_serving_cell(locations.get(LOCATION_3GPP))
+                if reserved_port(modem):
+                    item["reserved_at"] = True
                 checks = {
                     "gps": interfaces.get(LOCATION, {}).get("Capabilities", 0) & 6,
                     "sms_read": MESSAGING in interfaces, "sms_write": MESSAGING in interfaces,
-                    "ussd": USSD in interfaces, "at": any(kind == 3 for _, kind in modem.get("Ports", [])),
+                    "ussd": USSD in interfaces,
+                    "at": item.get("reserved_at") or any(kind == 3 for _, kind in modem.get("Ports", [])),
                 }
                 item["capabilities"] = [name for name, supported in checks.items() if supported]
                 if include_sms and MESSAGING in interfaces:

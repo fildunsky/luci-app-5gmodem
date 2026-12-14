@@ -1,19 +1,15 @@
 """FM350 USB link with the existing SIM profile and the shared OpenWrt parsers."""
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 import csv
-import fcntl
-import os
 import re
-from select import select
-import termios
 from time import monotonic
-import tty
 
 from connection import NetworkError
 from direct_radio import ipv4_config
 from profile_catalog import capabilities, profile_key
 from profile_probes import apply_profile, read_profile
 from radio_common import sim_brand
+from serial_at import exchange, exclusive_port
 
 
 def serial_interface(path):
@@ -33,61 +29,16 @@ def serial_interface(path):
     raise NetworkError('Нет сетевого интерфейса RNDIS или ECM для этого AT-порта.')
 
 
-def exchange(fd, command, timeout):
-    deadline = monotonic() + timeout
-    termios.tcflush(fd, termios.TCIFLUSH)
-    data = (command + '\r').encode('ascii')
-    if not select([], [fd], [], timeout)[1] or os.write(fd, data) != len(data):
-        raise NetworkError('AT-порт не принял запрос.')
-    result, buf, size = [], b'', 0
-    while size < 65536:
-        left = deadline - monotonic()
-        if left <= 0 or not select([fd], [], [], left)[0]:
-            break
-        chunk = os.read(fd, 4096)
-        if not chunk:
-            raise OSError('AT-порт отключён.')
-        size += len(chunk)
-        lines = (buf + chunk).split(b'\n')
-        buf = lines.pop()
-        for line in lines:
-            value = line.strip().decode('utf-8', 'replace')
-            if value == 'OK':
-                return '\n'.join(result)
-            if value.startswith(('ERROR', '+CME ERROR:', '+CMS ERROR:', 'NO CARRIER')):
-                return None
-            if value and value != command:
-                result.append(value)
-    raise NetworkError('Нет полного ответа от AT-порта.')
-
-
 @contextmanager
 def open_port(device):
     device.check()
-    fd = os.open(device.node, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY | os.O_NOFOLLOW)
-    try:
-        if os.fstat(fd).st_ino != device.identity[1]:
-            raise OSError('AT-порт сменился.')
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.ioctl(fd, termios.TIOCEXCL)
-        try:
-            old = termios.tcgetattr(fd)
-            tty.setraw(fd, termios.TCSANOW)
-            try:
-                def query(command, timeout=2):
-                    device.check()
-                    return exchange(fd, command, timeout)
-                if not re.search(r'\bFM350(?:-|\b)', query('AT+CGMM') or '', re.I):
-                    raise NetworkError('Порт не подтвердил модель FM350.')
-                yield query
-            finally:
-                with suppress(termios.error):
-                    termios.tcsetattr(fd, termios.TCSANOW, old)
-        finally:
-            with suppress(OSError):
-                fcntl.ioctl(fd, termios.TIOCNXCL)
-    finally:
-        os.close(fd)
+    with exclusive_port(device.node, device.identity[1]) as fd:
+        def query(command, timeout=2):
+            device.check()
+            return exchange(fd, command, timeout)
+        if not re.search(r'\bFM350(?:-|\b)', query('AT+CGMM') or '', re.I):
+            raise NetworkError('Порт не подтвердил модель FM350.')
+        yield query
 
 
 def fields(reply, prefix, cid=None):

@@ -15,6 +15,8 @@ from gi.repository import Gio, GLib
 from android_details import DEX_COMMAND
 from radio_common import RES
 from modem import LOCATION, MESSAGING, MODEM, SMS, USSD
+from connection import NetworkError
+from serial_at import exchange, exclusive_port, reserved_port
 
 PROPS = "org.freedesktop.DBus.Properties"
 NM = "org.freedesktop.NetworkManager"
@@ -591,6 +593,13 @@ class Features:
             cmd = data["command"].strip()
             if not re.fullmatch(r"AT[ -~]{0,510}", cmd, re.IGNORECASE):
                 raise ValueError("Введите одну AT-команду.")
+            port = reserved_port(item[MODEM])
+            if port:
+                try:
+                    with exclusive_port(*port, wait=3.5) as fd:
+                        return {"text": exchange(fd, cmd, 10, manual=True) or "OK"}
+                except (OSError, NetworkError) as error:
+                    raise ValueError(str(error)) from error
             try:
                 result, = call(path, MODEM, "Command", GLib.Variant("(su)", (cmd, 10)), timeout=12000)
             except GLib.Error as error:

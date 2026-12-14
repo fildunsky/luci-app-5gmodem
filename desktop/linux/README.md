@@ -268,16 +268,6 @@ leave the resolver unchanged. The first command only checks eligibility.
 sudo /usr/bin/python3 -EsB direct_link.py cdc-wdm0 --borrow --no-dns --user "$(id -un)"
 ```
 
-If an HP lt4120 (03f0:9d1d) repeatedly enumerates as USB Ethernet before
-the system can select MBIM, install the optional rule from the Linux
-package and reconnect the modem. It only selects configuration 3 when
-the device starts in configuration 2 and advertises three configurations.
-
-```sh
-sudo install -m 0644 89-almond-lcd-lt4120.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-```
-
 Web and GTK discover the local service via a Unix socket. Select the modem
 and open **Modem → Connection**. Verify the APN and route metric, then click
 **Connect**. The first connection requires an explicit request. Until
@@ -420,6 +410,37 @@ The priority indicators probe each visible default route on its own interface.
 The result is cached for 15 seconds. The display never changes a route or
 requests a reconnect.
 
+### Optional USB layouts
+
+Linux Web, the LCD bundle and the direct service package generate udev rules
+from the [shared USB profiles](../../docs/subsystems/device-detection.md#shared-usb-layouts).
+The files live under `desktop/linux/udev/` inside each bundle. Installing a
+bundle alone leaves USB configurations unchanged. From a source checkout,
+run `python3 -B usb_rules.py udev` in `desktop/linux` to generate the same files.
+
+Choose one rule for the USB ID. For an HP lt4120 with ModemManager, use
+`qmi` for the AT console or `mbim` for the built-in MBIM configuration.
+QMI requires the kernel drivers `qmi_wwan` and `option`. The two rules share
+a filename so changing modes replaces the previous selection. The factory
+Compal RXM-G1 exposes MBIM without AT ports and only has an MBIM rule.
+If the older
+`89-almond-lcd-lt4120.rules` is installed, move it out of the rules directory
+before enabling the generated rule.
+
+```sh
+mode=qmi
+sudo install -m 0644 "udev/$mode/89-5gmodem-03f09d1d.rules" /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+```
+
+Reconnect the modem to apply the choice. This interrupts mobile data.
+On the HP, ModemManager owns QMI, SMS and the first AT port. The Web service
+needs permission to open the second port. 5gmodem verifies the USB layout,
+udev assignment and ModemManager's ignored-port flag before opening it.
+If the HP returns with only one Ethernet configuration, check whether
+`cdc_ether` is binding before udev can select QMI. The rule only changes
+autoload for the superseded Ethernet interface and leaves loaded drivers alone.
+
 ### Shared modem profiles
 
 Add device scripts under `root/usr/share/5gmodem/modem` and band profiles
@@ -554,13 +575,10 @@ inbox used on OpenWrt. On Debian, ModemManager supplies incoming messages
 and handles deletions. The watchdog stores read markers locally, starting
 with the messages already present on first use.
 
-On the Almond+ Debian test image, the HP lt4120 (03f0:9d1d) can enumerate as
-USB Ethernet. For a ModemManager test with this model, install
-`89-almond-lcd-lt4120.rules` under `/etc/udev/rules.d/`, reload the rules and
-reconnect the modem. The rule selects the modem's built-in MBIM USB
-configuration for this identifier only.
-With Debian's `libqmi-utils` installed, the backend can also read the current
-LT4120 LTE band through ModemManager's MBIM proxy.
+On the Almond+ Debian test image, the HP lt4120 can enumerate as USB Ethernet.
+See [Optional USB layouts](#optional-usb-layouts) to select QMI or MBIM.
+With Debian's `libqmi-utils` installed, the backend can read the current
+LT4120 LTE band and cell data through the active MBIM or QMI proxy.
 With libqmi available it also queries the LT4120's two power amplifier sensors
 through QMI TS on that proxy. The warmer of the two is published as the modem
 temperature. The firmware's `modem_bcl_warning` indicator is excluded.

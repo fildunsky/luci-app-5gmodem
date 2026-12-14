@@ -6,7 +6,7 @@ from time import monotonic
 
 from connection import NetworkError
 from profile_catalog import capabilities
-from profile_probes import apply_lte_measurements, mbim_nas, parse_mbim_cells, parse_rf_band
+from profile_probes import apply_lte_measurements, proxy_nas, parse_mbim_cells, parse_rf_band
 from radio_common import band, csq_from_rssi, radio_signal_percent, sim_brand
 
 
@@ -248,7 +248,7 @@ class Radio:
         if (self.mbim and self.owned and info['mode'] == '4G'
                 and capabilities(getattr(self.device, 'profile', None)).get('PROFILE_MBIM_NAS')):
             self.device.check()
-            report = mbim_nas(self.device.port, '--nas-get-signal-info')
+            report = proxy_nas(self.device.port, '--nas-get-signal-info', require='mbim')
             if report:
                 # MBIM 1.0 provides only CSQ. Fill missing LTE metrics from
                 # the same proxy, retaining the MBIM values when NAS fails.

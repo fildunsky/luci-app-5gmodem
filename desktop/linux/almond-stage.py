@@ -15,7 +15,7 @@ RADIO_DATA = Path("luci-app-5gmodem/root/usr/share/5gmodem")
 BACKEND = (
     "almond-launcher.sh", "almond-watchdog.py", "almond_backend.py", "telemetry.py",
     "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "modem.py", "radio_common.py", "qmi_thermal.py",
-    "connection.py", "direct_client.py", "profile_catalog.py", "profile_probes.py", "profile_runtime.py", "profile-run.sh", "profile_bands.py", "modem_snapshot.py", "sms_common.py",
+    "connection.py", "serial_at.py", "usb_rules.py", "direct_client.py", "profile_catalog.py", "profile_probes.py", "profile_runtime.py", "profile-run.sh", "profile_bands.py", "modem_snapshot.py", "sms_common.py",
     "web_modems.py", "usb_at.py", "usb_sms.py", "web_net.py", "web-profile.sh",
 )
 
@@ -33,7 +33,7 @@ def stage(output):
     data.mkdir(parents=True, exist_ok=True)
     for name in BACKEND:
         shutil.copy2(SOURCE / name, backend / name)
-    stage_profiles(data)
+    stage_profiles(data, udev=backend / "udev")
     shutil.copy2(SOURCE / "almond-modem-page.uc", output / "5gmodem-page.uc")
     (output / "5gmodem-operators.json").write_bytes(artwork)
     ui.write_text(integrated)

@@ -41,6 +41,29 @@ class LinuxNetworkTest(unittest.TestCase):
                 self.assertEqual(ui.exec(BIN + 'atcmd.sh', [second['tty'][0], 'AT', '8']), 'OK')
                 send.assert_called_once_with('at.send', {'command': 'AT'}, other)
 
+    def test_reserved_at_console_never_replays_a_failed_write_via_manager(self):
+        with TemporaryDirectory() as tmp:
+            features = Features(Mock(), Path(tmp))
+            self.addCleanup(features.close)
+            ui = LuCIAdapter(features)
+            self.addCleanup(ui.close)
+            ui.update({'modems': [dict(example(), control='qmi', reserved_at=True, capabilities=['at'])]})
+            selected, = ui.modems()
+            self.assertEqual(selected['at_console'], 'usb')
+            manager = Mock()
+            port = selected['comm_port']
+            with (patch.object(features, 'managed', return_value=(manager, OBJECT, {MODEM: {}}, {})),
+                  patch('features.reserved_port', return_value=(Path('/dev/ttyUSB7'), 42)),
+                  patch('features.exclusive_port') as lock,
+                  patch('features.exchange', side_effect=['', OSError('lost reply')]) as send):
+                lock.return_value.__enter__.return_value = 7
+                self.assertEqual(ui.exec(BIN + 'atcmd.sh', [port, 'AT', '8']), 'OK')
+                with self.assertRaisesRegex(ValueError, 'lost reply'):
+                    ui.exec(BIN + 'atcmd.sh', [port, 'AT+TEST=1', '8'])
+                self.assertEqual(send.call_count, 2)
+                send.assert_called_with(7, 'AT+TEST=1', 10, manual=True)
+                manager.call.assert_not_called()
+
     def test_hotplug_redirects_only_the_status_poll(self):
         with TemporaryDirectory() as tmp:
             adapter = LuCIAdapter(Features(None, Path(tmp)))

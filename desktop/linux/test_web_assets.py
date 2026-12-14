@@ -60,7 +60,7 @@ class SharedWebAssets(unittest.TestCase):
                     # The external LuCI checkout and translated catalog are independent
                     # of the application's own views, images and styles.
                     stage(dest, root / 'vendor', linux=linux)
-                    rule = Path('desktop/linux/89-almond-lcd-lt4120.rules')
+                    rule = Path('desktop/linux/udev/qmi/89-5gmodem-03f09d1d.rules')
                     self.assertTrue((dest / 'desktop/linux/qmi_bands.py').is_file())
                     self.assertTrue((dest / 'desktop/linux/diagnostic_system.py').is_file())
                     self.assertRegex((dest / 'desktop/linux/build-version').read_text(), r'^PKG_VERSION:=[0-9.]+$')
@@ -68,8 +68,12 @@ class SharedWebAssets(unittest.TestCase):
                     self.assertEqual((dest / 'desktop/linux/dialer.py').is_file(), linux)
                     self.assertEqual((dest / 'desktop/linux/direct_sms.py').is_file(), linux)
                     self.assertEqual((dest / rule).is_file(), linux)
+                    self.assertEqual((dest / rule.parent.parent / 'mbim' / rule.name).is_file(), linux)
+                    self.assertEqual((dest / rule.parent.parent / 'mbim/89-5gmodem-05c69063.rules').is_file(), linux)
+                    self.assertEqual((dest / "desktop/linux/usb_rules.py").is_file(), linux)
+                    self.assertEqual((dest / "desktop/linux/serial_at.py").is_file(), linux)
                     if linux:
-                        self.assertEqual((dest / rule).read_bytes(), (ROOT / rule).read_bytes())
+                        self.assertIn('ID_MM_PORT_IGNORE', (dest / rule).read_text())
                     self.assertEqual((dest / MENU.relative_to(ROOT)).read_bytes(), MENU.read_bytes())
                     assets = dest / STATIC.relative_to(ROOT)
                     desktop = SimpleNamespace(features=SimpleNamespace(directory=root)) if linux else None

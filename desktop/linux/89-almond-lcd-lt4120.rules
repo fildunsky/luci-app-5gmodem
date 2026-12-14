@@ -1,3 +1,0 @@
-# Select MBIM while the initial three configurations are still available.
-# The later Ethernet-only composition uses the same USB ID.
-ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="9d1d", ATTR{bNumConfigurations}=="3", ATTR{bConfigurationValue}=="2", ATTR{bConfigurationValue}="3"

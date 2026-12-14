@@ -6,7 +6,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn
-from profile_probes import ts_temperature, parse_mbim_cells, mbim_band
+from profile_probes import ts_temperature, parse_mbim_cells, proxy_band, proxy_cells, proxy_nas
 from modem import BEARER, LTE, MODEM, NR, SIGNAL, ModemManager, measurements, network_modem
 
 
@@ -174,20 +174,47 @@ LTE Info Neighboring GERAN:
               patch("profile_probes.Path.resolve", return_value=Path("/fake/cdc_mbim")),
               patch("profile_probes.Path.read_text", return_value=socket) as sockets,
               patch("profile_probes.run", return_value=result) as command):
-            self.assertEqual(mbim_band("cdc-wdm0"), "B7")
+            self.assertEqual(proxy_band("cdc-wdm0"), "B7")
             self.assertEqual(command.call_args.args[0],
                              ["/usr/bin/qmicli", "-p", "--device-open-mbim", "-d", "/dev/cdc-wdm0",
                               "--nas-get-rf-band-info"])
             result.stdout += "Active Band Class: 'eutran-3'\n"
-            self.assertIsNone(mbim_band("cdc-wdm0"))
+            self.assertIsNone(proxy_band("cdc-wdm0"))
             command.reset_mock()
             sockets.return_value = socket.replace("00010000", "00000000")
-            self.assertIsNone(mbim_band("cdc-wdm0"))
+            self.assertIsNone(proxy_band("cdc-wdm0"))
+            command.assert_not_called()
+
+    def test_native_qmi_uses_only_the_matching_proxy_for_nas_and_temperature(self):
+        listener = "00000000: 00000002 00000000 00010000 0001 01 123 @qmi-proxy\n"
+        result = CompletedProcess([], 0, "Active Band Class: 'eutran-3'\n", "")
+        with (patch("profile_probes.which", return_value="/usr/bin/qmicli"),
+              patch("profile_probes.Path.resolve", return_value=Path("/fake/qmi_wwan")) as driver,
+              patch("profile_probes.Path.read_text", return_value=listener) as sockets,
+              patch("profile_probes.run", return_value=result) as command):
+            self.assertIsNone(proxy_nas("cdc-wdm0", "--nas-get-signal-info", require="mbim"))
+            command.assert_not_called()
+            self.assertEqual(proxy_band("cdc-wdm0"), "B3")
+            self.assertEqual(command.call_args.args[0],
+                             ["/usr/bin/qmicli", "-p", "--device-open-qmi", "-d", "/dev/cdc-wdm0",
+                              "--nas-get-rf-band-info"])
+            with patch("profile_probes.parse_mbim_cells"):
+                proxy_cells("cdc-wdm0")
+            self.assertEqual(command.call_args.args[0][-1], "--nas-get-cell-location-info")
+            result.stdout = "31.0\n"
+            self.assertEqual(ts_temperature("cdc-wdm0", ["pa"]), 31)
+            self.assertEqual(command.call_args.args[0][-3:], ["--qmi", "/dev/cdc-wdm0", "pa"])
+            command.reset_mock()
+            sockets.return_value = listener.replace("@qmi-proxy", "@mbim-proxy")
+            self.assertIsNone(proxy_band("cdc-wdm0"))
+            self.assertIsNone(ts_temperature("cdc-wdm0", ["pa"]))
+            driver.return_value = Path("/fake/other")
+            self.assertIsNone(proxy_band("cdc-wdm0"))
             command.assert_not_called()
 
     def test_publishes_only_fresh_reported_band_for_the_matching_modem(self):
         modem = {**MODEM_ROW, "state": "connected", "mode": "4G", "details": {"usb_id": "03f0:9d1d"}}
-        with patch("profile_probes.mbim_band", side_effect=["B7", None]) as query, \
+        with patch("profile_probes.proxy_band", side_effect=["B7", None]) as query, \
                 patch("profile_probes.monotonic", side_effect=[10, 15, 26]):
             for expected in ("B7", "B7", None):
                 sample = dict(modem)
@@ -203,13 +230,13 @@ LTE Info Neighboring GERAN:
 
     def test_temperature_requires_the_active_mbim_proxy_and_rejects_fault_readings(self):
         result = CompletedProcess([], 0, "28.0\n", "")
-        with patch("profile_probes.mbim_proxy_ready", return_value=False) as proxy, \
+        with patch("profile_probes.proxy_transport", return_value=None) as proxy, \
                 patch("profile_probes.run", return_value=result) as command:
             self.assertIsNone(ts_temperature("cdc-wdm0", ["pa", "pa_1"]))
             command.assert_not_called()
-            proxy.return_value = True
+            proxy.return_value = "mbim"
             self.assertEqual(ts_temperature("cdc-wdm0", ["pa", "pa_1"]), 28)
-            self.assertEqual(command.call_args.args[0][-3:], ["/dev/cdc-wdm0", "pa", "pa_1"])
+            self.assertEqual(command.call_args.args[0][-4:], ["--mbim", "/dev/cdc-wdm0", "pa", "pa_1"])
             result.stdout = "-273.0\n"
             self.assertIsNone(ts_temperature("cdc-wdm0", ["pa", "pa_1"]))
 

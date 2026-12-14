@@ -5,6 +5,14 @@ case "$DEVTYPE:$DEVPATH" in
 	usb_interface:*) exit 0 ;;
 esac
 case "$PRODUCT" in
-	5c6/*|05c6/*|3f0/*|03f0/*|413c/81d8/*|1bc7/1911/*|2c7c/6004/*|1bbb/196/*|2cb7/110/*|19d2/581/*|19d2/536/*) /etc/init.d/5gmodem-usbports start >/dev/null 2>&1 & ;;
+	5c6/*|05c6/*|3f0/*|03f0/*|413c/81d8/*|1bc7/1911/*|2c7c/6004/*|1bbb/196/*|2cb7/110/*|19d2/581/*|19d2/536/*) ;;
+	*/*/*)
+		# PRODUCT omits leading zeros. Wake the existing worker for new profiles too.
+		_vid=${PRODUCT%%/*}; _pid=${PRODUCT#*/}; _pid=${_pid%%/*}
+		case "$_vid:$_pid" in :*|*:|?????*:*|*:?????*|*[!a-fA-F0-9:]*) exit 0 ;; esac
+		_usb_profile="/usr/share/5gmodem/modem/usb/$(printf '%04x%04x' "0x$_vid" "0x$_pid")"
+		[ -f "$_usb_profile" ] && grep -q '^PROFILE_USB_CONFIG_COUNT=' "$_usb_profile" || exit 0 ;;
+	*) exit 0 ;;
 esac
+/etc/init.d/5gmodem-usbports start >/dev/null 2>&1 &
 exit 0

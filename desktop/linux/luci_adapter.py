@@ -15,7 +15,7 @@ from uuid import uuid4
 from features import DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url, uplink_label, uplink_visible
 from radio_common import RES, sim_fields
 from profile_bands import band_call, shared_view
-from profile_catalog import capabilities as profile_capabilities, key_for
+from profile_catalog import capabilities as profile_capabilities, key_for, usb_layout
 from diagnostics import diagnostic
 from linux_esim import Esim
 from usb_sms import Inbox as USBInbox
@@ -62,10 +62,10 @@ def port_for(modem):
 def at_console(modem):
     transport = modem["transport"]
     if "at" in modem["capabilities"]:
-        return "manager" if transport == "mm" else "usb"
+        return "manager" if transport == "mm" and not modem.get("reserved_at") else "usb"
     if modem.get("control") == "mbim":
-        config = profile_capabilities(key_for(modem)).get("PROFILE_QMI_AT_CONFIG")
-        return "mbim-qmi-" + config if config else "mbim"
+        layout = usb_layout(key_for(modem))
+        return f"mbim-qmi-{layout.qmi}" if layout and layout.qmi else "mbim"
     if transport == "direct" and modem["control"] == "qmi":
         return "qmi"
     return "none"

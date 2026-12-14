@@ -1,4 +1,4 @@
-"""Optional measurements via the existing ModemManager MBIM proxy."""
+"""Optional measurements via the modem owner's QMI or MBIM proxy."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -12,28 +12,34 @@ from time import monotonic
 from profile_catalog import band_file, capabilities, key_for, reported_model
 from profile_runtime import run_profile
 from radio_common import RES, radio_signal_percent
+from connection import NetworkError
+from serial_at import exchange, exclusive_port, reserved_port
 
 
-def mbim_proxy_ready(port):
+def proxy_transport(port):
+    """Require the listener for this port's actual USB driver."""
     if not re.fullmatch(r"cdc-wdm[0-9]+", port):
-        return False
+        return None
     driver = Path("/sys/class/usbmisc") / port / "device/driver"
     try:
-        if driver.resolve().name != "cdc_mbim":
-            return False
+        transport = {"cdc_mbim": "mbim", "qmi_wwan": "qmi"}.get(driver.resolve().name)
+        if not transport:
+            return None
         listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
-        return any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == "@mbim-proxy"
-                   for fields in listeners)
+        if any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == f"@{transport}-proxy"
+               for fields in listeners):
+            return transport
     except OSError:
-        return False
+        return None
 
 
-def mbim_nas(port, command):
+def proxy_nas(port, command, *, require=None):
     qmicli = which("qmicli")
-    if not qmicli or not mbim_proxy_ready(port):
+    transport = proxy_transport(port)
+    if not qmicli or not transport or (require and require != transport):
         return None
     try:
-        response = run([qmicli, "-p", "--device-open-mbim", "-d", "/dev/" + port,
+        response = run([qmicli, "-p", "--device-open-" + transport, "-d", "/dev/" + port,
                         command], capture_output=True, text=True,
                        env={**os.environ, "LC_ALL": "C"}, stdin=DEVNULL, timeout=3)
     except (OSError, TimeoutExpired):
@@ -41,9 +47,8 @@ def mbim_nas(port, command):
     return response.stdout if response.returncode == 0 else None
 
 
-def mbim_band(port):
-    """Read the serving LTE band through ModemManager's MBIM proxy."""
-    return parse_rf_band(mbim_nas(port, "--nas-get-rf-band-info") or "")
+def proxy_band(port):
+    return parse_rf_band(proxy_nas(port, "--nas-get-rf-band-info") or "")
 
 
 def parse_rf_band(report):
@@ -81,8 +86,8 @@ def parse_mbim_cells(report):
         return {}, []
 
 
-def mbim_cells(port):
-    return parse_mbim_cells(mbim_nas(port, "--nas-get-cell-location-info") or "")
+def proxy_cells(port):
+    return parse_mbim_cells(proxy_nas(port, "--nas-get-cell-location-info") or "")
 
 
 def apply_lte_measurements(modem, serving):
@@ -98,11 +103,12 @@ def apply_lte_measurements(modem, serving):
 
 
 def ts_temperature(port, sensors):
-    if not mbim_proxy_ready(port):
+    transport = proxy_transport(port)
+    if not transport:
         return None
     probe = Path(__file__).with_name("qmi_thermal.py")
     try:
-        response = run([sys.executable, "-B", str(probe), "/dev/" + port, *sensors],
+        response = run([sys.executable, "-B", str(probe), "--" + transport, "/dev/" + port, *sensors],
                        capture_output=True, text=True, stdin=DEVNULL, timeout=9)
         if response.returncode == 0:
             value = float(response.stdout.strip())
@@ -230,6 +236,14 @@ def _vendor_read(manager, modem, key, read_bands):
                 raise
             return None
     try:
+        if modem.get('reserved_at'):
+            port = reserved_port(manager.properties(path, MODEM))
+            if not port:
+                return {}, None
+            def serial_query(command):
+                with exclusive_port(*port) as fd:
+                    return exchange(fd, command, 3)
+            return read_profile(serial_query, modem, key, read_bands)
         # ModemManager normally disallows raw commands. Do not change its
         # configuration, open a tty behind it, or repeat a denied request.
         query('AT')
@@ -241,7 +255,7 @@ def _vendor_read(manager, modem, key, read_bands):
         if name.endswith((".Unauthorized", ".Unsupported", ".AccessDenied", ".UnknownMethod")):
             return None
         return {}, None
-    except (OSError, ValueError):
+    except (OSError, NetworkError, ValueError):
         return {}, None
 
 
@@ -301,7 +315,7 @@ class ProfileProbes:
         key = (modem["id"], port, modem["state"])
         now = monotonic()
         if not self.band_sample or self.band_sample[0] != key or now >= self.band_sample[1]:
-            band = mbim_band(port)
+            band = proxy_band(port)
             self.band_sample = key, now + (15 if band else 60), band
         if self.band_sample[2]:
             modem["band"] = self.band_sample[2]
@@ -347,7 +361,7 @@ class ProfileProbes:
                 if now < refresh:
                     return
         if self.cell_probe is None:
-            self.cell_probe = key, self.cell_executor.submit(mbim_cells, key[1])
+            self.cell_probe = key, self.cell_executor.submit(proxy_cells, key[1])
 
     def fill_profile(self, modem, manager):
         profile = key_for(modem)

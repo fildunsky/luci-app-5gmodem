@@ -1,4 +1,4 @@
-"""Read Qualcomm TS sensors through a shared MBIM connection."""
+"""Read Qualcomm TS sensors through a shared QMI or MBIM connection."""
 
 from contextlib import contextmanager
 import ctypes as c
@@ -169,9 +169,9 @@ def qmi_client(dev, svc):
         ask(dev, 0, 0, 0, 0x23, [(1, allocation)])
 
 
-def read_temperatures(port, requested):
+def read_temperatures(port, requested, *, mbim=True):
     requested = {name.encode("ascii") for name in requested}
-    with proxy_device(port) as dev, qmi_client(dev, TS) as cid:
+    with proxy_device(port, mbim=mbim) as dev, qmi_client(dev, TS) as cid:
         raw, = ask(dev, TS, cid, 1, 0x20, output=[0x10])
         wanted = requested.intersection(sensor_names(raw))
         pending = {struct.pack("<I", seq): name
@@ -217,8 +217,10 @@ def read_temperatures(port, requested):
 
 if __name__ == "__main__":
     try:
-        port, *requested = sys.argv[1:]
-        values = read_temperatures(port, requested)
+        args = sys.argv[1:]
+        transport = args.pop(0) if args and args[0] in ("--qmi", "--mbim") else "--mbim"
+        port, *requested = args
+        values = read_temperatures(port, requested, mbim=transport == "--mbim")
         if values:
             print(max(values.values()))
     except (OSError, RuntimeError, ValueError) as error:

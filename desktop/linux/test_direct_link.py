@@ -508,7 +508,7 @@ class Cycle(unittest.TestCase):
             self.connect()
             self.assertEqual(probe.call_args.args[0]['state'], 'connected')
 
-    @patch('direct_radio.mbim_nas')
+    @patch('direct_radio.proxy_nas')
     def test_extra_signal_requires_an_active_session_and_profile(self, nas):
         self.dev.profile = 'usb/03f09d1d'
         self.owner.poll()
@@ -516,7 +516,7 @@ class Cycle(unittest.TestCase):
         self.connect()
         nas.return_value = "LTE:\n  RSRP: '-105 dBm'\n  RSRQ: '-12 dB'\n  SNR: '10.0 dB'"
         self.owner.poll()
-        nas.assert_called_once_with(self.dev.port, '--nas-get-signal-info')
+        nas.assert_called_once_with(self.dev.port, '--nas-get-signal-info', require='mbim')
         self.assertEqual(self.owner.sample['metrics']['values'],
                          dict(rssi=-77, csq=18, rsrp=-105, rsrq=-12, sinr=10))
         nas.return_value = None

@@ -6,6 +6,7 @@ import re
 from shutil import copy2, copytree
 
 from radio_common import RES
+from usb_rules import generate, read_layout
 
 
 def shell_functions(source, names):
@@ -43,7 +44,7 @@ def reported_model(modem):
     return modem.get('details', {}).get('reported_model') or modem.get('name') or ''
 
 
-def stage_profiles(target):
+def stage_profiles(target, *, udev=None):
     """Include new profile files, aliases, parsers and band helpers automatically."""
     target.mkdir(parents=True, exist_ok=True)
     for name in ('modem', 'modemband'):
@@ -54,6 +55,8 @@ def stage_profiles(target):
         copy2(RES / name, target / name)
     for parser in RES.glob('*.awk'):
         copy2(parser, target / parser.name)
+    if udev is not None:
+        generate(target / 'modem/usb', udev)
 
 
 def profile_key(port):
@@ -105,6 +108,17 @@ def key_for(modem):
 
 
 @lru_cache(maxsize=256)
+def usb_layout(key):
+    if not key or not re.fullmatch('usb/[0-9a-f]{8}', key):
+        return None
+    profile = RES / 'modem' / key
+    try:
+        return None if profile.is_symlink() else read_layout(profile)
+    except (OSError, ValueError):
+        return None
+
+
+@lru_cache(maxsize=256)
 def capabilities(key):
     if not valid(key):
         return {}
@@ -125,6 +139,10 @@ def capabilities(key):
                 result.update(inherit(alias[1], visited))
             elif re.fullmatch(r'PROFILE_[A-Z_]+=[a-zA-Z0-9_,.-]+', line):
                 field, value = line.split('=', 1)
+                # Sharing a parser never opts another USB ID into a port assignment.
+                if name != key and (field == 'PROFILE_QMI_AT_CONFIG' or
+                                    (field.startswith('PROFILE_USB_') and field != 'PROFILE_USB_CONTEXT')):
+                    continue
                 result[field] = value
         return result
     return inherit(key, set())

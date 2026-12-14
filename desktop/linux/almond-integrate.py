@@ -265,10 +265,15 @@ def wire_panel_features(source):
                         "function native_modem_area() {")
     if not has_radio_card:
         return source
-    source = insert(source, "NativeModem.draw(native_modem_area(), native, native_modem_tile);",
-                    "NativeModem.draw(native_modem_area(), native, native_modem_tile, draw_radio_metrics_card);")
-    return insert(source, "native_modem_page, native_modem_offset, native_modem_bands);",
-                  "native_modem_page, native_modem_offset, native_modem_bands, true);")
+    # Re-staging replaces the tile renderer but keeps the existing page calls.
+    for call, extra in (("NativeModem.draw(native_modem_area(), native, native_modem_tile", "draw_radio_metrics_card"),
+                        ("native_modem_page, native_modem_offset, native_modem_bands", "true")):
+        updated = f"{call}, {extra});"
+        original = call + ");"
+        if source.count(updated) + source.count(original) != 1:
+            raise ValueError(f"Unexpected Almond LCD source near {call!r}")
+        source = source.replace(original, updated, 1)
+    return source
 
 
 def patch_band_tones(source):
