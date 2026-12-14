@@ -255,7 +255,11 @@ class AndroidRadioShell(unittest.TestCase):
 
     def settle(self, replies, wanted='381831', fail_first_disable=False, locked=False):
         """replies: one radio readback per round; the last one repeats."""
-        root = Path(tempfile.mkdtemp())
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        # A newly started CI runner may have less uptime than the lock timeout.
+        (root / 'uptime').write_text('1200.00 0.00\n')
         for index, text in enumerate(replies):
             (root / f'reply{index}').write_text(text)
         body = ('android_usb_serial() { echo phone-serial; }\n'
@@ -264,21 +268,21 @@ class AndroidRadioShell(unittest.TestCase):
                 'android_adb() { printf "%s\\n" "$*" >> "$CALLS"; '
                 + ('case "$*" in *airplane-mode\\ disable) [ -f "$CALLS.once" ] || { : > "$CALLS.once"; return 1; } ;; esac; ' if fail_first_disable else '')
                 + '}\n'
-                + ('mkdir -p /tmp/5gmodem; ' if False else '')
                 + 'android_mode_recover 1-1\n')
-        directory = tempfile.mkdtemp()
-        source = STUB % {'res': str(SHARE)} + function('android_sec', 'android.sh') + '\n' + function('android_radio_ok', 'android.sh') + '\n' \
-            + function('android_mode_settle', 'android.sh') + '\n' + function('android_mode_recover', 'android.sh').replace('/tmp/5gmodem/', directory + '/') + '\n'
+        source = STUB % {'res': str(SHARE)} + '\n'.join(
+            function(name, 'android.sh').replace('/tmp/5gmodem', str(root)).replace('/proc/uptime', str(root / 'uptime'))
+            for name in ('android_sec', 'android_radio_ok', 'android_mode_settle', 'android_mode_recover')
+        ) + '\n' + body
         if locked:
-            stamp = '$(cut -d. -f1 /proc/uptime)' if locked == 'fresh' else '0'
-            source += f'mkdir -p {directory}/android_recover_m_1_1; echo {stamp} > {directory}/android_recover_m_1_1/t\n'
-        source += body.replace('mkdir -p /tmp/5gmodem; ', '')
+            lock = root / 'android_recover_m_1_1'
+            lock.mkdir()
+            (lock / 't').write_text({'fresh': '601', 'stale': '600'}[locked])
         env = dict(os.environ, READY=str(root / 'ready'), CALLS=str(root / 'calls'), STORED=str(root / 'stored'), CAPS='',
                    REPLIES=str(root), ROUNDS=str(root / 'rounds'))
         result = shell(source, env)
         calls = [c.rsplit(' ', 2)[-2] + ' ' + c.rsplit(' ', 1)[-1] if 'airplane' in c else c.split('shell ', 1)[-1]
                  for c in ((root / 'calls').read_text().splitlines() if (root / 'calls').exists() else [])]
-        return result, calls, Path(directory)
+        return result, calls, root
 
     def test_a_modem_stuck_on_2g_is_reselected_and_a_dead_data_bearer_is_restarted(self):
         stuck = radio(rat=2, data=0)
