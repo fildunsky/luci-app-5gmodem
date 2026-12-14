@@ -80,7 +80,7 @@ zte_setbands() { _zte_setbands_rat lte "$1" "$2"; }
 zte_setbands_3g() { _zte_setbands_rat 3g "$1" "$2"; }
 
 _zte_ucs2_decode() {
-	printf '%s' "$1" | awk '
+	printf '%s' "$1" | LC_ALL=C awk '
 		function hv(s,   i, d, v) {
 			v = 0
 			for (i = 1; i <= length(s); i++) {
