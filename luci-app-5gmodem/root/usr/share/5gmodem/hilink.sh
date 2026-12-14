@@ -449,7 +449,8 @@ _zte_set() {
 		goformId=LOGIN\&*) : ;;
 		*)
 			if [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").sha256" ]; then
-				_zs_ad=$(_zte_ad "$1" "$4") || return 1
+				# Distinguish an expired session before POST from a lost reply.
+				_zs_ad=$(_zte_ad "$1" "$4") || return 125
 				_zs_body="$_zs_body&AD=$_zs_ad"
 			elif [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").b64" ] && _zs_ad=$(_zte_ad "$1" "$4" 2>/dev/null); then
 				_zs_body="$_zs_body&AD=$_zs_ad"
@@ -2437,9 +2438,21 @@ $_zlj_p"
 }
 
 _zte_post_auth() {
+	local status=0
 	_zpa_j="$CACHE_DIR/ztejar_$(_sk "$1" "$3")"
-	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3")
+	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3") || status=$?
 	case "$_zpa_r" in *'"success"'*) printf '%s' "$_zpa_r"; return 0 ;; esac
+	# A modem may already have sent the message or advanced the dialogue.
+	# Only retry if the request never went out or was explicitly denied.
+	case "$2" in
+		goformId=SEND_SMS\&*|goformId=DELETE_SMS\&*|goformId=USSD_PROCESS\&*)
+			if [ "$status" != 125 ]; then
+				case "$(_zj "$_zpa_r" result)" in
+					unauthorized|not_login) ;;
+					*) printf '%s' "$_zpa_r"; return 1 ;;
+				esac
+			fi ;;
+	esac
 	_zpa_jt=0; [ -z "$_zpa_r" ] && _zpa_jt=1
 	_zte_login_jar "$1" "$3" "$_zpa_jt" || return 1
 	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3")

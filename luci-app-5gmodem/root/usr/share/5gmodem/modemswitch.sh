@@ -311,6 +311,7 @@ ussdsupport)
 	_p=$(active_path)
 	_s=$(secname "$_p")
 	_us_at=$(uci -q get "$CFG.$_s.at_port")
+	_us_native=""
 	if [ "$(uci -q get "$CFG.$_s.kind")" = "hilink" ] \
 	   && ! { [ -n "$_us_at" ] && [ -c "$_us_at" ]; }; then
 		_us_hl=$(uci -q get "$CFG.$_s.hl_api")
@@ -320,6 +321,7 @@ ussdsupport)
 				"$(uci -q get "$CFG.$_s.model")"
 			exit 0
 		fi
+		_us_native=',"native":"zte"'
 	fi
 	_v=""
 	command -v ussd_supported_for >/dev/null 2>&1 && _v=$(ussd_supported_for \
@@ -334,8 +336,8 @@ ussdsupport)
 
 	_rat=$(printf '%s' "$_snap" | jsonfilter -e '@.mode' 2>/dev/null)
 
-	printf '{"supported":%s,"sms_only":%s,"registration":"%s","rat":"%s","model":"%s"}\n' \
-		"${_v:-1}" "$_smsonly" "$_reg" "$_rat" "$(uci -q get "$CFG.$_s.model")"
+	printf '{"supported":%s,"sms_only":%s,"registration":"%s","rat":"%s","model":"%s"%s}\n' \
+		"${_v:-1}" "$_smsonly" "$_reg" "$_rat" "$(uci -q get "$CFG.$_s.model")" "$_us_native"
 	;;
 
 save)

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -8,6 +9,69 @@ from test_runtime_audit import SHARE, function, shell
 
 
 class ZteBandRouting(unittest.TestCase):
+    def web_lock(self, action, lte='0x45', umts='0x81', ignore=False):
+        # Exercise the actual mask conversion and read-back with a fake WebUI.
+        with tempfile.TemporaryDirectory() as directory:
+            program = '\n'.join(function(name, 'hilink.sh') for name in
+                                ('_hl_hexsplit', '_mask_to_bands', '_bands_to_mask'))
+            program += r'''
+. "$TEST_SHARE/zte-ext.sh"
+sleep() { :; }
+_hl_path() { echo 1-2; }
+_hl_ctx() { _HC_A=192.0.2.1; }
+uci() {
+    case "$2" in
+        get) cat "$D/$3" 2>/dev/null ;;
+        set) printf '%s' "${3#*=}" > "$D/${3%%=*}" ;;
+    esac
+}
+_zte_get_auth() { echo mock; }
+_zj() {
+    case "$2" in
+        lte_band_lock) cat "$D/lte" ;;
+        wcdma_band_lock) cat "$D/umts" ;;
+    esac
+}
+_zte_post_auth() {
+    printf '%s\n' "$2" >> "$D/posts"
+    if [ "$IGNORE" = 0 ]; then
+        rest=${2#*&lte_band_lock=}
+        printf '%s' "${rest%%&*}" > "$D/lte"
+        case "$rest" in *'&wcdma_band_lock='*) printf '%s' "${rest#*&wcdma_band_lock=}" > "$D/umts" ;; esac
+    fi
+    echo '{"result":"success"}'
+}
+'''
+            root = Path(directory)
+            for key, value in (('lte', lte), ('umts', umts), ('posts', '')):
+                (root / key).write_text(value)
+            result = shell(program + action, dict(os.environ, TEST_SHARE=str(SHARE), D=directory,
+                                                  IGNORE=str(int(ignore))))
+            self.assertEqual(result.stderr, '')
+            return result, (root / 'posts').read_text().splitlines()
+
+    def test_web_locks_keep_the_other_radio_and_restore_the_observed_list(self):
+        result, posts = self.web_lock('zte_setbands 3 1-2; zte_setbands_3g 8 1-2; '
+                                      'zte_setbands default 1-2; zte_setbands_3g default 1-2')
+        self.assertEqual([json.loads(line)['success'] for line in result.stdout.splitlines()], [True] * 4)
+        self.assertEqual([post.split('&', 1)[1] for post in posts], [
+            'lte_band_lock=0x4&wcdma_band_lock=0x81', 'lte_band_lock=0x4&wcdma_band_lock=0x80',
+            'lte_band_lock=0x45&wcdma_band_lock=0x80', 'lte_band_lock=0x45&wcdma_band_lock=0x81'])
+
+    def test_unknown_3g_mask_is_never_fabricated(self):
+        result, posts = self.web_lock('zte_setbands 3 1-2', umts='')
+        self.assertTrue(json.loads(result.stdout)['success'])
+        self.assertEqual(posts, ['goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=0x4'])
+        for args in (dict(umts='invalid'), dict(lte=''), dict(lte='0x1')):
+            result, posts = self.web_lock('zte_setbands 3 1-2', **args)
+            self.assertFalse(json.loads(result.stdout)['success'])
+            self.assertEqual(posts, [])
+
+    def test_web_lock_rejects_success_without_a_matching_readback(self):
+        result, posts = self.web_lock('zte_setbands 3 1-2', ignore=True)
+        self.assertFalse(json.loads(result.stdout)['success'])
+        self.assertEqual(len(posts), 1)
+
     def classify(self, configured='', kind='hilink', vidpid='19d2:1405', detected='zte', at=''):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

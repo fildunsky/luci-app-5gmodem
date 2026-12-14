@@ -4,7 +4,8 @@
 _zte_get_auth() {
 	local addr="$1" cmd="$2" path="$3" key="$4" r
 	r=$(_zte_get "$addr" "$cmd" "$path")
-	if [ -z "$(_zj "$r" "$key")" ]; then
+	# A working mode query with no band fields is a mode-only WebUI.
+	if [ -z "$(_zj "$r" "$key")" ] && { [ "$key" = net_select ] || [ -z "$(_zj "$r" net_select)" ]; }; then
 		rm -f "$CACHE_DIR/ztestok_$(_sk "$addr" "$path")"
 		_zte_login "$addr" "$path" >/dev/null 2>&1 && r=$(_zte_get "$addr" "$cmd" "$path")
 	fi
@@ -12,12 +13,16 @@ _zte_get_auth() {
 }
 
 _zte_sup_merge() {
-	local key="$1" cur="$2" path="$3" sec old merged
+	local key="$1" cur="$2" path="$3" sec old merged model
 	sec="m_$(printf '%s' "$path" | sed 's/[^A-Za-z0-9]/_/g')"
-	old=$(uci -q get "$CFG.$sec.$key")
+	# The API reports enabled bands. Remember the masks seen before a lock
+	# without offering a previous model's bands on the same USB port.
+	model="$(uci -q get "$CFG.$sec.vidpid")/$(uci -q get "$CFG.$sec.model")"
+	old=""
+	[ "$(uci -q get "$CFG.$sec.${key}_model")" != "$model" ] || old=$(uci -q get "$CFG.$sec.$key")
 	merged=$(printf '%s %s\n' "$old" "$cur" | tr -c '0-9' '\n' | grep -E '^[0-9]+$' | sort -nu | xargs)
 	if [ -n "$merged" ] && [ "$merged" != "$old" ]; then
-		uci -q set "$CFG.$sec.$key=$merged" && uci -q commit "$CFG"
+		uci -q set "$CFG.$sec.$key=$merged" && uci -q set "$CFG.$sec.${key}_model=$model" && uci -q commit "$CFG"
 	fi
 	printf '%s' "${merged:-$cur}"
 }
@@ -26,11 +31,12 @@ _zte_band_read() {
 	local path
 	path=$(_hl_path "$1")
 	_hl_ctx "$path" || return 1
-	_ZBR_R=$(_zte_get_auth "$_HC_A" "lte_band_lock,wcdma_band_lock,gsm_band_lock" "$path" lte_band_lock)
+	_ZBR_R=$(_zte_get_auth "$_HC_A" "lte_band_lock,wcdma_band_lock,net_select" "$path" lte_band_lock)
 	_ZBR_L=$(_zj "$_ZBR_R" lte_band_lock)
 	_ZBR_W=$(_zj "$_ZBR_R" wcdma_band_lock)
 	_ZBR_P="$path"
-	[ -n "$_ZBR_L" ]
+	_hl_hexsplit "$_ZBR_L" || return 1
+	[ -z "$_ZBR_W" ] || _hl_hexsplit "$_ZBR_W"
 }
 
 _zte_bands_rat() {
@@ -42,6 +48,7 @@ _zte_bands_rat() {
 	esac
 	[ -n "$raw" ] || return 1
 	cur=$(_mask_to_bands "$raw")
+	[ -n "$cur" ] || return 1
 	sup=$(_zte_sup_merge "$key" "$cur" "$_ZBR_P")
 	[ -n "$sup" ] || return 1
 	printf '%s|%s\n' "$sup" "$cur"
@@ -51,14 +58,14 @@ zte_bands() { _zte_bands_rat lte "$1"; }
 zte_bands_3g() { _zte_bands_rat 3g "$1"; }
 
 _zte_setbands_rat() {
-	local rat="$1" wanted="$2" path="$3" raw key cur sup mask b body res
+	local rat="$1" wanted="$2" path="$3" raw key cur sup mask b body res lte umts attempt
 	_zte_band_read "$path" || { echo '{"success":false}'; return 1; }
 	case "$rat" in
 		3g) raw="$_ZBR_W"; key=zte_sup_3g ;;
 		*)  raw="$_ZBR_L"; key=zte_sup_lte ;;
 	esac
-	[ -n "$raw" ] || { echo '{"success":false}'; return 1; }
 	cur=$(_mask_to_bands "$raw")
+	[ -n "$cur" ] || { echo '{"success":false}'; return 1; }
 	sup=$(_zte_sup_merge "$key" "$cur" "$_ZBR_P")
 	[ "$wanted" != default ] && [ -n "$wanted" ] || wanted="$sup"
 	case "$wanted" in *[!0-9\ ]*) echo '{"success":false,"error":"bad band"}'; return 1 ;; esac
@@ -67,13 +74,23 @@ _zte_setbands_rat() {
 	done
 	mask=$(_bands_to_mask "$wanted" | tr 'A-F' 'a-f')
 	[ -n "$mask" ] && [ "$mask" != "0" ] || { echo '{"success":false}'; return 1; }
-	if [ "$rat" = 3g ]; then
-		body="goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=${_ZBR_L}&wcdma_band_lock=0x$mask"
-	else
-		body="goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=0x$mask&wcdma_band_lock=${_ZBR_W:-0x000000081}"
-	fi
+	lte=$_ZBR_L; umts=$_ZBR_W
+	if [ "$rat" = 3g ]; then umts="0x$mask"; else lte="0x$mask"; fi
+	body="goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=$lte"
+	[ -z "$umts" ] || body="$body&wcdma_band_lock=$umts"
 	res=$(_zte_post_auth "$_HC_A" "$body" "$_ZBR_P")
-	case "$res" in *success*) echo '{"success":true}' ;; *) echo '{"success":false}'; return 1 ;; esac
+	case "$res" in *'"success"'*) ;; *) echo '{"success":false}'; return 1 ;; esac
+	# Check both selections after the modem has applied the combined lock.
+	lte=$(_mask_to_bands "$lte")
+	[ -z "$umts" ] || umts=$(_mask_to_bands "$umts")
+	for attempt in 1 2 3; do
+		[ "$attempt" = 1 ] || sleep 1
+		_zte_band_read "$path" || continue
+		[ "$(_mask_to_bands "$_ZBR_L")" = "$lte" ] || continue
+		[ -z "$umts" ] || [ "$(_mask_to_bands "$_ZBR_W")" = "$umts" ] || continue
+		echo '{"success":true}'; return 0
+	done
+	echo '{"success":false}'; return 1
 }
 
 zte_setbands() { _zte_setbands_rat lte "$1" "$2"; }
@@ -117,10 +134,12 @@ zte_ussd() {
 	[ -n "$code" ] || { echo '{"error":"empty code"}'; return 1; }
 	if [ "$op" = ussd_send ]; then
 		r=$(_zte_get_auth "$a" net_select "$path" net_select)
-		if [ "$(_zj "$r" net_select)" = Only_LTE ]; then
-			echo '{"error":"USSD is blocked in 4G Only mode; switch Network Mode to Auto or 3G first"}'
-			return 1
-		fi
+		# Only the tested firmware is known to require a mode change.
+		case "$(_zj "$r" net_select):$(uci -q get "$CFG.$(secname "$path").model")" in
+			Only_LTE:*MF79RU*)
+				echo '{"error":"USSD is blocked in 4G Only mode; switch Network Mode to Auto or 3G first"}'
+				return 1 ;;
+		esac
 	fi
 	res=$(_zte_post_auth "$a" "goformId=USSD_PROCESS&USSD_operator=$op&$field=$(_zte_urlenc "$code")&notCallback=true" "$path")
 	case "$res" in *success*) ;; *) echo '{"error":"Modem rejected USSD request"}'; return 1 ;; esac
@@ -157,6 +176,7 @@ zte_getmode() {
 	_a=$(_addr_for "$1") || return 1
 	_zg_r=$(_zte_get_auth "$_a" net_select "$1" net_select)
 	case "$(_zj "$_zg_r" net_select)" in
+		'') return 1 ;;
 		Only_LTE) echo 4 ;;
 		Only_WCDMA) echo 2 ;;
 		Only_GSM) echo 8 ;;

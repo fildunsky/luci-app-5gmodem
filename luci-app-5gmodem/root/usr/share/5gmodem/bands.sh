@@ -1272,8 +1272,13 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 				_bs_mtk=1; _bs_bandget=mtkbands; _bs_bandset=mtksetbands
 			fi ;;
 	esac
-	if [ -z "$_bs_bandget" ] && "$_HL" ztebands "$_bs_am" >/dev/null 2>&1; then
+	if [ -z "$_bs_bandget" ]; then
 		_bs_zrat=1; _bs_bandget=ztebands; _bs_bandset=ztesetbands
+	fi
+	# The band lock fields alone do not describe the available RATs.
+	_bs_no_gsm=""
+	if [ -n "$_bs_zrat" ]; then
+		case "$(uci -q get "5gmodem.$_bs_sec.model")" in *MF79RU*) _bs_no_gsm=1 ;; esac
 	fi
 	case "$1" in
 		json)
@@ -1281,7 +1286,7 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 			printf '{ "modem": "%s", "currentmode": "%s", "modes": [' \
 				"$(uci -q get "5gmodem.$_bs_sec.model" | tr -d '\\"\r\n')" \
 				"$("$_HL" zgetmode "$_bs_am" 2>/dev/null | tr -cd '0-9')"
-			if [ -n "$_bs_zrat" ]; then
+			if [ -n "$_bs_no_gsm" ]; then
 				printf '{"id":"1","label":"Auto"},{"id":"2","label":"3G"},{"id":"4","label":"4G"}'
 			else
 				printf '{"id":"1","label":"Auto"},{"id":"8","label":"2G"},{"id":"2","label":"3G"},{"id":"4","label":"4G"}'
@@ -1308,12 +1313,15 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 		getsupportedbands) [ -n "$_bs_bandget" ] && { _bs_mb=$("$_HL" "$_bs_bandget" "$_bs_am"); echo "${_bs_mb%%|*}"; }; exit 0 ;;
 		setbands)
 			[ -n "$_bs_bandset" ] || { _bands_flush; exit 0; }
-			"$_HL" "$_bs_bandset" "$2" "$_bs_am" || { [ "$_bs_bandset" != mt60setbands ] || exit 1; }
+			"$_HL" "$_bs_bandset" "$2" "$_bs_am" || { [ "$_bs_bandset" = mtksetbands ] || exit 1; }
 			_bands_flush; exit 0 ;;
 		getmode)           "$_HL" zgetmode "$_bs_am"; exit 0 ;;
-		getsupportedmodes) if [ -n "$_bs_zrat" ]; then echo "1:Auto 2:3G 4:4G"; else echo "1:Auto 8:2G 2:3G 4:4G"; fi; exit 0 ;;
+		getsupportedmodes) if [ -n "$_bs_no_gsm" ]; then echo "1:Auto 2:3G 4:4G"; else echo "1:Auto 8:2G 2:3G 4:4G"; fi; exit 0 ;;
 		setmode)           "$_HL" zsetmode "$2" "$_bs_am"; _bands_flush; exit 0 ;;
-		setbands3g)        if [ -n "$_bs_mtk" ]; then "$_HL" mtksetbands3g "$2" "$_bs_am"; elif [ -n "$_bs_zrat" ]; then "$_HL" ztesetbands3g "$2" "$_bs_am"; fi; _bands_flush; exit 0 ;;
+		setbands3g)
+			if [ -n "$_bs_mtk" ]; then "$_HL" mtksetbands3g "$2" "$_bs_am"
+			elif [ -n "$_bs_zrat" ]; then "$_HL" ztesetbands3g "$2" "$_bs_am" || exit 1; fi
+			_bands_flush; exit 0 ;;
 		setbands2g)        [ -n "$_bs_mtk" ] && "$_HL" mtksetbands2g "$2" "$_bs_am"; _bands_flush; exit 0 ;;
 		setall)
 			_sa_z() {

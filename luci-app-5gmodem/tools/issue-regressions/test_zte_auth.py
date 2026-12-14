@@ -251,6 +251,34 @@ zx_wan_stats 1-1
         result = shell(source)
         self.assertEqual(result.stdout.splitlines(), ['81||4096', '|1024|'])
 
+    def test_a_lost_or_ambiguous_messaging_reply_never_resends_the_request(self):
+        for form in ('SEND_SMS', 'DELETE_SMS', 'USSD_PROCESS'):
+            for reply in ({'error': True}, {'body': ''}, {'body': {'result': 'failure'}}):
+                with self.subTest(form=form, reply=reply):
+                    result, requests, _ = self.run_action(
+                        "_zte_login_jar() { return 0; }\n"
+                        f"_zte_post_auth 192.0.2.1 'goformId={form}&notCallback=true' 1-2",
+                        [reply, {'body': {'result': 'success'}}])
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual([r['data']['goformId'] for r in requests], [[form]])
+
+    def test_message_retries_only_after_denial_or_failed_preflight(self):
+        for preflight in (False, True):
+            with self.subTest(preflight=preflight):
+                rd = {'RD': 'ABC123', 'wa_inner_version': 'TEST'}
+                replies = [{'body': {'result': 'unauthorized'}}]
+                setup = ''
+                if preflight:
+                    setup = ': > "$CACHE_DIR/ztestok_192_0_2_1_1_2.sha256"\n'
+                    replies = [{'body': {}}, {'body': rd}]
+                result, requests, _ = self.run_action(
+                    setup + "_zte_login_jar() { return 0; }\n"
+                    "_zte_post_auth 192.0.2.1 'goformId=SEND_SMS&notCallback=true' 1-2",
+                    replies + [{'body': {'result': 'success'}}])
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(sum(r['data'].get('goformId') == ['SEND_SMS'] for r in requests),
+                                 1 if preflight else 2)
+
     def test_config_js_password_encode_new_false_switches_to_base64_with_ad(self):
         public = {'modem_main_state': 'modem_init_complete', 'ppp_status': 'ppp_disconnected',
                   'wa_inner_version': 'BD_TEST_V1'}
@@ -291,6 +319,8 @@ zx_wan_stats 1-1
         ext = (SHARE / 'zte-ext.sh').read_text()
         setup = (
             "_addr_for() { echo 192.0.2.1; }\n"
+            "secname() { echo m_1_2; }\n"
+            "uci() { echo MF79RU; }\n"
             "_zte_urlenc() { printf '%s' \"$1\"; }\n"
             "jsafe() { printf '%s' \"$1\"; }\n"
             + ext + "\n"
