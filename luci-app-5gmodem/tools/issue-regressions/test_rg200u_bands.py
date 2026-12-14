@@ -140,12 +140,12 @@ if setbands3g 7; then exit 1; fi
         self.assertEqual(writes, ['AT+QNWPREFCFG="gw_band",1:19',
                                   'AT+QNWPREFCFG="gw_band",1:2:3:4:5:6:8:19'])
 
-    def test_reported_capabilities_take_precedence_and_readback_is_required(self):
+    def test_profile_without_fixed_list_respects_capabilities_and_checks_readback(self):
         output, writes = self.run_profile("""
 getsupportedbands3g
 if setbands3g 19; then exit 1; fi
 if setbands3g 8; then exit 1; fi
-""", profile='2c7c0800RG500Q-EA', bands='1', ignore_write=True)
+""", profile='2c7c0800RM500Q-GL', bands='1', ignore_write=True)
         self.assertEqual(output, ['1 8'])
         self.assertEqual(writes, ['AT+QNWPREFCFG="gw_band",8'])
 
@@ -175,15 +175,38 @@ setbands3g default
         self.assertEqual(output, ['1 5 8'])
         self.assertEqual(writes, ['AT+QNWPREFCFG="gw_band",1:5:8'])
 
-    def test_rg500q_known_active_bands_can_extend_partial_wcdma_report(self):
+    def test_rg500q_selection_never_shrinks_the_supported_list(self):
+        full = '1 2 3 4 5 6 8 19'
+        for ue in ('+QNWPREFCFG: "WCDMA",1', '+QNWPREFCFG: "WCDMA",1:5', ''):
+            with self.subTest(ue=ue):
+                output, writes = self.run_profile("""
+snapshot() {
+    bands3g_snapshot || exit 1
+    echo "$_B3_SUPPORTED;$_B3_ENABLED"
+}
+snapshot
+setbands3g 1
+snapshot
+setbands3g '3 8 19'
+snapshot
+setbands3g default
+snapshot
+""", profile='2c7c0800RG500Q-EA', ue=ue, bands=full.replace(' ', ':'))
+                self.assertEqual(output, [f'{full};{active}' for active in (full, '1', '3 8 19', full)])
+                self.assertEqual(writes, ['AT+QNWPREFCFG="gw_band",1',
+                                          'AT+QNWPREFCFG="gw_band",3:8:19',
+                                          'AT+QNWPREFCFG="gw_band",1:2:3:4:5:6:8:19'])
+
+    def test_rg500q_preserves_advertised_extras_and_requires_readback(self):
         output, writes = self.run_profile("""
 bands3g_snapshot
-echo "$_B3_SUPPORTED;$_B3_ENABLED"
+echo "$_B3_ADVERTISED;$_B3_SUPPORTED;$_B3_ENABLED"
+if setbands3g 7; then exit 1; fi
 if setbands3g 19; then exit 1; fi
 setbands3g '1 8'
-""", profile='2c7c0800RG500Q-EA', ue='+QNWPREFCFG: "WCDMA",1:5', bands='1:8')
-        self.assertEqual(output, ['1 5 8;1 8'])
-        self.assertEqual(writes, [])
+""", profile='2c7c0800RG500Q-EA', ue='+QNWPREFCFG: "WCDMA",1:9', bands='1:8', ignore_write=True)
+        self.assertEqual(output, ['1 9;1 2 3 4 5 6 8 9 19;1 8'])
+        self.assertEqual(writes, ['AT+QNWPREFCFG="gw_band",19'])
 
     def test_unknown_band_or_missing_readback_stays_unavailable(self):
         for profile, current in [('2c7c0800RG500Q-EA', '1:11'), ('2c7c0800RG500Q-EA', ''),

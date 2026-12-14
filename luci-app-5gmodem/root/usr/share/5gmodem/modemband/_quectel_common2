@@ -119,13 +119,12 @@ bands3g_snapshot() {
 	_B3_SUPPORTED=$_B3_ADVERTISED
 	_B3_ENABLED=$_B3_RAW
 	[ -n "$_B3_SUPPORTED" ] || return 1
-	if ! _qnw_3g_valid "$_B3_SUPPORTED" "$_B3_RAW"; then
-		# Some profiles have a documented WCDMA list. Preserve active bands
-		# omitted by the capability reply only when the profile confirms them.
-		[ -n "$_DEFAULT_3G_BANDS" ] && [ "$_B3_RAW" != 0 ] || return 1
-		_qnw_3g_valid "$_DEFAULT_3G_BANDS" "$_B3_RAW" || return 1
-		_B3_SUPPORTED=$(printf '%s\n' $_B3_ADVERTISED $_B3_RAW | sort -nu | xargs)
+	# RG500Q-EA can report a partial WCDMA list. Keep the profile's known
+	# bands selectable even after gw_band has been restricted to one band.
+	if [ -n "${_DEFAULT_3G_BANDS:-}" ] && [ "$_B3_SUPPORTED" != "$_DEFAULT_3G_BANDS" ]; then
+		_B3_SUPPORTED=$(printf '%s\n' $_B3_ADVERTISED $_DEFAULT_3G_BANDS | sort -nu | xargs)
 	fi
+	_qnw_3g_valid "$_B3_SUPPORTED" "$_B3_RAW" || return 1
 	[ "$_B3_ENABLED" != 0 ] || _B3_ENABLED="$_B3_SUPPORTED"
 }
 getsupportedbands3g() {

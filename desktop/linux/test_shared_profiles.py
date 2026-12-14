@@ -130,11 +130,13 @@ getbands() { at_query "$_DEVICE" 'AT+BANDS?'; }
             if 'ue_capability_band' in cmd:
                 return '+QNWPREFCFG: "gw_band",1:5'
             if 'gw_band' in cmd:
-                return '+QNWPREFCFG: "gw_band",1:8'
+                return '+QNWPREFCFG: "gw_band",' + current
             return 'OK'
-        data = shared_view(run_profile('usb/2c7c0800', read, model='Quectel RG500Q-EA', bands=True))
-        self.assertEqual(data['supported3g'], [{'band': 1}, {'band': 5}, {'band': 8}])
-        self.assertEqual(data['enabled3g'], [1, 8])
+        for current in ('1:8', '1', '3:8:19'):
+            with self.subTest(current=current):
+                data = shared_view(run_profile('usb/2c7c0800', read, model='Quectel RG500Q-EA', bands=True))
+                self.assertEqual(data['supported3g'], [{'band': b} for b in (1, 2, 3, 4, 5, 6, 8, 19)])
+                self.assertEqual(data['enabled3g'], [int(b) for b in current.split(':')])
 
     def test_device_keys_are_not_paths(self):
         self.assertIsNone(key_for({'details': {'profile': '../../invalid'}}))
