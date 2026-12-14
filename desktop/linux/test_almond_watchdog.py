@@ -147,6 +147,107 @@ class RedialTest(unittest.TestCase):
                          [("test", False, "", 700), ("test", True, "", 700)])
 
 
+class IdleWatchdogTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Mock(return_value=100)
+        self.routes = Mock(return_value={4: [{"dev": "wan", "metric": 100}], 6: []})
+        self.cards = Mock(return_value=[{"device": "wan", "editable": True}])
+        patcher = patch.dict(GLOBALS, {
+            "AlmondBackend": Mock(), "SmsInbox": Mock(), "monotonic": self.clock,
+            "load_json": lambda path, fallback: fallback, "write_json": Mock(),
+            "default_routes": self.routes, "uplink_cards": self.cards, "nmcli": Mock(),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.watch = MODULE["Watchdog"]()
+        self.watch.route_events = Mock()
+        self.watch.route_events.recv.side_effect = BlockingIOError
+        self.watch.backend.read.return_value = None
+        self.watch.backend.modems = []
+        self.watch.publisher = Mock()
+
+    def test_idle_only_refreshes_network_once_a_minute_but_keeps_snapshots_live(self):
+        for now in range(100, 160, 5):
+            self.clock.return_value = now
+            self.watch.tick()
+        self.routes.assert_called_once()
+        self.cards.assert_called_once_with(None)
+        self.assertEqual(self.watch.backend.read.call_count, 12)
+        self.assertEqual(self.watch.inbox.tick.call_count, 12)
+        self.assertEqual(self.watch.publisher.publish.call_count, 12)
+        self.assertEqual(GLOBALS["write_json"].call_args.args[1]["uplinks"], self.cards.return_value)
+        self.clock.return_value = 160
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 2)
+
+    def test_notifications_and_queue_overflow_refresh_before_timeout(self):
+        self.watch.tick()
+        self.watch.route_events.recv.side_effect = [b"a", b"b", BlockingIOError, BlockingIOError, OSError]
+        self.routes.return_value = {4: [], 6: [{"dev": "wlan0", "metric": 200}]}
+        self.watch.tick()
+        self.assertEqual(GLOBALS["write_json"].call_args.args[1]["routes"],
+                         [{"device": "wlan0", "metric": 200, "family": 6}])
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 2)
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 3)
+
+    def test_priority_request_and_pending_retry_bypass_cache_without_modem(self):
+        self.watch.tick()
+        request = GLOBALS["RUN"] / "request.json"
+
+        def read(path, fallback):
+            return {"action": "priority", "value": "wan"} if path == request else fallback
+
+        with patch.dict(GLOBALS, {"load_json": read, "set_route_priority": Mock()}), patch.object(Path, "unlink"):
+            self.watch.tick()
+            GLOBALS["set_route_priority"].assert_called_once()
+        count = self.routes.call_count
+        self.clock.return_value = 130
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, count + 1)
+
+    def test_hotplug_dials_and_unplug_restores_wan_before_going_idle(self):
+        self.watch.tick()
+        modem = {"id": "test", "state": "registered", "sim_state": "ready"}
+        self.watch.backend.read.return_value = modem
+        self.watch.tick()
+        self.watch.backend.change_connection.assert_called_once_with("test", True, "", 700)
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 3)
+        self.watch.health.change = {"base": 100, "applied": 1700}
+        self.routes.return_value = {4: [{"dev": "wan", "metric": 1700}], 6: []}
+        self.watch.backend.read.return_value = None
+        self.watch.tick()
+        GLOBALS["nmcli"].assert_called_once_with("device", "modify", "wan", "ipv4.route-metric", "100")
+        self.routes.return_value = {4: [{"dev": "wan", "metric": 100}], 6: []}
+        self.watch.tick()
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 5)
+        self.assertEqual(GLOBALS["write_json"].call_args.args[1]["routes"][0]["metric"], 100)
+
+    def test_without_netlink_the_original_polling_still_works(self):
+        with patch.object(GLOBALS["socket"], "socket") as create:
+            sock = create.return_value
+            sock.bind.side_effect = PermissionError
+            self.watch.route_events = MODULE["route_monitor"]()
+            sock.close.assert_called_once()
+        self.watch.tick()
+        self.watch.tick()
+        self.assertEqual(self.routes.call_count, 2)
+
+    def test_first_gateway_after_boot_invalidates_an_empty_route_list(self):
+        self.routes.return_value = {4: [], 6: []}
+        self.watch.tick()
+        self.watch.tick()
+        self.routes.assert_called_once()
+        self.cards.assert_not_called()
+        self.routes.return_value = {4: [{"dev": "wan", "metric": 100}], 6: []}
+        self.watch.route_events.recv.side_effect = [b"a", BlockingIOError]
+        self.watch.tick()
+        self.cards.assert_called_once_with(None)
+
+
 class InternetPriorityTest(unittest.TestCase):
     def setUp(self):
         patcher = patch.dict(GLOBALS, {"load_json": lambda *_: {}, "write_json": Mock(), "SmsInbox": Mock()})

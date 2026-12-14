@@ -23,6 +23,36 @@ from modem_snapshot import SnapshotPublisher
 RUN = Path("/run/5gmodem-lcd")
 CONFIG = Path("/var/lib/5gmodem-lcd/settings.json")
 DEFAULTS = {"apn": "", "metric": 700, "enabled": True}
+IDLE_REFRESH = 60
+
+
+def route_monitor():
+    """Watch link, address and route changes without spawning ip monitor."""
+    # rtnetlink.h: RTMGRP_LINK, IPv4/IPv6 IFADDR and ROUTE.
+    groups = 0x1 | 0x10 | 0x100 | 0x40 | 0x400
+    try:
+        sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+    except (AttributeError, OSError):
+        return None
+    try:
+        sock.setblocking(False)
+        sock.bind((0, groups))
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def routes_changed(sock):
+    """Coalesce a burst into one refresh. Bound work even during route churn."""
+    for count in range(32):
+        try:
+            sock.recv(1)  # Only the notification matters, not the datagram.
+        except BlockingIOError:
+            return count > 0
+        except OSError:
+            break  # Includes netlink queue overflow. Resync from the kernel.
+    return True
 
 
 def load_json(path, fallback):
@@ -158,8 +188,34 @@ class Watchdog:
         self.priority_devices = None
         self.priority_retry = 0
         self.priority_error = ""
+        self.route_events = None
+        self.idle_network = None
 
-    def publish(self, modem, routes, busy=False):
+    def network(self, modem, requested):
+        # Always read live routes for redial, failover and explicit requests.
+        # With no modem the LCD still needs current wired and Wi-Fi cards.
+        changed = self.route_events is None or routes_changed(self.route_events)
+        if not modem and not requested and not changed and self.idle_network:
+            until, routes, cards = self.idle_network
+            if monotonic() < until:
+                return routes, cards
+        self.idle_network = None
+        routes = default_routes()
+        if self.restore_priority(modem, routes):
+            routes = default_routes()
+        cards = uplink_cards(modem) if any(routes.values()) else []
+        restoring_wan = self.health.change and any(row.get("dev") == "wan" for row in routes[4])
+        if not modem and self.route_events is not None and not restoring_wan:
+            now = monotonic()
+            until = now + IDLE_REFRESH
+            if self.priority_retry > now:
+                until = min(until, self.priority_retry)
+            self.idle_network = (until, routes, cards)
+        return routes, cards
+
+    def publish(self, modem, routes, busy=False, *, cards=None):
+        if cards is None:
+            cards = uplink_cards(modem) if any(routes.values()) else []
         radio = modem or {}
         link = radio.get("connection", {})
         fingerprint = (radio.get("id"), link.get("bearer"), link.get("interface"))
@@ -203,7 +259,7 @@ class Watchdog:
             "busy": busy,
             "error": self.error or radio.get("dial_error", ""),
             "priority_error": self.priority_error,
-            "uplinks": uplink_cards(modem) if any(routes.values()) else [],
+            "uplinks": cards,
             "bands": self.bands,
             "routes": [{"device": r.get("dev"), "metric": r.get("metric", 0), "family": family}
                        for family, family_routes in routes.items() for r in family_routes if r.get("dev")],
@@ -339,16 +395,14 @@ class Watchdog:
 
     def tick(self):
         modem = self.backend.read()
+        requested = self.request(modem)
+        if requested:
+            modem = self.backend.read()
         if not modem:
             self.bands = {"available": [], "selected": []}
-        routes = default_routes()
-        if self.request(modem):
-            modem = self.backend.read()
-            routes = default_routes()
-        if self.restore_priority(modem, routes):
-            routes = default_routes()
+        routes, cards = self.network(modem, requested)
         self.inbox.tick(modem)
-        self.publish(modem, routes)
+        self.publish(modem, routes, cards=cards)
         self.health.tick(modem if self.config["enabled"] else None, routes)
         options = self.config.get("network", {})
         if (not modem or not self.config["enabled"] or modem.get("dial_error")
@@ -371,7 +425,7 @@ class Watchdog:
             return
         self.next_try = now + 60
         self.error = ""
-        self.publish(modem, routes, busy=True)
+        self.publish(modem, routes, busy=True, cards=cards)
         if recover:
             self.backend.change_connection(modem["id"], False, "", self.config["metric"])
         try:
@@ -405,6 +459,7 @@ def main():
         except BlockingIOError:
             return
         watchdog = Watchdog()
+        watchdog.route_events = route_monitor()
         try:
             watchdog.publisher = SnapshotPublisher()
         except OSError:
@@ -431,6 +486,8 @@ def main():
                         break
                     sleep(0.25)
         finally:
+            if watchdog.route_events is not None:
+                watchdog.route_events.close()
             if watchdog.publisher:
                 watchdog.publisher.close()
             try:
