@@ -82,7 +82,7 @@ mm_index_for_path() {
 		case "$d" in
 			/*) ;;
 			*) d=$(printf '%s\n' "$_mk" | sed -n 's/^modem\.generic\.physdev *: *//p' | xargs)
-			   case "$d" in */"$1") echo "$m"; return 0 ;; esac ;;
+			   case "$d" in */"$1"|*/"$1":*) echo "$m"; return 0 ;; esac ;;
 		esac
 	done
 	return 1
