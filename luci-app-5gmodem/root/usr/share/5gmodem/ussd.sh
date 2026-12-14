@@ -219,9 +219,12 @@ mm)
 			ERR=$(cat /tmp/5gmodem/ussd.err 2>/dev/null)
 			rm -f /tmp/5gmodem/ussd.err
 			[ "$3" = initiate ] && [ "$_try" -lt 2 ] || break
-			case "$ERR" in *Aborted*|*"terminated by network"*) : ;; *) break ;; esac
+			case "$ERR" in
+				*"a session is already active"*|*"WrongState"*|*"Aborted"*|*"terminated by network"*) : ;;
+				*) break ;;
+			esac
 			_try=$((_try + 1))
-			logger -t 5gmodem "ussd: network aborted the request, retry $_try"
+			logger -t 5gmodem "ussd: retrying request after session error (try $_try): $ERR"
 			_st running retrying
 			mmcli -m "$2" --timeout=8 --3gpp-ussd-cancel >/dev/null 2>&1
 			[ "$_try" = 2 ] && mmcli -m "$2" -e >/dev/null 2>&1

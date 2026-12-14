@@ -49,7 +49,7 @@ _mm_idx() {
 		for _mx_m in $_mx_l; do
 			_mx_k=$(mmcli -m "$_mx_m" -K 2>/dev/null)
 			for _mx_d in $(printf '%s\n' "$_mx_k" | sed -n -e 's/^modem\.generic\.device *: *//p' -e 's/^modem\.generic\.physdev *: *//p'); do
-				case "$_mx_d" in */"$_mx_p") printf '%s' "$_mx_m"; return 0 ;; esac
+				case "$_mx_d" in */"$_mx_p"|*/"$_mx_p":*) printf '%s' "$_mx_m"; return 0 ;; esac
 			done
 		done
 		# not found by path: the single modem counts only when the page modem runs under ModemManager
