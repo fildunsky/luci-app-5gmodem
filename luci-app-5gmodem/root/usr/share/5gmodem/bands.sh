@@ -1086,7 +1086,7 @@ if [ "$_bs_am" = mt60 ] && [ -d /sys/class/net/ccmni0 ] \
 	esac
 fi
 _mtk_rat_json() {
-	_mrj=$("$_HL" "mtkbands$1" "$2" 2>/dev/null)
+	_mrj=$("$_HL" "${3:-mtkbands}$1" "$2" 2>/dev/null)
 	_mrj_s=${_mrj%%|*}
 	[ -n "$_mrj_s" ] || return 0
 	printf ', "supported%s": [' "$1"
@@ -1263,7 +1263,7 @@ _bs_hl_api=$(_bands_hilink_api)
 if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" = hilink ] \
    && [ "$_bs_hl_api" = zte ]; then
 	_HL=/usr/share/5gmodem/hilink.sh
-	_bs_mtk=""; _bs_bandget=""; _bs_bandset=""
+	_bs_mtk=""; _bs_zrat=""; _bs_bandget=""; _bs_bandset=""
 	case "$(uci -q get "5gmodem.$_bs_sec.vidpid")" in
 		0e8d:2004|0e8d:2008)
 			if ( . /usr/share/5gmodem/lib.sh; olax_mt60_usb "$_bs_am" ); then
@@ -1272,13 +1272,20 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 				_bs_mtk=1; _bs_bandget=mtkbands; _bs_bandset=mtksetbands
 			fi ;;
 	esac
+	if [ -z "$_bs_bandget" ] && "$_HL" ztebands "$_bs_am" >/dev/null 2>&1; then
+		_bs_zrat=1; _bs_bandget=ztebands; _bs_bandset=ztesetbands
+	fi
 	case "$1" in
 		json)
 			_bs_mb=""; [ -n "$_bs_bandget" ] && _bs_mb=$("$_HL" "$_bs_bandget" "$_bs_am" 2>/dev/null)
 			printf '{ "modem": "%s", "currentmode": "%s", "modes": [' \
 				"$(uci -q get "5gmodem.$_bs_sec.model" | tr -d '\\"\r\n')" \
 				"$("$_HL" zgetmode "$_bs_am" 2>/dev/null | tr -cd '0-9')"
-			printf '{"id":"1","label":"Auto"},{"id":"8","label":"2G"},{"id":"2","label":"3G"},{"id":"4","label":"4G"}'
+			if [ -n "$_bs_zrat" ]; then
+				printf '{"id":"1","label":"Auto"},{"id":"2","label":"3G"},{"id":"4","label":"4G"}'
+			else
+				printf '{"id":"1","label":"Auto"},{"id":"8","label":"2G"},{"id":"2","label":"3G"},{"id":"4","label":"4G"}'
+			fi
 			if [ -n "$_bs_mb" ]; then
 				printf '], "supported": ['
 				_f=1
@@ -1289,6 +1296,7 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 				done
 				printf '], "enabled": [%s]' "$(echo ${_bs_mb#*|} | tr ' ' ',')"
 				[ -z "$_bs_mtk" ] || { _mtk_rat_json 3g "$_bs_am"; _mtk_rat_json 2g "$_bs_am"; }
+				[ -z "$_bs_zrat" ] || _mtk_rat_json 3g "$_bs_am" ztebands
 				printf ' }\n'
 			else
 				_bs_np=""
@@ -1303,9 +1311,9 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 			"$_HL" "$_bs_bandset" "$2" "$_bs_am" || { [ "$_bs_bandset" != mt60setbands ] || exit 1; }
 			_bands_flush; exit 0 ;;
 		getmode)           "$_HL" zgetmode "$_bs_am"; exit 0 ;;
-		getsupportedmodes) echo "1:Auto 8:2G 2:3G 4:4G"; exit 0 ;;
+		getsupportedmodes) if [ -n "$_bs_zrat" ]; then echo "1:Auto 2:3G 4:4G"; else echo "1:Auto 8:2G 2:3G 4:4G"; fi; exit 0 ;;
 		setmode)           "$_HL" zsetmode "$2" "$_bs_am"; _bands_flush; exit 0 ;;
-		setbands3g)        [ -n "$_bs_mtk" ] && "$_HL" mtksetbands3g "$2" "$_bs_am"; _bands_flush; exit 0 ;;
+		setbands3g)        if [ -n "$_bs_mtk" ]; then "$_HL" mtksetbands3g "$2" "$_bs_am"; elif [ -n "$_bs_zrat" ]; then "$_HL" ztesetbands3g "$2" "$_bs_am"; fi; _bands_flush; exit 0 ;;
 		setbands2g)        [ -n "$_bs_mtk" ] && "$_HL" mtksetbands2g "$2" "$_bs_am"; _bands_flush; exit 0 ;;
 		setall)
 			_sa_z() {
@@ -1319,7 +1327,7 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 				if [ -n "$_bs_bandset" ]; then _sa_z lte "$_bs_bandset" "$_SA_LTE"; else _sa_fail_add lte unsupported ""; fi
 			fi
 			if [ -n "$_SA_3G" ]; then
-				if [ -n "$_bs_mtk" ]; then _sa_z 3g mtksetbands3g "$_SA_3G"; else _sa_fail_add 3g unsupported ""; fi
+				if [ -n "$_bs_mtk" ]; then _sa_z 3g mtksetbands3g "$_SA_3G"; elif [ -n "$_bs_zrat" ]; then _sa_z 3g ztesetbands3g "$_SA_3G"; else _sa_fail_add 3g unsupported ""; fi
 			fi
 			if [ -n "$_SA_2G" ]; then
 				if [ -n "$_bs_mtk" ]; then _sa_z 2g mtksetbands2g "$_SA_2G"; else _sa_fail_add 2g unsupported ""; fi
