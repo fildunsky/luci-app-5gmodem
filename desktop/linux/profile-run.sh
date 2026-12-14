@@ -35,7 +35,7 @@ REG=1
 REGOK=1
 saved_ifs=$IFS
 if [ "$1" = metrics ]; then
-    . "$RES/modem/$VIDPID"
+    . "$RES/modem/$2"
     IFS=$saved_ifs
     for field in $FIELDS; do
         eval "value=\$$field"

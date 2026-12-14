@@ -712,10 +712,61 @@ _reconnect_iface() {
 	fi
 }
 
+# A live AT write can detach WDS without dropping the USB carrier or
+# invalidating a DHCP lease. Only consult the clients already held by netifd.
+_ri_wds_session() {
+	local st dev node c4 c6
+	_ri_current && _ri_bound || return 1
+	[ ! -e /tmp/5gmodem/standby ] && [ ! -e "/tmp/5gmodem/simwait/$_ri_if" ] || return 1
+	[ "$(uci -q get "network.$_ri_if.auto")" != 0 ] || return 1
+	[ "$(uci -q get "network.$_ri_if.disabled")" != 1 ] || return 1
+	[ "$(uci -q get "network.$_ri_if.proto")" = "$PROFILE_PROTO" ] || return 1
+	dev=$(uci -q get "network.$_ri_if.device")
+	case "${dev#/dev/cdc-wdm}" in ''|*[!0-9]*) return 1 ;; esac
+	for node in /sys/bus/usb/devices/"$_bs_am":*/usbmisc/"${dev##*/}"; do
+		[ -d "$node" ] && break
+	done
+	[ -d "$node" ] && [ -c "$dev" ] || return 1
+	st=$(ifstatus "$_ri_if" 2>/dev/null) || return 1
+	[ "$(printf '%s' "$st" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' -e '@.autostart')" = "$PROFILE_PROTO
+true
+false
+true" ] || return 1
+	c4=$(printf '%s' "$st" | jsonfilter -e '@.data.cid_4' 2>/dev/null)
+	c6=$(printf '%s' "$st" | jsonfilter -e '@.data.cid_6' 2>/dev/null)
+	case "$c4$c6" in ''|*[!0-9]*) return 1 ;; esac
+	printf '%s %s %s\n' "$dev" "$c4" "$c6"
+}
+
+_ri_wds_recover() {
+	local session cid answer delay
+	case "$PROFILE_PROTO:$PROFILE_OWNER" in qmi:direct|qmiraw:direct) ;; *) return 0 ;; esac
+	_ri_claim || return 0
+	[ -z "$_AT_LOCK_HELD" ] || at_unlock
+	session=$(_ri_wds_session) || return 0
+	set -- $session
+	[ "$#" -ge 2 ] || return 0
+	for delay in 3 2; do
+		sleep "$delay"
+		[ "$(_ri_wds_session)" = "$session" ] || return 0
+		for cid in "$2" "$3"; do
+			[ -n "$cid" ] || continue
+			answer=$(uqmi -s -d "$1" -t 2000 --set-client-id "wds,$cid" --get-data-status 2>/dev/null) || return 0
+			case "$answer" in '"disconnected"'|disconnected) ;; *) return 0 ;; esac
+		done
+	done
+	[ "$(_ri_wds_session)" = "$session" ] || return 0
+	logger -t 5gmodem "bands: $_ri_if lost its QMI data session after a radio change, reconnecting"
+	_ri_cycle 6>"/tmp/5gmodem/reconnect.$_bs_sec.lock"
+}
+
 _bands_live() {
 	case "$_BANDS_APPLY_LIVE" in 1|reconnect) return 0 ;; *) return 1 ;; esac
 }
 _bands_kick() {
+	if [ "$_BANDS_APPLY_LIVE" = 1 ] && [ "$_BAND_RECOVERY" = wds ]; then
+		_ri_wds_recover
+	fi
 	[ -n "$_MBIMP_IFACE" ] && : > "/tmp/5gmodem/${_MBIMP_KIND:-mbimp}-keeper.$_MBIMP_IFACE.kick"
 }
 _bands_after_write() {
@@ -731,7 +782,7 @@ _bands_flush() {
 	rm -f /tmp/5gmodem/bands_* 2>/dev/null
 }
 _bands_qmi_mode() {
-	[ "$1:$2:$_AVIDPID:$_APROD" = "mode:setmode:2c7c0801:RM520N-GL" ] || return 2
+	[ "$1:$2" = mode:setmode ] && [ "$(profile_get "usb/$_AVIDPID" mode_via "" qmi direct "$_APROD")" = uqmi ] || return 2
 	[ -n "$_bs_am" ] && [ "$_AMP" = "$_bs_am" ] || return 2
 	_qm_if=$(uci -q get "5gmodem.$_bs_sec.network")
 	case "$_qm_if" in ''|*[!A-Za-z0-9_]*) return 2 ;; esac
@@ -1227,6 +1278,7 @@ if [ "$_bs_am" = ccci ]; then
 	esac
 fi
 . /usr/share/5gmodem/atlock.sh
+. /usr/share/5gmodem/modem/catalog.sh
 _bs_lock_wait=15
 case "$1:$2" in
 	restorebands:prepare-fm350) _bs_lock_wait=2 ;;
@@ -1255,17 +1307,25 @@ _bands_hilink_api() {
 	[ -z "$_bs_at" ] || return 0
 	[ "$(uci -q get "5gmodem.$_bs_sec.kind")" = hilink ] || return 0
 	# Older configurations may lack the API classification although metrics work.
-	case "$(uci -q get "5gmodem.$_bs_sec.vidpid")" in
-		19d2:*) /usr/share/5gmodem/hilink.sh probe "$_bs_am" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null ;;
+	case "$_bs_web" in
+		mt60) printf zte ;;
+		zte|yota-zte) /usr/share/5gmodem/hilink.sh probe "$_bs_am" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null ;;
 	esac
 }
+_bs_web=""
+if [ -n "$_bs_am" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" = hilink ]; then
+	_bs_web=$(
+		. /usr/share/5gmodem/lib.sh
+		usb_web_profile "$(uci -q get "5gmodem.$_bs_sec.vidpid")" "$(uci -q get "5gmodem.$_bs_sec.product")" && printf '%s' "$USB_WEB_API"
+	)
+fi
 _bs_hl_api=$(_bands_hilink_api)
 if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" = hilink ] \
    && [ "$_bs_hl_api" = zte ]; then
 	_HL=/usr/share/5gmodem/hilink.sh
 	_bs_mtk=""; _bs_zrat=""; _bs_bandget=""; _bs_bandset=""
-	case "$(uci -q get "5gmodem.$_bs_sec.vidpid")" in
-		0e8d:2004|0e8d:2008)
+	case "$(profile_get "$(uci -q get "5gmodem.$_bs_sec.vidpid")" web_radio)" in
+		mtk)
 			if ( . /usr/share/5gmodem/lib.sh; olax_mt60_usb "$_bs_am" ); then
 				_bs_bandget=mt60bands; _bs_bandset=mt60setbands
 			else
@@ -1352,7 +1412,7 @@ if [ -n "$_bs_am" ] && [ -z "$_bs_at" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kin
 	esac
 fi
 if [ -n "$_bs_am" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" = "hilink" ] \
-   && ! case "$(uci -q get "5gmodem.$_bs_sec.vidpid")" in 19d2:*|05c6:90b4) true ;; *) false ;; esac \
+   && ! case "$_bs_web" in zte|yota-zte|at) true ;; *) false ;; esac \
    && [ "$_bs_hl_api" != zte ]; then
 	_HL=/usr/share/5gmodem/hilink.sh
 	_bs_full=$(uci -q get "5gmodem.$_bs_sec.band_full")
@@ -1360,7 +1420,7 @@ if [ -n "$_bs_am" ] && [ "$(uci -q get "5gmodem.$_bs_sec.kind")" = "hilink" ] \
 		_bs_full=$(RES="/usr/share/5gmodem/modemband"; . "$RES/$(uci -q get "5gmodem.$_bs_sec.vidpid" | tr -d ':')" 2>/dev/null; _DEVICE="$_bs_at"; getsupportedbands 2>/dev/null)
 		[ -n "$_bs_full" ] && { uci -q set "5gmodem.$_bs_sec.band_full=$_bs_full"; uci -q commit 5gmodem; }
 	fi
-	[ -n "$_bs_full" ] || [ "$(uci -q get "5gmodem.$_bs_sec.vidpid")" != 1286:4e31 ] \
+	[ -n "$_bs_full" ] || [ "$_bs_web" != asr ] \
 		|| _bs_full=$("$_HL" supbands "$_bs_am" 2>/dev/null)
 	_en=$("$_HL" getbands "$_bs_am" 2>/dev/null)
 	_sup="$_bs_full"; [ -n "$_sup" ] || _sup="$_en"
@@ -1453,82 +1513,112 @@ fi
 
 RES="/usr/share/5gmodem/modemband"
 
-_AMP=$(active_modem)
+_AMP="$_bs_am"
 _AVIDPID=""; _APROD=""
 if [ -n "$_AMP" ]; then
 	_AREG=$(/usr/share/5gmodem/registry.sh path "$_AMP" 2>/dev/null)
 	_AVIDPID=$(printf '%s' "$_AREG" | jsonfilter -e '@.vidpid' 2>/dev/null | tr -d ':')
 	_APROD=$(printf '%s' "$_AREG" | jsonfilter -e '@.product' 2>/dev/null | head -1)
-	case "$_APROD" in *[!A-Za-z0-9_.-]*) _APROD="" ;; esac
+	case "$_AVIDPID" in *[!a-f0-9]*) _AVIDPID="" ;; esac
 fi
 
-if [ -n "$_AMP" ]; then
-	_found=""
-	_ASUB=$(cat "/sys/bus/pci/devices/${_AMP##*/}/subsystem_vendor" 2>/dev/null)
-	_ASUB=${_ASUB#0x}
-	for _cand in "${_ASUB:+${_AVIDPID}_$_ASUB}" "$_AVIDPID$_APROD" "$_AVIDPID"; do
-		[ -n "$_cand" ] || continue
-		[ -e "$RES/$_cand" ] || continue
-		_found="$_cand"; break
-	done
+# Probe only after acquiring the selected port and checking its actual owner.
+# Profiles may reset _DEVICE when sourced. Preserve the verified port.
+_band_load() {
+	local _saved_device="$_DEVICE" _saved_ifs="$IFS"
+	case "$1" in ''|*[!0-9a-zA-Z_.-]*|.*) return 1 ;; esac
+	[ -f "$RES/$1" ] || return 1
+	. "$RES/$1"
+	IFS="$_saved_ifs"
+	[ -z "$_saved_device" ] || _DEVICE="$_saved_device"
+	_BAND_RECOVERY=$(profile_field "$_band_profile" band_recovery)
+	case "$(profile_field "$_band_profile" band_access)" in read) _BAND_READONLY=1 ;; esac
+	case "$(profile_field "$_band_profile" band_via)" in mmcli) _BAND_VIA=mmcli ;; esac
+	_PROFILE_LOADED=1
+}
 
-	if [ -z "$_found" ] && [ -n "$_AVIDPID" ]; then
-		_atp="$_bs_at"; [ -n "$_atp" ] || _atp=$(_global_opt at_port)
+_band_identity() {
+	sms_tool -d "$_DEVICE" at "$1" 2>/dev/null | tr -d '\r' \
+		| grep -vE '^(AT|OK|ERROR|\+(CME|CMS) ERROR|$)' | head -1
+}
+
+_band_resolve() {
+	_band_profile=$(profile_resolve "$_band_key" "$1" "$2" "$PROFILE_PROTO" "$PROFILE_OWNER" "$_APROD" "$3")
+	_found=$(profile_field "$_band_profile" bands)
+}
+
+_band_variant() {
+	local model rev
+	if [ "$_PORT_OK" = 1 ] && [ -n "$_DEVICE" ] && [ "$_AT_LOCK_HELD" = "${_DEVICE##*/}" ]; then
 		command -v tty_no_at >/dev/null 2>&1 || . /usr/share/5gmodem/noatports.sh
-		[ -n "$_atp" ] && tty_no_at "$_atp" && _atp=""
-		if [ -n "$_atp" ] && [ -e "$_atp" ]; then
-			_mdl=$(sms_tool -d "$_atp" at "AT+CGMM" 2>/dev/null | tr -d '\r' \
-				| grep -vE '^(AT|OK|ERROR|$)' | head -1 | tr -d ' ')
-			case "$_mdl" in
-				''|*[!A-Za-z0-9_.-]*) _mdl="" ;;
-			esac
-			if [ -n "$_mdl" ]; then
-				_nf=0
-				for _f in "$RES/$_AVIDPID$_mdl"*; do
-					[ -e "$_f" ] || continue
-					_nf=$((_nf + 1))
-					[ -n "$_found" ] || _found=$(basename "$_f")
-				done
-				if [ "$_nf" -gt 1 ]; then
-					_rev=$(sms_tool -d "$_atp" at "AT+CGMR" 2>/dev/null | tr -d '\r' \
-						| grep -vE '^(AT|OK|ERROR|$)' | head -1 | sed 's/^Revision://' | tr -d ' ')
-					_best=""; _bl=0
-					for _f in "$RES/$_AVIDPID$_mdl"-*; do
-						[ -e "$_f" ] || continue
-						_sfx=${_f##*/$_AVIDPID$_mdl-}
-						case "$_rev" in
-							"$_mdl$_sfx"*)
-								[ "${#_sfx}" -gt "$_bl" ] && { _best=$(basename "$_f"); _bl=${#_sfx}; }
-								;;
-						esac
-					done
-					if [ -n "$_best" ]; then
-						_found="$_best"
-					elif [ -e "$RES/$_AVIDPID$_mdl-E" ]; then
-						_found="$_AVIDPID$_mdl-E"
-					fi
-				fi
+		if ! tty_no_at "$_DEVICE"; then
+			model=$(_band_identity AT+CGMM)
+			_band_resolve "$model"
+			if [ -n "$model" ] && { [ -z "$(profile_field "$_band_profile" variant)" ] ||
+			   [ "$(profile_field "$_band_profile" short_model)" = 1 ]; }; then
+				rev=$(_band_identity AT+CGMR)
+				_band_resolve "$model" "$rev"
 			fi
 		fi
 	fi
+	# A generic sibling is also model-specific. Do not write to it just
+	# because the selected port was busy or the identity query failed.
+	if [ -z "$model" ] || ! _band_load "$_found"; then
+		_PORT_OK=0; _DEVICE=""
+	fi
+}
 
-	[ -n "$_found" ] && { _SIFS="$IFS"; . "$RES/$_found"; IFS="$_SIFS"; _PROFILE_LOADED=1; }
-else
-	_DEVS=$(awk '{gsub("="," ");
-	if ($0 ~ /Bus.*Lev.*Prnt.*Port.*/) {T=$0}
-	if ($0 ~ /Vendor.*ProdID/) {idvendor[T]=$3; idproduct[T]=$5}
-	if ($0 ~ /Product/) {product[T]=$3}}
-	END {for (idx in idvendor) {printf "%s%s\n%s%s%s\n", idvendor[idx], idproduct[idx], idvendor[idx], idproduct[idx], product[idx]}}' /sys/kernel/debug/usb/devices)
-	for _DEV in $_DEVS; do
-		if [ -e "$RES/$_DEV" ]; then
-			_SIFS="$IFS"; . "$RES/$_DEV"; IFS="$_SIFS"
-			_PROFILE_LOADED=1
-			break
-		fi
+# Older installations can lack a selected registry entry. Never mix a
+# port from one device with the first matching profile on a different bus.
+_band_single_usb() {
+	local node vid pid code profile found product
+	for node in /sys/bus/usb/devices/[0-9]*; do
+		[ -r "$node/idVendor" ] && [ -r "$node/idProduct" ] || continue
+		read -r vid < "$node/idVendor" || continue
+		read -r pid < "$node/idProduct" || continue
+		code="$vid$pid"
+		product=
+		[ ! -r "$node/product" ] || read -r product < "$node/product"
+		profile=$(profile_resolve "usb/$code" "" "" "" "" "$product") || return 1
+		case "$profile" in *bands=*|*variants=*) ;; *) [ -f "$RES/$code" ] || continue ;; esac
+		[ -z "$found" ] || return 1
+		found="${node##*/}"
+		_AVIDPID=$code _APROD=$product
 	done
+	[ -n "$found" ] || return 1
+	_AMP=$found
+}
+
+[ -n "$_AMP" ] || _band_single_usb
+_band_pending=
+if [ -n "$_AMP" ]; then
+	_band_key="usb/$_AVIDPID"
+	if [ -d "/sys/bus/pci/devices/${_AMP##*/}" ]; then
+		_ASUB=$(cat "/sys/bus/pci/devices/${_AMP##*/}/subsystem_vendor" 2>/dev/null)
+		_ASUB=${_ASUB#0x}
+		_band_key="pci/$_AVIDPID"
+		if [ -n "$_ASUB" ] && { [ -e "$RES/${_AVIDPID}_$_ASUB" ] || [ -n "$(profile_get "pci/${_AVIDPID}_$_ASUB" bands)" ]; }; then
+			_band_key="${_band_key}_$_ASUB"
+		fi
+	else
+		case "$_AMP" in ccci|*remoteproc*) _band_key="soc/$_AVIDPID" ;; esac
+	fi
+	profile_link "$_AMP" "$(printf '%s' "$_AREG" | jsonfilter -e '@.proto' 2>/dev/null)"
+	_band_resolve
+	if [ "$(profile_field "$_band_profile" probe)" = compal ]; then
+		. /usr/share/5gmodem/iscompal.sh
+		if is_compal "$_AMP"; then _band_resolve "" "" compal
+		else _band_resolve "" "" foxconn; fi
+	fi
+	if [ -n "$(profile_field "$_band_profile" variants)" ] && [ -z "$(profile_field "$_band_profile" variant)" ]; then
+		_band_pending=1
+	else
+		# Preserve standalone local profiles, without selecting regional siblings by glob.
+		_band_load "${_found:-$_AVIDPID}"
+	fi
 fi
 
-if [ -n "$_PROFILE_LOADED" ]; then
+if [ -n "$_PROFILE_LOADED$_band_pending" ]; then
 	_ATP=$(printf '%s' "$_AREG" | jsonfilter -e '@.at_port' 2>/dev/null)
 	[ -n "$_ATP" ] || _ATP="$_bs_at"
 	if [ -z "$_ATP" ] && [ "$(printf '%s' "$_AREG" | jsonfilter -e '@.active' 2>/dev/null)" = "true" ]; then
@@ -1591,7 +1681,7 @@ if [ "$_PORT_OK" = 1 ]; then
 					if [ -n "$MM_AT_PORT" ] && [ "$MM_AT_PORT" != "$_DEVICE" ]; then
 						_DEVICE="$MM_AT_PORT"
 						at_unlock
-						at_lock "$_DEVICE" 15
+						at_lock "$_DEVICE" 15 || _PORT_OK=0
 					fi ;;
 				2) _MM_AT_STATIC=1; _PORT_OK=0 ;;
 				*) _PORT_OK=0 ;;
@@ -1600,7 +1690,8 @@ if [ "$_PORT_OK" = 1 ]; then
 	fi
 fi
 
-if [ "$_AVIDPID" = "03f00857" ] && [ -n "$_PROFILE_LOADED" ]; then
+[ -z "$_band_pending" ] || _band_variant
+if [ -n "$_band_profile" ] && [ "$(profile_field "$_band_profile" band_fallback)" = lt4220 ] && [ -n "$_PROFILE_LOADED" ]; then
 	. /usr/share/5gmodem/lib.sh
 	_lt_band_iface=$(uci -q get "5gmodem.$_bs_sec.network")
 	_lt_band_port=$(lt4220_qmi_port "$_bs_am" "$_lt_band_iface")
@@ -1635,10 +1726,10 @@ if [ "$_BAND_VIA" = "mmcli" ]; then
 	if [ "$_bs_ipr" != "modemmanager" ]; then
 		_BAND_READONLY=1
 		_PORT_OK=0
-		[ -c "${_QWDM:-/dev/cdc-wdm0}" ] && command -v qmicli >/dev/null 2>&1 && _PORT_OK=1
+		[ -c "$_QWDM" ] && command -v qmicli >/dev/null 2>&1 && _PORT_OK=1
 	else
 		_PORT_OK=0
-		mmcli -m "$_MMIDX" -K >/dev/null 2>&1 && _PORT_OK=1
+		[ -n "$_MMIDX" ] && mmcli -m "$_MMIDX" -K >/dev/null 2>&1 && _PORT_OK=1
 	fi
 fi
 
@@ -1675,6 +1766,14 @@ if [ "x$1" != "xjson" ]; then
 				exit 0
 			fi
 			;;
+	esac
+fi
+
+# Some IDs span incompatible command families. Keep the identification
+# only for this invocation, after the port has been selected and locked.
+if [ "$_BAND_IDENTIFY_FIRST" = 1 ] && [ "$_PORT_OK" = 1 ]; then
+	case "$1" in
+		json|restorebands|setbands*|setmode|setmodelive|setall) bands_read_snapshot ;;
 	esac
 fi
 
@@ -2471,7 +2570,7 @@ case $1 in
 			json_add_string ulca "$ULCA"
 			[ "$(uci -q get "5gmodem.m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g').save_ulca")" = 1 ] && json_add_int ulca_saved 1
 		fi
-		if [ "$_PORT_OK" = "1" ] && command -v bands_read_snapshot >/dev/null 2>&1; then
+		if [ "$_PORT_OK" = "1" ] && [ "$_BAND_IDENTIFY_FIRST" != 1 ] && command -v bands_read_snapshot >/dev/null 2>&1; then
 			bands_read_snapshot
 		fi
 		if [ "$_PORT_OK" = "1" ] && command -v bands_split_nr >/dev/null 2>&1 && bands_split_nr; then

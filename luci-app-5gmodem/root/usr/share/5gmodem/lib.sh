@@ -1,5 +1,7 @@
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
+[ ! -r /usr/share/5gmodem/modem/catalog.sh ] || . /usr/share/5gmodem/modem/catalog.sh
+
 _proto_cls() {
 	case "$1" in
 		wdm)     _PCL="mbim|mbimp|qmi|qmiraw" ;;
@@ -359,7 +361,76 @@ android_phone_path() {
 	[ -n "$_ap_rndis" ]
 }
 
+# Shared with desktop/linux/web_modems.py. Exact IDs win over vendor fallbacks.
+# The optional product guard distinguishes devices sharing a USB ID.
+usb_web_profile() {
+	local dir=/usr/share/5gmodem/modem row info product
+	local _catalog_dir="$dir"
+	USB_WEB_MODE= USB_WEB_API= USB_WEB_EXACT=
+	case "$1" in ????:????) ;; *) return 1 ;; esac
+	[ -r "$dir/catalog.tsv" ] || return 1
+	command -v profile_resolve >/dev/null 2>&1 || . "$dir/catalog.sh"
+	info=$(profile_resolve "usb/${1%:*}${1#*:}" "" "" "" "" "$2" "" web_rule)
+	[ -n "$info" ] || return 1
+	IFS=, read -r row USB_WEB_MODE USB_WEB_API product <<EOF
+$info
+EOF
+	if [ -n "$product" ] && [ "$product" != "$2" ]; then
+		USB_WEB_MODE= USB_WEB_API= USB_WEB_ID=
+		return 1
+	fi
+	[ "$row" != 1 ] || USB_WEB_EXACT=1
+	return 0
+}
+
+usb_web_path() {
+	local node="/sys/bus/usb/devices/$1" vid pid product
+	USB_WEB_ID= USB_WEB_MODE= USB_WEB_API= USB_WEB_EXACT=
+	case "$1" in ''|*[!0-9.-]*) return 1 ;; esac
+	read -r vid 2>/dev/null < "$node/idVendor" || return 1
+	read -r pid 2>/dev/null < "$node/idProduct" || return 1
+	read -r product 2>/dev/null < "$node/product" || product=""
+	USB_WEB_ID="$vid:$pid"
+	usb_web_profile "$USB_WEB_ID" "$product"
+}
+
+usb_has_wdm() {
+	local port
+	for port in /sys/bus/usb/devices/"$1":*/usbmisc/cdc-wdm*; do
+		[ ! -e "$port" ] || return 0
+	done
+	return 1
+}
+
+# Resolve the live Ethernet interface independently of the order in which
+# netdevs, AT ports and the cached modem list appeared.
+usb_web_link() {
+	local node="/sys/bus/usb/devices/$1" port driver
+	USB_WEB_NET=
+	usb_web_path "$1" || return 1
+	usb_has_wdm "$1" && return 1
+	case "$USB_WEB_MODE" in
+		net|probe)
+			for port in "$node"/*:*/ttyUSB* "$node"/*:*/tty/tty* "$node"/*:*/ttyACM*; do
+				[ ! -e "$port" ] || return 1
+			done ;;
+	esac
+	for port in "$node"/*:*/net/*; do
+		[ -e "$port" ] || continue
+		driver=$(readlink "${port%/net/*}/driver" 2>/dev/null)
+		case "${driver##*/}" in
+			rndis_host) ;;
+			cdc_ether|cdc_ncm|huawei_cdc_ncm) [ "$USB_WEB_MODE" != rndis ] || continue ;;
+			*) continue ;;
+		esac
+		USB_WEB_NET=${port##*/}
+		return 0
+	done
+	return 1
+}
+
 known_modem_path() {
+	local _catalog_dir=/usr/share/5gmodem/modem
 	_km_d="/sys/bus/usb/devices/$1"
 	[ -n "$1" ] && [ -f "$_km_d/idVendor" ] || return 1
 	read -r _km_v < "$_km_d/idVendor"
@@ -369,7 +440,8 @@ known_modem_path() {
 	case "$_km_v" in
 		1e0e|2c7c|2cb7|1508|1bc7|1199|0f3d|413c|03f0|0489|105b|8087|1e2d|2dee|216f|2cd2|1286|1690|2020|33f8|1410|0af0|1c9e) return 0 ;;
 	esac
-	return 1
+	[ -n "$(profile_get "usb/$_km_v$_km_p" metrics)" ] && return 0
+	usb_web_path "$1" && [ "$USB_WEB_EXACT" = 1 ]
 }
 
 usb_gadget_vid() {
@@ -423,9 +495,7 @@ legacy_android_usb() {
 }
 
 olax_mt60_usb() {
-	case "$1" in ''|*[!0-9.-]*) return 1 ;; esac
-	local node="/sys/bus/usb/devices/$1"
-	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null):$(cat "$node/product" 2>/dev/null)" = 0e8d:2004:t60_extchg_k62 ]
+	usb_web_path "$1" && [ "$USB_WEB_API" = mt60 ]
 }
 
 ucode_fs_available() {
@@ -1043,8 +1113,7 @@ _vendor_by_vid() {
 }
 xmm_switch_ok() {
 	case "$1" in
-		2cb7:0007|8087:095a|413c:81d9) return 0 ;;
-		2cb7:*|8087:*|413c:*) ;;
+		2cb7:*|8087:*|413c:*) [ "$(profile_get "$1" xmm_switch)" != 1 ] || return 0 ;;
 		*) return 1 ;;
 	esac
 	case "$2" in
@@ -1269,10 +1338,11 @@ strip_ok_var() {
 }
 
 model_alias() {
-	case "${2:-}" in
-		03f0:9d1d|usb/03f09d1d) echo "HP lt4120"; return ;;
-		03f0:0857|03f0:0a57|usb/03f00857|usb/03f00a57) echo "HP lt4220"; return ;;
-	esac
+	local label
+	if [ -n "${2:-}" ] && command -v profile_get >/dev/null 2>&1; then
+		label=$(profile_get "$2" label "$1")
+		if [ -n "$label" ]; then printf '%s\n' "$label" | tr '_' ' '; return; fi
+	fi
 	set -- "$(at_strip_ok "$1")" "${3:-}"
 	case "$1" in
 		*VOS_5G*|*RXMG1*|*SG500M2*) echo "Compal RXM-G1" ;;
@@ -2172,9 +2242,7 @@ hl_brovi() {
 }
 
 hl_web_metrics() {
-	case "$(uci -q get "5gmodem.$1.vidpid")" in
-		19d2:0581|19d2:0536) return 0 ;;
-	esac
+	usb_web_profile "$(uci -q get "5gmodem.$1.vidpid")" && [ "$USB_WEB_MODE" = hybrid ] && return 0
 	hl_brovi "$1"
 }
 

@@ -4,7 +4,9 @@
 JSON=/etc/usb-mode.json
 RES=/usr/share/5gmodem
 
-BAD_IDS="413c:81d7 413c:81e0 413c:81e4 413c:81e6 413c:81d8 03f0:9d1d"
+_catalog_dir="$RES/modem"
+. "$_catalog_dir/catalog.sh"
+BAD_IDS=$(profile_usb_ids usbmode_fix=1) || exit 1
 
 [ -f "$JSON" ] || exit 0
 

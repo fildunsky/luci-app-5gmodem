@@ -101,6 +101,21 @@ def jcheck(blocks, key, name, pred=None, desc=''):
     return d
 
 
+def iface_online(parent, child):
+    if parent.get('up') is not True:
+        return False
+    if parent.get('ipv4-address'):
+        return True
+    return bool(parent.get('l3_device') and child and child.get('up') is True
+                and child.get('l3_device') == parent['l3_device'] and child.get('ipv4-address'))
+
+
+def ati_answered(reply):
+    # Some Telit devices return just a numeric product code.
+    return 'ERROR' not in reply and bool(re.search(
+        r'Model|Manufacturer|Revision|IMEI|^[ \t]*[0-9]{3,5}[ \t]*\r?$', reply, re.I | re.M))
+
+
 def main():
     raw = open(sys.argv[1], encoding='utf-8', errors='replace').read()
     nonce = sys.argv[2]
@@ -138,7 +153,7 @@ def main():
         res('PASS' if re.match(r'^\d+$', b['out'].strip()) else 'FAIL', 'sms.newcount', b['t'], b['out'][:40])
     b = bl.get('at_ati')
     if b:
-        ok = re.search(r'Model|Manufacturer|Revision|IMEI', b['out'], re.I) and 'ERROR' not in b['out']
+        ok = ati_answered(b['out'])
         res('PASS' if ok else 'FAIL', 'at.ATI', b['t'], b['out'].replace('\n', ' ')[:120])
     b = bl.get('at_csq')
     if b:
@@ -151,7 +166,8 @@ def main():
     jcheck(bl, 'ttl_get', 'ttl.get', lambda d: d.get('iface') and d.get('def4'))
     jcheck(bl, 'netpri_list', 'netpri.list', lambda d: isinstance(d, list) and any(x.get('type') == 'modem' and x.get('health') == 'up' for x in d), 'modem uplink not health=up')
     jcheck(bl, 'netpri_status', 'netpri.status', lambda d: 'active' in d)
-    jcheck(bl, 'netpri_ping', 'netpri.ping', lambda d: str(d.get('ok')) == '1')
+    jcheck(bl, 'netpri_ping', 'netpri.ping', lambda d: str(d.get('ok')) == '1'
+           and not d.get('busy') and not d.get('pending'))
     jcheck(bl, 'extip_get', 'extip.get', lambda d: isinstance(d, dict))
     jcheck(bl, 'health_conf', 'health.getconf', lambda d: 'enabled' in d and 'targets' in d)
     sup = jcheck(bl, 'ussd_support', 'ussd.support', lambda d: 'supported' in d)
@@ -168,7 +184,8 @@ def main():
     b = bl.get('sw_daemon')
     if b:
         res('PASS' if b['out'].startswith('running') else 'FAIL', 'sessionwatch.daemon', b['t'], b['out'].replace('\n', ' '))
-    jcheck(bl, 'iface_status', 'iface.up', lambda d: d.get('up') is True and len(d.get('ipv4-address') or []) > 0)
+    child, _ = js(bl.get('iface_dhcp', {}).get('out', ''))
+    jcheck(bl, 'iface_status', 'iface.up', lambda d: iface_online(d, child))
     b = bl.get('procs')
     if b:
         z = re.search(r'zombies=(\d+)', b['out'])

@@ -1,10 +1,3 @@
-. /usr/share/5gmodem/iscompal.sh
-if is_compal "${_POLL_AM:-$MODEM_PATH}" "$(/usr/share/5gmodem/modemswitch.sh wdm "${_POLL_AM:-$MODEM_PATH}" 2>/dev/null)" "$DEVICE"; then
-	_IS_COMPAL=1
-	. "$RES/modem/usb/05c690d6"
-	return 0 2>/dev/null || exit 0
-fi
-
 O=$(sms_tool -d $DEVICE at "AT^TEMP?")
 
 T=$(echo "$O" | awk '/^TSENS: / {gsub("C","",$2); print $2}')

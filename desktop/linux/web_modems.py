@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 from threading import RLock, Thread
 from time import monotonic, sleep
 
-from profile_catalog import model_alias, shell_functions
+from profile_catalog import model_alias, resolve, shell_functions
 from profile_bands import shared_view
 from profile_runtime import run_profile
 import usb_at
@@ -27,17 +27,34 @@ from web_net import ipv4
 DRIVER = Path(__file__).with_name('web-profile.sh')
 
 
-@lru_cache(maxsize=1)
-def vendors():
-    match = re.search(r'^_HILINK_VENDORS="([0-9a-f ]+)"$', (RES / 'listmodems.sh').read_text(), re.M)
-    return frozenset(match[1].split()) if match else frozenset()
+@dataclass(frozen=True)
+class WebProfile:
+    mode: str
+    api: str
+    product: str = ''
+    exact: bool = False
 
 
-@lru_cache(maxsize=1)
-def hybrid_ids():
-    """OpenWrt selects the web backend even if the stick also exposes AT/ADB."""
-    rules, = shell_functions((RES / 'lib.sh').read_text(), ('hl_web_metrics',))
-    return frozenset(re.findall(r'[0-9a-f]{4}:[0-9a-f]{4}', rules))
+def web_profile(vidpid):
+    if not re.fullmatch('[a-f0-9]{4}:[a-f0-9]{4}', vidpid):
+        return None
+    fields = resolve('usb/' + vidpid.replace(':', ''))
+    web = fields.get('web')
+    return WebProfile(*web.split(','), exact=fields.get('web_exact') == '1') if web else None
+
+
+def panel_profile(usb, vidpid):
+    if not re.fullmatch('[a-f0-9]{4}:[a-f0-9]{4}', vidpid):
+        return None
+    rule = web_profile(vidpid)
+    if not rule or any(usb.glob('*:*/usbmisc/cdc-wdm*')):
+        return None
+    if rule.product and (usb / 'product').read_text().strip() != rule.product:
+        return None
+    if rule.mode in ('net', 'probe') and any(
+            any(usb.glob(pattern)) for pattern in ('*:*/ttyUSB*', '*:*/tty/tty*', '*:*/ttyACM*')):
+        return None
+    return rule
 
 
 def web_first(bus, root=Path('/sys/bus/usb/devices')):
@@ -46,7 +63,8 @@ def web_first(bus, root=Path('/sys/bus/usb/devices')):
     try:
         device = root / bus
         vidpid = ':'.join((device / key).read_text().strip() for key in ('idVendor', 'idProduct'))
-        return vidpid in hybrid_ids() and any(device.glob('*:*/net/*'))
+        rule = panel_profile(device, vidpid)
+        return bool(rule and rule.mode == 'hybrid' and any(device.glob('*:*/net/*')))
     except OSError:
         return False
 
@@ -58,7 +76,7 @@ def shared_driver():
     # Do not run OpenWrt init, hotplug or command dispatch on a Linux host.
     start = source.index('_hl_path()')
     end = source.index('\nif [ "$2" = mt60 ]', start)
-    helpers = '\n'.join(shell_functions(lib, ('sig_percent', 'opname_brand', 'operator_clean', 'opname_pretty', 'uptime_s')))
+    helpers = '\n'.join(shell_functions(lib, ('usb_web_profile', 'sig_percent', 'opname_brand', 'operator_clean', 'opname_pretty', 'uptime_s')))
     driver = '\n'.join((helpers, source[start:end], (RES / 'zte-ext.sh').read_text()))
     return driver.replace('/usr/share/5gmodem/', '$RES/').replace('/tmp/5gmodem/', './')
 
@@ -95,20 +113,23 @@ def panels(exclude=(), root=Path('/sys/class/net'), route=Path('/proc/net/route'
     for interface in root.glob('*'):
         try:
             dev = (interface / 'device').resolve(strict=True)
-            if (dev / 'driver').resolve().name not in ('cdc_ether', 'cdc_ncm', 'rndis_host', 'huawei_cdc_ncm'):
+            driver = (dev / 'driver').resolve().name
+            if driver not in ('cdc_ether', 'cdc_ncm', 'rndis_host', 'huawei_cdc_ncm'):
                 continue
             usb = dev.parent
             if usb.name in exclude or not re.fullmatch(r'[0-9]+-[0-9.]+', usb.name):
                 continue
             vendor = (usb / 'idVendor').read_text().strip()
             product = (usb / 'idProduct').read_text().strip()
-            if vendor not in vendors() and vendor != '15a9':
+            rule = panel_profile(usb, vendor + ':' + product)
+            if not rule or (rule.mode == 'rndis' and driver != 'rndis_host'):
                 continue
-            if not re.fullmatch('[a-f0-9]{4}', product):
+            if (not rule.exact and driver != 'rndis_host' and
+                    any(f.read_text().strip() == 'ff' for f in usb.glob('*:*/bInterfaceClass'))):
                 continue
-            if any(usb.glob('*:*/usbmisc/cdc-wdm*')):
-                continue
-            if vendor + ':' + product not in hybrid_ids() and any(usb.glob('*:*/ttyUSB*')):
+            # NAT sticks with an AT interface are handled by the radio provider.
+            # Their Ethernet gateway does not implement a HiLink API.
+            if rule.api == 'at':
                 continue
             number = (usb / 'devnum').read_text().strip()
             if not number.isdecimal() or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', interface.name):
@@ -130,8 +151,10 @@ class WebModem:
         self.at_ready = False
         self.work = TemporaryDirectory(prefix='5gm-usb-')
         (Path(self.work.name) / 'shared.sh').write_text(shared_driver())
-        self.huawei = not panel.vidpid.startswith(('19d2:', '15a9:')) and panel.vidpid != '1076:8002'
-        self.zte = panel.vidpid.startswith('19d2:') and panel.vidpid != '19d2:0565'
+        self.profile = web_profile(panel.vidpid)
+        self.huawei = self.profile.api == 'hilink'
+        self.zte = self.profile.api in ('zte', 'mt60')
+        self.asr = self.profile.api == 'asr'
         self.stamp = 0
         self.sample = self.pending = None
         self.band_result = dict(state='none')
@@ -149,8 +172,8 @@ class WebModem:
                 raise ValueError('USB-модем отключён')
             env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C.UTF-8', RES=str(RES),
                        PYTHON=sys.executable, USB_ID=p.vidpid, USB_PATH=p.bus, USB_INTERFACE=p.interface,
-                       PEER=p.address, WEB_API='zte' if self.zte else 'hilink')
-            if action == 'metrics' and p.vidpid in hybrid_ids():
+                       PEER=p.address, WEB_API=self.profile.api)
+            if action == 'metrics' and self.profile.mode == 'hybrid':
                 env.update(usb_at.sample(p))
                 self.at_ready = bool(env.get('PROFILE_PORT'))
             process = Popen(['/bin/sh', str(DRIVER), action, *args], env=env, cwd=self.work.name,
@@ -233,11 +256,15 @@ class WebModem:
         row = json.loads(self.run('metrics'))
         if not isinstance(row, dict) or row.get('backend') != 'hilink':
             return None
+        if self.asr and row.get('web_auth') == 'fail':
+            row['modem'] = 'ASR MiFi'
         if not (row.get('modem') or row.get('imei') or row.get('conn_status') or row.get('operator_name')):
             return None
         name = model_alias(row.get('modem') or 'HiLink', 'usb/' + p.vidpid.replace(':',''))
         controls = self.huawei or self.zte
         capabilities = ['sms_read', 'sms_write', 'restart', 'web_access'] if controls else []
+        if self.asr:
+            capabilities.append('web_access')
         if self.huawei:
             capabilities.extend(['ussd', 'bands'])
         if self.at_ready and controls:
@@ -340,7 +367,7 @@ class WebModem:
             data = dict(currentmode=current, modes=[dict(id=i,label=t) for i,t in
                                                     [('1','Auto'),('8','2G'),('2','3G'),('4','4G')]])
             if self.zte:
-                if self.panel.vidpid in hybrid_ids() and usb_at.interface_for(self.panel.vidpid) is not None:
+                if self.profile.mode == 'hybrid' and usb_at.interface_for(self.panel.vidpid) is not None:
                     # A transient USB timeout must not turn a band-capable
                     # modem into a mode-only one on the first page load.
                     for attempt in range(2):

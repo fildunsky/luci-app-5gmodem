@@ -3,7 +3,7 @@ from collections import Counter
 import re
 from shutil import which
 
-from profile_catalog import RES, band_file, valid
+from profile_catalog import RES, band_file, resolve, valid
 from profile_runtime import run_profile
 
 FIXTURES = RES.parents[3] / 'tools/profile-smoke/fixtures'
@@ -19,7 +19,10 @@ def profiles(root=RES):
             name = path.name
             code = name if name[8:9] == '_' else name[:8]
             bus = next((b for b in ('usb', 'pci', 'soc') if (root / 'modem' / b / code).is_file()), 'usb')
-            yield bus + '/' + code, name[8:], True, name
+            key = bus + '/' + code
+            # A legacy unsuffixed handler can still describe a single region.
+            model = name[8:] or resolve(key, directory=root).get('base_variant', '')
+            yield key, model, True, name
 
 
 def answer(folder, command):

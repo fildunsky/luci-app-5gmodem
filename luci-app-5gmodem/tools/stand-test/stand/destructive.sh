@@ -8,8 +8,15 @@ now() { cut -d. -f1 /proc/uptime; }
 res() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
 
 online() {
-	_d=$(ifstatus "$IFACE" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-	ifstatus "$IFACE" 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' >/dev/null 2>&1 || return 1
+	_status=$(ifstatus "$IFACE" 2>/dev/null) || return 1
+	[ "$(printf '%s' "$_status" | jsonfilter -e '@.up')" = true ] || return 1
+	_d=$(printf '%s' "$_status" | jsonfilter -e '@.l3_device')
+	if ! printf '%s' "$_status" | jsonfilter -e '@["ipv4-address"][0].address' >/dev/null 2>&1; then
+		_child=$(ifstatus "${IFACE}_4" 2>/dev/null) || return 1
+		[ "$(printf '%s' "$_child" | jsonfilter -e '@.up')" = true ] || return 1
+		[ "$(printf '%s' "$_child" | jsonfilter -e '@.l3_device')" = "$_d" ] || return 1
+		printf '%s' "$_child" | jsonfilter -e '@["ipv4-address"][0].address' >/dev/null 2>&1 || return 1
+	fi
 	_rg=$($R/5gmodem.sh peek 2>/dev/null | jsonfilter -e '@.registration' 2>/dev/null)
 	case "$_rg" in 1|5) ;; *) return 1 ;; esac
 	[ -n "$_d" ] && ping -I "$_d" -c 1 -W 3 "$PING" >/dev/null 2>&1
@@ -32,7 +39,7 @@ at_alive() {
 	_apid=$!
 	_i=0
 	while [ $_i -lt 25 ]; do
-		grep -qiE 'Model|Manufacturer|IMEI' /tmp/stand-test.ati 2>/dev/null && { rm -f /tmp/stand-test.ati; return 0; }
+		grep -qiE 'Model|Manufacturer|Revision|IMEI|^[[:space:]]*[0-9]{3,5}[[:space:]]*$' /tmp/stand-test.ati 2>/dev/null && { rm -f /tmp/stand-test.ati; return 0; }
 		sleep 1; _i=$((_i + 1))
 	done
 	kill "$_apid" 2>/dev/null

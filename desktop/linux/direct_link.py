@@ -20,7 +20,7 @@ from connection import NetworkError, automatic_apn, check_settings, network_opti
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
-from profile_catalog import capabilities, model_alias, profile_key
+from profile_catalog import capabilities, model_alias, profile_key, resolve
 from profile_probes import ProfileProbes
 
 
@@ -55,6 +55,7 @@ class Device:
         self.profile = profile
         product = self.parent / 'product'
         label = product.read_text().strip() if product.exists() else ''
+        self.product = label
         self.label = model_alias(label, profile) or self.protocol.upper()
         self.id = f'direct:{port}:{self.identity[2]}:{self.identity[3]}'
 
@@ -84,6 +85,9 @@ class Device:
                 or ports.get(self.port) != {'qmi': 6, 'mbim': 7}.get(self.protocol)
                 or ports.get(self.nic) != 2 or self.protocol not in ('qmi', 'mbim')):
             raise NetworkError('Не удалось подтвердить USB-порты модема.')
+        if resolve(getattr(self, 'profile', None), item.get('Model'), item.get('Revision'),
+                   proto=self.protocol, owner='direct', product=getattr(self, 'product', '')).get('mm_only') == '1':
+            raise NetworkError('Этот режим модема требует ModemManager.')
         if item.get('StateFailedReason') == SIM_MISSING:
             raise NetworkError('Модем не обнаружил SIM-карту.')
         if item.get('State') == 2:
@@ -116,6 +120,9 @@ class Device:
                 self.lease = None
 
     def reserve(self):
+        if resolve(getattr(self, 'profile', None), proto=self.protocol, owner='direct',
+                   product=getattr(self, 'product', '')).get('mm_only') == '1':
+            raise NetworkError('Этот режим модема требует ModemManager.')
         # A persistent exclusion or an explicit temporary per-device lease
         # prevents MM clients from re-activating an owner on demand.
         if (Path('/usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service').exists()
@@ -340,6 +347,18 @@ class Owner:
             device.check()
             return {'messages': rows}
 
+    def band_access(self, row):
+        device = self.device
+        key = getattr(device, 'profile', None)
+        info = row.get('details', {})
+        policy = resolve(key, info.get('reported_model') or row.get('name'), info.get('firmware'),
+                         proto=device.protocol, owner='direct', product=getattr(device, 'product', ''))
+        if policy.get('mm_only') == '1':
+            return 'off'
+        if device.protocol != 'qmi' and not (device.protocol == 'mbim' and policy.get('PROFILE_MBIM_NAS') == '1'):
+            return 'off'
+        return policy.get('nas_access', policy.get('band_access', 'write'))
+
     def bands(self, action, ident, args):
         if not isinstance(args, list) or not all(isinstance(s, str) and '\0' not in s for s in args):
             raise NetworkError('Некорректные параметры диапазонов.')
@@ -355,6 +374,9 @@ class Owner:
             device.check()
             if device.lease and not device.lease.active():
                 raise NetworkError('Управление вернулось к ModemManager.')
+            access = self.band_access(row)
+            if access == 'off' or (access != 'write' and action not in ('bands', 'refreshbands')):
+                raise NetworkError('В текущем режиме изменение диапазонов недоступно.')
             if action == 'bands' and self.band_cache and self.band_cache[0] > monotonic():
                 return self.band_cache[1]
             if not self.radio.owned and self.radio.state() is not False:
@@ -364,6 +386,8 @@ class Owner:
             view = json.loads(command(sys.executable, '-EsB', str(Path(__file__).with_name('direct_bands.py')),
                                       '/dev/' + device.port, device.protocol, task, *args, timeout=12))
             device.check()
+            if access == 'read':
+                view.update(readonly=1, modes=[])
             self.band_cache = monotonic() + 45, view
             if task != 'read':
                 self.wake.set()
@@ -377,9 +401,7 @@ class Owner:
             state.update(self.options, ip_types=['ipv4', 'ipv4v6'] if self.device.protocol == 'mbim' else ['ipv4'])
             if row.get('ip_status') and not state['error']:
                 state['notice'] = 'Подключён IPv4. Глобальный адрес IPv6 пока не получен.'
-            can_select = (self.device.protocol == 'qmi' or
-                          (self.device.protocol == 'mbim' and
-                           bool(capabilities(getattr(self.device, 'profile', None)).get('PROFILE_MBIM_NAS'))))
+            can_select = self.band_access(row) != 'off'
             self.sample = dict(row, at=monotonic(), direct=state, direct_bands=can_select and not external)
 
     def stop(self, lost=False):

@@ -1929,10 +1929,7 @@ _store_pick() {
 _cnmi_fix() {
 	_via_mm && return 0
 	[ -c "$PORT" ] || return 0
-	case "$(uci -q get "$CFG.$_TGT_SEC.vidpid")" in
-		413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4) ;;
-		*) return 0 ;;
-	esac
+	[ "$(profile_get "$(uci -q get "$CFG.$_TGT_SEC.vidpid")" cnmi)" = 1 ] || return 0
 	_cf_mk="/tmp/5gmodem/cnmi_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')"
 	[ -f "$_cf_mk" ] && [ -z "$(find "$_cf_mk" -mmin +1 2>/dev/null)" ] && return 0
 	at_long_busy "$PORT" && return 0

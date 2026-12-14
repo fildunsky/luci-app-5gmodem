@@ -43,6 +43,8 @@ for c in cur:
 
 
 def stub_bin(t):
+    if (t / 'res').is_dir():
+        (t / 'res/modem').symlink_to(SHARE / 'modem')
     (t / 'bin').mkdir(exist_ok=True)
     (t / 'bin/jsonfilter').write_text(JSONFILTER)
     (t / 'bin/jsonfilter').chmod(0o755)

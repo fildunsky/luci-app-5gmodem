@@ -143,6 +143,7 @@ lt4220_qmi_port 1-1 modem
                 (usb / "idProduct").write_text("0857\n")
                 (usb / "bConfigurationValue").write_text("2\n")
                 (usb / "bNumConfigurations").write_text("3\n")
+                (root / "modem").symlink_to(SCRIPT.parent / "modem")
                 script = root / SCRIPT.name
                 script.write_text(SCRIPT.read_text().replace("/etc/usb-mode.json", str(config))
                                   .replace("/sys/bus/usb/devices", str(usb.parent))

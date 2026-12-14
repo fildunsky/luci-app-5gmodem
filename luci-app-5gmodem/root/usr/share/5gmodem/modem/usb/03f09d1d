@@ -1,18 +1,3 @@
-# Physical USB layout. Configuration values and interface numbers are decimal.
-PROFILE_USB_CONFIG_COUNT=3
-PROFILE_USB_BOOT_CONFIG=2
-PROFILE_USB_MBIM_CONFIG=3
-PROFILE_QMI_AT_CONFIG=1
-PROFILE_USB_QMI_IFACE=1
-PROFILE_USB_AT_IFACE=3
-PROFILE_USB_SERIAL=option1
-PROFILE_USB_ECM_IFACE=0
-
-# Shared proxy capabilities.
-PROFILE_MBIM_NAS=1
-PROFILE_IDLE_MBIM_RESET=1
-PROFILE_TS_SENSORS=pa,pa_1
-
 _hp_temperature() {
 	local port proto devnum cache now stamp cached_dev value ttl
 	[ -r "$RES/hp-thermal.uc" ] || return 0

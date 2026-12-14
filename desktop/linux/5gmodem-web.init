@@ -12,6 +12,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 base=/opt/5gmodem-web
 pid=/run/5gmodem-web.pid
 export XDG_CONFIG_HOME=/var/lib
+# Keep the service telemetry in /run/5gmodem-web even on a manual restart.
+unset XDG_RUNTIME_DIR RUNTIME_DIRECTORY
 umask 077
 case "${1:-}" in
     start)

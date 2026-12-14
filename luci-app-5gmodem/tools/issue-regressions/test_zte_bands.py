@@ -96,7 +96,9 @@ jsonfilter() { cat; }
             env = dict(os.environ, TEST_TRACE=str(folder / 'trace'), TEST_AT=at,
                        TEST_CONFIGURED=configured, TEST_KIND=kind,
                        TEST_VIDPID=vidpid, TEST_DETECTED=detected)
-            result = shell(prefix + source + '\n_bands_hilink_api', env)
+            lookup = function('usb_web_profile', 'lib.sh').replace('/usr/share/5gmodem', str(SHARE))
+            result = shell(prefix + lookup + '\nusb_web_profile "$TEST_VIDPID"\n_bs_web=$USB_WEB_API\n'
+                           + source + '\n_bands_hilink_api', env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, '')
             trace = (folder / 'trace').read_text() if (folder / 'trace').exists() else ''

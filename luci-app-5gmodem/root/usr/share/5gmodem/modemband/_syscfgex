@@ -1,0 +1,39 @@
+# Huawei and MeiG share the first five fields. MeiG also reports a
+# second LTE mask. Keep the existing write format for each firmware.
+_syscfgex_update() {
+	local cfg
+	cfg=$(sms_tool -d "$_DEVICE" at "at^syscfgex?" 2>/dev/null | tr -d '\r ' |
+		awk -F, -v mode="$1" -v lte="$2" -v extended="$3" '
+		/^\^SYSCFGEX:/ {
+			sub(/^\^SYSCFGEX:/, "", $1)
+			if ($1 !~ /^"[0-9]+"$/ || $2 !~ /^[0-9a-fA-F]+$/ ||
+			    $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9a-fA-F]+$/) exit
+			if (extended && $6 !~ /^[0-9a-fA-F]+$/) exit
+			if (mode != "") $1 = "\"" mode "\""
+			if (lte != "") $5 = lte
+			printf "%s,%s,%s,%s,%s%s,,", $1, $2, $3, $4, $5, (extended ? "," $6 : "")
+			exit
+		}')
+	[ -n "$cfg" ] || return 1
+	sms_tool -d "$_DEVICE" at "at^syscfgex=$cfg"
+}
+
+getbands() {
+	local mask
+	mask=$(sms_tool -d "$_DEVICE" at "at^syscfgex?" | tr -d '\r ' |
+		awk -F, '/^\^SYSCFGEX:/ && $5 ~ /^[A-Fa-f0-9]+$/ {print toupper($5); exit}')
+	case "$mask" in
+		7FFFFFFFFFFFFFFF) getsupportedbands ;;
+		?*) hextobands "0x$mask" ;;
+	esac
+}
+
+setbands() {
+	local mask
+	case "$1" in
+		default) mask=7FFFFFFFFFFFFFFF ;;
+		*) mask=$(bandstohex "$1") ;;
+	esac
+	case "$mask" in ''|0|*[!0-9a-fA-F]*) return 1 ;; esac
+	_syscfgex_update "" "$mask" "$_SYSCFGEX_EXTENDED"
+}

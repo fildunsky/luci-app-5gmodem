@@ -8,41 +8,8 @@ getsupportedbands() {
 	echo "1 3 5 7 8 20 28 38 40 41"
 }
 
-getbands() {
-	O=$(sms_tool -d $_DEVICE at "at^syscfgex?")
-	HEX="0x"$(echo "$O" | awk -F[:,] '/^\^SYSCFGEX:/{print $6}' | xargs)
-	if [ "$HEX" = "0x7FFFFFFFFFFFFFFF" ]; then
-		getsupportedbands
-	else
-		[ "$HEX" = "0x" ] || hextobands "$HEX"
-	fi
-}
-
-setbands() {
-	BANDS="$1"
-
-	if [ "$BANDS" = "default" ]; then
-		HEX="7FFFFFFFFFFFFFFF"
-	else
-		HEX=$(bandstohex "$BANDS")
-	fi
-	[ "$HEX" = "0" ] && return
-
-	O=$(sms_tool -d $_DEVICE at "at^syscfgex?" | tr -d '\r')
-	_L=$(echo "$O" | sed -n 's/^\^SYSCFGEX: *//p' | head -1)
-	_ACQ=$(echo "$_L" | awk -F, '{print $1}')
-	_WB=$(echo "$_L"  | awk -F, '{print $2}')
-	_ROAM=$(echo "$_L" | awk -F, '{print $3}')
-	_SRV=$(echo "$_L" | awk -F, '{print $4}')
-	_LB2=$(echo "$_L" | awk -F, '{print $6}')
-	[ -n "$_ACQ" ]  || _ACQ='"03"'
-	[ -n "$_WB" ]   || _WB="2000004400000"
-	[ -n "$_ROAM" ] || _ROAM="3"
-	[ -n "$_SRV" ]  || _SRV="2"
-	[ -n "$_LB2" ]  || _LB2="0"
-
-	sms_tool -d $_DEVICE at "at^syscfgex=${_ACQ},${_WB},${_ROAM},${_SRV},${HEX},${_LB2},,"
-}
+_SYSCFGEX_EXTENDED=1
+. "$RES/_syscfgex"
 
 getcelllock() {
 	O=$(sms_tool -d $_DEVICE at "AT^CELLLOCK?" 2>/dev/null | tr -d '\r' \

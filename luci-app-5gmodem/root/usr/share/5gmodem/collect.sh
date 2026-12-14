@@ -618,8 +618,8 @@ usb_flap_verdict() {
 	_uf_if=$(uci -q get "5gmodem.$(secname "$_uf_p").network" 2>/dev/null)
 	echo "USB re-connects in the current log: $_uf_n"
 	_uf_vp="$(cat "$_uf_d/idVendor" 2>/dev/null):$(cat "$_uf_d/idProduct" 2>/dev/null)"
-	case "$_uf_vp" in
-		413c:81d7|413c:81e0|0489:e0b4|0489:e0b5)
+	case "$(profile_get "$_uf_vp" carrier_note)" in
+		1)
 			if [ "${_uf_n:-0}" -ge 2 ]; then
 				echo "NOTE for Snapdragon X20 modules (T77W968 / DW5821e): if the drops come when"
 				echo "the carrier adds or removes aggregated carriers, the cause is often edited"
@@ -1419,8 +1419,8 @@ mm_fail_verdict() {
 				_mf_script=""
 				[ -n "$_mf_vid" ] && [ -e "$_mf_av/$_mf_vid:$_mf_pid" ] && _mf_script="$_mf_vid:$_mf_pid"
 				[ -z "$_mf_script" ] && [ -n "$_mf_vid" ] && [ -e "$_mf_av/$_mf_vid" ] && _mf_script="$_mf_vid"
-				case "$_mf_vid:$_mf_pid" in
-					413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4)
+				case "$(profile_get "$_mf_vid:$_mf_pid" fcc)" in
+					foxconn)
 						[ -x /usr/share/5gmodem/fcc-unlock.sh ] && { _mf_av=/usr/share/5gmodem; _mf_script=fcc-unlock.sh; } ;;
 				esac
 				if [ -e "$_mf_en/$_mf_vid:$_mf_pid" ]; then
@@ -1448,8 +1448,8 @@ fcclock_verdict() {
 	_fl_up=$(tty_usbpath "$1" 2>/dev/null)
 	_fl_vp=""
 	[ -n "$_fl_up" ] && _fl_vp="$(cat "/sys/bus/usb/devices/$_fl_up/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_fl_up/idProduct" 2>/dev/null)"
-	case "$_fl_vp" in
-		413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4)
+	case "$(profile_get "$_fl_vp" fcc)" in
+		foxconn)
 			echo "Dell DW5821e / Foxconn T77W968 ($_fl_vp): this family DOES have an FCC lock, but it"
 			echo "cannot be read over AT - it is lifted with the QMI command 'Foxconn set FCC"
 			echo "authentication', and a locked module keeps the radio off (CFUN is not 1)."

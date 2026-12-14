@@ -240,6 +240,24 @@ LTE Info Neighboring GERAN:
             result.stdout = "-273.0\n"
             self.assertIsNone(ts_temperature("cdc-wdm0", ["pa", "pa_1"]))
 
+    def test_hp_qmi_owner_publishes_ts_without_mbim_nas_probes(self):
+        modem = dict(MODEM_ROW, state="connected", mode="4G", transport="mm",
+                     control="qmi", details={"usb_id": "03f0:9d1d"})
+        with patch("profile_probes.ts_temperature", side_effect=[29, 32]) as query, \
+                patch("profile_probes.proxy_band") as band, patch("profile_probes.proxy_cells") as cells:
+            self.backend.collect_proxy(modem)
+            self.backend.telemetry.publish(modem)
+            self.assertEqual(json.loads(self.path.read_text()).get("temp"), 29)
+            query.assert_called_once_with("cdc-wdm0", ["pa", "pa_1"])
+            band.assert_not_called()
+            cells.assert_not_called()
+            # A change of transport must invalidate even an unexpired sample.
+            self.backend.fill_temperature(dict(modem, control="mbim"))
+            self.assertEqual(query.call_count, 2)
+            self.backend.fill_temperature(dict(modem, control="at"))
+            self.assertIsNone(self.backend.temperature_sample)
+            self.assertEqual(query.call_count, 2)
+
     def test_hp_temperature_is_cached_then_removed_on_probe_failure(self):
         modem = {**MODEM_ROW, "state": "connected", "details": {"usb_id": "03f0:9d1d"}}
         with patch("profile_probes.ts_temperature", side_effect=[28, None]) as query, \

@@ -354,6 +354,10 @@ silent on `+CNUM`).
 
 ## Vendor profile
 
+The [shared catalog](profiles.md) maps the bus, device, model, protocol
+and owner to a metric handler. A verified family probe can refine this
+choice for devices with identical USB descriptors.
+
 - vid:pid is needed even without a tty (MM modems: Compal reads mmcli/qmicli
   without an AT port): from tty, SoC node, or sysfs of `_POLL_AM`.
 - `IFS` is saved/restored around the sourced profile: 16 profiles set IFS to

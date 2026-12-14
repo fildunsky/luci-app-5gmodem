@@ -18,156 +18,33 @@ _mv32_at() {
 	printf '%s\n' "$_m32_o"
 }
 
-_mv32_pick() {
-	awk '
-	{
-		gsub(/[A-Za-z0-9_]+,(Enable|Disable) Bands[[:space:]]*:/, "\n&")
-		print
-	}' | awk -v h="$1,$2 Bands" '
-	index($0, h) == 1 { grab = 1; sub(/^[^:]*:[[:space:]]*/, ""); acc = $0; next }
-	grab && $0 ~ /^[A-Za-z0-9_]+,(Enable|Disable) Bands/ { exit }
-	grab && $0 ~ /^(OK|ERROR)/ { exit }
-	grab { acc = acc $0 }
-	END { gsub(/,/, " ", acc); print acc }
-	'
+. "$RES/_foxconn_band_pref"
+
+_bp_command() { _mv32_at "$1"; }
+
+bands3g_style() { echo "mask"; }
+
+_mv32_supported() {
+	local supported
+	supported=$(_bp_sup "$1")
+	echo "${supported:-$2}"
 }
 
-_mv32_bp() {
-	_m32_c="/tmp/5gmodem/bands_mv32bp_$(printf '%s' "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
-	if [ -s "$_m32_c" ]; then
-		_m32_ts=$(cat "$_m32_c.t" 2>/dev/null)
-		case "$_m32_ts" in
-			''|*[!0-9]*) _m32_ts="" ;;
-		esac
-		if [ -n "$_m32_ts" ]; then
-			_m32_age=$(( $(cut -d. -f1 /proc/uptime) - _m32_ts ))
-			if [ "$_m32_age" -ge 0 ] && [ "$_m32_age" -le 5 ]; then
-				cat "$_m32_c"
-				return
-			fi
-		fi
-	fi
-	_m32_o=$(_mv32_at "BAND_PREF?")
-	case "$_m32_o" in
-		*Bands*)
-			printf '%s\n' "$_m32_o" > "$_m32_c.tmp" 2>/dev/null \
-				&& mv "$_m32_c.tmp" "$_m32_c" 2>/dev/null \
-				&& cut -d. -f1 /proc/uptime > "$_m32_c.t" 2>/dev/null
-			;;
-	esac
-	printf '%s\n' "$_m32_o"
-}
+getsupportedbands() { _mv32_supported LTE "$_MV32_LTE_BANDS"; }
+getbands() { _bp_read | _bp_list LTE Enable; }
+setbands() { _bp_write LTE "$1"; }
 
-_mv32_nums() {
-	_m32_r=""
-	for _m32_b in $(cat); do
-		case "$_m32_b" in
-			''|*[!0-9]*) continue ;;
-		esac
-		_m32_r="$_m32_r${_m32_r:+ }$_m32_b"
-	done
-	printf '%s\n' "$_m32_r"
-}
+getsupportedbands5gnsa() { _mv32_supported NR5G_NSA "$_MV32_NR_BANDS"; }
+getbands5gnsa() { _bp_read | _bp_list NR5G_NSA Enable; }
+setbands5gnsa() { _bp_write NR5G_NSA "$1"; }
 
-_mv32_csv() {
-	_m32_t=""
-	for _m32_b in $1; do
-		case "$_m32_b" in
-			''|*[!0-9]*) continue ;;
-		esac
-		_m32_t="${_m32_t}${_m32_t:+,}${_m32_b}"
-	done
-	[ -n "$_m32_t" ] || return 1
-	printf '%s\n' "$_m32_t"
-}
+getsupportedbands5gsa() { _mv32_supported NR5G_SA "$_MV32_NR_BANDS"; }
+getbands5gsa() { _bp_read | _bp_list NR5G_SA Enable; }
+setbands5gsa() { _bp_write NR5G_SA "$1"; }
 
-_mv32_setbands() {
-	if [ "$2" = "default" ]; then
-		_mv32_at "BAND_PREF" >/dev/null 2>&1
-		return
-	fi
-	_m32_l=$(_mv32_csv "$2") || return 1
-	rm -f "/tmp/5gmodem/bands_mv32bp_$(printf '%s' "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')" \
-		"/tmp/5gmodem/bands_mv32bp_$(printf '%s' "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_').t" 2>/dev/null
-	_m32_w=$(_mv32_at "BAND_PREF=$1,2,$_m32_l")
-	case "$_m32_w" in
-		*ERROR*) logger -t 5gmodem "band_pref($1): firmware rejected the write \"BAND_PREF=$1,2,$_m32_l\": $(printf '%s' "$_m32_w" | tr '\n' ' ' | head -c 120)"
-		         return 1 ;;
-	esac
-	return 0
-}
-
-getsupportedbands() {
-	_m32_o=$(_mv32_bp)
-	_m32_u=$(printf '%s %s\n' "$(printf '%s\n' "$_m32_o" | _mv32_pick LTE Enable)" \
-		"$(printf '%s\n' "$_m32_o" | _mv32_pick LTE Disable)" \
-		| _mv32_nums | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ *$//')
-	[ -n "$_m32_u" ] && { echo "$_m32_u"; return; }
-	echo "$_MV32_LTE_BANDS"
-}
-
-getbands() {
-	_mv32_bp | _mv32_pick LTE Enable | _mv32_nums
-}
-
-setbands() {
-	_mv32_setbands LTE "$1"
-}
-
-getsupportedbands5gnsa() {
-	_m32_o=$(_mv32_bp)
-	_m32_u=$(printf '%s %s\n' "$(printf '%s\n' "$_m32_o" | _mv32_pick NR5G_NSA Enable)" \
-		"$(printf '%s\n' "$_m32_o" | _mv32_pick NR5G_NSA Disable)" \
-		| _mv32_nums | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ *$//')
-	[ -n "$_m32_u" ] && { echo "$_m32_u"; return; }
-	echo "$_MV32_NR_BANDS"
-}
-
-getbands5gnsa() {
-	_mv32_bp | _mv32_pick NR5G_NSA Enable | _mv32_nums
-}
-
-setbands5gnsa() {
-	_mv32_setbands NR5G_NSA "$1"
-}
-
-getsupportedbands5gsa() {
-	_m32_o=$(_mv32_bp)
-	_m32_u=$(printf '%s %s\n' "$(printf '%s\n' "$_m32_o" | _mv32_pick NR5G_SA Enable)" \
-		"$(printf '%s\n' "$_m32_o" | _mv32_pick NR5G_SA Disable)" \
-		| _mv32_nums | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ *$//')
-	[ -n "$_m32_u" ] && { echo "$_m32_u"; return; }
-	echo "$_MV32_NR_BANDS"
-}
-
-getbands5gsa() {
-	_mv32_bp | _mv32_pick NR5G_SA Enable | _mv32_nums
-}
-
-setbands5gsa() {
-	_mv32_setbands NR5G_SA "$1"
-}
-
-bands3g_style() {
-	echo "mask"
-}
-
-getsupportedbands3g() {
-	_m32_o=$(_mv32_bp)
-	_m32_u=$(printf '%s %s\n' "$(printf '%s\n' "$_m32_o" | _mv32_pick WCDMA Enable)" \
-		"$(printf '%s\n' "$_m32_o" | _mv32_pick WCDMA Disable)" \
-		| _mv32_nums | tr ' ' '\n' | sort -nu | tr '\n' ' ' | sed 's/ *$//')
-	[ -n "$_m32_u" ] && { echo "$_m32_u"; return; }
-	echo "$_MV32_WCDMA_BANDS"
-}
-
-getbands3g() {
-	_mv32_bp | _mv32_pick WCDMA Enable | _mv32_nums
-}
-
-setbands3g() {
-	_mv32_setbands WCDMA "$1"
-}
+getsupportedbands3g() { _mv32_supported WCDMA "$_MV32_WCDMA_BANDS"; }
+getbands3g() { _bp_read | _bp_list WCDMA Enable; }
+setbands3g() { _bp_write WCDMA "$1"; }
 
 getsupportedmodes() {
 	echo "0:Auto 1:3G 2:4G 3:3G+4G 6:4G+5G 7:3G+4G+5G"

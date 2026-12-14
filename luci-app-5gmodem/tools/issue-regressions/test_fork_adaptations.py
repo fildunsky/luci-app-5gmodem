@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from test_runtime_audit import function, shell
+from test_runtime_audit import SHARE, function, shell
 
 
 class ForkAdaptations(unittest.TestCase):
@@ -66,6 +66,7 @@ _persist_mode() { echo "persist:$1" >> "$STATE.trace"; }
 _bands_flush() { :; }
 at_unlock() { :; }
 '''
+        setup = (SHARE/'modem/catalog.sh').read_text().replace('/usr/share/5gmodem', str(SHARE)) + setup
         return self.run_mock(function('_bands_qmi_mode','bands.sh') +
             f'\n_bands_qmi_mode {action} {mode}; rc=$?; cat "$STATE.trace" 2>/dev/null; exit "$rc"', {
                 '5gmodem.m_1_1.network':'modem', 'network.modem.proto':proto,

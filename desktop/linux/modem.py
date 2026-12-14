@@ -273,6 +273,10 @@ class ModemManager:
                                       for key in ("idVendor", "idProduct"))
                 except OSError:
                     usb_id = None
+                try:
+                    product = (port / "product").read_text().strip() if usb_id else None
+                except (OSError, UnicodeError):
+                    product = None
                 sim_path = modem.get("Sim")
                 sim = objects.get(sim_path, {}).get(BUS_NAME + ".Sim", {})
                 # Some ModemManager builds expose SIMs outside GetManagedObjects.
@@ -316,7 +320,7 @@ class ModemManager:
                     except GLib.Error:
                         item["inbox_error"] = True
                 item["details"] = {
-                    "reported_model": modem.get("Model"),
+                    "reported_model": modem.get("Model"), "product": product,
                     "profile": profile, "usb_id": usb_id, "firmware": modem.get("Revision"),
                     "phone": next(iter(modem.get("OwnNumbers", [])), None),
                     "identity": {"imei": interfaces.get(THREE_GPP, {}).get("Imei") or modem.get("EquipmentIdentifier"),

@@ -1,5 +1,4 @@
 _DEVICE=""
-_BAND_READONLY=1
 
 getinfo() {
 	echo "Sierra Wireless EM7345 (Intel XMM7160)"

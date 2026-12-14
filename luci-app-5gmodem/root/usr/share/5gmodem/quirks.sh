@@ -2,89 +2,38 @@
 # see docs/subsystems/polling-quirks.md for how each entry was verified
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
+[ ! -r /usr/share/5gmodem/modem/catalog.sh ] || . /usr/share/5gmodem/modem/catalog.sh
+
 ussd_raw_for() {
-	case "$1" in
-		*SIM7600*) echo 1; return ;;
-	esac
-
-	case "$2" in
-		0e8d:7127|0e8d:7126) return ;;
-		1bc7:1040) echo 1; return ;;
-	esac
-
-	return
+	case "$1" in *SIM7600*) echo 1; return ;; esac
+	case "$(profile_get "$2" ussd "$1")" in raw|raw3g) echo 1 ;; esac
 }
 
 ussd_needs_3g_for() {
-	case "$2" in
-		1bc7:1040) echo 1; return ;;
-	esac
-	return
+	case "$(profile_get "$2" ussd "$1")" in raw3g) echo 1 ;; esac
 }
 
 ussd_supported_for() {
-	case "$2" in
-		0e8d:7127|0e8d:7126) echo 0; return ;;
-		2c7c:0306)
-			case "$1" in *EP06-E*|*EG06-E*) echo 0; return ;; esac
-			return ;;
-	esac
-	return
+	case "$(profile_get "$2" ussd "$1")" in off) echo 0 ;; esac
 }
 
 sim_slots_via() {
-	case "$2" in
-		1bc7:1040) echo simdet; return ;;
-		05c6:8916) echo none; return ;;
-		1bc7:1070|1bc7:1077|1bc7:1080) echo qmi; return ;;
-		0e8d:7127|0e8d:7126) echo gtdualsim; return ;;
-		1199:90d3|1199:90e3) echo uims; return ;;
-		05c6:90d6) echo ceiswitchsim; return ;;
-		05c6:90d5)
-			case "$1" in
-				*SG500M2*|*VOS_5G*|*RXM-G1*|*Compal*) echo ceiswitchsim; return ;;
-			esac
-			echo qmi; return ;;
-		05c6:9025|413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4|1bc7:1911) echo qmi; return ;;
-		1e2d:00b7)
-			case "$1" in
-				*SG500M2*|*VOS_5G*|*RXM-G1*|*Compal*) echo ceiswitchsim; return ;;
-			esac
-			echo qmi; return ;;
-		1e2d:00b3|1e2d:00b8|1e2d:00b9) echo qmi; return ;;
-		0489:e0f0|1e2d:00f1|1e2d:00f2|1e2d:00f3|1e2d:00f4) echo qmi; return ;;
-		2c7c:0306) echo qmi; return ;;
-		2c7c:0800|2c7c:0801|2c7c:0900|2c7c:0512|2c7c:0620) echo quimslot; return ;;
-	esac
-	case "$1" in
-		*SIM7600*) echo none; return ;;
-	esac
-	return
+	local method
+	method=$(profile_get "$2" slots "$1")
+	if [ -n "$method" ]; then echo "$method"
+	else case "$1" in *SIM7600*) echo none ;; esac; fi
 }
 
 esim_reset_after_switch() {
-	case "$2" in
-		05c6:90d5)
-			case "$1" in
-				*SG500M2*|*VOS_5G*|*RXM-G1*|*Compal*) echo 0; return ;;
-			esac
-			echo 1; return ;;
-		05c6:9025|413c:81d7|413c:81e0|413c:81e4|0489:e0b5) echo 1; return ;;
-		1e2d:00b7)
-			case "$1" in
-				*SG500M2*|*VOS_5G*|*RXM-G1*|*Compal*) echo 0; return ;;
-			esac
-			echo 1; return ;;
-		1e2d:00b3|1e2d:00b8|1e2d:00b9) echo 1; return ;;
-		0489:e0f0|1e2d:00f1|1e2d:00f2|1e2d:00f3|1e2d:00f4) echo 1; return ;;
-	esac
-	echo 0
+	case "$(profile_get "$2" esim_reset "$1")" in 1) echo 1 ;; *) echo 0 ;; esac
 }
 
 mm_at_fragile() {
-	case "$1" in
-		413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4|1bc7:1911) echo 1; return ;;
-	esac
+	local at_policy
+	if [ -n "$1" ]; then
+		at_policy=$(profile_get "$1" mm_at) || { echo 1; return; }
+	fi
+	[ "$at_policy" != dedicated ] || { echo 1; return; }
 	[ -n "$2" ] || return 0
 	[ -d "/sys/bus/platform/devices/${2##*/}/remoteproc" ] && { echo 1; return; }
 	[ "$(uci -q get "5gmodem.m_$(echo "$2" | sed 's/[^A-Za-z0-9]/_/g').at_fragile" 2>/dev/null)" = 1 ] && echo 1
@@ -126,10 +75,8 @@ _tty_ifnum() {
 
 sms_send_port() {
 	[ -n "$1" ] && [ -f "/sys/bus/usb/devices/$1/idVendor" ] || return 1
-	case "$(cat "/sys/bus/usb/devices/$1/idVendor"):$(cat "/sys/bus/usb/devices/$1/idProduct")" in
-		0e8d:7127) _ssp_if=06 ;;
-		*) return 1 ;;
-	esac
+	_ssp_if=$(profile_get "usb/$(cat "/sys/bus/usb/devices/$1/idVendor")$(cat "/sys/bus/usb/devices/$1/idProduct")" sms_if)
+	[ -n "$_ssp_if" ] || return 1
 	for _ssp_t in /sys/class/tty/ttyUSB*; do
 		[ -e "$_ssp_t" ] || continue
 		[ "$(_tty_ifnum "${_ssp_t##*/}")" = "$1 $_ssp_if" ] || continue

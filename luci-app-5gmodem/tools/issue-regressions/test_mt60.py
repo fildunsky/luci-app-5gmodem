@@ -44,6 +44,7 @@ _hl_path() { echo "$1"; }
 _hl_ctx() { _HC_A=192.0.2.1; }
 _vidpid_for() { echo 0e8d:2004; }
 olax_mt60_usb() { return 0; }
+usb_web_profile() { USB_WEB_MODE=mixed; }
 _zte_get() {
     case ",$2," in *,band_reg,*) return 1 ;; esac
     printf '%s\n' '{"ppp_status":"ppp_connected"}'
@@ -65,7 +66,7 @@ _zj() {
 sig_percent() { echo 70; }
 jsafe() { printf '%s' "$1"; }
 '''
-        result = shell(stubs + function('zte_metrics_json', 'hilink.sh') + '\nzte_metrics_json 1-2\n')
+        result = shell(stubs + function('_web_identity', 'hilink.sh') + '\n' + function('zte_metrics_json', 'hilink.sh') + '\nzte_metrics_json 1-2\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertEqual(data['mode'], 'LTE_CA')

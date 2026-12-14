@@ -196,7 +196,7 @@ getdevicevendorproduct() {
 				D=$(cat $T/device)
 				S=$(cat $T/subsystem_vendor 2>/dev/null)
 				S=${S#0x}
-				if [ -n "$S" ] && [ -e "$RES/modem/pci/${V/0x/}${D/0x/}_$S" ]; then
+				if [ -n "$S" ] && { [ -e "$RES/modem/pci/${V/0x/}${D/0x/}_$S" ] || [ -n "$(profile_get "pci/${V#0x}${D#0x}_$S" metrics)" ]; }; then
 					echo "pci/${V/0x/}${D/0x/}_$S"
 				else
 					echo "pci/${V/0x/}${D/0x/}"
@@ -1529,7 +1529,7 @@ _snap_prepare() {
 	_SN_KIND=$(uci -q get "5gmodem.$_hl_sec.kind")
 	[ "$_SN_KIND" = "hilink" ] && _SN_ATDBG=1 || _SN_ATDBG=0
 	_SN_ATNAT=0
-	[ "$_SN_ATDBG" = 1 ] && [ "$(uci -q get "5gmodem.$_hl_sec.vidpid")" = 05c6:90b4 ] && _SN_ATNAT=1
+	[ "$_SN_ATDBG" = 1 ] && usb_web_profile "$(uci -q get "5gmodem.$_hl_sec.vidpid")" && [ "$USB_WEB_API" = at ] && _SN_ATNAT=1
 
 	_SN_MMX=$(uci -q get "5gmodem.$_hl_sec.mm_exclude")
 	case "$_SN_MMX" in
@@ -1824,17 +1824,26 @@ elif [ -z "$_LT4220_MM_QMI" ] && [ -e /usr/bin/sms_tool ]; then
 	else
 		VIDPID=""
 	fi
-	if [ -z "$_LT4220_MBIM" ] && [ -n "$VIDPID" ] && [ -f "$RES/modem/$VIDPID" ]; then
-		_SAVED_IFS="$IFS"
-		case $(cat /tmp/sysinfo/board_name) in
-			"zte,mf289f")
-				. "$RES/modem/usb/19d21485"
-				;;
-			*)
-				. "$RES/modem/$VIDPID"
-				;;
-		esac
-		IFS="$_SAVED_IFS"
+	if [ -z "$_LT4220_MBIM" ] && [ -n "$VIDPID" ]; then
+		profile_link "$_POLL_AM" "$_pf_proto"
+		profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER"
+		if [ "$_metrics_probe" = compal ] && [ -n "$_POLL_AM" ]; then
+			. "$RES/iscompal.sh"
+			if is_compal "$_POLL_AM" "$("$RES/modemswitch.sh" wdm "$_POLL_AM" 2>/dev/null)" "$DEVICE"; then
+				_IS_COMPAL=1
+				profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER" "" compal
+			else
+				profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER" "" foxconn
+			fi
+		fi
+		if [ -f "$RES/modem/$_metrics_handler" ]; then
+			_SAVED_IFS="$IFS"
+			case $(cat /tmp/sysinfo/board_name) in
+				"zte,mf289f") . "$RES/modem/usb/19d21485" ;;
+				*) . "$RES/modem/$_metrics_handler" ;;
+			esac
+			IFS="$_SAVED_IFS"
+		fi
 	fi
 fi
 

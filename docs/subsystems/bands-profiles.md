@@ -1,5 +1,9 @@
 # Band profiles (`modemband/`)
 
+Register the handler and the transport-specific access rules in the
+[shared modem catalog](profiles.md). New variants belong in the same row
+as the base ID.
+
 Each file in `root/usr/share/5gmodem/modemband/` is a shell profile named `<vidpid>` or `<vidpid><Model>` that `bands.sh` sources for the target modem (see [bands.md](bands.md)). A profile overrides the default stubs (`getsupportedbands`, `getbands`, `setbands`, the `5gnsa`/`5gsa`/`3g`/`2g` variants, `getsupportedmodes`/`getmode`/`setmode`, `getcelllock`/`setcelllock`, `get5gmode`, `getcaenabled`, `get256qam`, `getulca`, `getantports`) and sets flags (`_BANDS_APPLY_LIVE`, `_BAND_VIA`, `_BAND_READONLY`, `_BAND_RECONNECT_WARN`, `_CELLLOCK_WRITEONLY`). Files starting with `_` are shared family code; per-id files are thin wrappers. Rules common to all profiles:
 
 - Never hard-code `_DEVICE`: `bands.sh` assigns the AT port of the target modem after sourcing (on a multi-modem router a profile's port is another modem's port).
@@ -39,7 +43,7 @@ Each file in `root/usr/share/5gmodem/modemband/` is a shell profile named `<vidp
 
 - Write is `AT^BAND_PREF=<RAT>,2,<list>` with the list unquoted. `enable=2` replaces that RAT's mask and survives reboot. Do not send a bare `AT^BAND_PREF` first: it resets the masks of all RATs to factory, so changing 4G turned all 5G bands back on (MV31-W, 2026-08-17). The quoted form is silently ignored.
 - `_bp_list` splits sections at RAT headers, strips leading whitespace and prefixes, and collects numeric continuation lines. The same parser serves LTE, NR5G and WCDMA enabled/supported lists. A line-based parser returned only n1 when `NR5G,Enable Bands :1,` wrapped onto the next line; with multiple sections on one line, greedy colon removal could report the disabled bands as enabled (issue #67). CR-only, CRLF and LF replies are accepted. These formatting failures reproduce offline; the affected user's exact raw byte layout is still unconfirmed.
-- Supported list = union of Enable and Disable sections of `AT^BAND_PREF?`, cached in `/tmp` until reboot only when the response contains that RAT's Disable section and a terminal OK. The `bpsup_v2_*` namespace ignores lists cached by the older parser; OEM firmware with a reduced set otherwise showed bands the hardware lacks and the full-list write failed with ERROR. n25 is dropped from the fallback (no live dump contains it, one rejected band rejects the whole list).
+- Both Foxconn families use `_foxconn_band_pref`. One request reads the enabled and disabled lists. A reset requires both sections and a terminal OK, then writes only the selected RAT. Reusing the same port for a new modem cannot reuse a previous band list.
 - 3G is mask style via `WCDMA` in the same command (list equals the module spec: 1,2,4,5,6,8,9,19).
 - Network mode `AT^SLMODE=1,<mask>`: 1=WCDMA, 2=LTE, 4=NR5G, 0=Auto (1,3 WCDMA+LTE, 1,6 LTE+NR5G, 1,7 all). T77W968 uses the same command with different numbers; do not share the encoding.
 - Cell lock `AT^LTE_LOCK=<pci>,<earfcn>`: PCI first, the reverse of our `cell <arfcn> <pci>` contract (FM350 takes ARFCN first). It takes effect only after `AT+CFUN=1,1`; until then the read says "Have not set cell lock before". Survives reboot. `AT^WCDMA_LOCK?` -> `(uarfcn,psc)`.
@@ -56,7 +60,7 @@ From the MV32-W AT Command Reference 80781ST11134A Rev 3, sections 15.20-15.40, 
 2. The manual uses `+` (`AT+BAND_PREF`) while examples answer with `^`. `_mv32_at` tries `+` then `^` on ERROR/empty.
 3. `BAND_PREF` applies without reboot (`_BANDS_APPLY_LIVE=1`).
 
-- Sections of `BAND_PREF?` may be printed on one line and long 5G lists wrap; the parser splits before each header and keeps continuation lines. One answer is cached for 5 s in `/tmp/5gmodem/bands_*` (eight reads per page build).
+- The parser handles multiple sections on one line and wrapped lists. One snapshot serves the page.
 - An empty list is refused: an empty tail means "reset to factory".
 - `AT+SLMODE=1,<mask>` same bit encoding as MV31 (1=WCDMA, 2=LTE, 4=NR5G).
 - `AT+CA_ENABLE` is inverted: 0 enables, 1-255 disables (read only here).
@@ -86,6 +90,8 @@ One module under 413c:81d7, 413c:81e0 (Dell) and 0489:e0b5/e0b4 (Foxconn); ident
 - Lists are static from config so buttons survive a hung mmcli. MM reports 63 supported bands including ngran.
 
 ## Fibocom FM350 (AT+GTACT)
+
+Use the same NR decoder on the capability list and on the active bands. The decimal prefix `50` precedes the NR band, so 501, 5078 and 50257 represent n1, n78 and n257. Only a value reported by the modem can add a new band to its list.
 
 `_fibocom_fm350_common`, ids 0e8d:7127 / 0e8d:7126. Manual: FM350 AT Commands V2.10, 11.1.14.
 
@@ -146,7 +152,9 @@ Intel XMM7160 with a Sierra label: `!` commands do not answer (`AT!ENTERCND="A71
 - `#LAPS` antenna ports: rsrp/rsrq pairs for 2 or 4 ports (`-111,-11,-134,-19` = port 1 without antenna), LTE only.
 - `ATI` returns product code 332; the model comes from `CGMM`.
 
-### FN990 (1bc71070)
+### FN980 and FN990 (1bc71070 family)
+
+On FN980 the ten-field layout dedicates fields 7 and 10 to mmWave. The SA pair starts at field 8. FN990 normally starts SA at field 7. A failed capability query cannot supply a default NR mask. A conflict between the number of fields in the current settings and capabilities blocks the SA write.
 
 `#BND: <GSM>,<UMTS>,<LTE 1-64>,<LTE 65-128>,<NSA 1-64>,<NSA 65-128>,<SA 1-64>,<SA 65-128>[,...]`; the number of fields varies (8 or 10). Each half is a plain bit mask (upper half N+64), e.g. `0,21,A3E2BB0F38DF,42,100080800D7,7042,0,0,0,0`: 0x42 = B66+B71, 0x7042 = n66,n71,n77,n78,n79. A write replaces only its pair and returns all other fields verbatim. Capability groups are split on `),(`. No 3G (combo table unknown). `+WS46=?` on FN990A28 M0R.100005 is `(28,36,37)`; Auto is the widest accepted value (38, else 37, 31, 28) and is not duplicated in the list. Fallback lists from the FN990 HW Design Guide 1VV0301752 Rev.3. Answers are cached in process memory only (a file cache would outlive a modem swap on the same port).
 
@@ -174,16 +182,19 @@ Intel XMM7160 with a Sierra label: `!` commands do not answer (`AT!ENTERCND="A71
 
 ## SIMCom (AT+CNBP)
 
-1e0e:9001 is shared; branch on cached `AT+CGMM`:
+Profiles sharing 1e0e:9001 identify the command family with `AT+CGMM` once per request.
 
 - SIM7100E / SIM7600: `AT+CNBP=<mode>,<lte_mask>` (two parameters; a three-parameter write is silently ignored; the third field of the read is not the selection). 64-bit masks through the dispatcher's `bandstohex` (the old nibble math produced 0xA0000080C05 instead of 0xA0000800C5). SIM7600 has no `AT+CSYSSEL` (it used to fall into the 8200 branch and called itself SIM8200EA-M2).
 - SIM7600E-H capabilities come from `qmicli --dms-get-band-capabilities` (1,3,5,7,8,20,38,40,41); the CNBP mask is a preference ("all allowed").
 - First CNBP mask = GSM+WCDMA: GSM bits 7 DCS1800, 8 EGSM900, 9 PGSM900 (cleared with 900), WCDMA bits Qualcomm standard (22 = B1, 49 = B8; SIM7100E factory 0x0002000000400180). Firmware stores any bits, so capabilities are kept per model.
 - `AT+CNMP`: 2 Auto, 13 GSM, 14 WCDMA, 19 GSM+WCDMA, 38 LTE. Firmware answers 1 in auto mode (not documented); mapped to 2.
 - CNBP and CSYSSEL are preferences applied within seconds; CFUN=4->1 reverts them, so `_BANDS_APPLY_LIVE=1`.
-- SIM8200 / SIM7906: `AT+CSYSSEL`. SIM7100 must return Unsupported for 5G.
+- SIM7906 / SIM7912 use `AT+CNBP` with a 256-bit LTE field. Keep that whole field on a 3G change. SIM82xx / SIM83xx use `AT+CSYSSEL`. Identify the model once per request. A reused port name cannot identify the command family.
+- Read both CNBP masks from the same reply before writing. If either is missing or malformed, refuse the update. Never substitute factory masks for an unreadable setting.
 
 ## Huawei and MeigLink (AT^SYSCFGEX)
+
+The shared `_syscfgex` helper preserves the existing network order, non-target masks, roaming and service domain during a change. It requires the second LTE mask on the SLM770A-R.
 
 - Huawei E3372 (12d11506, debug mode 12d11566): mode is the first `syscfgex` field: `00` all, `01` 2G, `02` 3G, `03` 4G, concatenated by preference (`0302`). Mode change keeps bands and roaming. HiLink mode is handled by the API path in `bands.sh`.
 - MeigLink SLM770A-R: `^SYSCFGEX: "03",2000004400000,3,2,1A0080800D5,0,,,0`; LTE mask is field 6 with `-F[:,]`, plus a second field for bits 65-128 that must be passed back. Current values are re-sent as is: Huawei constants (3FFFFFFF,2,4) would overwrite access mode, WCDMA/GSM mask, roaming and service domain. All-ones mask = everything enabled.

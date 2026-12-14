@@ -8,7 +8,7 @@ from time import monotonic
 from connection import NetworkError
 from direct_client import WDM
 from direct_link import Device
-from profile_catalog import capabilities
+from profile_catalog import capabilities, for_modem
 
 ADMIN = '/usr/sbin/5gmodem-direct'
 POLKIT = '/usr/bin/pkexec'
@@ -49,6 +49,8 @@ def choices(item, state):
         return {}
     direct = DIRECT_PROTOCOLS.get(framing)
     if not direct:
+        return {}
+    if for_modem(item).get('mm_only') == '1' and item['transport'] == 'mm':
         return {}
     return dict(driver=direct if item['transport'] == 'direct' else 'modemmanager',
                 drivers=['modemmanager', direct],

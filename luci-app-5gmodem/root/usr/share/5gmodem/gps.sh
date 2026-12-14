@@ -363,20 +363,10 @@ _family_hint() {
 			*VOS_5G*|*RXMG1*|*RXM-G1*|*SG500M2*) echo compal; return ;;
 		esac
 	fi
-	case "$_vp" in
-		2c7c:*) echo quectel ;;
-		1e0e:*) echo simcom ;;
-		1bc7:*) echo telit ;;
-		03f0:0857|03f0:0a57) echo foxconn ;;
-		2dee:*) echo meig ;;
-		0e8d:*|2cb7:*) echo fibocom ;;
-		0489:*|1e2d:*|105b:*) echo foxconn ;;
-		05c6:90d5|05c6:90d6|05c6:9025) echo foxconn ;;
-		413c:81d7|413c:81d8|413c:81d9|413c:81e0|413c:81e4|413c:81e6) echo foxconn ;;
-		1199:*|0f3d:*|413c:*) echo sierra ;;
-		# ME909/ME906 and other modules with ^WPDGP; HiLink sticks share the vendor id and fail the probe
-		12d1:*) echo huawei ;;
-	esac
+	local _catalog_dir="$RES/modem"
+	[ -r "$RES/modem/catalog.sh" ] || return 0
+	. "$RES/modem/catalog.sh"
+	profile_get "$_vp" gps
 }
 
 _probe_cmd() {

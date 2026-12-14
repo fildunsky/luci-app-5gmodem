@@ -8,7 +8,7 @@ from select import select
 from subprocess import Popen, PIPE, DEVNULL, run, SubprocessError
 from time import monotonic, sleep
 
-from profile_catalog import shell_functions
+from profile_catalog import handler, resolve, shell_functions
 from radio_common import RES
 
 
@@ -18,12 +18,19 @@ def interface_for(vidpid):
     # profile alias does not imply the same USB layout.
     if not re.fullmatch('[a-f0-9]{4}:[a-f0-9]{4}', vidpid):
         return None
-    try:
-        text = (RES / 'modemband' / vidpid.replace(':', '')).read_text()
-    except OSError:
+    value = resolve('usb/' + vidpid.replace(':', '')).get('usb_at', '')
+    return int(value, 16) if re.fullmatch('[0-9a-f]{2}', value) else None
+
+
+def _usb_handler(vidpid, field, expected):
+    if interface_for(vidpid) is None:
         return None
-    match = re.search(r'^PROFILE_USB_AT=([0-9a-f]{2})$', text, re.M)
-    return int(match[1], 16) if match else None
+    key = 'usb/' + vidpid.replace(':', '')
+    profile = resolve(key)
+    name = handler(key, profile, True)
+    if profile.get(field) == expected and name:
+        return (RES / 'modemband' / name).read_text()
+    return None
 
 
 def channel(panel, root=Path('/sys/bus/usb/devices')):
@@ -170,10 +177,8 @@ def sample(panel, bands=False):
 @lru_cache(maxsize=32)
 def band_writer(vidpid):
     """Only explicitly opted-in profiles may use the ZLTEBAND transport."""
-    if interface_for(vidpid) is None:
-        return None
-    source = (RES / 'modemband' / vidpid.replace(':', '')).read_text()
-    if 'PROFILE_USB_BANDS=ZLTEBAND' not in source.splitlines():
+    source = _usb_handler(vidpid, 'usb_bands', 'ZLTEBAND')
+    if not source:
         return None
     return '\n'.join(shell_functions(source, ('_zx_mask', 'setbands')))
 
@@ -331,10 +336,8 @@ def apply_bands(panel, expected, args):
 
 @lru_cache(maxsize=32)
 def mode_profile(vidpid):
-    if interface_for(vidpid) is None:
-        return None
-    source = (RES / 'modemband' / vidpid.replace(':', '')).read_text()
-    if 'PROFILE_USB_MODE=SYSCONFIG' in source.splitlines():
+    source = _usb_handler(vidpid, 'usb_mode', 'SYSCONFIG')
+    if source:
         return '\n'.join(shell_functions(source, ('getmode', 'setmode')))
 
 
@@ -394,5 +397,4 @@ def mode(panel, request=''):
 def sms_enabled(vidpid):
     if interface_for(vidpid) is None:
         return False
-    source = (RES / 'modemband' / vidpid.replace(':', '')).read_text()
-    return 'PROFILE_USB_SMS=PDU' in source.splitlines()
+    return resolve('usb/' + vidpid.replace(':','')).get('usb_sms') == 'PDU'

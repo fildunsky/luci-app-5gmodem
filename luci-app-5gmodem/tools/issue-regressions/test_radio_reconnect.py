@@ -84,12 +84,67 @@ class RadioReconnect(unittest.TestCase):
     def run_ash(self, body, profile='2c7c0800RG500Q-EA'):
         with tempfile.TemporaryDirectory() as tmp:
             source = WORKERS.replace('/tmp/5gmodem/', tmp + '/')
+            source = source.replace('/sys/bus/usb/devices/', tmp + '/bus/').replace('[ -c "$dev" ]', '[ -c /dev/null ]')
             env = dict(os.environ, D=tmp, PROFILE=profile, RES=str(SHARE / 'modemband'))
             result = shell('cd "$D" || exit 1\n' + source + '\n' + STUBS + body + '\nwait\n', env)
             self.assertEqual(result.returncode, 0, result.stderr)
             trace = (Path(tmp) / 'trace').read_text().splitlines()
             self.assertNotIn('blocked', trace)
             return result.stdout.splitlines(), trace
+
+    def test_wds_recovery_only_for_a_confirmed_loss_on_every_client(self):
+        for config, expected in (
+                ('', True), ('PROFILE_PROTO=qmiraw', True),
+                ('C4=; C6=8', True), ('C6=8', True),
+                ('PROFILE_OWNER=mm', False), ('PROFILE_PROTO=mbim', False),
+                ('_BAND_RECOVERY=', False), ('_BANDS_APPLY_LIVE=reconnect', False),
+                ('C4=', False), ('C4=invalid', False), ('AUTO=0', False),
+                ('BINDING=2-1', False), ('STATE=pending', False),
+                ('WDS=connected', False), ('WDS=unknown', False),
+                ('WDS=error', False), ('WDS=transient', False),
+                ('C6=8; WDS=ipv6', False), ('WDS=replaced', False),
+                ('WDS=standby', False), ('WDS=simwait', False)):
+            with self.subTest(config=config):
+                script = function('_bands_kick', 'bands.sh') + r'''
+_BANDS_APPLY_LIVE=1
+_BAND_RECOVERY=wds
+PROFILE_PROTO=qmi PROFILE_OWNER=direct C4=7 C6= STATE=up WDS=down
+mkdir -p bus/1-1:1.0/usbmisc/cdc-wdm0 simwait
+uci() {
+    case "$3" in
+        5gmodem.m_1_1.network) echo wan1 ;;
+        network.wan1.modem_path) echo "$BINDING" ;;
+        network.wan1.proto) echo "$PROFILE_PROTO" ;;
+        network.wan1.auto) echo "$AUTO" ;;
+        network.wan1.device) echo /dev/cdc-wdm0 ;;
+    esac
+}
+ifstatus() { [ "$1" = wan1 ]; }
+jsonfilter() {
+    case "$2" in
+        @.proto) printf '%s\ntrue\n%s\ntrue\n' "$PROFILE_PROTO" "$([ "$STATE" = pending ] && echo true || echo false)" ;;
+        @.data.cid_4) echo "$C4" ;;
+        @.data.cid_6) echo "$C6" ;;
+    esac
+}
+uqmi() {
+    check_port
+    [ "$1:$2:$3:$6:$8" = "-s:-d:/dev/cdc-wdm0:--set-client-id:--get-data-status" ] || return 1
+    case "$WDS:$7" in
+        ipv6:wds,8|connected:*) echo '"connected"'; return ;;
+        transient:*) [ ! -f once ] || { echo '"connected"'; return; }; : >once ;;
+        unknown:*) echo '"unknown"'; return ;;
+        error:*) return 1 ;;
+        replaced:*) echo new > "$_ri_token" ;;
+        standby:*) touch standby ;;
+        simwait:*) touch simwait/wan1 ;;
+    esac
+    echo '"disconnected"'
+}
+''' + config + '\nat_lock; _bands_kick'
+                _, trace = self.run_ash(script, profile='1bc71040')
+                self.assertEqual(trace, ['network.interface.wan1 down', 'network.interface.wan1 up']
+                                 if expected else [])
 
     def test_registration_matches_profile_not_mode_number(self):
         for mode, domain in [('1', 'CGREG'), ('2', 'CEREG'), ('4', 'C5GREG')]:

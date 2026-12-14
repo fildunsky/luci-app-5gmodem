@@ -227,16 +227,15 @@ fix_iface_proto() {
 	fi
 	uci -q commit 5gmodem
 
-	case "$_fp_vp" in
-		413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4|1bc7:1911|05c6:90d5)
-			if [ -f /lib/netifd/proto/modemmanager.sh ]; then
-				logger -t 5gmodem "iface $_fp_if: $_fp_vp only works under ModemManager - rebuilding the interface on proto=modemmanager"
-				MKIFACE_AUTOFALLBACK=1 MODEM_PATH="$_fp_amp" \
-					/usr/share/5gmodem/mkiface.sh "$_fp_if" modemmanager >/dev/null 2>&1
-				return
-			fi
-			;;
-	esac
+	_fp_policy=$(profile_resolve "usb/${_fp_vp%:*}${_fp_vp#*:}" "" "" "$_fp_want" direct)
+	if [ -f /lib/netifd/proto/modemmanager.sh ] &&
+	   { [ "$(profile_field "$_fp_policy" mm_only)" = 1 ] ||
+	     [ "$(profile_field "$_fp_policy" repair)" = modemmanager ]; }; then
+		logger -t 5gmodem "iface $_fp_if: rebuilding $_fp_vp on proto=modemmanager"
+		MKIFACE_AUTOFALLBACK=1 MODEM_PATH="$_fp_amp" \
+			/usr/share/5gmodem/mkiface.sh "$_fp_if" modemmanager >/dev/null 2>&1
+		return
+	fi
 	logger -t 5gmodem "iface $_fp_if: proto=$_fp_pr does not match driver $_fp_drv - setting $_fp_want"
 	uci -q set "network.$_fp_if.proto=$_fp_want"
 	uci -q commit network

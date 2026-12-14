@@ -23,7 +23,7 @@ if command -v mmcli >/dev/null 2>&1; then
 fi
 if [ "$_IS_COMPAL" = "0" ]; then
 	. /usr/share/5gmodem/iscompal.sh
-	is_compal "" "$_WDM" "$DEVICE" && _IS_COMPAL=1
+	is_compal "$_POLL_AM" "$_WDM" "$DEVICE" && _IS_COMPAL=1
 fi
 
 if [ "$_IS_COMPAL" = "1" ]; then

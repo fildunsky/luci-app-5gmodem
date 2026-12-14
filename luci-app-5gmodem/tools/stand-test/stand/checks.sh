@@ -24,6 +24,19 @@ run() {
 
 cfg() { uci -q get "5gmodem.$1"; }
 
+# Match the page's asynchronous probe. A cached reply can be stale while busy.
+ping_result() {
+	local reply n=0
+	while [ "$n" -lt 25 ]; do
+		reply=$("$R/netpri.sh" ping "$1") || return 1
+		case "$(printf '%s' "$reply" | jsonfilter -e '@.busy' -e '@.pending' 2>/dev/null)" in
+			*1*) sleep 1; n=$((n + 1)) ;;
+			*) break ;;
+		esac
+	done
+	printf '%s\n' "$reply"
+}
+
 AT=$(cfg @5gmodem[0].at_port)
 [ -n "$AT" ] || AT=$($R/detect.sh 2>/dev/null)
 IFACE=$(cfg @5gmodem[0].network)
@@ -53,7 +66,7 @@ run stats_traffic 20 $R/stats.sh traffic
 run ttl_get 20 $R/ttl.sh get
 run netpri_list 30 $R/netpri.sh list
 run netpri_status 20 $R/netpri.sh status
-run netpri_ping 30 $R/netpri.sh ping 77.88.8.8
+run netpri_ping 30 ping_result 77.88.8.8
 run extip_get 30 $R/extip.sh get
 run health_conf 20 $R/health.sh getconf
 run ussd_support 20 $R/modemswitch.sh ussdsupport
@@ -64,5 +77,6 @@ run antenna 20 $R/antenna.sh status
 run usbpower 20 $R/reboot_modem.sh hasusbpower
 run sw_daemon 10 sh -c "pgrep -f 'sessionwatch.sh' >/dev/null && echo running || echo stopped; /etc/init.d/5gmodem-sessionwatch enabled && echo enabled || echo disabled"
 run iface_status 10 ifstatus "$IFACE"
+run iface_dhcp 10 ifstatus "${IFACE}_4"
 run procs 10 sh -c "ps w | awk '\$4 ~ /Z/ {z++} /sms_tool/ && !/awk/ {s++} END {print \"zombies=\" z+0, \"sms_tool=\" s+0}'; free | awk '/Mem/ {print \"memfree=\" \$4, \"avail=\" \$7}'; ps | wc -l"
 run log_errors 10 sh -c "logread | grep -E '5gmodem|netifd|fibocom' | grep -icE 'error|fail|segfault' ; logread | grep -E 'Interface .* is now down|ifdown|modem.*restart|reboot_modem|qmi-recover|healing|heal' | tail -n 15"

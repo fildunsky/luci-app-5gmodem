@@ -293,30 +293,18 @@ mm_recover_missing() {
 			_sw_vp=""; _mm_only=""
 			[ -f "/sys/bus/usb/devices/$_rp/idVendor" ] && \
 				_sw_vp="$(cat "/sys/bus/usb/devices/$_rp/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_rp/idProduct" 2>/dev/null)"
-			case "$_sw_pro:$_sw_vp" in
-				qmi:413c:81d7|qmi:413c:81e0|qmi:413c:81e4|qmi:413c:81e6|qmi:413c:81d8|qmi:0489:e0b5|qmi:0489:e0b4|qmi:1bc7:1911)
-					if [ ! -f "$RUN/$_rb_key.mmonly" ]; then
-						: > "$RUN/$_rb_key.mmonly" 2>/dev/null
-						logger -t 5gmodem "modem $_rp ($_sw_vp): ModemManager has not assembled it (yet), but this module only works under MM - NOT switching the interface to qmi, waiting for MM"
-					fi
-					_mm_only=1
-					;;
-			esac
-			if [ "$_sw_pro" = "mbim" ]; then
-				case "$_sw_vp" in
-					413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4|1bc7:1911|05c6:90d5)
-						if [ ! -f "$RUN/$_rb_key.mmonly" ]; then
-							: > "$RUN/$_rb_key.mmonly" 2>/dev/null
-							logger -t 5gmodem "modem $_rp ($_sw_vp): ModemManager has not assembled it (yet), but this module only works under MM - NOT switching the interface to mbim, waiting for MM"
-						fi
-						if [ "$_sw_vp" = 05c6:90d5 ]; then
-							case "$(cat "/sys/bus/usb/devices/$_rp/product" "/sys/bus/usb/devices/$_rp/manufacturer" 2>/dev/null)" in
-								*VOS_5G*|*RXMG1*|*RXM-G1*|*Tri\ Cascade*) continue ;;
-							esac
-						fi
-						_mm_only=1
-						;;
-				esac
+			_sw_profile=$(profile_resolve "usb/${_sw_vp%:*}${_sw_vp#*:}" "" "" "$_sw_pro" mm) || continue
+			if [ "$(profile_field "$_sw_profile" mm_only)" = 1 ]; then
+				if [ ! -f "$RUN/$_rb_key.mmonly" ]; then
+					: > "$RUN/$_rb_key.mmonly" 2>/dev/null
+					logger -t 5gmodem "modem $_rp ($_sw_vp): waiting for ModemManager, not switching to $_sw_pro"
+				fi
+				if [ "$(profile_field "$_sw_profile" recovery_probe)" = compal ]; then
+					case "$(cat "/sys/bus/usb/devices/$_rp/product" "/sys/bus/usb/devices/$_rp/manufacturer" 2>/dev/null)" in
+						*VOS_5G*|*RXMG1*|*RXM-G1*|*Tri\ Cascade*) continue ;;
+					esac
+				fi
+				_mm_only=1
 			fi
 			if [ -n "$_has_wdm" ] && [ -z "$_mm_only" ]; then
 				[ -n "$_sw_pro" ] || continue

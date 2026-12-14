@@ -13,7 +13,7 @@ from subprocess import Popen, PIPE, DEVNULL, TimeoutExpired
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from profile_catalog import band_file, valid, shell_functions
+from profile_catalog import handler, resolve, valid, shell_functions
 from radio_common import RES
 
 
@@ -100,11 +100,12 @@ def measurement(command):
 
 
 def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, resources=RES,
-                context=None, trace=None):
+                context=None, trace=None, proto="", owner="", product=""):
     busybox = which('busybox')
     if not busybox or not valid(key):
         return {}
-    profile = band_file(key, model, revision, resources) if bands else key
+    policy = resolve(key, model, revision, proto=proto, owner=owner, product=product, directory=resources)
+    profile = handler(key, policy, bands, resources)
     if not profile or not (resources / ('modemband' if bands else 'modem') / profile).is_file():
         return {}
     tree, fields = _prepare(resources, busybox)

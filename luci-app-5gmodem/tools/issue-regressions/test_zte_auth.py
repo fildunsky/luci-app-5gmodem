@@ -78,8 +78,10 @@ jsafe() { printf '%s' "$1"; }
 _human() { printf '%s bytes' "$1"; }
 zx_battery() { return 1; }
 '''
+                source += function('usb_web_profile', 'lib.sh').replace('/usr/share/5gmodem', str(SHARE)) + '\n'
+                source += function('_web_identity', 'hilink.sh') + '\n'
                 source += function('zte_metrics_json', 'hilink.sh')
-            env = dict(os.environ, CACHE_DIR=directory, TEST_PASSWORD=password,
+            env = dict(os.environ, CACHE_DIR=directory, TEST_PASSWORD=password, _catalog_dir=str(SHARE / "modem"),
                        PATH=directory+':'+os.environ['PATH'])
             result = shell(source+'\n'+action, env)
             self.assertEqual(result.stderr, '', result.stderr)

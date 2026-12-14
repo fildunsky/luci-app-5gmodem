@@ -12,15 +12,15 @@ assert.match(detail, /_freq\.style\.display = showFrequencyBlock\(json\) \? '' :
 assert.doesNotMatch(detail, /if \(json\.backend !== 'android'\) \{ bandsui\.pollTick\(\); \}/);
 const freq = { staticNote: false };
 freq.bandsui = { isStaticNote: () => freq.staticNote };
-vm.runInNewContext(detail.slice(detail.indexOf('var HL_DEBUG_ON'), detail.indexOf('function renderWebPassHint')), freq);
-for (const vidpid of ['19d2:0581', '19d2:0536']) {
-  assert.equal(freq.hilinkHasDebug({ vidpid }), false);
-  assert.equal(freq.showFrequencyBlock({ backend: 'hilink', vidpid, hl_modes: '1' }), true);
-}
-for (const vidpid of ['12d1:0000', '19d2:0558']) {
-  assert.equal(freq.hilinkHasDebug({ vidpid }), true);
-  assert.equal(freq.hilinkHasDebug({ vidpid, can_debug: false }), false);
-}
+vm.runInNewContext(detail.slice(detail.indexOf('function hilinkHasDebug'), detail.indexOf('function renderWebPassHint')), freq);
+// Shell integration tests check how USB profiles produce these fields.
+const ready = { vidpid: '19d2:0581', web_debug: 'ready' };
+const enabled = { vidpid: '19d2:0558', web_debug: 'enable' };
+assert.equal(freq.hilinkHasDebug(ready), false);
+assert.equal(freq.showFrequencyBlock({ ...ready, backend: 'hilink', hl_modes: '1' }), true);
+assert.equal(freq.hilinkHasDebug(enabled), true);
+assert.equal(freq.hilinkHasDebug({ ...enabled, can_debug: false }), false);
+assert.equal(freq.hilinkHasDebug({ vidpid: '0000:0003' }), false);
 const groups = {};
 const state = { bandsReadOnly: true, document: { getElementById(id) {
   const b = groups[id] = { style: {} };
@@ -49,7 +49,7 @@ const stick = { backend: 'router', openstick: true, hl_modes: '1' };
 const hilink = { backend: 'hilink', vidpid: '0000:0000' };
 assert.equal(freq.showFrequencyBlock(hilink), false);
 assert.equal(freq.showFrequencyBlock({ ...hilink, hl_modes: '1' }), true);
-assert.equal(freq.showFrequencyBlock({ backend: 'hilink', vidpid: '12d1:0000' }), true);
+assert.equal(freq.showFrequencyBlock({ backend: 'hilink', vidpid: '12d1:0000', web_debug: 'enable' }), true);
 for (const staticNote of [false, true, true]) {
   // Loading modes without bands sets a static note before the next network poll.
   freq.staticNote = staticNote;

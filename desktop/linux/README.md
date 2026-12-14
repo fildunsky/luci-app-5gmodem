@@ -443,12 +443,12 @@ autoload for the superseded Ethernet interface and leaves loaded drivers alone.
 
 ### Shared modem profiles
 
-Add device scripts under `root/usr/share/5gmodem/modem` and band profiles
-under `modemband` in the OpenWrt package. Linux Web and LCD staging include
-both directories and their aliases automatically. Rebuild and deploy both
-targets after changing a profile. No separate Linux list of model IDs is
-required. See `test_shared_profiles.py` for a new profile exercised on
-synthetic responses.
+Register the device once in the [shared modem catalog](../../docs/subsystems/profiles.md).
+Point to existing metric and band handlers when the commands match.
+Both Linux Web and LCD staging copy the catalog, resolver and handlers.
+Rebuild and deploy both targets after changing a profile. See
+`test_profile_catalog.py` for the selection rules and `test_shared_profiles.py`
+for synthetic replies.
 
 The Linux adapter resolves the physical device through sysfs and uses
 ModemManager for device access. When the manager permits AT queries, the
@@ -473,7 +473,8 @@ Shared data include `apn.list`, `providers.tsv`, `lte-earfcn.tsv`,
 `qmi-lte-cells.awk` and `signal-percent.awk`. The HP profile declares its
 MBIM probes and sensor names. Device-independent conversions belong in the
 shared parsers.
-Add model display rules to `model_alias` in the OpenWrt `lib.sh`. The Linux
+Use `label` in the catalog for a device name and `model_alias` in OpenWrt
+`lib.sh` for general string normalization. The Linux
 adapter applies those rules once per model and device ID before it publishes
 the snapshot. It retains the full reported model for selecting band profiles.
 Web, GTK and the LCD watchdog share the same measurement pipeline. When the

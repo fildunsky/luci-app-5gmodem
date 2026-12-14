@@ -223,8 +223,6 @@ save_to() {
 	uci -q commit "$CFG"
 }
 
-HILINK_IDS="12d1:14dc 12d1:14db 1bbb:0196 19d2:0581 19d2:0536 1286:4e31"
-
 _esim_state() {
 	_ee=$(uci -q get "$CFG.$1.esim_show")
 	case "$_ee" in
@@ -764,7 +762,15 @@ autosetup)
 		for _p in $("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[*].path' 2>/dev/null); do
 			_s=$(secname "$_p")
 			_n=$(uci -q get "$CFG.$_s.network")
-			if [ "$(uci -q get "$CFG.$_s.kind")" = "hilink" ] \
+			_kind=$(uci -q get "$CFG.$_s.kind")
+			case "$_kind" in
+				''|tether) restore_web_dhcp "$_p" "$_s" "$_n" && continue ;;
+				hilink) if usb_has_wdm "$_p"; then
+					TARGETS="$TARGETS $_p"
+					continue
+				fi ;;
+			esac
+			if [ "$_kind" = hilink ] \
 			   && [ "$(uci -q get "$CFG.$_s.at_debug")" != "0" ] \
 			   && [ -z "$("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e "@[@.path=\"$_p\"].tty[0]" 2>/dev/null)" ]; then
 				TARGETS="$TARGETS $_p"
@@ -1184,6 +1190,12 @@ webpass)
 
 mmindex)
 	mm_index_for_path "${2:-$(active_path)}"
+	;;
+
+uiprofile)
+	case "$2" in ????:????) ;; *) exit 1 ;; esac
+	profile_resolve "usb/${2%:*}${2#*:}" | grep -E '^(fibocom|web_debug)='
+	:
 	;;
 
 wdmdrv)

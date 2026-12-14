@@ -92,7 +92,10 @@ class FibocomUnisoc(unittest.TestCase):
 
     def test_setup_watcher_and_page_know_the_family(self):
         proto = PROTO.read_text()
-        self.assertIn('2cb7:0a04|2cb7:0a05|2cb7:0a06|2cb7:0a07) IS_UNI=1', proto)
+        self.assertIn('unisoc) IS_UNI=1', proto)
+        self.assertIn('profile_get "$usb_id" fibocom', proto)
+        self.assertIn('fibocom)', WATCH.read_text())
+        self.assertIn('unisoc)', WATCH.read_text())
         # no_device=1: netifd rejects dhcp.script updates without an ifname, so the netdev is
         # handed over first and a dhcp child interface takes the lease
         self.assertNotIn('udhcpc -p', proto)

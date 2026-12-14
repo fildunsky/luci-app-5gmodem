@@ -1,5 +1,6 @@
 from ipaddress import IPv4Interface
 from pathlib import Path
+from subprocess import run
 from tempfile import TemporaryDirectory
 import unittest
 from threading import Event
@@ -39,6 +40,8 @@ curl() {
                 *) echo '<response><Message><Index>8</Index><Phone>0000000000</Phone><Date>2026-01-01</Date><Content>Example</Content></Message></response>' ;;
             esac ;;
         */api/sms/delete-sms*) touch deleted; echo '<response>OK</response>' ;;
+        */status)
+            [ -s yota_status ] && cat yota_status || return 1 ;;
         *modem_main_state*) echo '{"modem_main_state":"modem_init_complete","network_type":"LTE","lte_rsrp":"-95","rmcc":"001","rmnc":"01","network_provider":"Example"}' ;;
         *cmd=net_select*) if [ -f zte_auto ]; then echo '{"net_select":"WCDMA_AND_LTE"}'
                           else echo '{"net_select":"Only_LTE"}'; fi ;;
@@ -69,6 +72,19 @@ class USBTest(unittest.TestCase):
         device = WebModem(panel)
         self.addCleanup(device.close)
         return device
+
+    def test_yota_status_with_signal_before_registration(self):
+        device = self.device('15a9:002d')
+        status = Path(device.work.name) / 'yota_status'
+        for state, expected in [('Scanning', 'searching'), ('Connecting', 'searching'), ('Connected', 'connected')]:
+            with self.subTest(state=state):
+                status.write_text(f'InterfaceType=lte\r\nState={state}\r\n3GPP.RSRP=-90\r\n3GPP.SINR=12\r\n')
+                modem = device.read()
+                self.assertEqual(modem['state'], expected)
+                self.assertEqual(modem['mode'], 'LTE')
+                self.assertEqual(modem['luci']['rsrp'], '-90')
+                self.assertEqual(modem['luci']['sinr'], '12')
+                self.assertEqual(modem['luci']['no_at'], '1')
 
     def test_hilink_network(self):
         device = self.device()
@@ -238,3 +254,103 @@ _zte_sms_fetch() { echo '{"messages":[]}'; }
         self.assertEqual(list(panels({'1-1'},net,route)), [])
         (dev/'usbmisc'/'cdc-wdm0').mkdir(parents=True)
         self.assertEqual(list(panels((),net,route)), [])
+
+    @patch('web_modems.which', return_value='curl')
+    @patch('web_modems.ipv4', return_value=IPv4Interface('192.0.2.2/24'))
+    def test_web_profile_exact_ids_product_and_control_port(self, *_):
+        usb = self.root / '1-1'
+        dev = usb / '1-1:1.0'
+        dev.mkdir(parents=True)
+        (usb / 'devnum').write_text('2')
+        net = self.root / 'net'
+        (net / 'usb0').mkdir(parents=True)
+        (net / 'usb0/device').symlink_to(dev)
+        (dev / 'net/usb0').mkdir(parents=True)
+        (dev / 'driver').symlink_to(self.root / 'cdc_ether')
+        route = self.root / 'route'
+        route.write_text('Iface Destination Gateway Flags\nusb0 00000000 010200C0 0003\n')
+        for vidpid, product, api in [
+                ('1286:4e31', 'Mobile Modem', 'asr'), ('0e8d:2004', 't60_extchg_k62', 'mt60'),
+                ('0e8d:2004', 'Android', None), ('15a9:003a', 'Modem', 'yota'),
+                ('15a9:ffff', 'Ethernet', None), ('19d2:0536', 'Modem', 'zte'),
+                ('19d2:0581', 'Modem', 'zte')]:
+            with self.subTest(vidpid=vidpid, product=product):
+                for name, value in zip(('idVendor', 'idProduct'), vidpid.split(':')):
+                    (usb / name).write_text(value)
+                (usb / 'product').write_text(product)
+                found = list(panels((), net, route))
+                self.assertEqual(len(found), int(api is not None))
+                if found:
+                    self.assertEqual(web_modems.web_profile(found[0].vidpid).api, api)
+        (dev / 'ttyUSB0').mkdir()
+        self.assertEqual(len(list(panels((), net, route))), 1)
+        self.assertTrue(web_modems.web_first('1-1', self.root))
+        (dev / 'usbmisc/cdc-wdm0').mkdir(parents=True)
+        self.assertFalse(web_modems.web_first('1-1', self.root))
+        self.assertEqual(list(panels((), net, route)), [])
+
+    def test_asr_does_not_attempt_login_when_polling(self):
+        device = self.device('1286:4e31')
+        with (Path(device.work.name) / 'shared.sh').open('a') as f:
+            f.write('\n_asr_login() { touch unexpected; return 1; }\n')
+        row = device.read()
+        self.assertEqual(row['capabilities'], ['web_access'])
+        self.assertEqual(row['luci']['web_auth'], 'fail')
+        self.assertFalse((Path(device.work.name) / 'unexpected').exists())
+        with (Path(device.work.name) / 'shared.sh').open('a') as f:
+            f.write("""
+_asr_ck() { echo ./test-status; }
+_asr_call() { echo '<sysinfo><sys_mode>17</sys_mode><rssi>54</rssi><wan_conn_status>connected</wan_conn_status></sysinfo>'; }
+""")
+        (Path(device.work.name) / 'test-status').write_text('test')
+        modem = device.read()
+        self.assertEqual(modem['state'], 'connected')
+        self.assertEqual(modem['luci']['rsrp'], '-86')
+        self.assertNotIn('restart', modem['capabilities'])
+
+    def test_mt60_uses_zte_parser_with_its_own_units(self):
+        device = self.device('0e8d:2004')
+        with (Path(device.work.name) / 'shared.sh').open('a') as f:
+            f.write("""
+_zte_get() { echo '{"ppp_status":"ppp_connected","network_type":"LTE","rsrp":"-83","rsrq":"-9","sinr":"150"}'; }
+""")
+        row = device.read()['luci']
+        self.assertEqual((row['rsrp'], row['rsrq'], row['sinr']), ('-83', '-9', '15'))
+        self.assertIn('MT60', row['modem'])
+
+    def test_entire_web_catalog_resolves_identically_on_openwrt_and_linux(self):
+        base = web_modems.RES
+        keys = []
+        for line in (base / 'modem/catalog.tsv').read_text().splitlines():
+            if line and not line.startswith('#') and any(v.startswith('web=') for v in line.split()):
+                key = line.split()[0].split('/')[1]
+                keys.append(key if len(key) == 4 else key[:4] + ':' + key[4:])
+        self.assertIn('15a9:002d', keys)
+        self.assertIn('12d1', keys)
+        helper, = web_modems.shell_functions((base / 'lib.sh').read_text(), ('usb_web_profile',))
+        helper = helper.replace('/usr/share/5gmodem/', '$RES/')
+        script = helper + r'''
+while read -r id product; do
+    if usb_web_profile "$id" "$product"; then
+        echo "$USB_WEB_MODE $USB_WEB_API $USB_WEB_EXACT"
+    else
+        echo rejected
+    fi
+done
+'''
+        queries, expected = [], []
+        for key in keys:
+            self.assertRegex(key, r'^[0-9a-f]{4}(:[0-9a-f]{4})?$')
+            vidpid = key if ':' in key else key + ':ffff'
+            rule = web_modems.web_profile(vidpid)
+            self.assertEqual(rule.exact, ':' in key)
+            self.assertIn(rule.mode, ['mixed', 'hybrid', 'net', 'probe', 'rndis'])
+            self.assertIn(rule.api, ['hilink', 'zte', 'asr', 'mt60', 'at', 'yota', 'yota-zte', 'netgear'])
+            queries.append(vidpid + ' ' + rule.product)
+            expected.append(f"{rule.mode} {rule.api} {'1' if ':' in key else ''}")
+            if rule.product:
+                queries.append(vidpid + ' other')
+                expected.append('rejected')
+        result = run(['/bin/sh', '-c', script], env={'RES':str(base)}, check=True,
+                     input='\n'.join(queries) + '\n', capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.stdout.splitlines(), expected)

@@ -9,7 +9,7 @@ from subprocess import DEVNULL, run, TimeoutExpired, SubprocessError
 import sys
 from time import monotonic
 
-from profile_catalog import band_file, capabilities, key_for, reported_model
+from profile_catalog import for_modem, handler, key_for, reported_model
 from profile_runtime import run_profile
 from radio_common import RES, radio_signal_percent
 from connection import NetworkError
@@ -200,6 +200,8 @@ def read_profile(query, modem, key, read_bands):
     if re.fullmatch('[0-9]{5,6}', network):
         context.update(COPS_MCC=network[:3], COPS_MNC=network[3:])
     kwargs = dict(context=context, model=reported_model(modem), mode=modem.get('mode'),
+                  owner=modem.get('transport'), proto=modem.get('control'),
+                  product=modem.get('details', {}).get('product'),
                   revision=modem.get('details', {}).get('firmware') or '')
     row = run_profile(key, query, **kwargs)
     bands = run_profile(key, query, bands=True, **kwargs) if read_bands else None
@@ -286,7 +288,7 @@ class ProfileProbes:
         # No direct tty access, WDM opens or separate poller when MM owns the device.
         if (not modem or modem.get('state') not in ('connected', 'registered') or
                 modem.get('mode') not in ('4G', '5G', '5G | 4G') or not modem.get('control') or
-                capabilities(key_for(modem)).get('PROFILE_MBIM_NAS')):
+                (modem.get('control') == 'mbim' and for_modem(modem).get('PROFILE_MBIM_NAS'))):
             self.native_sample = None
             return
         now = monotonic()
@@ -307,7 +309,8 @@ class ProfileProbes:
             self.native_job = key, self.cell_executor.submit(native_cells, manager, modem['id'].removeprefix('mm:'))
 
     def fill_band(self, modem):
-        if (not modem or not capabilities(key_for(modem)).get("PROFILE_MBIM_NAS")
+        if (not modem or modem.get('control') not in (None, 'mbim')
+                or not for_modem(modem).get("PROFILE_MBIM_NAS")
                 or modem.get("mode") != "4G" or modem.get("state") != "connected"):
             self.band_sample = None
             return
@@ -321,23 +324,25 @@ class ProfileProbes:
             modem["band"] = self.band_sample[2]
 
     def fill_temperature(self, modem):
-        if (not modem or not capabilities(key_for(modem)).get("PROFILE_TS_SENSORS")
-                or modem.get("state") != "connected"):
+        # The TS client uses the active driver's proxy on both QMI and MBIM.
+        sensors = for_modem(modem).get("PROFILE_TS_SENSORS") if (
+            modem and modem.get("state") == "connected" and
+            modem.get("control") in (None, "mbim", "qmi")) else None
+        if not sensors:
             self.temperature_sample = None
             return
         port = modem.get("primary_port") or ""
-        key = (modem["id"], port)
+        key = (modem["id"], port, modem.get("control"), sensors)
         now = monotonic()
         if not self.temperature_sample or self.temperature_sample[0] != key or now >= self.temperature_sample[1]:
-            sensors = capabilities(key_for(modem))['PROFILE_TS_SENSORS'].split(',')
-            value = ts_temperature(port, sensors)
+            value = ts_temperature(port, sensors.split(","))
             self.temperature_sample = key, now + (30 if value is not None else 120), value
         if self.temperature_sample[2] is not None:
             modem["temp"] = self.temperature_sample[2]
 
     def fill_cells(self, modem):
         key = None
-        if (modem and capabilities(key_for(modem)).get("PROFILE_MBIM_NAS")
+        if (modem and modem.get('control') in (None, 'mbim') and for_modem(modem).get("PROFILE_MBIM_NAS")
                 and modem.get("state") == "connected" and modem.get("mode") == "4G"):
             key = (modem["id"], modem.get("primary_port") or "", modem.get("serving_cell", {}).get("id"))
         now = monotonic()
@@ -365,11 +370,15 @@ class ProfileProbes:
 
     def fill_profile(self, modem, manager):
         profile = key_for(modem)
+        fields = for_modem(modem) if profile else {}
         eligible = (profile and 'at' in modem.get('capabilities', []) and
                     modem.get('state') in ('connected', 'registered') and
-                    ((RES / 'modem' / profile).is_file() or
-                     band_file(profile, reported_model(modem), modem.get('details', {}).get('firmware'))))
-        device = (modem['id'], profile) if eligible else None
+                    (fields.get('mm_at') != 'dedicated' or modem.get('reserved_at')) and
+                    (handler(profile, fields, False) or handler(profile, fields, True)))
+        device = (modem['id'], profile, modem.get('control'), modem.get('transport'),
+                  reported_model(modem), modem.get('details', {}).get('firmware'),
+                  modem.get('details', {}).get('product'),
+                  bool(modem.get('reserved_at'))) if eligible else None
         key = (device, modem.get('state'), modem.get('mode'), modem.get('serving_cell', {}).get('id')) if eligible else None
         now = monotonic()
         if self.vendor_job and self.vendor_job[1].done():

@@ -34,30 +34,7 @@ getsupportedbands() {
 	esac
 }
 
-getbands() {
-	O=$(sms_tool -d $_DEVICE at "at^syscfgex?")
-	HEX="0x"$(echo "$O" | awk -F[:,] '/^\^SYSCFGEX:/{print $6}' | xargs)
-	if [ "$HEX" = "0x7FFFFFFFFFFFFFFF" ]; then
-		getsupportedbands
-	else
-		[ "$HEX" = "0x" ] || hextobands "$HEX"
-	fi
-}
-
-setbands() {
-	BANDS="$1"
-
-	if [ "$BANDS" = "default" ]; then
-		HEX="7FFFFFFFFFFFFFFF"
-	else
-		HEX=$(bandstohex "$BANDS")
-	fi
-	if [ "$HEX" != "0" ]; then
-		O=$(sms_tool -d $_DEVICE at "at^syscfgex?")
-		MODE=$(echo "$O" | awk -F[:,] '/^\^SYSCFGEX:/{print $2; exit}' | xargs)
-		sms_tool -d $_DEVICE at "at^syscfgex=\"${MODE:-030201}\",3FFFFFFF,2,4,$HEX,,"
-	fi
-}
+. "$RES/_syscfgex"
 
 _MODES="1:Авто 8:2G 2:3G 4:4G"
 
@@ -78,11 +55,7 @@ getmode() {
 }
 
 setmode() {
-	O=$(sms_tool -d $_DEVICE at "at^syscfgex?" 2>/dev/null | tr -d '\r')
-	_band=$(echo "$O" | awk -F, '/SYSCFGEX/{print $2}' | xargs)
-	_lte=$(echo "$O" | awk -F, '/SYSCFGEX/{print $5}' | xargs)
-	[ -n "$_band" ] || _band="3FFFFFFF"
-	[ -n "$_lte" ] || _lte="7FFFFFFFFFFFFFFF"
+	local _no
 	case "$1" in
 		1) _no="00" ;;
 		8) _no="01" ;;
@@ -90,5 +63,5 @@ setmode() {
 		4) _no="03" ;;
 		*) return 1 ;;
 	esac
-	sms_tool -d $_DEVICE at "at^syscfgex=\"$_no\",$_band,2,4,$_lte,,"
+	_syscfgex_update "$_no" ""
 }

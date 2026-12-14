@@ -1,0 +1,180 @@
+"""Run USB discovery, migration and autosetup against the same fake interfaces."""
+import os
+import tempfile
+import unittest
+
+from test_android_samsung import Stand, rewrite
+from test_runtime_audit import SHARE, function, shell
+
+
+class WebProfiles(unittest.TestCase):
+    def stick(self, vidpid, product='Mobile Modem'):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        stick = Stand(folder.name, *vidpid.split(':'))
+        (stick.usb / 'product').write_text(product + '\n')
+        return stick
+
+    def run_shell(self, stick, body, **kwargs):
+        src = '\n'.join((SHARE / name).read_text() for name in ('lib.sh', 'msw/hilink.sh'))
+        stubs = r"""
+CFG=5gmodem
+modem_vidpid() { echo "$VIDPID"; }
+uci() {
+    case "$1 $2 $3" in
+      '-q show 5gmodem') echo "5gmodem.m_1_1.kind='$KIND'" ;;
+      '-q get 5gmodem.m_1_1.kind') echo "$KIND" ;;
+      '-q get 5gmodem.m_1_1.vidpid') echo "$VIDPID" ;;
+      '-q get 5gmodem.m_1_1.product') echo "$PRODUCT" ;;
+      '-q get 5gmodem.m_1_1.network') echo modem ;;
+      '-q get 5gmodem.m_1_1.iface_proto') echo dhcp ;;
+      '-q get 5gmodem.m_1_1.want_proto') echo "$WANT" ;;
+      '-q get network.modem.disabled') echo "$OFF" ;;
+      '-q get network.modem') echo interface ;;
+      '-q get network.modem.device') echo "$NET" ;;
+      '-q get network.modem.proto') echo "$PROTO" ;;
+      '-q get network.modem.modem_path') echo "$OWNER" ;;
+      '-q get network.modem.modem_kind') echo tether ;;
+      '-q set '*|'-q delete '*) echo "$2 $3" ;;
+      '-q commit '*) return 0 ;;
+      *) return 1 ;;
+    esac
+}
+is_iphone() { return 1; }
+logger() { :; }
+note_foreign_uci() { :; }
+ifup() { echo unexpected-ifup; }
+"""
+        vp = ':'.join((stick.usb / n).read_text().strip() for n in ('idVendor', 'idProduct'))
+        env = dict(os.environ, VIDPID=vp, PRODUCT=(stick.usb/'product').read_text().strip(),
+                   NET='usb0', PROTO='dhcp', OWNER='1-1', KIND='', RES=str(stick.root/'share'))
+        env.update(kwargs)
+        result = shell(rewrite(src + '\n' + stubs + '\n' + body, stick.root), env)
+        self.assertEqual((result.returncode, result.stderr), (0, ''), result)
+        return result.stdout.strip()
+
+    def route(self, stick, kind=''):
+        return self.run_shell(stick, '''
+if is_hilink 1-1; then echo web
+elif is_tether 1-1; then echo phone
+else echo direct
+fi
+''', KIND=kind)
+
+    def test_composite_zte_before_and_after_serial_binding(self):
+        for vp in ('19d2:0536', '19d2:0581'):
+            with self.subTest(vp=vp):
+                stick = self.stick(vp)
+                stick.ecm()
+                stick.adb()
+                for serial in (False, True):
+                    if serial:
+                        stick.serial()
+                    row, = stick.listmodems(refresh=serial)
+                    self.assertEqual(row['net'], ['usb0'])
+                    self.assertEqual(bool(row['tty']), serial)
+                    self.assertEqual(self.route(stick), 'web')
+                    self.assertEqual(self.run_shell(stick, 'hl_web_metrics m_1_1 && echo yes'), 'yes')
+
+    def test_unknown_debug_interface_does_not_make_an_ethernet_adapter_a_modem(self):
+        stick = self.stick('19d2:ffff')
+        stick.ecm()
+        stick.adb()
+        self.assertEqual(stick.listmodems(), [])
+
+    def test_ufi_rndis_and_at_share_one_record(self):
+        stick = self.stick('05c6:90b4')
+        stick.rndis()
+        stick.adb()
+        stick.serial()
+        row, = stick.listmodems()
+        self.assertEqual(row['net'], ['usb0'])
+        self.assertEqual(len(row['tty']), 1)
+        self.assertEqual(self.route(stick), 'web')
+        serial = self.stick('05c6:90b4')
+        serial.serial()
+        self.assertEqual(self.route(serial, 'hilink'), 'direct')
+
+    def test_control_port_overrides_web_settings(self):
+        for vp, driver in [('05c6:90b4', 'qmi_wwan'), ('19d2:0581', 'cdc_mbim')]:
+            stick = self.stick(vp)
+            stick.rndis()
+            stick.serial()
+            port = stick.interface(4, 'ff', 'ff', 'ff', driver)
+            (port / 'usbmisc/cdc-wdm0').mkdir(parents=True)
+            row, = stick.listmodems()
+            self.assertEqual(row['net'], [])
+            self.assertEqual(self.route(stick), 'direct')
+            self.assertEqual(self.route(stick, 'hilink'), 'direct')
+
+    def test_product_guard_and_migration(self):
+        migration = (SHARE.parents[2] / 'etc/uci-defaults/fix_bogus_hilink.sh').read_text()
+        migration = migration.replace('/etc/config/5gmodem', '/usr/share/5gmodem/lib.sh')
+        for vp, product, keep in [('1286:4e31', 'Mobile Modem', True),
+                                  ('05c6:90b4', 'Mobile Modem', True),
+                                  ('0e8d:2004', 't60_extchg_k62', True),
+                                  ('0e8d:2004', 'Android', False),
+                                  ('15a9:003a', 'Mobile Modem', True),
+                                  ('2c7c:0800', 'Mobile Modem', False)]:
+            with self.subTest(vp=vp, product=product):
+                stick = self.stick(vp, product)
+                stick.rndis()
+                stick.listmodems()
+                self.assertEqual(self.route(stick) == 'web', keep)
+                events = self.run_shell(stick, migration, KIND='hilink')
+                self.assertEqual('delete 5gmodem.m_1_1.kind' in events, not keep)
+
+    def test_autosetup_only_repairs_same_dhcp_link_in_place(self):
+        branch = (SHARE / 'modemswitch.sh').read_text().split('\nautosetup)\n')[1].split('\n\t;;\n')[0]
+        body = """
+set -- autosetup
+jsonfilter() { cat; }
+setup_one_modem() { echo unexpected-setup; }
+""" + branch
+        for vp, kind in [('15a9:002d', 'tether'), ('1286:4e31', ''), ('0e8d:2004', 'tether')]:
+            stick = self.stick(vp, 't60_extchg_k62' if vp == '0e8d:2004' else 'Mobile Modem')
+            stick.rndis()
+            entry = stick.root / 'share/listmodems.sh'
+            entry.write_text('#!/bin/sh\necho 1-1\n')
+            entry.chmod(0o755)
+            events = self.run_shell(stick, body, KIND=kind)
+            self.assertIn('set 5gmodem.m_1_1.kind=hilink', events)
+            self.assertIn('delete network.modem.modem_kind', events)
+            self.assertNotIn('set network.', events)
+            self.assertNotIn('unexpected', events)
+            if vp == '0e8d:2004':
+                self.assertIn('set 5gmodem.m_1_1.hl_api=zte', events)
+            for changed in (dict(NET='usb1'), dict(PROTO='static'), dict(OWNER='1-2')):
+                self.assertEqual(self.run_shell(stick, body, KIND=kind, **changed), '')
+
+    def test_ufi_return_to_direct_keeps_manual_and_disabled_interfaces(self):
+        stick = self.stick('05c6:90b4')
+        port = stick.interface(0, 'ff', 'ff', 'ff', 'qmi_wwan')
+        (port / 'usbmisc/cdc-wdm0').mkdir(parents=True)
+        for name, script in [('mkiface.sh', 'echo "$MODEM_PATH $*" > "$RES/called"'),
+                             ('listmodems.sh', """echo '{"path":"1-1"}'"""),
+                             ('ensureports.sh', ':'), ('modemswitch.sh', ':')]:
+            entry = stick.root / 'share' / name
+            entry.write_text('#!/bin/sh\n' + script + '\n')
+            entry.chmod(0o755)
+        body = function('setup_one_modem', 'msw/setup.sh') + r'''
+fg360_native() { return 1; }
+usb_path_present() { return 0; }
+ensure_section() { echo m_1_1; }
+active_path() { echo 1-1; }
+at_for_path() { :; }
+setup_one_modem 1-1
+wait
+'''
+        called = stick.root / 'share/called'
+        for change, expected in [({}, 'auto'), ({'WANT': 'modemmanager'}, 'modemmanager'),
+                                 ({'OWNER': '1-2'}, None), ({'OFF': '1'}, None)]:
+            with self.subTest(change=change):
+                called.unlink(missing_ok=True)
+                output = self.run_shell(stick, body, KIND='hilink', **change)
+                self.assertIn('delete 5gmodem.m_1_1.kind', output)
+                self.assertNotIn('unexpected', output)
+                if expected:
+                    self.assertEqual(called.read_text().strip(), '1-1 modem ' + expected)
+                else:
+                    self.assertFalse(called.exists())

@@ -1,5 +1,5 @@
-_BAND_VIA=mmcli
-_MMIDX=$(/usr/share/5gmodem/modemswitch.sh mmindex 2>/dev/null); [ -n "$_MMIDX" ] || _MMIDX=any
+_MMIDX=$(/usr/share/5gmodem/modemswitch.sh mmindex ${_AMP:+"$_AMP"} 2>/dev/null)
+[ -n "$_AMP$_MMIDX" ] || _MMIDX=any
 _DEFAULT_LTE_BANDS="1 2 3 4 5 7 8 12 13 14 17 18 19 20 25 26 28 29 30 32 34 38 39 40 41 42 43 46 48 66 71"
 _DEFAULT_5GNSA_BANDS="1 2 3 5 7 8 12 14 20 25 28 38 40 41 48 66 71 77 78 79"
 
@@ -7,8 +7,8 @@ getinfo() {
 	echo "Compal RXM-G1"
 }
 
-_QWDM=$(/usr/share/5gmodem/modemswitch.sh wdm 2>/dev/null)
-[ -c "$_QWDM" ] || _QWDM=/dev/cdc-wdm0
+_QWDM=$(/usr/share/5gmodem/modemswitch.sh wdm ${_AMP:+"$_AMP"} 2>/dev/null)
+[ -n "$_AMP" ] || [ -c "$_QWDM" ] || _QWDM=/dev/cdc-wdm0
 
 _qmi_ssp() {
 	[ -c "$_QWDM" ] || return 0

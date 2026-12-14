@@ -21,7 +21,8 @@ def shell_functions(source, names):
 def _model_rules():
     # Load pure helpers only. Sourcing the complete OpenWrt library runs init code.
     source = (RES / 'lib.sh').read_text()
-    return '\n'.join(shell_functions(source, ('at_strip_ok', 'model_alias')))
+    catalog = (RES / 'modem/catalog.sh').read_text()
+    return catalog + '\n'.join(shell_functions(source, ('at_strip_ok', 'model_alias')))
 
 
 @lru_cache(maxsize=256)
@@ -31,8 +32,8 @@ def model_alias(name, key=None):
         return None
     try:
         # USB product strings are data, never part of the shell program.
-        reply = run(['/bin/sh', '-c', _model_rules() + '\nmodel_alias "$1" "$2"',
-                     '5gmodem', name or '', key or ''], capture_output=True, text=True,
+        reply = run(['/bin/sh', '-c', _model_rules() + '\n_catalog_dir=$3\nmodel_alias "$1" "$2"',
+                     '5gmodem', name or '', key or '', RES / 'modem'], capture_output=True, text=True,
                     stdin=DEVNULL, timeout=2, check=True)
         return reply.stdout.strip() or name
     except (OSError, SubprocessError, ValueError):
@@ -59,6 +60,11 @@ def stage_profiles(target, *, udev=None):
         generate(target / 'modem/usb', udev)
 
 
+def _known_profile(key):
+    return valid(key) and ((RES / 'modem' / key).is_file()
+                           or bool({'metrics', 'bands', 'variants'} & resolve(key).keys()))
+
+
 def profile_key(port):
     """Use the nearest physical bus. A USB controller is itself a PCI device."""
     path = Path(port).resolve()
@@ -72,9 +78,9 @@ def profile_key(port):
                                           for name in ('vendor', 'device'))
                 if (dev / 'subsystem_vendor').is_file():
                     sub = (dev / 'subsystem_vendor').read_text().strip().removeprefix('0x')
-                    if re.fullmatch('[0-9a-f]{4}', sub) and (RES / 'modem' / (result + '_' + sub)).is_file():
+                    if re.fullmatch('[0-9a-f]{4}', sub) and _known_profile(result + '_' + sub):
                         result += '_' + sub
-                if not (RES / 'modem' / result).is_file():
+                if not _known_profile(result):
                     return None
             else:
                 continue
@@ -88,7 +94,7 @@ def profile_key(port):
                 key = 'soc/0e8d' + ident[1].decode() if ident else ''
             else:
                 key = 'soc/05c6' + re.sub('[^0-9]', '', Path('/sys/devices/soc0/machine').read_text())[:4]
-            if valid(key) and (RES / 'modem' / key).is_file():
+            if _known_profile(key):
                 return key
         except OSError:
             pass
@@ -126,11 +132,18 @@ def capabilities(key):
         if name in visited:
             return {}
         visited.add(name)
+        result = {}
+        # A shared metric parser does not imply the same USB configuration.
+        def allowed(field):
+            return name == key or not (field == 'PROFILE_QMI_AT_CONFIG' or
+                                       (field.startswith('PROFILE_USB_') and field != 'PROFILE_USB_CONTEXT'))
+        for field, value in resolve(name).items():
+            if field.startswith('PROFILE_') and allowed(field):
+                result[field] = value
         try:
             lines = (RES / 'modem' / name).read_text().splitlines()
         except OSError:
-            return {}
-        result = {}
+            return result
         for line in lines:
             # Follow only unconditional, literal aliases. Runtime branches stay
             # in the shell parser and never enable extra probes by inference.
@@ -139,11 +152,8 @@ def capabilities(key):
                 result.update(inherit(alias[1], visited))
             elif re.fullmatch(r'PROFILE_[A-Z_]+=[a-zA-Z0-9_,.-]+', line):
                 field, value = line.split('=', 1)
-                # Sharing a parser never opts another USB ID into a port assignment.
-                if name != key and (field == 'PROFILE_QMI_AT_CONFIG' or
-                                    (field.startswith('PROFILE_USB_') and field != 'PROFILE_USB_CONTEXT')):
-                    continue
-                result[field] = value
+                if allowed(field):
+                    result.setdefault(field, value)
         return result
     return inherit(key, set())
 
@@ -179,26 +189,55 @@ def control_type(modem):
     return types.get(primary) or next((types[k] for k in types if k in kinds.values()), 'modemmanager')
 
 
-def band_file(key, model, revision='', directory=RES):
+@lru_cache(maxsize=512)
+def _resolve(root, key, model, revision, proto, owner, product, family):
+    directory = root / 'modem'
+    if not (directory / 'catalog.tsv').is_file():
+        return ()
+    env = dict(PATH='/usr/bin:/bin', LC_ALL='C', CAT_KEY=key, CAT_MODEL=model,
+               CAT_REV=revision, CAT_PROTO=proto, CAT_OWNER=owner, CAT_PRODUCT=product,
+               CAT_FAMILY=family)
+    result = run(['awk', '-f', directory / 'resolve.awk', directory / 'catalog.tsv'],
+                 stdin=DEVNULL, capture_output=True, check=True, text=True, timeout=2, env=env)
+    return tuple(line.split('=', 1) for line in result.stdout.splitlines())
+
+
+def resolve(key, model='', revision='', *, proto='', owner='', product='', family='', directory=None):
+    """Same policy as OpenWrt. Never cache by VID:PID alone."""
+    if not valid(key):
+        return {}
+    fields = (model, revision, proto, owner, product, family)
+    if any(v and (not isinstance(v, str) or chr(0) in v or len(v) > 1024) for v in fields):
+        return {}
+    return dict(_resolve(directory or RES, key, *(v or '' for v in fields)))
+
+
+def for_modem(modem):
+    if not modem:
+        return {}
+    info = modem.get('details', {})
+    key = key_for(modem)
+    return {**capabilities(key), **resolve(key, reported_model(modem), info.get('firmware'),
+                                          proto=modem.get('control'), owner=modem.get('transport'),
+                                          product=info.get('product'))}
+
+
+def handler(key, fields, bands, directory=RES):
     if not valid(key):
         return None
-    code = key.split('/')[1].split('_')[0]
-    files = directory / 'modemband'
-    model = re.sub(r'[^A-Z0-9]', '', (model or '').upper())
-    if '_' in key and (files / key.split('/')[1]).is_file():
-        return key.split('/')[1]
-    # Prefer the exact model suffix. Ambiguous USB IDs must not pick a sibling.
-    matches = [p.name for p in files.glob(code+'?*') if p.is_file() and
-               re.fullmatch(r'[A-Za-z0-9_.-]+', p.name) and p.name[8] != '_'
-               and model.endswith(re.sub('[^A-Z0-9]', '', p.name[8:].upper()))]
-    if matches:
-        return max(matches, key=len)
-    fallback = code if (files / code).is_file() else None
-    if len(model) < 4:
-        return fallback
-    revision = (revision or '').upper().replace('-', '')
-    variants = [p.name for p in files.glob(code + '?*') if p.is_file() and
-                re.fullmatch(r'[A-Za-z0-9_.-]+', p.name) and '-' in p.name[8:] and
-                model.endswith(p.name[8:].rsplit('-', 1)[0].upper())]
-    exact = [v for v in variants if revision.startswith(v[8:].upper().replace('-', ''))]
-    return max(exact, key=len) if exact else fallback
+    if bands:
+        name = fields.get('bands')
+        if not name and not fields.get('variants'):
+            # Retain exact, locally installed profiles from before the catalog.
+            name = key.split('/')[1]
+        if name and re.fullmatch(r'[a-z0-9]{8}[A-Za-z0-9_.-]*', name) and (directory / 'modemband' / name).is_file():
+            return name
+    else:
+        name = fields.get('metrics', key)
+        if valid(name) and (directory / 'modem' / name).is_file():
+            return name
+    return None
+
+
+def band_file(key, model, revision='', directory=RES):
+    return handler(key, resolve(key, model, revision, directory=directory), True, directory)

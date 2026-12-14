@@ -1,11 +1,8 @@
 #!/bin/sh
 
 LOGTAG=5gmodem
-FOXCONN_IDS="413c:81d7 413c:81e0 413c:81e4 413c:81e6 413c:81d8 0489:e0b5 0489:e0b4"
-
 is_foxconn_x20() {
-	case " $FOXCONN_IDS " in *" $1 "*) return 0 ;; esac
-	return 1
+	[ "$(profile_get "$1" fcc)" = foxconn ]
 }
 
 send_auth() {

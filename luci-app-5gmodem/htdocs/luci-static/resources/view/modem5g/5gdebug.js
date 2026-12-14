@@ -270,7 +270,14 @@ return view.extend({
 			L.resolveDefault(uci.load('network')),
 			L.resolveDefault(fs.list('/www/luci-static/resources/protocol'), []),
 			L.resolveDefault(fs.list('/sys/class/leds'), []),
-			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'wdmdrv' ]), '')
+			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'wdmdrv' ]), ''),
+			L.resolveDefault(uci.load('5gmodem')).then(function() {
+				var path = String(uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
+				var sec = 'm_' + path.replace(/[^A-Za-z0-9]/g, '_');
+				var vp = uci.get('5gmodem', sec, 'vidpid');
+				if (!vp) { return ''; }
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'uiprofile', vp ]), '');
+			})
 		]);
 	},
 
@@ -1722,13 +1729,7 @@ return view.extend({
 			};
 		}
 
-		var atDebugHl = (function() {
-			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
-			if (!p) { return false; }
-			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
-			return uci.get('5gmodem', sc, 'kind') === 'hilink'
-				&& /^(12d1:|19d2:1557$|19d2:0581$|19d2:0558$|19d2:0536$)/.test(String(uci.get('5gmodem', sc, 'vidpid') || '12d1:'));
-		})();
+		var atDebugHl = activeKind === 'hilink' && (!activeVp || /^web_debug=(enable|ready)$/m.test(String(res[8] || '')));
 		var webPassHl = (function() {
 			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 			if (!p) { return false; }
@@ -1892,7 +1893,7 @@ return view.extend({
 		})();
 		// Unisoc-based Fibocom modules: the module routes by itself, so the address watcher does not
 		// apply; instead they can hand the operator address straight to the router (bridge)
-		var uniMod = /^2cb7:0a0[4-7]$/.test(activeVp);
+		var uniMod = /^fibocom=unisoc$/m.test(String(res[8] || ''));
 		if (ipwIf && roamProto === 'fibocom' && uniMod) {
 		o = s.taboption('net', form.Flag, '_ippass', _('Bridge mode (IP pass-through)'),
 			_('The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes.'));

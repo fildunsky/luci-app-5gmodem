@@ -41,7 +41,10 @@ printf '{"type":"lpa","payload":{"code":%s,"data":{"eidValue":"00000000000000000
             path = root / name
             path.write_text(f'#!/bin/sh\n{body}\n')
             path.chmod(0o755)
-        shutil.copyfile(SCRIPT.with_name('esimcaps.sh'), root / 'esimcaps.sh')
+        (root / 'esimcaps.sh').write_text(SCRIPT.with_name('esimcaps.sh').read_text().replace(
+            '/usr/share/5gmodem/modem/catalog.sh', str(root / 'catalog.sh')))
+        (root / 'catalog.sh').write_text((SCRIPT.parent / 'modem/catalog.sh').read_text().replace(
+            '/usr/share/5gmodem', str(SCRIPT.parent)))
         (root / 'atlock.sh').write_text(r'''
 uci() {
     [ "$1" != -q ] || shift

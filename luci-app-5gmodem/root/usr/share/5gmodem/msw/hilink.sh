@@ -1,23 +1,48 @@
 is_hilink() {
-	_ih_sec=$(secname "$1")
-	[ "$(uci -q get "$CFG.$_ih_sec.kind")" = "hilink" ] && return 0
-	_ih_id=$(modem_vidpid "$1")
-	[ -n "$_ih_id" ] || return 1
-	[ "$_ih_id" = 0e8d:2004 ] && olax_mt60_usb "$1" && return 0
-	for _ih_k in $HILINK_IDS; do
-		[ "$_ih_id" = "$_ih_k" ] && return 0
-	done
-	case "$_ih_id" in
-		12d1:*|05c6:90b4|19d2:*|15a9:*|1076:8002|0846:68e1)
-			_ih_j=$("$RES/listmodems.sh" 2>/dev/null)
-			_ih_tty=$(printf '%s' "$_ih_j" | jsonfilter -e "@[@.path=\"$1\"].tty[*]" 2>/dev/null)
-			_ih_wdm=$(printf '%s' "$_ih_j" | jsonfilter -e "@[@.path=\"$1\"].wdm[*]" 2>/dev/null)
-			_ih_net=$(printf '%s' "$_ih_j" | jsonfilter -e "@[@.path=\"$1\"].net[*]" 2>/dev/null)
-			[ -z "$_ih_tty" ] && [ -z "$_ih_wdm" ] && [ -n "$_ih_net" ] && return 0
-			[ "$_ih_id" = 05c6:90b4 ] && [ -z "$_ih_wdm" ] && [ -n "$_ih_net" ] && return 0
-			;;
+	local sec saved port
+	usb_has_wdm "$1" && return 1
+	if usb_web_link "$1" && [ "$USB_WEB_MODE" != probe ]; then
+		return 0
+	fi
+	# On these sticks the tty can arrive before Ethernet. Leave it to the
+	# web setup path until the data interface appears.
+	case "$USB_WEB_MODE" in
+		mixed|hybrid)
+			for port in /sys/bus/usb/devices/"$1":*/net/*; do
+				[ ! -e "$port" ] || return 1
+			done
+			return 0 ;;
+		rndis) return 1 ;;
 	esac
-	return 1
+	# A dynamically probed panel may have acquired debug ports.
+	sec=$(secname "$1")
+	saved=$(uci -q get "$CFG.$sec.vidpid")
+	[ -n "$saved" ] && [ "$saved" = "$USB_WEB_ID" ] &&
+		[ "$(uci -q get "$CFG.$sec.kind")" = hilink ] &&
+		hilink_netdev "$1" >/dev/null
+}
+
+# Older installs can have a working DHCP client with a missing or stale
+# phone tag. Repair only the metadata on that same modem and interface.
+restore_web_dhcp() {
+	local path="$1" sec="$2" iface="$3" net api
+	[ -n "$iface" ] && usb_web_link "$path" && [ "$USB_WEB_EXACT" = 1 ] || return 1
+	net=$USB_WEB_NET api=$USB_WEB_API
+	[ "$(uci -q get "$CFG.$sec.vidpid")" = "$USB_WEB_ID" ] || return 1
+	[ "$(uci -q get "network.$iface.proto")" = dhcp ] &&
+		[ "$(uci -q get "network.$iface.device")" = "$net" ] || return 1
+	iface_owned_by "$iface" "$path" "$(uci -q get "$CFG.$sec.imei")" || return 1
+	uci -q set "$CFG.$sec.kind=hilink"
+	uci -q set "$CFG.$sec.netdev=$net"
+	uci -q set "$CFG.$sec.iface_proto=dhcp"
+	uci -q delete "$CFG.$sec.tether"
+	[ "$api" = mt60 ] && uci -q set "$CFG.$sec.hl_api=zte"
+	if [ "$(uci -q get "network.$iface.modem_kind")" = tether ]; then
+		uci -q delete "network.$iface.modem_kind"
+		uci -q delete "network.$iface.modem_tether"
+		uci -q commit network
+	fi
+	uci -q commit "$CFG"
 }
 
 is_tether() {
@@ -73,6 +98,10 @@ iface_user_off() {
 }
 
 hilink_netdev() {
+	if usb_web_link "$1"; then
+		echo "$USB_WEB_NET"
+		return 0
+	fi
 	for _hd in /sys/bus/usb/devices/"$1":*/net/*; do
 		[ -e "$_hd" ] || continue
 		basename "$_hd"; return 0
@@ -92,6 +121,23 @@ tether_def_metric() {
 		[ $((_td_m + 10)) -gt "$_td_v" ] && _td_v=$((_td_m + 10))
 	done
 	echo "$_td_v"
+}
+
+# A user may already have created a DHCP client on the stick before it was
+# recognised. Only reuse a dedicated, unclaimed modem interface on this netdev.
+hilink_manual_dhcp() {
+	local candidate _UCINET_SNAP
+	[ -n "$1" ] || return 1
+	ucinet_snapshot
+	for candidate in $(printf '%s\n' "$_UCINET_SNAP" | sed -n 's/^network\.\(modem[0-9]*\)=interface$/\1/p'); do
+		case "$_UCINET_SNAP" in *"$_UCI_NL"network."$candidate".modem_*) continue ;; esac
+		[ "$(ucinet_get "$candidate" device)" = "$1" ] || continue
+		[ "$(ucinet_get "$candidate" proto)" = dhcp ] || continue
+		[ -z "$(sec_for_iface "$candidate")" ] || continue
+		echo "$candidate"
+		return 0
+	done
+	return 1
 }
 
 setup_hilink() {
@@ -115,6 +161,9 @@ setup_hilink() {
 	uci -q set "$CFG.$_hsec.netdev=$_hd"
 	_hif=$(uci -q get "$CFG.$_hsec.network")
 	[ -n "$_hif" ] || _hif=$(iface_for_imei "$(imei_for_path "$_hp")")
+	if [ -z "$_hif" ] && [ "$_hkind" = hilink ]; then
+		_hif=$(hilink_manual_dhcp "$_hd")
+	fi
 	if [ -z "$_hif" ]; then
 		_hn=1; _hif="modem"
 		while uci -q get "network.$_hif" >/dev/null 2>&1; do
@@ -229,7 +278,9 @@ try_at_debug() {
 	_ad_sec=$(secname "$1")
 	[ "$(uci -q get "$CFG.$_ad_sec.at_debug")" = "0" ] && return 1
 	hl_brovi "$_ad_sec" && return 1
-	case "$(modem_vidpid "$1")" in 15a9:*|1076:8002|0846:68e1) return 1 ;; esac
+	if usb_web_path "$1"; then
+		case "$USB_WEB_API" in yota|netgear|asr|at) return 1 ;; esac
+	fi
 	[ -n "$("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e "@[@.path=\"$1\"].tty[0]" 2>/dev/null)" ] && return 1
 	_ad_w=0
 	while [ "$_ad_w" -lt 25 ]; do

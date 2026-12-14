@@ -27,6 +27,8 @@ class Stand:
             (self.root / sub).mkdir(parents=True, exist_ok=True)
         (self.root / 'sys/bus/usb/devices/1-1').symlink_to(self.usb)
 
+        (self.root / 'share/modem').symlink_to(SHARE / 'modem')
+
     def interface(self, number, klass, sub, proto, driver=None):
         path = self.usb / f'1-1:1.{number}'
         path.mkdir()
@@ -39,12 +41,18 @@ class Stand:
             (path / 'driver').symlink_to(target)
         return path
 
-    def rndis(self):
-        path = self.interface(0, 'e0', '01', '03', 'rndis_host')
+    def network(self, path):
         net = path / 'net/usb0'
         net.mkdir(parents=True)
         (net / 'device').symlink_to(path)
         (self.root / 'sys/class/net/usb0').symlink_to(net)
+
+    def rndis(self):
+        self.network(self.interface(0, 'e0', '01', '03', 'rndis_host'))
+
+    def ecm(self):
+        self.network(self.interface(0, '02', '06', '00', 'cdc_ether'))
+        self.interface(1, '0a', '00', '00', 'cdc_ether')
 
     def acm(self):
         path = self.interface(2, '02', '02', '01', 'cdc_acm')
@@ -71,10 +79,12 @@ class Stand:
         self.acm()
         self.adb()
 
-    def listmodems(self, uci_show=''):
+    def listmodems(self, uci_show='', *, refresh=False):
         for name in ('lib.sh', 'notmodem.sh'):
             (self.root / 'share' / name).write_text(rewrite((SHARE / name).read_text(), self.root))
         script = rewrite((SHARE / 'listmodems.sh').read_text(), self.root)
+        if refresh:
+            script = 'set -- --refresh\n' + script
         result = shell("uci() { case \"$*\" in '-q show 5gmodem') printf '%s' \"$UCI_SHOW\" ;; esac; }\n" + script,
                        {'UCI_SHOW': uci_show, 'PATH': '/usr/bin:/bin'})
         assert result.returncode == 0, result.stderr
@@ -82,11 +92,11 @@ class Stand:
 
     def run(self, body, *functions):
         names = [(n, f) for f, names in functions for n in names]
-        source = '\n'.join(function(n, f).replace('/sys/bus/usb/devices', f'{self.root}/sys/bus/usb/devices') for n, f in names)
+        source = '\n'.join(rewrite(function(n, f), self.root) for n, f in names)
         return shell(source + '\n' + body)
 
 
-LIB = ('lib.sh', ('android_vid', 'known_modem_path', 'android_phone_path', 'usb_gadget_vid', 'tether_cdc_vid'))
+LIB = ('lib.sh', ('android_vid', 'usb_web_profile', 'usb_web_path', 'known_modem_path', 'android_phone_path', 'usb_gadget_vid', 'tether_cdc_vid'))
 HILINK = ('msw/hilink.sh', ('is_tether', 'tether_def_metric'))
 IS_TETHER = ('is_iphone() { return 1; }\nsecname() { echo m_1_1; }\nhilink_netdev() { echo usb0; }\nCFG=5gmodem\nuci() { :; }\n')
 

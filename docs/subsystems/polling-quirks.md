@@ -1,9 +1,8 @@
 # Verified modem quirks (`quirks.sh`)
 
-`root/usr/share/5gmodem/quirks.sh` is a sourced database of per-modem behaviour
-that was **verified on live hardware** (not guessed, not from datasheets). Each
-function takes model (`AT+CGMM`) and/or vid:pid and prints a value; an empty answer
-means "not verified": the app then imposes nothing and keeps the current setting.
+`root/usr/share/5gmodem/quirks.sh` reads the [shared modem catalog](profiles.md)
+and applies live port and ownership checks. Functions accept the model
+(`AT+CGMM`) or device ID. An empty answer leaves the current setting alone.
 Every new entry must come with what was sent and what was observed - record it in
 this file. The ModemManager gates that also live in `quirks.sh`
 (`mm_at_allowed`, `mm_at_fragile`, `mm_dedicated_at`, `mm_tty_reserved`,

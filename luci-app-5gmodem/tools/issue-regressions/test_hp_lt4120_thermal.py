@@ -31,6 +31,9 @@ class Lt4120TemperatureTest(unittest.TestCase):
 
     def poll(self):
         shell = r'''
+_catalog_dir=$CAT_DIR
+. "$_catalog_dir/catalog.sh"
+profile_metrics usb/03f09d1d "" "" mbim mm || exit 1
 RES=$FIXTURE
 _POLL_AM=1-1
 _MKEY=test
@@ -58,7 +61,7 @@ socat() {
 printf '%s' "$TEMP"
 '''
         return subprocess.check_output(["bash", "-c", shell], text=True,
-                                       env={**os.environ, "FIXTURE": str(self.root), **self.settings})
+                                       env={**os.environ, "FIXTURE": str(self.root), "CAT_DIR": str(PROFILE.parents[1]), **self.settings})
 
     def wait_cache(self, expected):
         for _ in range(50):

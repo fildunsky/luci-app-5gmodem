@@ -20,7 +20,8 @@ uci() {
         *) return 1 ;;
     esac
 }
-olax_mt60_usb() { return 1; }
+_web_api() { printf '%s' "$WEB_API"; }
+olax_mt60_usb() { [ "$WEB_API" = mt60 ]; }
 logger() { :; }
 # Measurements collected by the Linux USB adapter. No shell command is
 # forwarded to a modem. The OpenWrt web profile parses the replies.
@@ -60,8 +61,9 @@ _web_set() { [ "$1" ] && [ "$operation" = login ]; }
 operation="$1"; shift
 if [ "$operation" = login ]; then
     IFS= read -r WEB_USER && IFS= read -r WEB_PASS || exit 1
-    case "$USB_ID" in
-        19d2:*) _zte_login "$PEER" "$USB_PATH" >/dev/null || exit 1 ;;
+    case "$WEB_API" in
+        asr) _asr_login "$PEER" "$USB_PATH" || exit 1 ;;
+        zte|mt60) _zte_login "$PEER" "$USB_PATH" >/dev/null || exit 1 ;;
         *) _sess_new "$PEER" "$USB_INTERFACE" "$USB_PATH" >/dev/null || exit 1
            _hl_login "$PEER" "$USB_INTERFACE" "$USB_PATH" >/dev/null || exit 1 ;;
     esac
@@ -72,7 +74,16 @@ _hl_login() { return 1; }
 _zte_login() { return 1; }
 _zte_login_jar() { return 1; }
 _tenda_login() { return 1; }
-if [ "$WEB_API" = zte ]; then
+_asr_login() { return 1; }
+if [ "$WEB_API" = asr ]; then
+    [ "$operation" = metrics ] || exit 1
+    if [ -s "$(_asr_ck "$PEER" "$USB_PATH")" ]; then
+        asr_metrics_json "$USB_PATH" && exit 0
+    fi
+    echo '{"backend":"hilink","web_auth":"fail"}'
+    exit 0
+fi
+if [ "$WEB_API" = zte ] || [ "$WEB_API" = mt60 ]; then
     case "$operation" in
         getmode) zte_getmode "$USB_PATH"; exit $? ;;
         setmode) zte_setmode "$1" "$USB_PATH"; exit $? ;;
@@ -88,9 +99,9 @@ if [ "$WEB_API" = zte ]; then
 fi
 case "$operation" in
     metrics)
-        case "$USB_ID" in
-            19d2:0565) yota_metrics_json "$USB_PATH" || zte_metrics_json "$USB_PATH" ;;
-            19d2:*) zte_metrics_json "$USB_PATH" ;;
+        case "$WEB_API" in
+            yota-zte) yota_metrics_json "$USB_PATH" || zte_metrics_json "$USB_PATH" ;;
+            zte|mt60) zte_metrics_json "$USB_PATH" ;;
             *) metrics_json "$USB_PATH" ;;
         esac ;;
     restart) api_post /api/device/control '<Control>1</Control>' "$USB_PATH" | xval response ;;

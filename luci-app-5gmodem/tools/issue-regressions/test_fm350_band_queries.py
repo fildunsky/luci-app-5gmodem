@@ -1,4 +1,5 @@
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -60,6 +61,25 @@ _DEVICE=/dev/ttyUSB3
                 COMMANDS=str(commands), WRITTEN=str(temp / 'written'),
             ))
             return result, commands.read_text().splitlines()
+
+    def test_nr_read_uses_the_same_encoding_as_capabilities(self):
+        with tempfile.TemporaryDirectory() as temp:
+            script = (SHARE / 'modemband/_fibocom_fm350_common').read_text().replace(
+                '/tmp/5gmodem/', temp + '/') + r"""
+_DEVICE=/dev/null
+_fibocom_band_at() {
+    case "$1" in
+        'AT+GTACT=?') echo '+GTACT: (20),(6),(3),(900),(1),(103),(),(),(501,5078,50257,50512)' ;;
+        'AT+GTACT?') echo '+GTACT: 20,6,3,1,103,850,900,1800,501,5078,50257,50512' ;;
+    esac
+}
+_fm350_caps nr
+getbands5gnsa
+"""
+            result = subprocess.run(['busybox', 'ash', '-c', script], text=True,
+                                    capture_output=True, timeout=5, check=True)
+            self.assertEqual([line.strip() for line in result.stdout.splitlines()],
+                             ['1 78 257 512', '1 78 257 512'])
 
     def test_band_read_uses_bounded_at_transport(self):
         result, commands = self.run_profile('getbands\n', 'read')

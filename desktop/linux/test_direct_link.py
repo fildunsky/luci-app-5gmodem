@@ -286,6 +286,7 @@ WCDMA:
         from modem import MODEM
         dev = Device.__new__(Device)
         dev.port, dev.nic, dev.parent = 'cdc-wdm9', 'wwan9', Path('/fake/usb')
+        dev.protocol, dev.profile = 'mbim', 'usb/00000000'
         dev.check = Mock()
         with patch('direct_link.Path.exists', return_value=True), patch('direct_link.command') as cli, \
                 patch('modem.ModemManager.objects') as mm:

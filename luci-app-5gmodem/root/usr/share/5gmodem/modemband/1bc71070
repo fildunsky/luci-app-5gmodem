@@ -74,7 +74,9 @@ _read_cap_pair() {
 }
 
 _write_pair() {
+	[ "$2" != 0 ] || [ "$3" != 0 ] || return 1
 	_now >/dev/null
+	case "$_BND_NOW" in ''|,*|*,|*,,*|*[!0-9A-Fa-f,]*) return 1 ;; esac
 	_n=$(_nowN)
 	[ "$_n" -ge $(($1 + 1)) ] 2>/dev/null || return 1
 	_out=""; _i=1
@@ -157,6 +159,11 @@ setbands5gsa() {
 	_BS="$1"
 	[ "$_BS" = "default" ] && _BS="$(getsupportedbands5gsa)"
 	_cap >/dev/null
+	# On FN980, field 7 belongs to NSA mmWave. Never infer the SA
+	# offset from a truncated response or inconsistent layouts.
+	_now >/dev/null
+	_sn=$(_capN)
+	if [ "$_sn" -gt 0 ] && [ "$_sn" != "$(_nowN)" ]; then return 1; fi
 	_write_pair "$(_sa_lo)" "$(_lomask "$_BS")" "$(_himask "$_BS")"
 }
 

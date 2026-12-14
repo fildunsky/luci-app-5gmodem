@@ -1,0 +1,308 @@
+"""Cross-platform profile decisions with an isolated AT port and synthetic USB bus."""
+from pathlib import Path
+import json
+import re
+from shutil import which
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Lock
+from time import monotonic
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from connection import NetworkError
+from direct_link import Device, Owner
+from profile_audit import profiles
+from profile_catalog import RES, handler, resolve, shell_functions, stage_profiles, valid
+from usb_rules import read_layout
+
+CAT = RES / 'modem'
+BANDS = (RES / 'bands.sh').read_text()
+FUNCTIONS = '\n'.join(shell_functions(BANDS, ('_band_load', '_band_identity', '_band_resolve',
+                                             '_band_variant', '_band_single_usb')))
+SELECT = BANDS[BANDS.index('_band_pending=\nif [ -n "$_AMP" ]'):
+               BANDS.index('if [ -n "$_PROFILE_LOADED$_band_pending" ]')]
+
+
+def ash(body, directory=RES, **values):
+    script = '''_catalog_dir=$ROOT/modem
+. "$_catalog_dir/catalog.sh"
+awk() { busybox awk "$@"; }
+''' + body
+    return subprocess.run(['busybox', 'ash', '-c', script], text=True, capture_output=True,
+                          timeout=5, check=True, env=dict(PATH='/usr/bin:/bin', LC_ALL='C',
+                                                          ROOT=str(directory), **values)).stdout.strip()
+
+
+def select(key, model='', revision='', product='USB', port='ok', directory=RES):
+    body = FUNCTIONS + '''
+RES=$ROOT/modemband
+_AMP=test-usb
+_DEVICE=/dev/null
+_PORT_OK=1
+_AT_LOCK_HELD=null
+_AVIDPID=$CODE
+_APROD=$PRODUCT
+case "$PORT" in busy) _PORT_OK=0 ;; unlocked) _AT_LOCK_HELD=other ;; esac
+jsonfilter() { echo qmi; }
+tty_no_at() { [ "$PORT" = denied ]; }
+sms_tool() {
+    echo "$4" >> "$TRACE"
+    case "$4" in AT+CGMM) echo "$MODEL" ;; AT+CGMR) echo "$REV" ;; esac
+}
+''' + SELECT + '''
+[ -z "$_band_pending" ] || _band_variant
+if [ "$_PROFILE_LOADED" = 1 ]; then
+    [ "$_DEVICE" = /dev/null ] || exit 3
+    echo "$_found"
+fi
+'''
+    with TemporaryDirectory() as work:
+        trace = Path(work) / 'calls'
+        result = ash(body, directory, CODE=key[4:], PRODUCT=product, MODEL=model, REV=revision,
+                     PORT=port, TRACE=str(trace))
+        return result or None, trace.read_text().splitlines() if trace.exists() else []
+
+
+class Catalog(unittest.TestCase):
+    def test_all_handlers_registered_and_every_reference_exists(self):
+        names = set('''metrics bands variants base_variant gps web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
+            esim_reset prefer probe recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
+            usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports
+            PROFILE_USB_CONFIG_COUNT PROFILE_USB_BOOT_CONFIG PROFILE_USB_MBIM_CONFIG PROFILE_QMI_AT_CONFIG
+            PROFILE_USB_QMI_IFACE PROFILE_USB_AT_IFACE PROFILE_USB_SERIAL PROFILE_USB_ECM_IFACE
+            PROFILE_MBIM_NAS PROFILE_IDLE_MBIM_RESET PROFILE_TS_SENSORS PROFILE_USB_CONTEXT'''.split())
+        rows = set()
+        for line in (CAT / 'catalog.tsv').read_text().splitlines():
+            if not line or line.startswith('#'):
+                continue
+            key, when, values = line.split('\t')
+            self.assertTrue(valid(key) or re.fullmatch('vendor/[a-f0-9]{4}', key), line)
+            self.assertNotIn((key, when), rows)
+            rows.add((key, when))
+            if when != '-':
+                self.assertIn((key, '-'), rows)
+                for term in when.split(','):
+                    self.assertRegex(term, r'^(proto|owner|model|firmware|family|product)=[a-zA-Z0-9_|.-]+$')
+            props = dict(v.split('=', 1) for v in values.split())
+            self.assertEqual(len(values.split()), len(props))
+            self.assertFalse(props.keys() - names, line)
+            for value in props.values():
+                self.assertRegex(value, r'^[-a-zA-Z0-9_.,/]+$')
+            if 'metrics' in props:
+                self.assertTrue(valid(props['metrics']) and (CAT / props['metrics']).is_file(), line)
+            if 'bands' in props:
+                self.assertTrue((RES / 'modemband' / props['bands']).is_file(), line)
+            if 'variants' in props:
+                for suffix in props['variants'].split(','):
+                    self.assertTrue((RES / 'modemband' / (key[4:] + suffix)).is_file(), line)
+            if any(k.startswith('PROFILE_USB_') and k != 'PROFILE_USB_CONTEXT' for k in props):
+                self.assertEqual(when, '-')
+                self.assertIsNotNone(read_layout(CAT / key))
+        for key, model, bands, filename in profiles():
+            fields = resolve(key, model)
+            self.assertEqual(fields.get('bands' if bands else 'metrics'), filename if bands else key, key)
+
+    def test_transport_owner_and_model_constraints(self):
+        for proto in ('qmi', 'qmiraw', 'mbim'):
+            for owner in ('direct', 'mm'):
+                for model in ('RXM-G1', 'T99W175'):
+                    row = resolve('usb/05c690d5', model, proto=proto, owner=owner)
+                    compal = model == 'RXM-G1'
+                    self.assertEqual(row['bands'], '05c690d6' if compal else '05c690d5')
+                    self.assertEqual(row['metrics'], 'usb/' + row['bands'])
+                    self.assertEqual(row['slots'], 'ceiswitchsim' if compal else 'qmi')
+                    self.assertEqual(row['esim_reset'], '0' if compal else '1')
+                    self.assertEqual(row.get('mm_only') == '1', compal or proto == 'mbim')
+                    self.assertEqual(row.get('band_access') == 'read', compal and owner == 'direct')
+                    telit = resolve('usb/1bc71040', proto=proto, owner=owner)
+                    self.assertEqual(telit.get('band_recovery') == 'wds', owner == 'direct' and proto in ('qmi', 'qmiraw'))
+                    hp = resolve('usb/03f00857', proto=proto, owner=owner)
+                    self.assertEqual('band_fallback' in hp, owner == 'direct' and proto != 'mbim')
+        for code in ('19d20558', '19d21557', '12d10000'):
+            self.assertEqual(resolve('usb/' + code)['web_debug'], 'enable')
+        for code in ('19d20581', '19d20536'):
+            self.assertEqual(resolve('usb/' + code)['web_debug'], 'ready')
+        self.assertNotIn('web_debug', resolve('usb/19d20565'))
+        self.assertEqual(resolve('usb/0489e0b4')['mm_at'], 'dedicated')
+        self.assertEqual(resolve('usb/0e8d7127')['sms_if'], '06')
+        self.assertEqual(resolve('usb/0e8d7127')['ussd'], 'off')
+        self.assertNotIn('sms_if', resolve('usb/0e8d7126'))
+        self.assertEqual(resolve('usb/2c7c0800')['gps'], 'quectel')
+        self.assertEqual(resolve('usb/2c7c0800')['esim'], '1')
+
+    def test_compal_gnss_policy_in_factory_and_shared_configurations(self):
+        self.assertEqual(resolve('usb/05c69063')['gps'], 'compal')
+        for key in ('usb/05c690d5', 'usb/05c690d6', 'usb/05c69025'):
+            self.assertEqual(resolve(key, product='RXM-G1')['gps'], 'compal')
+            self.assertEqual(resolve(key, family='foxconn')['gps'], 'foxconn')
+
+    def test_direct_service_enforces_access_before_radio_commands(self):
+        dev = SimpleNamespace(profile='usb/0489e0b4', protocol='qmi', id='test',
+                              lease=None, check=lambda: None)
+        with self.assertRaises(NetworkError):
+            Device.reserve(dev)
+        owner = Owner.__new__(Owner)
+        owner.device = dev
+        self.assertEqual(owner.band_access({}), 'off')
+        dev.profile = 'usb/03f00857'
+        self.assertEqual(owner.band_access({}), 'read')
+        owner.radio_lock, owner.lock = Lock(), Lock()
+        owner.sample = dict(at=monotonic(), direct=dict(busy=False, external=False), direct_bands=True)
+        with patch('direct_link.command') as command, self.assertRaises(NetworkError):
+            owner.bands('setbands', 'test', ['3'])
+        command.assert_not_called()
+        dev.protocol = 'mbim'
+        self.assertEqual(owner.band_access({}), 'off')
+        dev.profile = 'usb/03f09d1d'
+        self.assertEqual(owner.band_access({}), 'write')
+
+
+@unittest.skipUnless(which('busybox'), 'OpenWrt shell required')
+class SharedCases(unittest.TestCase):
+    def test_regional_profiles_match_on_real_shell_and_linux(self):
+        for code, model, rev, expected in (
+                ('0900', 'RG500U-EB', '', 'RG500U-EB'),
+                ('0900', 'RM500U-CNV', '', ''),
+                ('0900', 'RM500U', '+CGMR: RM500UCNVAA', ''),
+                ('0900', 'RM500U', '+CGMR: RM500UEAA', 'RM500U-EA'),
+                ('0900', 'RM500U', '', None),
+                ('0900', 'RM500U', 'RM500UXX', None),
+                ('030b', 'Quectel EG120K-EA', '', 'EG120K-EA'),
+                ('0800', 'RG500Q', '', 'RG500Q-EA'),
+                ('0800', 'RG500Q', 'RG500QXX', None),
+                ('0800', 'RM500Q', '', None),
+                ('0800', 'RM500Q', 'Revision: RM500QGLAB', 'RM500Q-GL'),
+                ('0800', 'RM500Q', 'Revision: OTHER', None),
+                ('0306', 'EP06', '', None),
+                ('0306', 'EP06', 'EP06ELAR', 'EP06-E'),
+                ('0306', 'EP06-A', '', 'EP06-A'),
+                ('0512', 'EM160R-GL', '', 'EM160R-GL'),
+                ('0800', '../../another/invalid', '', None)):
+            key = 'usb/2c7c' + code
+            with self.subTest(model=model, rev=rev):
+                want = key[4:] + expected if expected is not None else None
+                row = resolve(key, model, rev, proto='qmi', owner='direct', product='USB')
+                self.assertEqual(handler(key, row, True), want)
+                result, calls = select(key, model, rev)
+                self.assertEqual(result, want)
+                self.assertTrue(calls in (['AT+CGMM'], ['AT+CGMM', 'AT+CGMR']), calls)
+
+    def test_no_probing_blocked_ports_or_guessing_on_failure(self):
+        for state in ('busy', 'denied', 'unlocked'):
+            self.assertEqual(select('usb/2c7c0900', 'RG500U-EB', port=state), (None, []))
+        self.assertEqual(select('usb/2c7c0900', product='RG500U-EB'), ('2c7c0900RG500U-EB', []))
+        self.assertEqual(select('usb/2c7c0900', ''), (None, ['AT+CGMM']))
+        self.assertEqual(select('usb/2c7c030b', '+CME ERROR: 3'), (None, ['AT+CGMM']))
+
+    def test_one_new_row_reuses_parsers_without_usb_side_effects(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            stage_profiles(directory)
+            with (directory / 'modem/catalog.tsv').open('a') as catalog:
+                catalog.write('usb/00000000\t-\tmetrics=usb/03f09d1d bands=19d20581\n')
+                catalog.write('usb/00000000\tfirmware=TEST,owner=mm,proto=mbim\tslots=qmi\n')
+            key = 'usb/00000000'
+            policy = resolve(key, 'test', 'TEST123', proto='mbim', owner='mm', directory=directory)
+            self.assertEqual(policy['slots'], 'qmi')
+            self.assertNotIn('slots', resolve(key, 'test', 'TEST123', proto='qmi', owner='mm', directory=directory))
+            self.assertEqual(handler(key, policy, False, directory), 'usb/03f09d1d')
+            self.assertEqual(select(key, directory=directory), ('19d20581', []))
+            self.assertEqual(ash('''profile_metrics usb/00000000 test TEST123 mbim mm
+echo "$_metrics_handler:$PROFILE_TS_SENSORS:$(profile_get usb/00000000 PROFILE_USB_AT_IFACE)"''',
+                                 directory), 'usb/03f09d1d::')
+            self.assertNotIn('PROFILE_USB_AT_IFACE', policy)
+            self.assertEqual(ash('profile_resolve usb/00000000 test TEST123 mbim mm "" "" slots',
+                                 directory), 'qmi')
+
+    def test_hilink_json_publishes_the_same_debug_capability_as_settings(self):
+        identity, = shell_functions((RES / 'hilink.sh').read_text(), ('_web_identity',))
+        for code, expected in (('19d2:0558', 'enable'), ('19d2:1557', 'enable'), ('12d1:0000', 'enable'),
+                               ('19d2:0536', 'ready'), ('19d2:0581', 'ready'), ('0000:0000', '')):
+            body = identity + """
+_vidpid_for() { echo "$CODE"; }
+echo "{"
+_web_identity test
+echo '"done":true}'
+"""
+            self.assertEqual(json.loads(ash(body, CODE=code))['web_debug'], expected)
+            self.assertEqual(ash('profile_get "$CODE" web_debug', CODE=code), expected)
+
+    def test_managed_transport_is_bound_to_the_selected_bus(self):
+        with TemporaryDirectory() as work:
+            for name, driver in (('1-1', 'cdc_mbim'), ('1-2', 'qmi_wwan')):
+                iface = Path(work) / (name + ':1.0')
+                (iface / 'usbmisc/cdc-wdm0').mkdir(parents=True)
+                (iface / 'driver').symlink_to('/drivers/' + driver)
+            linker = (CAT / 'catalog.sh').read_text().replace('/sys/bus/usb/devices', work)
+            for path, proto, expected in (('1-1', 'modemmanager', 'mbim:mm'),
+                                          ('1-2', 'modemmanager', 'qmi:mm'),
+                                          ('1-3', 'modemmanager', ':mm'),
+                                          ('1-1', 'mbimp', 'mbim:mm'),
+                                          ('1-2', 'qmiraw', 'qmiraw:direct')):
+                output = ash(linker + '\nprofile_link "$BUS" "$PROTO"; echo "$PROFILE_PROTO:$PROFILE_OWNER"',
+                             BUS=path, PROTO=proto)
+                self.assertEqual(output, expected)
+
+    def test_missing_registry_rejects_multiple_band_devices(self):
+        with TemporaryDirectory() as work:
+            functions = FUNCTIONS.replace('/sys/bus/usb/devices', work)
+            body = functions + """
+RES=$ROOT/modemband
+if _band_single_usb; then echo "$_AMP"; fi
+"""
+            for bus in ('1-1', '1-2'):
+                node = Path(work) / bus
+                node.mkdir()
+                (node / 'idVendor').write_text('2c7c\n')
+                (node / 'idProduct').write_text('0800\n')
+                self.assertEqual(ash(body), bus if bus == '1-1' else '')
+
+    def test_exclusion_follows_owner_and_keeps_user_choice(self):
+        names = ('_is_kernel_proto', '_proto_for_path', '_mm_excluded')
+        source = list(shell_functions((RES / 'lib.sh').read_text(), ('_proto_cls', 'proto_in')))
+        source.extend(shell_functions((RES / 'mm-inhibit.sh').read_text(), names))
+        source.append("""
+CFG=5gmodem
+uci() {
+    case "$3" in
+        *.mm_exclude) echo "$OVERRIDE" ;;
+        *.iface_proto) echo "$PROTO" ;;
+        *) return 1 ;;
+    esac
+}
+if _mm_excluded 1-1; then echo excluded; else echo managed; fi
+""")
+        for proto in ('qmi', 'qmiraw', 'mbim', 'fibocom', 'atc', 'xmm', 'mbimp', 'modemmanager'):
+            for override in ('', '0', '1'):
+                excluded = (override == '1' if override else proto not in ('mbimp', 'modemmanager'))
+                self.assertEqual(ash(chr(10).join(source), PROTO=proto, OVERRIDE=override),
+                                 'excluded' if excluded else 'managed')
+
+    def test_exact_device_sets_for_usb_and_modemmanager_setup(self):
+        dell = {'413c:81d7', '413c:81e0', '413c:81e4', '413c:81e6', '413c:81d8'}
+        self.assertEqual(set(ash('profile_usb_ids fcc=foxconn').split()), dell | {'0489:e0b4', '0489:e0b5'})
+        self.assertEqual(set(ash('profile_usb_ids usbmode_fix=1').split()), dell | {'03f0:9d1d'})
+        self.assertEqual(set(ash('profile_usb_ids fibocom=unisoc').split()),
+                         {'2cb7:0a04', '2cb7:0a05', '2cb7:0a06', '2cb7:0a07'})
+        self.assertEqual(ash('profile_usb_ids mm_only=1'), '')
+        self.assertEqual(ash('profile_get 8087:095a fibocom'), 'xmm')
+        self.assertEqual(ash('profile_get 2cb7:000b fibocom'), 'xmm')
+        self.assertEqual(ash('profile_get 2cd2:0001 fibocom'), 'r11e')
+        self.assertEqual(ash('profile_get 2cb7:0007 fibocom'), '')
+
+    def test_luci_gets_the_same_family_as_the_dialer(self):
+        source = (RES / 'modemswitch.sh').read_text()
+        block = source[source.index('\nuiprofile)'):source.index('\nwdmdrv)')]
+        for code, result in (('2cb7:0a04', 'fibocom=unisoc'), ('19d2:0536', 'web_debug=ready'),
+                             ('12d1:0000', 'web_debug=enable'), ('0000:0000', '')):
+            script = 'set -- uiprofile "$CODE"; case "$1" in' + block + 'esac'
+            self.assertEqual(ash(script, CODE=code), result)
+
+    def test_scoped_family_override_and_owner(self):
+        for family in ('foxconn', 'compal'):
+            fields = resolve('usb/1e2d00b7', 'generic', proto='qmi', owner='direct', family=family)
+            shell = ash('profile_resolve usb/1e2d00b7 generic "" qmi direct "" "$FAMILY"', FAMILY=family)
+            self.assertEqual(dict(x.split('=', 1) for x in shell.splitlines()), fields)
+            self.assertEqual(fields['gps'], 'compal' if family == 'compal' else 'foxconn')

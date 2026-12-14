@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 PROFILES = Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem/modemband'
-PROFILE = (PROFILES / '_qualcomm_sdx55_common').read_text()
+PROFILE = (PROFILES / '_qualcomm_sdx55_common').read_text().replace(
+    '. "$RES/_foxconn_band_pref"', (PROFILES / '_foxconn_band_pref').read_text())
 EN = '1,2,3,5,7,8,12,20,25,28,38,40,41,66,77,78,79'
 OFF = '48,71'
 
@@ -102,6 +103,62 @@ printf 'supported=%s\\n' "$(getsupportedbands5gnsa)"
         self.assertEqual(data, dict(mode='7', nsa='40 78', supported_nsa='40 41 78',
             sa='41', supported_sa='41 78 79', split='yes', reads='1', set_nsa='1', reset_sa='1'))
         self.assertEqual(writes, ['AT^BAND_PREF=NR5G_NSA,2,78', 'AT^BAND_PREF=NR5G_SA,2,41,78,79'])
+
+    def test_default_is_scoped_to_one_radio_technology(self):
+        for profile, prefix, nr in [('1e2d00b7', '^', 'NR5G'), ('0489e0f0', '+', 'NR5G_NSA')]:
+            reply = '\r\n'.join(['WCDMA,Enable Bands:8, WCDMA,Disable Bands:1,',
+                                 'LTE,Enable Bands:3, LTE,Disable Bands:1,7,',
+                                 f'{nr},Enable Bands:78,', f'{nr},Disable Bands:40,',
+                                 'OK'])
+            script = r"""
+            . "$RES/$PROFILE"
+            _DEVICE=/dev/null
+            exec 3>&2
+            sms_tool() {
+                case "$4" in
+                    *BAND_PREF\?) printf '%s\n' "$REPLY" ;;
+                    *) echo "$4" >&3; echo OK ;;
+                esac
+            }
+            setbands default && setbands3g default && setbands5gnsa default
+            """
+            for complete in (True, False):
+                p = subprocess.run(['busybox', 'ash', '-c', script], text=True, capture_output=True,
+                                   env=dict(PATH='/usr/bin:/bin', RES=str(PROFILES), PROFILE=profile,
+                                            REPLY=reply if complete else reply[:-2]))
+                if complete:
+                    self.assertEqual(p.returncode, 0)
+                    self.assertEqual(p.stderr.splitlines(),
+                                     [f'AT{prefix}BAND_PREF=LTE,2,1,3,7',
+                                      f'AT{prefix}BAND_PREF=WCDMA,2,1,8',
+                                      f'AT{prefix}BAND_PREF={nr},2,40,78'])
+                else:
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertFalse(p.stderr)
+
+    def test_mv32_uses_reported_lte_bands_and_resets_sa_only(self):
+        reply = '\r\n'.join(['LTE,Enable Bands:3', 'LTE,Disable Bands:53,70',
+                             'NR5G_SA,Enable Bands:78', 'NR5G_SA,Disable Bands:40',
+                             'NR5G_NSA,Enable Bands:1', 'NR5G_NSA,Disable Bands:3', 'OK'])
+        script = r"""
+        . "$RES/0489e0f0"
+        _DEVICE=/dev/null
+        exec 3>&2
+        sms_tool() {
+            case "$4" in
+                *BAND_PREF\?) printf '%s\n' "$REPLY" ;;
+                *) echo "$4" >&3; echo OK ;;
+            esac
+        }
+        bands_read_snapshot
+        getsupportedbands
+        setbands5gsa default
+        """
+        p = subprocess.run(['busybox', 'ash', '-ec', script], text=True, capture_output=True,
+                           env=dict(PATH='/usr/bin:/bin', RES=str(PROFILES), REPLY=reply))
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.stdout.splitlines(), ['3 53 70'])
+        self.assertEqual(p.stderr.splitlines(), ['AT+BAND_PREF=NR5G_SA,2,40,78'])
 
     def test_t99w175_retains_combined_nr_mask(self):
         nr = '1,2,3,5,7,8,12,20,25,28,38,41,66,71,77,78,79'

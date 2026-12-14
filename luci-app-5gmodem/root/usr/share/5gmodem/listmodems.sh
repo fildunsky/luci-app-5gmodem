@@ -135,31 +135,38 @@ elif [ -e /dev/ttyMTK0 ] && command -v soc_modem_node >/dev/null 2>&1 && soc_mod
 	[ -d /sys/class/net/ccmni0 ] && PORTREC="${PORTREC}${NCNT} net ccmni0${NL}"
 fi
 
-_HILINK_VENDORS="12d1 19d2 1bbb 2001 0421 1546 2020 05c6 1076 0846"
-for _nd in /sys/class/net/*; do
-	[ -e "$_nd/device" ] || continue
-	_dev=$(readlink -f "$_nd/device" 2>/dev/null)
-	while [ -n "$_dev" ] && [ "$_dev" != "/" ] && [ ! -f "$_dev/idVendor" ]; do _dev="${_dev%/*}"; done
-	[ -f "$_dev/idVendor" ] || continue
-	_v=$(cat "$_dev/idVendor" 2>/dev/null)
-	case " $_HILINK_VENDORS " in *" $_v "*) ;; *) continue ;; esac
-	case " $NODES " in *" $_dev "*) continue ;; esac
-	_hasff=0
-	for _if in "$_dev"/*:*; do
-		[ -f "$_if/bInterfaceClass" ] || continue
-		[ "$(cat "$_if/bInterfaceClass" 2>/dev/null)" = "ff" ] && { _hasff=1; break; }
+# Serial ports can appear before or after Ethernet on a composite stick.
+# Attach its data interface to the same record, even when AT was found first.
+web_net_candidate() {
+	local _if _class
+	usb_web_link "${1##*/}" && [ "$USB_WEB_NET" = "$2" ] || return 1
+	command -v is_not_modem >/dev/null 2>&1 && is_not_modem "$USB_WEB_ID" && return 1
+	[ -n "$USB_WEB_EXACT" ] && return 0
+	for _if in "$1"/*:*; do
+		read -r _class 2>/dev/null < "$_if/bInterfaceClass" || continue
+		[ "$_class" = ff ] && return 1
 	done
-	[ "$_hasff" = "1" ] && continue
-	NCNT=$((NCNT + 1))
-	NODES="$NODES $_dev"
-	PORTREC="${PORTREC}${NCNT} net $(basename "$_nd")${NL}"
-done
+	return 0
+}
 
 for _nd in /sys/class/net/*; do
 	[ -e "$_nd/device" ] || continue
 	_dev=$(readlink -f "$_nd/device" 2>/dev/null)
 	while [ -n "$_dev" ] && [ -n "${_dev%/}" ] && [ "$_dev" != "/" ] && [ ! -f "$_dev/idVendor" ]; do _dev="${_dev%/*}"; done
 	[ -f "$_dev/idVendor" ] || continue
+	if command -v usb_web_link >/dev/null 2>&1 && web_net_candidate "$_dev" "${_nd##*/}"; then
+		idx=1
+		for known in $NODES; do
+			[ "$known" = "$_dev" ] && break
+			idx=$((idx + 1))
+		done
+		if [ "$idx" -gt "$NCNT" ]; then
+			NCNT=$idx
+			NODES="$NODES $_dev"
+		fi
+		PORTREC="${PORTREC}${idx} net ${USB_WEB_NET}${NL}"
+		continue
+	fi
 	case " $NODES " in *" $_dev "*) continue ;; esac
 	_tskip=0
 	if ! { command -v android_phone_path >/dev/null 2>&1 && android_phone_path "${_dev##*/}"; }; then
@@ -326,10 +333,8 @@ PORTREC_EOF
 
 		case "$_prodraw" in
 			*Generic\ Mobile\ Broadband*|*HSUSB\ Device*|*Mobile\ Broadband\ Adapter*)
-				case "$vid:$pid" in
-					05c6:90d5|05c6:9025|1e2d:00b7|1e2d:00b8) model="T99W175" ;;
-					*) model="$vid:$pid" ;;
-				esac
+				model=$(profile_get "$vp" generic_label)
+				[ -n "$model" ] || model="$vid:$pid"
 				;;
 		esac
 	fi

@@ -6,55 +6,15 @@ getinfo() {
 	echo "Qualcomm SDX55 (T99W175 / MV31-W / DW5930e)"
 }
 
-_bp_list() {
-	tr '\r' '\n' | awk '
-		{ gsub(/[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/, "\n&"); print }
-	' | awk -v rat="$1" -v kind="$2" '
-		{
-			sub(/^[[:space:]]+/, "")
-			if ($0 ~ /^[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/) {
-				grab = index($0, rat ",") == 1 && (kind == "" || index($0, rat "," kind) == 1)
-				sub(/^[^:]*:[[:space:]]*/, "")
-			} else if ($0 !~ /^[0-9,[:space:]]*$/) grab = 0
-			if (!grab) next
-			gsub(/,/, " ")
-			for (i = 1; i <= NF; i++) {
-				if ($i !~ /^[0-9]+$/) continue
-				printf "%s%s", sep, $i; sep = " "
-			}
-		}
-		END { print "" }
-	'
-}
+. "$RES/_foxconn_band_pref"
+
+_bp_command() { sms_tool -d "$_DEVICE" at "AT^$1" 2>/dev/null; }
 
 getbands() {
 	_bp_read | _bp_list LTE Enable
 }
 
-setbands() {
-	BANDS="$1"
-
-	if [ "$BANDS" = "default" ]; then
-		sms_tool -d $_DEVICE at "AT^BAND_PREF"
-		return
-	fi
-
-	T=""
-	for BAND in $BANDS; do
-		case $BAND in
-			''|*[!0-9]*) continue ;;
-		esac
-		[ -n "$T" ] && T="${T},"
-		T="${T}${BAND}"
-	done
-
-	[ -z "$T" ] && return 1
-
-	_sb_o=$(sms_tool -d $_DEVICE at "AT^BAND_PREF=LTE,2,$T" 2>&1 | tr -d '\r')
-	case "$_sb_o" in
-		*ERROR*) logger -t 5gmodem "band_pref(LTE): firmware rejected the write \"AT^BAND_PREF=LTE,2,$T\": $(echo "$_sb_o" | tr '\n' ' ' | head -c 120)" ;;
-	esac
-}
+setbands() { _bp_write LTE "$1"; }
 
 getsupportedmodes() {
 	echo "0:Auto 1:3G 2:4G 3:3G+4G 6:4G+5G 7:3G+4G+5G"
@@ -71,27 +31,6 @@ setmode() {
 		''|*[!0-9]*) return 1 ;;
 	esac
 	sms_tool -d $_DEVICE at "AT^SLMODE=1,$M"
-}
-
-_bp_read() {
-	if [ "${_BP_REPLY+x}" = x ]; then
-		printf '%s\n' "$_BP_REPLY"
-		return
-	fi
-	sms_tool -d "$_DEVICE" at "AT^BAND_PREF?" 2>/dev/null | tr '\r' '\n'
-}
-
-bands_read_snapshot() {
-	_BP_REPLY=$(_bp_read)
-}
-
-bands_split_nr() {
-	_bp_has_section NR5G_SA "$(_bp_read)"
-}
-
-_bp_has_section() {
-	local kind="${3:-(Enable|Disable)}"
-	printf '%s\n' "$2" | grep -qE "(^|[^A-Za-z0-9_])$1,$kind[[:space:]]*Bands[[:space:]]*:"
 }
 
 _bp_nr_rat() {
@@ -111,34 +50,11 @@ _bp_get_nr() {
 }
 
 _bp_set_nr() {
-	local reply rat bands="$2" band csv="" response
+	local reply rat
 	reply=$(_bp_read)
 	rat=$(_bp_nr_rat "$1" "$reply") || { echo Unsupported; return 1; }
 	_bp_has_section "$rat" "$reply" || return 1
-	if [ "$bands" = default ]; then
-		if [ "$rat" = NR5G ]; then
-			sms_tool -d "$_DEVICE" at "AT^BAND_PREF"
-			return
-		fi
-		# Reset only the selected mask, keeping the other RATs intact.
-		_bp_has_section "$rat" "$reply" Disable || return 1
-		printf '%s\n' "$reply" | grep -q '^OK' || return 1
-		bands=$(_bp_sup "$rat" "$reply")
-	fi
-
-	for band in $bands; do
-		case $band in
-			''|*[!0-9]*) continue ;;
-		esac
-		csv="${csv}${csv:+,}${band}"
-	done
-
-	[ -n "$csv" ] || return 1
-
-	response=$(sms_tool -d "$_DEVICE" at "AT^BAND_PREF=$rat,2,$csv" 2>&1) || return 1
-	case "$response" in
-		*ERROR*) logger -t 5gmodem "band_pref($rat): firmware rejected AT^BAND_PREF=$rat,2,$csv"; return 1 ;;
-	esac
+	_bp_write "$rat" "$2" "$reply"
 }
 
 getbands5gnsa() { _bp_get_nr NR5G_NSA; }
@@ -219,49 +135,7 @@ getbands3g() {
 	_bp_read | _bp_list WCDMA Enable
 }
 
-setbands3g() {
-	BANDS="$1"
-
-	if [ "$BANDS" = "default" ]; then
-		sms_tool -d $_DEVICE at "AT^BAND_PREF"
-		return
-	fi
-
-	T=""
-	for BAND in $BANDS; do
-		case $BAND in
-			''|*[!0-9]*) continue ;;
-		esac
-		[ -n "$T" ] && T="${T},"
-		T="${T}${BAND}"
-	done
-	[ -z "$T" ] && return 1
-
-	_s3_o=$(sms_tool -d $_DEVICE at "AT^BAND_PREF=WCDMA,2,$T" 2>&1 | tr -d '\r')
-	case "$_s3_o" in
-		*ERROR*) logger -t 5gmodem "band_pref(WCDMA): firmware rejected the write \"AT^BAND_PREF=WCDMA,2,$T\": $(echo "$_s3_o" | tr '\n' ' ' | head -c 120)" ;;
-	esac
-}
-
-_bp_sup() {
-	_bs_f="/tmp/5gmodem/bpsup_v2_$1_$(echo "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
-	_bs_c=$(cat "$_bs_f" 2>/dev/null)
-	[ -n "$_bs_c" ] && { echo "$_bs_c"; return; }
-	if [ "$#" -gt 1 ]; then _bs_o="$2"; else _bs_o=$(_bp_read); fi
-	_bs_l=$(printf '%s\n' "$_bs_o" | _bp_list "$1")
-	_bs_full=0
-	_bp_has_section "$1" "$_bs_o" Disable && printf '%s\n' "$_bs_o" | grep -q '^OK' && _bs_full=1
-	_bs_u=""
-	for _bs_b in $_bs_l; do
-		case "$_bs_b" in ''|*[!0-9]*) continue ;; esac
-		case " $_bs_u " in *" $_bs_b "*) continue ;; esac
-		_bs_u="$_bs_u$_bs_b "
-	done
-	_bs_u=$(printf '%s' "$_bs_u" | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ *$//')
-	[ -n "$_bs_u" ] || return 0
-	[ "$_bs_full" = 1 ] && printf '%s' "$_bs_u" > "$_bs_f" 2>/dev/null
-	echo "$_bs_u"
-}
+setbands3g() { _bp_write WCDMA "$1"; }
 
 getsupportedbands() {
 	_gl=$(_bp_sup LTE)

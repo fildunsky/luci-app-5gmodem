@@ -10,10 +10,20 @@
 - The global `network` and `at_port` options and `detect.sh` describe `active_modem`. They are a fallback only when the target is the active modem; for another modem an empty per-modem option stays empty (no reconnect, "AT port not found") instead of borrowing the active modem's interface or port.
 - `reboot_modem.sh power` toggles the board's first modem power GPIO; that line is not mapped to a USB path, so `for=` only selects which modem the script waits for afterwards.
 - The vidpid/model binding comes from the registry (`registry.sh`), not a private `listmodems` query; duplicated lookups were the source of "action went to the wrong modem" bugs.
-- Profile lookup order: `<vidpid><Product>` first, then plain `<vidpid>`. Some Quectel models only exist with a model suffix (`2c7c0306EP06-E`, `2c7c0800RM500Q-GL`), and looking up only `<vidpid>` left them without a profile on multi-modem setups.
-- USB descriptors lie (EC21 reports "Android"). If neither descriptor nor plain vidpid matches, the script asks `AT+CGMM` and looks for a file whose model part starts with the answer (`EP06` matches `2c7c0306EP06-E`). This also separates EG06-E and EP06-E on the same `2c7c:0306`. This AT query is the last resort, so most modems never pay for it, and it goes to the AT port of the target section, not the global `at_port`.
+- The [shared catalog](profiles.md) maps physical IDs to generic and regional band handlers. A matching USB product can identify a variant immediately.
+- For unresolved variants, `bands.sh` checks the port owner and AT lock before asking the target modem for `AT+CGMM` and, if necessary, `AT+CGMR`. A plain `EP06` reply needs a matching firmware prefix to distinguish EP06-A and EP06-E. An exact model such as RG500U-EB takes precedence over the generic band handler on the same ID.
 - If the active modem is known but has no profile, the script reports "Unsupported". Falling back to another modem's profile would manage the wrong device.
 - Profiles are sourced with IFS saved and restored (some profiles change IFS to newline and never restore it; same pattern as `5gmodem.sh`).
+
+## Direct QMI after a live band write
+
+On the Telit LM960A18, changing even an unused LTE band can drop the WDS data
+session while the USB carrier stays up and the DHCP child keeps its address.
+The `band_recovery=wds` rule applies only to direct QMI and QMI raw IP. After
+a live write the worker releases the AT port and uses netifd's own WDS client
+IDs. Both samples must report every active client as disconnected before the
+worker cycles that interface. A pending dial, missing status, a different
+owner or a working second IP family cancels recovery. No ping target is involved.
 
 ## AT port and gating
 

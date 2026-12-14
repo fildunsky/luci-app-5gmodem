@@ -39,10 +39,9 @@ _strip_ext_bands() {
 }
 
 _model() {
-	_mf="/tmp/5gmodem/telit_model_$(basename "$_DEVICE" 2>/dev/null)"
-	if [ -s "$_mf" ]; then cat "$_mf"; return; fi
+	[ -n "$_DEVICE" ] && [ "$_PORT_OK" != 0 ] || return 1
 	sms_tool -d $_DEVICE at "AT+CGMM" 2>/dev/null | tr -d '\r' \
-		| grep -oE "L[MN][0-9]+[A-Za-z0-9-]*" | head -1 | tee "$_mf"
+		| grep -oE "L[MN][0-9]+[A-Za-z0-9-]*" | head -1
 }
 
 getinfo() {
@@ -88,6 +87,9 @@ setbands() {
 
 	[ "$HEX" = "0" ] && [ "$NEWEXT" = "0" ] && return 1
 
+	# A three-field reply has no place to put B66/B71. Do not silently
+	# drop them, especially when that would send a zero LTE mask.
+	[ "$NEWEXT" = 0 ] || [ -n "$CUREXT" ] || return 1
 	if [ -n "$CUREXT" ]; then
 		sms_tool -d $_DEVICE at "at#bnd=${GSM},${UMTS},${HEX},${NEWEXT}"
 	else

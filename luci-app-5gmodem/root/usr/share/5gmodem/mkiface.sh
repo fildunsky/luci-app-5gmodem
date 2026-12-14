@@ -528,20 +528,19 @@ case "$REQ" in
 			PROTO="modemmanager"
 			MKI_COMPAL_MM=1
 		fi
-		case "$_mki_vp" in
-			413c:81d7|413c:81e0|413c:81e4|413c:81e6|413c:81d8|0489:e0b5|0489:e0b4|1bc7:1911|05c6:9025|03f0:9d1d)
-				if [ -f /lib/netifd/proto/modemmanager.sh ]; then
-					logger -t 5gmodem "mkiface: $_mki_vp - driving via ModemManager (shared channel, otherwise cdc-wdm contention)"
-					PROTO="modemmanager"
-				fi
-				;;
-			05c6:90d5)
-				if [ -f /lib/netifd/proto/modemmanager.sh ] && ! is_compal "$AMP" "$DEV"; then
-					logger -t 5gmodem "mkiface: 05c6:90d5 (Foxconn T99W175/T99W373, not Compal) - driving via ModemManager"
-					PROTO="modemmanager"
-				fi
-				;;
-		esac
+		_mki_prefer=$(profile_get "$_mki_vp" prefer "" "$PROTO")
+		if [ -f /lib/netifd/proto/modemmanager.sh ]; then
+			case "$_mki_prefer" in
+				modemmanager)
+					logger -t 5gmodem "mkiface: $_mki_vp - driving via ModemManager (shared control channel)"
+					PROTO=modemmanager ;;
+				foxconn)
+					if ! is_compal "$AMP" "$DEV"; then
+						logger -t 5gmodem "mkiface: $_mki_vp - driving Foxconn via ModemManager"
+						PROTO=modemmanager
+					fi ;;
+			esac
+		fi
 			if [ "$PROTO" = "qmi" ] && [ -f /lib/netifd/proto/qmiraw.sh ]; then
 				case "$DRV" in
 					qmi_wwan_[qfs])
@@ -550,10 +549,10 @@ case "$REQ" in
 				esac
 			fi
 			if [ "$PROTO" = "qmi" ] && [ -f /lib/netifd/proto/qmiraw.sh ]; then
-				case "$_mki_vp" in
-					1e0e:*) logger -t 5gmodem "mkiface: $_mki_vp - SimCom QMI: proto=qmiraw (802.3 without DHCP)"; PROTO="qmiraw" ;;
-					1bc7:1070|1bc7:1077|1bc7:1080) logger -t 5gmodem "mkiface: $_mki_vp - Telit FN990 QMI: proto=qmiraw (radio on before SIM checks)"; PROTO="qmiraw" ;;
-					19d2:1485) logger -t 5gmodem "mkiface: $_mki_vp - ZTE MF286D QMI: proto=qmiraw (stock qmi power-cycles a SIM that is still initializing)"; PROTO="qmiraw" ;;
+				case "$_mki_prefer" in
+					qmiraw)
+						logger -t 5gmodem "mkiface: $_mki_vp - using qmiraw from the modem profile"
+						PROTO=qmiraw ;;
 					*)
 						if [ -c "$DEV" ]; then
 							_mki_fmt=$(uqmi -s -d "$DEV" -t 4000 --wda-get-data-format 2>/dev/null \

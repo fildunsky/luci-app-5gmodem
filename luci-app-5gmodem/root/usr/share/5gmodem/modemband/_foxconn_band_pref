@@ -1,0 +1,73 @@
+_bp_list() {
+	tr '\r' '\n' | awk '
+		{ gsub(/[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/, "\n&"); print }
+	' | awk -v rat="$1" -v kind="$2" '
+		{
+			sub(/^[[:space:]]+/, "")
+			if ($0 ~ /^[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/) {
+				grab = index($0, rat ",") == 1 && (kind == "" || index($0, rat "," kind) == 1)
+				sub(/^[^:]*:[[:space:]]*/, "")
+			} else if ($0 !~ /^[0-9,[:space:]]*$/) grab = 0
+			if (!grab) next
+			gsub(/,/, " ")
+			for (i = 1; i <= NF; i++) {
+				if ($i !~ /^[0-9]+$/) continue
+				printf "%s%s", sep, $i; sep = " "
+			}
+		}
+		END { print "" }
+	'
+}
+
+# One response per page refresh. A tty number can be reused by an
+# unrelated device. A write must use a complete, current response.
+_bp_read() {
+	if [ "${_BP_REPLY+x}" = x ]; then
+		printf '%s\n' "$_BP_REPLY"
+		return
+	fi
+	_bp_command "BAND_PREF?" | tr '\r' '\n'
+}
+
+bands_read_snapshot() {
+	unset _BP_REPLY
+	_BP_REPLY=$(_bp_read)
+}
+
+bands_split_nr() {
+	_bp_has_section NR5G_SA "$(_bp_read)"
+}
+
+_bp_has_section() {
+	local kind="${3:-(Enable|Disable)}"
+	printf '%s\n' "$2" | grep -qE "(^|[^A-Za-z0-9_])$1,$kind[[:space:]]*Bands[[:space:]]*:"
+}
+
+_bp_sup() {
+	local reply
+	if [ "$#" -gt 1 ]; then reply=$2; else reply=$(_bp_read); fi
+	printf '%s\n' "$reply" | _bp_list "$1" | tr ' ' '\n' | sort -nu | xargs
+}
+
+_bp_write() {
+	local rat="$1" bands="$2" reply band csv="" response
+	if [ "$bands" = default ]; then
+		if [ "$#" -gt 2 ]; then reply=$3; else reply=$(_bp_read); fi
+		# A bare BAND_PREF resets every technology, including the LTE
+		# anchor. Restore only this RAT from its enabled and disabled sets.
+		_bp_has_section "$rat" "$reply" Enable || return 1
+		_bp_has_section "$rat" "$reply" Disable || return 1
+		printf '%s\n' "$reply" | grep -q '^OK[[:space:]]*$' || return 1
+		bands=$(_bp_sup "$rat" "$reply")
+	fi
+	for band in $bands; do
+		case "$band" in ''|*[!0-9]*) return 1 ;; esac
+		csv="$csv${csv:+,}$band"
+	done
+	[ -n "$csv" ] || return 1
+	unset _BP_REPLY
+	response=$(_bp_command "BAND_PREF=$rat,2,$csv") || return 1
+	case "$response" in
+		''|*ERROR*) logger -t 5gmodem "band_pref($rat): firmware rejected the write"; return 1 ;;
+	esac
+}

@@ -49,10 +49,11 @@ setup_one_modem() {
 		return 0
 	fi
 	if is_hilink "$P"; then
+		_hnet=$(hilink_netdev "$P")
+		[ -n "$_hnet" ] || return 0
 		uci -q set "$CFG.$(secname "$P").kind=hilink"
 		uci -q commit "$CFG"
-		_hnet=$(hilink_netdev "$P")
-		[ -n "$_hnet" ] && setup_hilink "$P" "$_hnet" >/dev/null
+		setup_hilink "$P" "$_hnet" >/dev/null
 		if try_at_debug "$P"; then
 			rm -f /tmp/5gmodem/listmodems.cache /tmp/5gmodem/listmodems.stamp 2>/dev/null
 			_hnet=$(hilink_netdev "$P")
@@ -89,6 +90,31 @@ setup_one_modem() {
 	fi
 
 	SEC=$(ensure_section "$P")
+	# A stick can switch from RNDIS to QMI without changing its VID:PID.
+	# Never replace a manually configured uplink or override an explicit protocol.
+	local rebuild=""
+	if [ "$(uci -q get "$CFG.$SEC.kind")" = hilink ] && usb_has_wdm "$P"; then
+		uci -q delete "$CFG.$SEC.kind"
+		uci -q delete "$CFG.$SEC.netdev"
+		uci -q delete "$CFG.$SEC.hl_api"
+		_tni=$(uci -q get "$CFG.$SEC.network")
+		if [ -n "$_tni" ] && iface_user_off "$_tni"; then
+			uci -q commit "$CFG"
+			return 0
+		fi
+		if [ -n "$_tni" ] && [ "$(uci -q get "network.$_tni.proto")" = dhcp ]; then
+			if usb_web_path "$P" && [ "$USB_WEB_MODE" = rndis ] &&
+			   [ "$(uci -q get "network.$_tni.modem_path")" = "$P" ] &&
+			   [ "$(uci -q get "$CFG.$SEC.iface_proto")" = dhcp ] &&
+			   iface_owned_by "$_tni" "$P" "$(uci -q get "$CFG.$SEC.imei")"; then
+				uci -q delete "$CFG.$SEC.iface_proto"
+				rebuild=auto
+			else
+				uci -q commit "$CFG"
+				return 0
+			fi
+		fi
+	fi
 	if [ "$(uci -q get "$CFG.$SEC.kind")" = tether ]; then
 		uci -q delete "$CFG.$SEC.kind"
 		uci -q delete "$CFG.$SEC.tether"
@@ -113,6 +139,7 @@ setup_one_modem() {
 	uci -q commit "$CFG"
 
 	_wp=$(uci -q get "$CFG.$SEC.want_proto")
+	[ -n "$_wp" ] || _wp=$rebuild
 	if [ -n "$_wp" ]; then
 		uci -q delete "$CFG.$SEC.want_proto"; uci -q commit "$CFG"
 		MODEM_PATH="$P" "$RES/mkiface.sh" "$(uci -q get "$CFG.$SEC.network")" "$_wp" >/dev/null 2>&1

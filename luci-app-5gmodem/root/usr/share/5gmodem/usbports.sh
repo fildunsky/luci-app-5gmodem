@@ -1,16 +1,40 @@
 #!/bin/sh
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
-# Read only the literal USB header. Sourcing a modem profile here would
-# send AT commands before the ports are bound. Parser aliases are not IDs.
+[ ! -r /usr/share/5gmodem/modem/catalog.sh ] || . /usr/share/5gmodem/modem/catalog.sh
+
+# Cache only unqualified hardware properties. No model or operating mode
+# may transfer a layout from a different VID:PID during coldplug.
+_usb_properties() {
+	if [ "$_ul_key" != "$1$2" ]; then
+		_ul_key=$1$2 _ul_fields=
+		if command -v profile_resolve >/dev/null 2>&1; then
+			_ul_fields=$(profile_resolve "usb/$_ul_key")
+		fi
+	fi
+}
+
+_usb_prop() {
+	_usb_properties "$1" "$2"
+	[ -n "$_ul_fields" ] && profile_field "$_ul_fields" "$3"
+}
+
+# Only read literal layout declarations before ports are bound.
+# Parser aliases never select a physical USB layout.
 usb_layout() {
-	local file key val seen at mbim ecm
+	local file key val seen at mbim ecm header
 	case "$1:$2" in
 		????:????) case "$1$2" in *[!0-9a-f]*) return 1 ;; esac ;;
 		*) return 1 ;;
 	esac
 	file="/usr/share/5gmodem/modem/usb/$1$2"
-	[ -f "$file" ] && [ ! -L "$file" ] || return 1
+	_usb_properties "$1" "$2"
+	case "$_ul_fields" in
+		*PROFILE_USB_CONFIG_COUNT=*) header=$_ul_fields ;;
+		*) # Standalone local profiles may still carry a legacy layout.
+			[ -f "$file" ] && [ ! -L "$file" ] || return 1
+			header=$(sed -n '/^PROFILE_/p; /^#/b; /^$/b; /^PROFILE_/b; q' "$file") ;;
+	esac
 	_ul_count= _ul_boot= _ul_qmi= _ul_data= _ul_serial= _ul_target=
 	at= mbim= ecm= seen=
 	while IFS='=' read -r key val || [ -n "$key" ]; do
@@ -18,7 +42,7 @@ usb_layout() {
 			''|\#*|PROFILE_USB_CONTEXT) continue ;;
 			PROFILE_USB_*|PROFILE_QMI_AT_CONFIG) ;;
 			PROFILE_*) continue ;;
-			*) break ;;
+			*) continue ;;
 		esac
 		case "$seen" in *"|$key|"*) return 1 ;; esac
 		seen="$seen|$key|"
@@ -37,7 +61,9 @@ usb_layout() {
 			PROFILE_USB_ECM_IFACE) ecm=$val ;;
 			*) return 1 ;;
 		esac
-	done < "$file"
+	done <<EOF
+$header
+EOF
 	[ -n "$_ul_qmi$mbim" ] && [ "$mbim" != "$_ul_boot" ] && [ "$mbim" != "$_ul_qmi" ] || return 1
 	for val in "$_ul_boot" $_ul_qmi $mbim; do
 		[ "${val:-0}" -ge 1 ] && [ "$val" -le "${_ul_count:-0}" ] || return 1
@@ -53,40 +79,29 @@ usb_layout() {
 }
 
 driver_for() {
-	case "$1:$2" in
-		05c6:9025) echo "option1" ;;
-		05c6:9091|05c6:90b4) echo "option1" ;;
-		03f0:0857|03f0:0a57) echo "option1" ;;
-		413c:81d8|1bc7:1911) echo "option1" ;;
-		2c7c:6004|1bbb:0196) echo "option1" ;;
-		2cb7:0110|19d2:0581|19d2:0536) echo "option1" ;;
-		3466:3301) echo "option1" ;;
-		*) if usb_layout "$1" "$2"; then echo "$_ul_serial"; else echo generic; fi ;;
-	esac
+	local driver
+	driver=$(_usb_prop "$1" "$2" driver)
+	if [ -n "$driver" ]; then echo "$driver"
+	elif usb_layout "$1" "$2"; then echo "$_ul_serial"
+	else echo generic; fi
 }
 
 newid_for() {
-	case "$1:$2" in
-		05c6:9091|05c6:90b4) echo "$1 $2 ff" ;;
-		03f0:0857|03f0:0a57|413c:81d8|1bc7:1911) echo "$1 $2 ff" ;;
-		2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) echo "$1 $2 ff" ;;
-		*)         echo "$1 $2" ;;
-	esac
+	local cls
+	cls=$(_usb_prop "$1" "$2" newid)
+	echo "$1 $2${cls:+ $cls}"
 }
 
 data_iface_for() {
-	case "$1:$2" in
-		05c6:9025) echo 4 ;;
-		05c6:9091) echo 2 ;;
-		*) if usb_layout "$1" "$2"; then echo "$_ul_data"; else echo ""; fi ;;
-	esac
+	local data
+	data=$(_usb_prop "$1" "$2" data)
+	if [ -n "$data" ]; then echo "$data"
+	elif usb_layout "$1" "$2"; then echo "$_ul_data"
+	else echo ""; fi
 }
 
 _has_adb_iface() {
-	case "$1:$2" in
-		05c6:9025|05c6:9091|05c6:90b4|05c6:90d5|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536) return 0 ;;
-		*)                   return 1 ;;
-	esac
+	[ "$(_usb_prop "$1" "$2" adb)" = 1 ]
 }
 
 _rescue_data() {
@@ -338,7 +353,7 @@ bind_ports() {
 		sleep 1
 		_rescue_data "$1" "$2"
 	fi
-	if [ "$1:$2" = "1bbb:0196" ] || [ "$1:$2" = "2cb7:0110" ] || [ "$1:$2" = "19d2:0581" ] || [ "$1:$2" = "19d2:0536" ]; then
+	if [ "$(_usb_prop "$1" "$2" debug_ports)" = 1 ]; then
 		sleep 1
 		_release_adb "$1" "$2"
 	fi
@@ -469,10 +484,10 @@ coldplug() {
 		[ "$_cp_fb" = 1 ] && [ -f /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue ] && \
 			ACTION=add DEVTYPE=usb_device DEVPATH="$(readlink -f "$_cp_d" | sed 's#^/sys##')" \
 				sh /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue >/dev/null 2>&1 </dev/null
-		case "$_cp_v:$_cp_p" in
-			05c6:9025|05c6:90d5|05c6:90d6|05c6:9091|05c6:90b4) bind_ports "$_cp_v" "$_cp_p" ;;
-			03f0:0a57|413c:81d8|1bc7:1911|2c7c:6004|1bbb:0196|2cb7:0110|19d2:0581|19d2:0536|3466:3301) bind_ports "$_cp_v" "$_cp_p" ;;
-			03f0:0857)
+		_usb_properties "$_cp_v" "$_cp_p"
+		case "$(_usb_prop "$_cp_v" "$_cp_p" coldplug)" in
+			bind) bind_ports "$_cp_v" "$_cp_p" ;;
+			lt4220)
 				if [ "$(cat "$_cp_d/bNumConfigurations" 2>/dev/null)" = 1 ]; then
 					lt4220_bind_qmi "$_cp_d"
 				else

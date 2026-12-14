@@ -371,13 +371,11 @@ distinguished by descriptor).
 
 ### Shared USB layouts
 
-Declare a verified physical layout with literal fields at the top of
-`modem/usb/<vidpid>`, before any commands. For MBIM alone, declare the
-configuration count, boot configuration and MBIM target as in the
-[Compal factory profile](../../luci-app-5gmodem/root/usr/share/5gmodem/modem/usb/05c69063).
-For QMI with a spare AT port, include the QMI and serial fields. The
-[HP lt4120 profile](../../luci-app-5gmodem/root/usr/share/5gmodem/modem/usb/03f09d1d)
-is a working example. Use decimal numbers without leading zeros. Interface
+Declare the verified physical layout on the unconditional USB row in the
+[shared catalog](profiles.md). The Compal factory profile `usb/05c69063`
+declares the configuration count, boot configuration and MBIM target.
+For QMI with a spare AT port, include the QMI and serial fields as in
+`usb/03f09d1d` for the HP lt4120. Use decimal numbers without leading zeros. Interface
 numbers come from USB descriptors and remain stable across tty renumbering.
 
 | Field | Meaning |
@@ -391,11 +389,11 @@ numbers come from USB descriptors and remain stable across tty renumbering.
 | `PROFILE_USB_MBIM_CONFIG` | MBIM target, optional on QMI devices |
 | `PROFILE_USB_ECM_IFACE` | Optional boot Ethernet interface whose delayed driver load disrupts QMI |
 
-OpenWrt reads the header during USB detection without executing AT commands.
+OpenWrt reads the catalog during USB detection without executing AT commands.
 It prefers the declared QMI layout when both are available and can also
 recover a device left unconfigured at zero by usb-modeswitch.
 The [Linux builds](../../desktop/linux/README.md#optional-usb-layouts) generate
-per-ID rules from the same header. A parser alias does not inherit USB
+per-ID rules from the same catalog. A parser alias does not inherit USB
 assignments. Only declare a layout verified for every device with that ID.
 Keep special handling for IDs with ambiguous compositions, active-link checks
 or driver quirks. The HP lt4220 uses its existing dedicated path.

@@ -1,4 +1,4 @@
-"""Generate optional udev rules from literal, per-device OpenWrt USB headers."""
+"""Generate optional udev rules from literal, per-device USB layouts."""
 from argparse import ArgumentParser
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,21 +17,38 @@ class Layout:
     ecm: int | None = None
 
 
-def read_layout(profile):
-    """Read the header only. An alias can share a parser without sharing USB wiring."""
+def _layouts(profiles):
+    catalog = profiles.parent / 'catalog.tsv'
+    result = {}
+    if catalog.is_file():
+        for line in catalog.read_text().splitlines():
+            if not line.startswith('usb/'):
+                continue
+            key, when, *values = line.split()
+            if when == '-' and any(v.startswith('PROFILE_USB_CONFIG_COUNT=') for v in values):
+                result[key[4:]] = [v for v in values if v.startswith('PROFILE_')]
+    return result
+
+
+def read_layout(profile, layouts=None):
+    """Layout declarations must match this exact USB ID, never a parser alias."""
+    if layouts is None:
+        layouts = _layouts(profile.parent)
+    lines = layouts.get(profile.name)
+    if lines is None:
+        lines = profile.read_text().splitlines()
     fields = {}
-    with profile.open() as stream:
-        for line in stream:
-            if line.startswith('#') or not line.strip():
-                continue
-            if not line.startswith('PROFILE_'):
-                break
-            key, _, value = line.rstrip('\n').partition('=')
-            if key == 'PROFILE_USB_CONTEXT' or not (key.startswith('PROFILE_USB_') or key == 'PROFILE_QMI_AT_CONFIG'):
-                continue
-            if key in fields:
-                raise ValueError(f'{profile.name}: duplicate {key}')
-            fields[key] = value
+    for line in lines:
+        if line.startswith('#') or not line.strip():
+            continue
+        if not line.startswith('PROFILE_'):
+            break
+        key, _, value = line.partition('=')
+        if key == 'PROFILE_USB_CONTEXT' or not (key.startswith('PROFILE_USB_') or key == 'PROFILE_QMI_AT_CONFIG'):
+            continue
+        if key in fields:
+            raise ValueError(f'{profile.name}: duplicate {key}')
+        fields[key] = value
     if not fields:
         return None
 
@@ -94,10 +111,12 @@ def render(usb_id, layout, mode):
 
 def generate(profiles, output):
     rules = {}
-    for profile in sorted(profiles.iterdir()):
-        if not re.fullmatch('[0-9a-f]{8}', profile.name) or not profile.is_file() or profile.is_symlink():
+    layouts = _layouts(profiles)
+    for profile in sorted(set(profiles.iterdir()) | {profiles / code for code in layouts}):
+        if not re.fullmatch('[0-9a-f]{8}', profile.name) or profile.is_symlink() or (
+                profile.name not in layouts and not profile.is_file()):
             continue
-        layout = read_layout(profile)
+        layout = read_layout(profile, layouts)
         if not layout:
             continue
         for mode in ('qmi', 'mbim'):

@@ -6,6 +6,20 @@ _BANDS_APPLY_LIVE=reconnect
 _BAND_RECONNECT_WARN=1
 _DEFAULT_LTE_BANDS="1 2 3 4 5 7 8 12 13 14 17 18 19 20 25 26 28 29 30 32 34 38 39 40 41 42 43 46 48 66 71"
 
+# GTACT uses a decimal "50" prefix, including for three-digit NR bands.
+# Also accept the shorter 5xx form seen in capability replies. Values
+# such as 850/900/1800 elsewhere in the list are GSM frequencies.
+_fm350_nr_number() {
+    local n
+    case "$1" in
+        50[0-9][0-9][0-9]) n=$(($1 - 50000)) ;;
+        5[0-9][0-9][0-9])  n=$(($1 - 5000)) ;;
+        5[0-9][0-9])        n=$(($1 - 500)) ;;
+        *) return 0 ;;
+    esac
+    if [ "$n" -gt 0 ] && [ "$n" -le 512 ]; then echo "$n"; fi
+}
+
 _fm350_caps() {
     _cf="/tmp/5gmodem/fm350_caps_$(basename "$_DEVICE" 2>/dev/null)"
     if [ ! -s "$_cf" ]; then
@@ -28,10 +42,7 @@ _fm350_caps() {
             ;;
         nr)
             for v in $(sed -n '9p' "$_cf" | tr -d '()' | tr ',' ' '); do
-                case "$v" in
-                    5[0-9][0-9][0-9]) echo "$((v - 5000))" ;;
-                    5[0-9][0-9])      echo "$((v - 500))" ;;
-                esac
+                _fm350_nr_number "$v"
             done | sort -n | xargs
             ;;
     esac
@@ -303,14 +314,11 @@ getbands5gsa() {
 getbands5gnsa() {
     _fm350_no_nr && { echo "Unsupported"; return; }
 
-    O=$(_fibocom_band_at "AT+GTACT?")
-    BANDS=$(echo "$O" | awk -F: '/^\+GTACT:/{gsub(","," ");print $2}' | tr -d '\r')
-    for BAND in $BANDS; do
-        case $BAND in ''|*[!0-9]*) continue ;; esac
-        if [ $BAND -gt 500 ] && [ $BAND -lt 5100 ]; then
-            echo -n "$(echo "$BAND" | sed 's/^50//g') "
-        fi
-    done
+    local act
+    act=$(_fm350_act) || return
+    for BAND in $(printf '%s\n' "$act" | cut -d, -f4- | tr ',' ' '); do
+        _fm350_nr_number "$BAND"
+    done | tr '\n' ' '
     echo ""
 }
 

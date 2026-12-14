@@ -473,13 +473,26 @@ _vidpid_for() {
 	uci -q get "$CFG.m_$(echo "$_vf_p" | sed 's/[^A-Za-z0-9]/_/g').vidpid"
 }
 
-_api_vid() {
-	_av_p="$1"
-	[ -n "$_av_p" ] || _av_p=$(uci -q get "$CFG.@5gmodem[0].active_modem")
-	if [ "$(uci -q get "$CFG.m_$(echo "$_av_p" | sed 's/[^A-Za-z0-9]/_/g').hl_api")" = zte ]; then
-		echo "19d2:web"; return 0
+_web_identity() {
+	local id state
+	id=$(_vidpid_for "$1")
+	if [ -n "$id" ] && command -v profile_get >/dev/null 2>&1; then
+		state=$(profile_get "$id" web_debug)
 	fi
-	_vidpid_for "$_av_p"
+	printf '"protocol":"HiLink (web API)","vidpid":"%s","web_debug":"%s",' "$id" "$state"
+}
+
+# An API learned by probing can override the USB default on OEM firmware.
+_web_api() {
+	local path section
+	path=$(_hl_path "$1")
+	section="$CFG.m_$(echo "$path" | sed 's/[^A-Za-z0-9]/_/g')"
+	if [ "$(uci -q get "$section.hl_api")" = zte ]; then
+		echo zte
+	else
+		usb_web_profile "$(uci -q get "$section.vidpid")" "$(uci -q get "$section.product")"
+		echo "${USB_WEB_API:-hilink}"
+	fi
 }
 
 _tk() { echo "$1" | tr -c 'A-Za-z0-9' '_'; }
@@ -850,7 +863,8 @@ asr_json_metrics() {
 	_cid=$(_aj cell_id "" "$_r" | tr -cd '0-9')
 	_op=$(_aj reg_network_name "" "$_r"); [ -n "$_op" ] || _op=$(_aj sim_network_name "" "$_r")
 	_model=$(_aj device_name "" "$_r"); [ -n "$_model" ] || _model="ASR MiFi"
-	printf '{"backend":"hilink","cport":"%s","protocol":"HiLink (web API)","vidpid":"%s",' "$2" "$(_vidpid_for "$1")"
+	printf '{"backend":"hilink","cport":"%s",' "$2"
+	_web_identity "$1"
 	printf '"modem":"%s","web_auth":"ok",' "$(jsafe "$_model")"
 	printf '"imei":"%s","imsi":"%s","iccid":"%s",' "$(_aj IMEI "" "$_r" | tr -cd '0-9')" "$(_aj IMSI "" "$_r" | tr -cd '0-9')" "$(_aj iccid "" "$_r" | tr -cd '0-9')"
 	printf '"firmware":"%s","operator_name":"%s",' "$(jsafe "$(_aj fw_version "" "$_r")")" "$(jsafe "$_op")"
@@ -920,7 +934,7 @@ asr_metrics_json() {
 	printf '{'
 	printf '"backend":"hilink",'
 	printf '"cport":"%s",' "$_a"
-	printf '"protocol":"HiLink (web API)","vidpid":"%s",' "$(_vidpid_for "$_HLP")"
+	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
 	printf '"web_auth":"ok",'
 	printf '"imei":"%s","imsi":"","iccid":"%s",' "$(_asr_x "$_r" IMEI | tr -cd '0-9')" "$(_asr_x "$_r" ICCID | tr -cd '0-9')"
@@ -998,7 +1012,7 @@ tenda_metrics_json() {
 	printf '{'
 	printf '"backend":"hilink",'
 	printf '"cport":"%s",' "$_a"
-	printf '"protocol":"HiLink (web API)","vidpid":"%s",' "$(_vidpid_for "$_HLP")"
+	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
 	printf '"web_auth":"%s",' "$([ -s "$CACHE_DIR/tendaauth_$(_sk "$_a" "$_HLP")" ] && echo ok || echo open)"
 	printf '"imei":"%s","imsi":"%s","iccid":"%s",' "$(_tj IMEI)" "$(_tj IMSI)" "$(_tj ICCID)"
@@ -1144,9 +1158,12 @@ zte_metrics_json() {
 	_zbat=$(_zj "$_r" battery_vol_percent | tr -cd '0-9')
 	_zchg=$(_zj "$_r" battery_charging | tr -cd '0-9')
 	[ -n "$_zbat" ] || _zbat=$(zx_battery "$_HLP")
-	_zat_ok=""
-	case "$_z_mt60:$(_vidpid_for "$_HLP")" in
-		:0e8d:2004|:0e8d:2008)
+	_zat_ok="" _z_web_radio=""
+	if [ -z "$_z_mt60" ] && command -v profile_get >/dev/null 2>&1; then
+		_z_web_radio=$(profile_get "$(_vidpid_for "$_HLP")" web_radio)
+	fi
+	case "$_z_mt60:$_z_web_radio" in
+		:mtk)
 			_zat=$(mtk_cell "$_a" "$_HLP")
 			_zes=$(printf '%s\n' "$_zat" | sed -n 's/^+ECSQ: *//p' | head -1)
 			if [ -n "$_zes" ]; then
@@ -1184,7 +1201,9 @@ ZC_EOF
 	# type, operator, cell and RSRQ empty and reports ppp_disconnected on a working link.
 	# The AT port has them: +ZEMSCIQ: 1,<act>,<cellid>,<rac>,<tac>,"<plmn>",<pci>,<earfcn>,<band>,
 	# <rsrp+141>,<(rsrq+20)*2>,... (one command per request: the firmware runs only the first of a chain).
-	case "$(_vidpid_for "$_HLP")" in 19d2:0581|19d2:0536)
+	usb_web_profile "$(_vidpid_for "$_HLP")"
+	_zx_mode=$USB_WEB_MODE
+	case "$_zx_mode" in hybrid)
 		_zxp=$(uci -q get "$CFG.m_$(echo "$_HLP" | sed 's/[^A-Za-z0-9]/_/g').at_port")
 		_zxe=""; _zxc="$CACHE_DIR/zxat_$(_tk "$_HLP")"
 		[ -n "$_zxp" ] && [ -c "$_zxp" ] && _zxe=$(at_query "$_zxp" "AT+ZEMSCIQ=1" 4 3 2>/dev/null \
@@ -1278,7 +1297,7 @@ ZX_EOF
 	printf '{'
 	printf '"backend":"hilink",'
 	printf '"cport":"%s",' "$_a"
-	printf '"protocol":"HiLink (web API)","vidpid":"%s",' "$(_vidpid_for "$_HLP")"
+	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
 	printf '"imei":"%s","imsi":"%s","iccid":"%s",' "$_imei" "$_imsi" "$_iccid"
 	printf '"firmware":"%s","phone":"%s",' "$(jsafe "$_fw")" "$(jsafe "$_phone")"
@@ -1303,8 +1322,8 @@ ZX_EOF
 	if [ -n "$_z_mt60" ] && [ -z "$_rssi" ]; then
 		printf '"na":"csq rssi",'
 	fi
-	case "$_z_mt60:$(_vidpid_for "$_HLP")" in
-		:0e8d:2004|:0e8d:2008)
+	case "$_z_mt60:$_z_web_radio" in
+		:mtk)
 			[ -n "$_zat_ok" ] || printf '"na":"csq rssi sinr rsrq pband",'
 			_ztm=$(mtk_temps "$_a" "$_HLP")
 			[ -n "$_ztm" ] && printf '"temps":"%s",' "$_ztm" ;;
@@ -1312,8 +1331,8 @@ ZX_EOF
 	_zct=$(_zj "$_r" realtime_time | awk '/^[0-9]+$/ { printf "%.0f", $0 + 0 }')
 	_zrx=$(_zj "$_r" realtime_rx_bytes | tr -cd '0-9')
 	_ztx=$(_zj "$_r" realtime_tx_bytes | tr -cd '0-9')
-	case "$_pps:$(_vidpid_for "$_HLP")" in
-		ppp_connected:19d2:0581|ppp_connected:19d2:0536)
+	case "$_pps:$_zx_mode" in
+		ppp_connected:hybrid)
 			if [ -z "$_zct" ] || [ -z "$_zrx" ] || [ -z "$_ztx" ]; then
 				_zstats=$(zx_wan_stats "$_HLP")
 				IFS='|' read -r _zsec _zdown _zup <<-EOF
@@ -1384,7 +1403,9 @@ yota_metrics_json() {
 	_reg=0
 	case "$_state" in
 		Connected|"Подключено"*) _reg=1 ;;
-		Disconnected*|"Отключено"*|"") ;;
+		# Yota reports RSRP while still trying to register.
+		Scanning|Connecting) _reg=2 ;;
+		Disconnected*|"Отключено"*|"No SIM"|"") ;;
 		*) [ -n "$_rsrp" ] && _reg=1 ;;
 	esac
 	[ "$_reg" = 1 ] && [ "$_roam" = "1" ] && _reg=5
@@ -1402,7 +1423,7 @@ yota_metrics_json() {
 	printf '{'
 	printf '"backend":"hilink",'
 	printf '"cport":"%s",' "$_a"
-	printf '"protocol":"HiLink (web API)","vidpid":"%s",' "$(_vidpid_for "$_HLP")"
+	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
 	printf '"imei":"%s","imsi":"%s","iccid":"",' "$_imei" "$_imsi"
 	printf '"firmware":"%s","phone":"%s",' "$(jsafe "$_fw")" "$(jsafe "$_phone")"
@@ -1521,15 +1542,16 @@ netgear_metrics_json() {
 
 metrics_json() {
 	_HLP=$(_hl_path "$1")
-	case "$(_api_vid "$_HLP")" in
-		19d2:0565) yota_metrics_json "$_HLP" || zte_metrics_json "$_HLP"; return $? ;;
-		19d2:*)
+	case "$(_web_api "$_HLP")" in
+		yota-zte) yota_metrics_json "$_HLP" || zte_metrics_json "$_HLP"; return $? ;;
+		mt60) zte_metrics_json "$_HLP"; return $? ;;
+		zte)
 			tenda_metrics_json "$_HLP"
 			case $? in 0) return 0 ;; 2) return 1 ;; esac
 			zte_metrics_json "$_HLP"; return $? ;;
-		15a9:*|1076:8002) yota_metrics_json "$_HLP"; return $? ;;
-		0846:68e1) netgear_metrics_json "$_HLP"; return $? ;;
-		1286:4e31) asr_metrics_json "$_HLP"; return $? ;;
+		yota) yota_metrics_json "$_HLP"; return $? ;;
+		netgear) netgear_metrics_json "$_HLP"; return $? ;;
+		asr) asr_metrics_json "$_HLP"; return $? ;;
 	esac
 	_hl_ctx "$_HLP" || return 1
 	_inf=$(api_get /api/device/information "$_HLP")
@@ -1644,7 +1666,7 @@ metrics_json() {
 	printf '{'
 	printf '"backend":"hilink",'
 	printf '"cport":"%s",' "$(_addr_for "$_HLP" 2>/dev/null)"
-	printf '"protocol":"HiLink (web API)","vidpid":"%s",' "$(_vidpid_for "$_HLP")"
+	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
 	printf '"imei":"%s",' "$_imei"
 	printf '"imsi":"%s",' "$_imsi"
@@ -2212,8 +2234,8 @@ _hl_ltelist() {
 }
 
 hl_supbands() {
-	case "$(_api_vid "$(_hl_path "$1")")" in
-		1286:4e31) _a=$(_addr_for "$(_hl_path "$1")") && _asr_supbands "$_a" "$(_hl_path "$1")"; return $? ;;
+	case "$(_web_api "$(_hl_path "$1")")" in
+		asr) _a=$(_addr_for "$(_hl_path "$1")") && _asr_supbands "$_a" "$(_hl_path "$1")"; return $? ;;
 	esac
 	_sl=$(_hl_ltelist "$1")
 	[ -n "$_sl" ] || return 1
@@ -2280,7 +2302,7 @@ asr_setbands() {
 }
 
 hl_getbands() {
-	case "$(_api_vid "$(_hl_path "$1")")" in 1286:4e31) asr_getbands "$1"; return $? ;; esac
+	case "$(_web_api "$(_hl_path "$1")")" in asr) asr_getbands "$1"; return $? ;; esac
 	_r=$(api_get /api/net/net-mode "$1")
 	_lte=$(printf '%s' "$_r" | xval LTEBand)
 	[ -n "$_lte" ] || return 1
@@ -2296,7 +2318,7 @@ hl_getbands() {
 }
 
 hl_setbands() {
-	case "$(_api_vid "$(_hl_path "$2")")" in 1286:4e31) asr_setbands "$1" "$2"; return $? ;; esac
+	case "$(_web_api "$(_hl_path "$2")")" in asr) asr_setbands "$1" "$2"; return $? ;; esac
 	_cur=$(api_get /api/net/net-mode "$2")
 	_nm=$(printf '%s' "$_cur" | xval NetworkMode)
 	[ -n "$_nm" ] || _nm="03"
@@ -2853,7 +2875,7 @@ zx_battery() {
 }
 
 hl_getmode() {
-	case "$(_api_vid "$(_hl_path "$1")")" in 1286:4e31) echo 1; return 0 ;; esac
+	case "$(_web_api "$(_hl_path "$1")")" in asr) echo 1; return 0 ;; esac
 	_nm=$(api_get /api/net/net-mode "$1" | xval NetworkMode)
 	case "$_nm" in
 		03) echo 4 ;;
@@ -2865,7 +2887,7 @@ hl_getmode() {
 }
 
 hl_setmode() {
-	case "$(_api_vid "$(_hl_path "$2")")" in 1286:4e31) echo '{"success":false,"error":"unsupported"}'; return 1 ;; esac
+	case "$(_web_api "$(_hl_path "$2")")" in asr) echo '{"success":false,"error":"unsupported"}'; return 1 ;; esac
 	case "$1" in
 		1) _nm="00" ;;
 		8) _nm="01" ;;
@@ -3090,11 +3112,12 @@ case "$1" in
 		_a=$(_addr_for "$2") || { echo '{"hilink":0}'; exit 0; }
 		_pv=$(_vidpid_for "$2")
 		[ -n "$_pv" ] || _pv="$(cat "/sys/bus/usb/devices/$2/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$2/idProduct" 2>/dev/null)"
-		if [ "$_pv" = "1286:4e31" ]; then
+		usb_web_profile "$_pv"
+		if [ "$USB_WEB_API" = asr ]; then
 			printf '{"hilink":1,"addr":"%s","classify":"asr"}\n' "$_a"
 			exit 0
 		fi
-		if [ "$_pv" = "0846:68e1" ]; then
+		if [ "$USB_WEB_API" = netgear ]; then
 			case "$(_ng_at "$_a" ATI)" in
 				*OK*) printf '{"hilink":1,"addr":"%s","classify":"netgear"}\n' "$_a" ;;
 				*) printf '{"hilink":0,"addr":"%s"}\n' "$_a" ;;
@@ -3133,18 +3156,18 @@ case "$1" in
 	addr)        _addr_for "$2" ;;
 	get)         api_get "$2" "$3" ;;
 	connect)
-		case "$(_api_vid "$2")" in
-			19d2:*) _a=$(_addr_for "$2") && _zte_post_auth "$_a" "goformId=CONNECT_NETWORK" "$2" >/dev/null ;;
+		case "$(_web_api "$2")" in
+			zte|mt60|yota-zte) _a=$(_addr_for "$2") && _zte_post_auth "$_a" "goformId=CONNECT_NETWORK" "$2" >/dev/null ;;
 			*) api_post /api/dialup/mobile-dataswitch "<dataswitch>1</dataswitch>" "$2" ;;
 		esac ;;
 	disconnect)
-		case "$(_api_vid "$2")" in
-			19d2:*) _a=$(_addr_for "$2") && _zte_post_auth "$_a" "goformId=DISCONNECT_NETWORK" "$2" >/dev/null ;;
+		case "$(_web_api "$2")" in
+			zte|mt60|yota-zte) _a=$(_addr_for "$2") && _zte_post_auth "$_a" "goformId=DISCONNECT_NETWORK" "$2" >/dev/null ;;
 			*) api_post /api/dialup/mobile-dataswitch "<dataswitch>0</dataswitch>" "$2" ;;
 		esac ;;
 	reboot)
-		case "$(_api_vid "$2")" in
-			19d2:*)
+		case "$(_web_api "$2")" in
+			zte|mt60|yota-zte)
 				_a=$(_addr_for "$2") || exit 0
 				if _tenda_on "$_a" "$2"; then
 					_tenda_set "$_a" deviceAction '{"deviceAction":{"action":"0"}}' "$2" >/dev/null
@@ -3159,8 +3182,8 @@ case "$1" in
 			normal|0) _m=0 ;;
 			*) echo '{"error":"mode must be debug or normal"}'; exit 0 ;;
 		esac
-		case "$(_api_vid "$3")" in
-			19d2:*)
+		case "$(_web_api "$3")" in
+			zte|mt60|yota-zte)
 				_a=$(_addr_for "$(_hl_path "$3")") || { echo '{"success":false,"code":"noaddr"}'; exit 0; }
 				_r=$(_zte_set "$_a" "goformId=SET_DEVICE_MODE&debug_enable=$_m" "" "$3")
 				case "$_r" in
@@ -3181,29 +3204,29 @@ case "$1" in
 			*) printf '{"success":false,"code":"%s"}\n' "$(printf '%s' "$_r" | xval code)" ;;
 		esac
 		;;
-	smsread)     case "$(_api_vid "$3")" in
-			1286:4e31) asr_sms_list "${2:-in}" "$3" ;;
-			19d2:*) if _is_tenda "$3"; then tenda_sms_list "${2:-in}" "$3"; else zte_sms_list "${2:-in}" "$3"; fi ;;
+	smsread)     case "$(_web_api "$3")" in
+			asr) asr_sms_list "${2:-in}" "$3" ;;
+			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_list "${2:-in}" "$3"; else zte_sms_list "${2:-in}" "$3"; fi ;;
 			*) sms_list "${2:-in}" "$3" ;;
 		esac ;;
-	smscount)    case "$(_api_vid "$2")" in
-			1286:4e31) asr_sms_count "$2" ;;
-			19d2:*) if _is_tenda "$2"; then tenda_sms_count "$2"; else zte_sms_count "$2"; fi ;;
+	smscount)    case "$(_web_api "$2")" in
+			asr) asr_sms_count "$2" ;;
+			zte|mt60|yota-zte) if _is_tenda "$2"; then tenda_sms_count "$2"; else zte_sms_count "$2"; fi ;;
 			*) api_get /api/sms/sms-count "$2" ;;
 		esac ;;
-	smssend)     case "$(_api_vid "$4")" in
-			1286:4e31) asr_sms_send "$2" "$3" "$4" ;;
-			19d2:*) if _is_tenda "$4"; then tenda_sms_send "$2" "$3" "$4"; else zte_sms_send "$2" "$3" "$4"; fi ;;
+	smssend)     case "$(_web_api "$4")" in
+			asr) asr_sms_send "$2" "$3" "$4" ;;
+			zte|mt60|yota-zte) if _is_tenda "$4"; then tenda_sms_send "$2" "$3" "$4"; else zte_sms_send "$2" "$3" "$4"; fi ;;
 			*) sms_send "$2" "$3" "$4" ;;
 		esac ;;
-	smsdel)      case "$(_api_vid "$3")" in
-			1286:4e31) asr_sms_delete "$2" "$3" ;;
-			19d2:*) if _is_tenda "$3"; then tenda_sms_delete "$2" "$3"; else zte_sms_delete "$2" "$3"; fi ;;
+	smsdel)      case "$(_web_api "$3")" in
+			asr) asr_sms_delete "$2" "$3" ;;
+			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_delete "$2" "$3"; else zte_sms_delete "$2" "$3"; fi ;;
 			*) sms_delete "$2" "$3" ;;
 		esac ;;
-	smsmarkread) case "$(_api_vid "$3")" in
-			1286:4e31) asr_sms_markread "$2" "$3" ;;
-			19d2:*) if _is_tenda "$3"; then tenda_sms_markread "$2" "$3"; else echo '{"success":true}'; fi ;;
+	smsmarkread) case "$(_web_api "$3")" in
+			asr) asr_sms_markread "$2" "$3" ;;
+			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_markread "$2" "$3"; else echo '{"success":true}'; fi ;;
 			*) echo '{"success":true}' ;;
 		esac ;;
 	ussd)        hl_ussd "$2" "$3" ;;

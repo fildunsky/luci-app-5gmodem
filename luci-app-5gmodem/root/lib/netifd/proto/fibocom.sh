@@ -396,15 +396,13 @@ proto_fibocom_setup() {
 		return 1
 	fi
 
-	local IS_XMM=0
-	[ "$(cat "/sys/bus/usb/devices/$usbpath/idVendor" 2>/dev/null)" = "8087" ] && IS_XMM=1
-	[ "$(cat "/sys/bus/usb/devices/$usbpath/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$usbpath/idProduct" 2>/dev/null)" = "2cb7:000b" ] && IS_XMM=1
-	local IS_R11E=0
-	[ "$(cat "/sys/bus/usb/devices/$usbpath/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$usbpath/idProduct" 2>/dev/null)" = "2cd2:0001" ] && IS_R11E=1
-
-	local IS_UNI=0
-	case "$(cat "/sys/bus/usb/devices/$usbpath/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$usbpath/idProduct" 2>/dev/null)" in
-		2cb7:0a04|2cb7:0a05|2cb7:0a06|2cb7:0a07) IS_UNI=1 ;;
+	local IS_XMM=0 IS_R11E=0 IS_UNI=0 usb_id
+	. /usr/share/5gmodem/modem/catalog.sh
+	usb_id="$(cat "/sys/bus/usb/devices/$usbpath/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$usbpath/idProduct" 2>/dev/null)"
+	case "$(profile_get "$usb_id" fibocom)" in
+		xmm) IS_XMM=1 ;;
+		r11e) IS_R11E=1 ;;
+		unisoc) IS_UNI=1 ;;
 	esac
 
 	local dial="$atport"

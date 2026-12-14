@@ -1,7 +1,10 @@
 #!/bin/sh
-[ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
 _DEVICE=""
+
+_BAND_IDENTIFY_FIRST=1
+_SIM_PORT=
+_SIM_MODEL=
 
 _SIM7100_LTE_BANDS="1 3 7 8 20 38 40"
 
@@ -11,11 +14,29 @@ _SIM7912_LTE_BANDS="1 2 3 4 5 7 8 12 13 14 17 18 19 20 25 26 28 29 30 32 38 40 4
 
 _BANDS_APPLY_LIVE=1
 
+# CGMM identifies the command family. A tty name can be reused after hotplug.
+_simcom_identify() {
+	[ -n "$_DEVICE" ] && [ "$_PORT_OK" != 0 ] || return 1
+	sms_tool -d "$_DEVICE" at "AT+CGMM" 2>/dev/null | tr -d '\r' \
+		| grep -o "SIM[0-9][0-9A-Za-z_-]*" | head -1
+}
+
+bands_read_snapshot() {
+	_SIM_MODEL=$(_simcom_identify)
+	_SIM_PORT=$_DEVICE
+}
+
 _model() {
-	_mf="/tmp/5gmodem/simcom_model_$(basename "$_DEVICE" 2>/dev/null)"
-	if [ -s "$_mf" ]; then cat "$_mf"; return; fi
-	sms_tool -d $_DEVICE at "AT+CGMM" 2>/dev/null | tr -d '\r' \
-		| grep -o "SIM[0-9][0-9A-Za-z_-]*" | head -1 | tee "$_mf"
+	if [ -n "$_SIM_PORT" ] && [ "$_SIM_PORT" = "$_DEVICE" ]; then
+		echo "$_SIM_MODEL"
+	else
+		_simcom_identify
+	fi
+}
+
+_is_csyssel() {
+	case "$(_model)" in SIM8*) return 0 ;; esac
+	return 1
 }
 
 _is_7600() {
@@ -55,29 +76,24 @@ _is_7100() {
 }
 
 getinfo() {
-	if _is_7100; then
-		echo "SIMCOM SIM7100E"
-	elif _is_7600 || _is_79xx; then
-		echo "SIMCOM $(_model | sed 's/^SIMCOM_//')"
-	else
-		echo "SIMCOM SIM8200EA-M2"
-	fi
+	local model
+	model=$(_model)
+	printf 'SIMCOM%s\n' "${model:+ $model}"
 }
 
 getsupportedbands() {
 	if _is_cnbp_family; then
 		_lte_bands_for_model
 	else
+		_is_csyssel || { echo "Unsupported"; return; }
 		echo "$_DEFAULT_LTE_BANDS"
 	fi
 }
 
 getbands() {
 	if _is_cnbp_family; then
-		O=$(sms_tool -d $_DEVICE at "AT+CNBP?")
-		HEX=$(echo "$O" | grep "^+CNBP:" | tr -d '\r ' | awk -F, '{print $2}')
-		[ -n "$HEX" ] || { echo ""; return; }
-		HEX=$(_cnbp_lte_tail "$HEX")
+		_cnbp_read || return 1
+		HEX=$(_cnbp_lte_tail "$_CNBP_LTE")
 		ALL=$(hextobands "$HEX")
 		SUP=$(_lte_bands_for_model)
 		OUT=""
@@ -88,6 +104,7 @@ getbands() {
 		done
 		echo $OUT | xargs
 	else
+		_is_csyssel || { echo "Unsupported"; return; }
 		O=$(sms_tool -d $_DEVICE at "AT+CSYSSEL=\"lte_band\"")
 		echo "$O" | awk -F, '/^\+CSYSSEL: "lte_band",/{gsub(":"," ");print $2}' | xargs
 	fi
@@ -107,11 +124,10 @@ setbands() {
 			LTEHEX=$(printf "%016s" "$LTEHEX" | tr ' ' 0)
 		fi
 
-		O=$(sms_tool -d $_DEVICE at "AT+CNBP?")
-		MODE=$(echo "$O" | grep "^+CNBP:" | tr -d '\r ' | sed 's/^+CNBP://' | awk -F, '{print $1}' | sed 's/^0x0x/0x/')
-		[ -n "$MODE" ] || MODE=0x0002000000400180
-		sms_tool -d $_DEVICE at "AT+CNBP=$MODE,0x$LTEHEX"
+		_cnbp_read || return 1
+		sms_tool -d "$_DEVICE" at "AT+CNBP=$_CNBP_MODE,0x$LTEHEX"
 	else
+		_is_csyssel || return 1
 		[ "$BANDS" = "default" ] && BANDS="$_DEFAULT_LTE_BANDS"
 		T=""
 		for BAND in $BANDS; do
@@ -145,21 +161,29 @@ _3g_bands_for_model() {
 	esac
 }
 
-_cnbp_mode_hex() {
-	sms_tool -d $_DEVICE at "AT+CNBP?" | grep "^+CNBP:" | tr -d '\r ' \
-		| sed 's/^+CNBP://' | awk -F, '{print $1}' | sed 's/^0x0x/0x/'
-}
-_cnbp_lte_hex() {
-	sms_tool -d $_DEVICE at "AT+CNBP?" | grep "^+CNBP:" | tr -d '\r ' | awk -F, '{print $2}'
+# One response per update. Some SIM79xx firmware doubles the first
+# prefix and returns 256 bits for LTE. Preserve the entire untouched mask.
+_cnbp_read() {
+	local pair
+	pair=$(sms_tool -d "$_DEVICE" at "AT+CNBP?" 2>/dev/null | tr -d '\r ' | awk -F, '
+		/^\+CNBP:/ {
+			sub(/^\+CNBP:/, "", $1)
+			sub(/^(0[xX])+/, "", $1)
+			sub(/^(0[xX])+/, "", $2)
+			if ($1 ~ /^[a-fA-F0-9]+$/ && length($1)<=16 &&
+			    $2 ~ /^[a-fA-F0-9]+$/ && length($2)<=64) print "0x" $1 ",0x" $2
+			exit
+		}')
+	[ -n "$pair" ] || return 1
+	_CNBP_MODE=${pair%,*}
+	_CNBP_LTE=${pair#*,}
 }
 
 _cnbp_write_mode() {
 	_cw_hex=$(bandstohex "$1")
 	[ -n "$_cw_hex" ] && [ "$_cw_hex" != "0" ] || return 1
 	_cw_hex=$(printf "%016s" "$_cw_hex" | tr ' ' 0)
-	_cw_lte=$(_cnbp_lte_hex)
-	[ -n "$_cw_lte" ] || _cw_lte=0x000007FF03DF3FFF
-	sms_tool -d $_DEVICE at "AT+CNBP=0x$_cw_hex,$_cw_lte"
+	sms_tool -d "$_DEVICE" at "AT+CNBP=0x$_cw_hex,$_CNBP_LTE"
 }
 
 bands3g_style() { echo "mask"; }
@@ -171,7 +195,8 @@ getsupportedbands3g() {
 
 getbands3g() {
 	_is_cnbp_family || { echo "Unsupported"; return; }
-	_g3_nums=$(hextobands "$(_cnbp_mode_hex)")
+	_cnbp_read || return 1
+	_g3_nums=$(hextobands "$_CNBP_MODE")
 	_g3_out=""
 	for _b in $(_3g_bands_for_model); do
 		_g3_bit=$(_cnbp_bit_3g "$_b"); [ -n "$_g3_bit" ] || continue
@@ -184,7 +209,8 @@ setbands3g() {
 	_is_cnbp_family || { echo "Unsupported"; return; }
 	_s3_want="$1"
 	[ "$_s3_want" = "default" ] && _s3_want=$(_3g_bands_for_model)
-	_s3_nums=$(hextobands "$(_cnbp_mode_hex)")
+	_cnbp_read || return 1
+	_s3_nums=$(hextobands "$_CNBP_MODE")
 	_s3_keep=""
 	for _n in $_s3_nums; do
 		_s3_drop=""
@@ -193,11 +219,14 @@ setbands3g() {
 		done
 		[ -n "$_s3_drop" ] || _s3_keep="$_s3_keep $_n"
 	done
+	_s3_valid=
 	for _b in $_s3_want; do
 		_s3_bit=$(_cnbp_bit_3g "$_b"); [ -n "$_s3_bit" ] || continue
+		_s3_valid=1
 		_s3_keep="$_s3_keep $((_s3_bit + 1))"
 	done
-	_cnbp_write_mode "$_s3_keep" || echo "ERROR: empty band mask"
+	[ "$_s3_valid" = 1 ] || return 1
+	_cnbp_write_mode "$_s3_keep"
 }
 
 getsupportedbands2g() {
@@ -209,7 +238,8 @@ getsupportedbands2g() {
 getbands2g() {
 	_is_79xx && { echo "Unsupported"; return; }
 	_is_cnbp_family || { echo "Unsupported"; return; }
-	_g2_nums=$(hextobands "$(_cnbp_mode_hex)")
+	_cnbp_read || return 1
+	_g2_nums=$(hextobands "$_CNBP_MODE")
 	_g2_out=""
 	for _b in $(_2g_bands_for_model); do
 		_g2_bit=$(_cnbp_bit_2g "$_b"); [ -n "$_g2_bit" ] || continue
@@ -223,7 +253,8 @@ setbands2g() {
 	_is_cnbp_family || { echo "Unsupported"; return; }
 	_s2_want="$1"
 	[ "$_s2_want" = "default" ] && _s2_want=$(_2g_bands_for_model)
-	_s2_nums=$(hextobands "$(_cnbp_mode_hex)")
+	_cnbp_read || return 1
+	_s2_nums=$(hextobands "$_CNBP_MODE")
 	_s2_keep=""
 	for _n in $_s2_nums; do
 		_s2_drop=""
@@ -233,11 +264,14 @@ setbands2g() {
 		[ "$((_n - 1))" = 9 ] && _s2_drop=1
 		[ -n "$_s2_drop" ] || _s2_keep="$_s2_keep $_n"
 	done
+	_s2_valid=
 	for _b in $_s2_want; do
 		_s2_bit=$(_cnbp_bit_2g "$_b"); [ -n "$_s2_bit" ] || continue
+		_s2_valid=1
 		_s2_keep="$_s2_keep $((_s2_bit + 1))"
 	done
-	_cnbp_write_mode "$_s2_keep" || echo "ERROR: empty band mask"
+	[ "$_s2_valid" = 1 ] || return 1
+	_cnbp_write_mode "$_s2_keep"
 }
 
 getsupportedmodes() {
@@ -263,18 +297,18 @@ setmode() {
 }
 
 getsupportedbands5gnsa() {
-	_is_cnbp_family && { echo "Unsupported"; return; }
+	_is_csyssel || { echo "Unsupported"; return; }
 	echo "$_DEFAULT_5GNSA_BANDS"
 }
 
 getbands5gnsa() {
-	_is_cnbp_family && { echo "Unsupported"; return; }
+	_is_csyssel || { echo "Unsupported"; return; }
 	O=$(sms_tool -d $_DEVICE at "AT+CSYSSEL=\"nsa_nr5g_band\"")
 	echo "$O" | awk -F, '/^\+CSYSSEL: "nsa_nr5g_band",/{gsub(":"," ");print $2}' | xargs
 }
 
 setbands5gnsa() {
-	_is_cnbp_family && return
+	_is_csyssel || return 1
 	BANDS="$1"
 	[ "$BANDS" = "default" ] && BANDS="$_DEFAULT_5GNSA_BANDS"
 	T=""
@@ -289,18 +323,18 @@ setbands5gnsa() {
 }
 
 getsupportedbands5gsa() {
-	_is_cnbp_family && { echo "Unsupported"; return; }
+	_is_csyssel || { echo "Unsupported"; return; }
 	echo "$_DEFAULT_5GSA_BANDS"
 }
 
 getbands5gsa() {
-	_is_cnbp_family && { echo "Unsupported"; return; }
+	_is_csyssel || { echo "Unsupported"; return; }
 	O=$(sms_tool -d $_DEVICE at "AT+CSYSSEL=\"nr5g_band\"")
 	echo "$O" | awk -F, '/^\+CSYSSEL: "nr5g_band",/{gsub(":"," ");print $2}' | xargs
 }
 
 setbands5gsa() {
-	_is_cnbp_family && return
+	_is_csyssel || return 1
 	BANDS="$1"
 	[ "$BANDS" = "default" ] && BANDS="$_DEFAULT_5GSA_BANDS"
 	T=""

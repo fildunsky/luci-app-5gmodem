@@ -29,6 +29,13 @@ class USBRulesTest(unittest.TestCase):
         self.root = Path(tree.name)
         self.profiles = self.root / 'modem/usb'
         self.profiles.mkdir(parents=True)
+        for name in ('catalog.sh', 'resolve.awk'):
+            (self.root / 'modem' / name).write_text((RES / 'modem' / name).read_text().replace(
+                '/usr/share/5gmodem', str(self.root)))
+        # Only stage the two physical layouts exercised in this test bus.
+        self.catalog = self.root / 'modem/catalog.tsv'
+        self.catalog.write_text(''.join(line for line in (RES / 'modem/catalog.tsv').read_text().splitlines(True)
+                                        if line.startswith('usb/03f09d1d')))
         self.output = self.root / 'out'
         self.sample = self.profiles / '123400ab'
         self.sample.write_text(SAMPLE + 'exit 9\n')
@@ -110,6 +117,9 @@ echo "$(driver_for "$1" "$2"):$(data_iface_for "$1" "$2")"
 
     def test_mbim_only_composition_never_offers_a_serial_console(self):
         from luci_adapter import at_console
+        with self.catalog.open('a') as catalog:
+            catalog.writelines(line for line in (RES / 'modem/catalog.tsv').read_text().splitlines(True)
+                               if line.startswith('usb/05c69063'))
         compal = self.profiles / '05c69063'
         compal.write_bytes((RES / 'modem/usb' / compal.name).read_bytes())
         generate(self.profiles, self.output)

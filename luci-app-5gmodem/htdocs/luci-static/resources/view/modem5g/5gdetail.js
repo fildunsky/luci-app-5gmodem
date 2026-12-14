@@ -1167,13 +1167,8 @@ function renderDebugBtn(json) {
 	}, _('debug')));
 }
 
-var HL_DEBUG_ON = { '19d2:0581': 1, '19d2:0536': 1 };
-var HL_DEBUG_CAN = { '19d2:1557': 1, '19d2:0558': 1 };
-
 function hilinkHasDebug(json) {
-	var vp = String(json.vidpid || '');
-	if (json.can_debug === false || HL_DEBUG_ON[vp]) { return false; }
-	return !vp || vp.indexOf('12d1:') === 0 || !!HL_DEBUG_CAN[vp];
+	return json.can_debug !== false && (!json.vidpid || json.web_debug === 'enable');
 }
 
 // A mode-only response sets a static band note. Keep the controls visible
@@ -1374,7 +1369,7 @@ function reloadWhenDebugReady(tries) {
 	if (pageModemPath) { _rdArgs.push('for=' + pageModemPath); }
 	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _rdArgs), '').then(function(out) {
 		var ready = false;
-		try { var j = JSON.parse(out || '{}'); ready = ((String(j.backend || '').toLowerCase() !== 'hilink') && (j.at_debug === '1')) || !!HL_DEBUG_ON[String(j.vidpid || '')]; } catch (e) {}
+		try { var j = JSON.parse(out || '{}'); ready = ((String(j.backend || '').toLowerCase() !== 'hilink') && (j.at_debug === '1')) || j.web_debug === 'ready'; } catch (e) {}
 		if (ready || tries >= 18) { window.location.reload(); }
 		else { window.setTimeout(function() { reloadWhenDebugReady(tries + 1); }, 3000); }
 	});
