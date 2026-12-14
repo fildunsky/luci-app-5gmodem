@@ -89,6 +89,19 @@ class Msm8916MmFixes(unittest.TestCase):
         self.assertIn('elif [ -n "$_LIVE_HIT" ]; then _AT_LOCKED=0\nelif _via_mm; then _AT_LOCKED=0', text)
         self.assertIn('if _via_mm; then\n\t\t\t_AT_LOCKED=0\n\t\telif [ -z "$PORT" ]; then', text)
 
+    def test_ussd_mm_downs_up_iface_before_3g_switch_and_restores_first(self):
+        text = (SHARE / 'ussd.sh').read_text()
+        self.assertIn('ifdown "$MMIF"', text)
+        self.assertIn("_mm_restore \"$2\" \"$MMCM\" \"$MMIF\"", text)
+        restore_fn = function('_mm_restore', 'ussd.sh')
+        self.assertLess(restore_fn.index('--set-allowed-modes'), restore_fn.index('ifup "$_mr_if"'))
+
+    def test_setmodemm_default_retries_after_ifdown_when_busy(self):
+        text = (SHARE / 'bands.sh').read_text()
+        self.assertIn('if ! _smm_set_dflt && [ -n "$_smm_if" ]; then', text)
+        self.assertIn('ifdown "$_smm_if" >/dev/null 2>&1', text)
+        self.assertIn('[ -n "$_smm_downed" ] && ifup "$_smm_if"', text)
+
 
 if __name__ == '__main__':
     unittest.main()
