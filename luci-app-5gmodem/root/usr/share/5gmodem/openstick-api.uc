@@ -30,35 +30,87 @@ function addTemperatures(info, sensors) {
 
 function bandNums(arr, prefix) {
 	let out = [];
-	if (type(arr) != 'array') return out;
-	let re = prefix == 'eutran-' ? /^eutran-([0-9]+)$/ : /^utran-([0-9]+)$/;
+	let re = prefix == 'eutran-' ? /^eutran-([1-9][0-9]*)$/ : /^utran-([1-9][0-9]*)$/;
 	for (let b in arr) {
-		let m = match(lc(b ?? ''), re);
-		if (m) push(out, int(m[1]));
+		let m = match(b, re);
+		if (m && index(out, int(m[1])) < 0) push(out, int(m[1]));
 	}
 	return sort(out, (a, b) => a - b);
 }
 
-if (action == 'snapshot' || action == 'bands') {
+// The bridge writes a complete ModemManager mask. Only allow edits when
+// the other radio's selection can be preserved and checked afterwards.
+function bandState(modem) {
+	if (!modem.present) return null;
+	let sup = modem.supported_bands, cur = modem.current_bands;
+	for (let list in [sup, cur]) {
+		if (type(list) != 'array' || !length(list)) return null;
+		for (let b in list) {
+			if (type(b) != 'string' || !length(b) || b == 'unknown') return null;
+			if (match(b, /^e?utran-/) && !match(b, /^e?utran-[1-9][0-9]{0,2}$/)) return null;
+		}
+	}
+	if (index(sup, 'any') >= 0) return null;
+	if (length(cur) == 1 && cur[0] == 'any') cur = sup;
+	for (let b in cur) if (index(sup, b) < 0) return null;
+	let state = {};
+	for (let key in ['lte', '3g']) {
+		let prefix = key == 'lte' ? 'eutran-' : 'utran-';
+		let supported = bandNums(sup, prefix);
+		if (!length(supported)) continue;
+		let enabled = bandNums(cur, prefix);
+		if (!length(enabled)) return null;
+		state[key] = { supported, enabled };
+	}
+	return length(keys(state)) ? state : null;
+}
+
+function bandMask(state, requested) {
+	let mask = {};
+	for (let key in ['lte', '3g']) {
+		let value = requested[key];
+		if (!state[key]) {
+			if (length(value)) exit(1);
+			continue;
+		}
+		let sup = state[key].supported, bands = state[key].enabled;
+		if (value == 'default') bands = sup;
+		else if (length(value)) {
+			bands = [];
+			for (let n in split(value, ' ')) {
+				if (!match(n, /^[1-9][0-9]*$/) || index(sup, int(n)) < 0) exit(1);
+				if (index(bands, int(n)) < 0) push(bands, int(n));
+			}
+			sort(bands, (a, b) => a - b);
+		}
+		mask[key] = join(' ', bands);
+	}
+	return mask;
+}
+
+if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 	let modem = input?.modem;
 	if (type(modem) != 'object' || type(modem.present) != 'bool') exit(1);
+	let state = bandState(modem);
+	if (action == 'band-mask') {
+		if (!state) exit(1);
+		// With no arguments this returns the actual mask for readback.
+		output(bandMask(state, { lte: arg ?? '', '3g': path ?? '' }));
+		exit(0);
+	}
 	let available = type(modem.available) == 'array'
 		? filter(modem.available, mode => modes[mode] != null) : [];
 	if (action == 'bands') {
-		let supLte = bandNums(modem.supported_bands, 'eutran-');
-		let enLte = bandNums(modem.current_bands, 'eutran-');
-		let sup3g = bandNums(modem.supported_bands, 'utran-');
-		let en3g = bandNums(modem.current_bands, 'utran-');
 		let out = {
 			modem: 'AI OpenStick',
 			currentmode: modes[modem.mode]?.[0] ?? '',
 			modes: map(available, mode => ({ id: modes[mode][0], label: modes[mode][1] })),
-			supported: map(supLte, b => ({ band: b })),
-			enabled: enLte,
-			supported3g: map(sup3g, b => ({ band: b })),
-			enabled3g: en3g
+			supported: map(state?.lte?.supported ?? [], b => ({ band: b })),
+			enabled: state?.lte?.enabled ?? [],
+			supported3g: map(state?.['3g']?.supported ?? [], b => ({ band: b })),
+			enabled3g: state?.['3g']?.enabled ?? []
 		};
-		if (!length(supLte) && !length(sup3g)) out.nobandctl = 1;
+		if (!state) out.nobandctl = 1;
 		output(out);
 	} else {
 		let technology = lc(modem.technology ?? '');
@@ -75,7 +127,7 @@ if (action == 'snapshot' || action == 'bands') {
 			operator_name: type(modem.operator) == 'string' ? modem.operator : '',
 			signal: (type(signal) == 'int' || type(signal) == 'double') && signal >= 0 && signal <= 100 ? '' + int(signal) : '-',
 			mode: baseMode, registration: modem.registration == 'roaming' ? '5' : registered ? '1' : '0',
-			hl_modes: length(available) ? '1' : '0' };
+			hl_modes: length(available) || state ? '1' : '0' };
 		if (type(modem.imei) == 'string' && length(modem.imei)) info.imei = modem.imei;
 		if (type(modem.phone) == 'string' && length(modem.phone)) info.phone = modem.phone;
 		if (type(modem.firmware) == 'string' && length(modem.firmware)) info.firmware = modem.firmware;
@@ -83,11 +135,11 @@ if (action == 'snapshot' || action == 'bands') {
 		if (type(modem.iccid) == 'string' && length(modem.iccid)) info.iccid = modem.iccid;
 		if (type(modem.sim_state) == 'string' && length(modem.sim_state)) info.sim_state = modem.sim_state;
 		if (type(modem.home_operator) == 'string' && length(modem.home_operator)) info.home_operator = modem.home_operator;
-		if (type(modem.operator_code) == 'string' && length(modem.operator_code) >= 5) {
+		if (type(modem.operator_code) == 'string' && match(modem.operator_code, /^[0-9]{5,6}$/)) {
 			info.operator_mcc = substr(modem.operator_code, 0, 3);
 			info.operator_mnc = substr(modem.operator_code, 3);
 		}
-		if (type(modem.home_code) == 'string' && length(modem.home_code) >= 5) {
+		if (type(modem.home_code) == 'string' && match(modem.home_code, /^[0-9]{5,6}$/)) {
 			info.home_mcc = substr(modem.home_code, 0, 3);
 			info.home_mnc = substr(modem.home_code, 3);
 		}
@@ -97,7 +149,7 @@ if (action == 'snapshot' || action == 'bands') {
 			if (q.rsrp != null) info.rsrp = '' + q.rsrp;
 			if (q.rsrq != null) info.rsrq = '' + q.rsrq;
 			if (q.sinr != null) info.sinr = '' + q.sinr;
-			if (q.rssi != null) {
+			if ((type(q.rssi) == 'int' || type(q.rssi) == 'double') && q.rssi < 0 && q.rssi >= -150) {
 				info.rssi = '' + q.rssi;
 				let r = int(q.rssi);
 				info.csq = '' + (r >= -51 ? 31 : r <= -113 ? 0 : int((r + 113) / 2));
@@ -123,7 +175,7 @@ if (action == 'snapshot' || action == 'bands') {
 			}
 			if (q.bs_distance != null && q.bs_distance > 0) info.bs_distance = '' + q.bs_distance;
 			if (type(q.neighbors) == 'array' && length(q.neighbors)) {
-				info.neighbors = map(q.neighbors, (c) => ({
+				info.neighbors = map(filter(q.neighbors, c => type(c) == 'object'), (c) => ({
 					band: type(c.band) == 'string' ? c.band : '',
 					earfcn: c.earfcn != null ? '' + c.earfcn : '',
 					pci: c.pci != null ? '' + c.pci : '',
@@ -135,7 +187,7 @@ if (action == 'snapshot' || action == 'bands') {
 			}
 		}
 		let b = input?.bearer;
-		if (type(b) == 'object') {
+		if (type(b) == 'object' && b.connected !== false && modem.connected !== false) {
 			if (type(b.apn) == 'string' && length(b.apn)) info.iface_apn = b.apn;
 			if (type(b.ip_type) == 'string' && length(b.ip_type)) info.iface_pdptype = b.ip_type;
 			if (type(b.duration) == 'int' && b.duration >= 0) {

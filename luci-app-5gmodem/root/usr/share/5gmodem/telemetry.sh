@@ -281,8 +281,8 @@ tele_write() {
 			_sc_on "$_ss" && _nca=$((_nca + 1))
 		done
 		_num nca "$_nca"
-		_nb=$(grep -o '"neighbors":\[[^]]*\]' "$_SNAP" 2>/dev/null | head -1)
-		_nb=${_nb#\"neighbors\":}
+		# ucode snapshots use a space after the colon, native snapshots may omit it.
+		_nb=$(sed -n 's/.*"neighbors"[[:space:]]*:[[:space:]]*\(\[[^]]*\]\).*/\1/p' "$_SNAP" 2>/dev/null | head -1)
 		case "$_nb" in \[*\]) [ "$_nb" != "[]" ] && _J="$_J${_J:+,}\"nbrs\":$_nb" ;; esac
 		printf '%s\n%s\n%s\n' "$_tc_key" "$_tc_main" "$_J" > "$TSNAP.$$" && mv "$TSNAP.$$" "$TSNAP"
 	fi

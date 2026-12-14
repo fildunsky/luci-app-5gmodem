@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -55,6 +56,58 @@ class OpenStickResponses(unittest.TestCase):
         modes = self.parse(data, 'bands')
         self.assertEqual(modes['currentmode'], '4')
         self.assertEqual([item['label'] for item in modes['modes']], ['Auto', '2G', '3G', '4G'])
+        self.assertEqual((modes['nobandctl'], modes['supported'], modes['enabled']), (1, [], []))
+        self.assertNotIn('radio_metrics', info)
+
+    def test_bridge_radio_sim_and_connected_bearer(self):
+        data = {
+            'modem': {'present': True, 'connected': True, 'technology': 'lte', 'operator_code': '00101',
+                      'home_code': '001002', 'imei': '000000000000000', 'imsi': '000000000000000',
+                      'iccid': '00000000000000000000', 'firmware': 'demo'},
+            'qmi': {'rssi': -83, 'rsrp': -95, 'rsrq': -8, 'sinr': 15, 'band': 'B3', 'earfcn': 1300,
+                    'pci': 0, 'cid': 256, 'enbid': 1, 'tac': 42, 'bs_distance': 100,
+                    'neighbors': [None, {'band': 'B7', 'pci': 12, 'earfcn': 3100, 'rsrp': -99}]},
+            'bearer': {'connected': True, 'duration': 7384, 'rx_bytes': 120, 'tx_bytes': 60,
+                       'apn': 'test', 'ip_type': 'ipv4v6'}
+        }
+        info = self.parse(data, 'snapshot', '', '1-1', 'modem', 'usb0', '192.0.2.1', '192.0.2.2', '2001:db8::1')
+        self.assertEqual([info[k] for k in ('mode', 'pband', 'pci', 'csq', 'cid_hex', 'tac_hex')],
+                         ['LTE | B3', 'B3', '0', '15', '100', '2A'])
+        self.assertEqual([info[k] for k in ('operator_mcc', 'operator_mnc', 'home_mnc')], ['001', '01', '002'])
+        self.assertEqual(info['ipaddr6'], '2001:db8::1')
+        self.assertEqual(info['neighbors'][0]['pci'], '12')
+        # Both ucode and compact shell snapshots must reach the cell export.
+        source = (SHARE / 'telemetry.sh').read_text()
+        block = source[source.index('_nb=$('):source.index('printf', source.index('_nb=$('))]
+        for separators in ((',', ':'), (', ', ': ')):
+            result = subprocess.run(['busybox', 'ash', '-c', '_SNAP=/dev/stdin\n_J=""\n' + block + '\necho "$_J"'],
+                                    input=json.dumps(info, separators=separators), text=True, capture_output=True, timeout=5)
+            self.assertEqual(json.loads('{' + result.stdout + '}')['nbrs'], info['neighbors'])
+        self.assertEqual((info['conn_time_sec'], info['rx'], info['tx']), ('7384', '120 B', '60 B'))
+        for key in ('imei', 'imsi', 'iccid', 'firmware'):
+            self.assertEqual(info[key], data['modem'][key])
+        data['bearer']['connected'] = False
+        info = self.parse(data, 'snapshot')
+        self.assertFalse({'rx', 'tx', 'conn_time', 'conn_time_sec', 'iface_apn'} & info.keys())
+
+    def test_band_controls_require_supported_and_current_lists(self):
+        data = {'modem': {'present': True, 'supported_bands': ['eutran-7', 'utran-8', 'eutran-3']}}
+        for cur in (None, [], ['unknown'], ['eutran-3'], ['utran-8', 'eutran-5'], ['any', 'utran-8']):
+            with self.subTest(current=cur):
+                data['modem']['current_bands'] = cur
+                self.assertEqual(self.parse(data, 'bands')['nobandctl'], 1)
+        data['modem']['current_bands'] = ['any']
+        bands = self.parse(data, 'bands')
+        self.assertEqual(bands['enabled'], [3, 7])
+        self.assertEqual(bands['enabled3g'], [8])
+        self.assertEqual(self.parse(data, 'snapshot')['hl_modes'], '1')
+        data['modem']['current_bands'] = ['utran-8', 'eutran-7']
+        bands = self.parse(data, 'bands')
+        self.assertEqual(bands['supported'], [{'band': 3}, {'band': 7}])
+        self.assertEqual(bands['enabled'], [7])
+        self.assertNotIn('nobandctl', bands)
+        data['modem']['present'] = False
+        self.assertEqual(self.parse(data, 'bands')['nobandctl'], 1)
 
     def test_modem_temperature_and_cpu_clusters(self):
         data = {'modem': {'present': True}, 'temperatures': [
@@ -83,3 +136,83 @@ class OpenStickResponses(unittest.TestCase):
                 self.assertEqual(json.loads(ids.read_text())[str(msg['index'])], 'demo')
                 seen.add(msg['index'])
             self.assertEqual(len(seen), 2)
+
+
+@unittest.skipUnless(shutil.which('ucode'), 'ucode with the fs module is required')
+class OpenStickBandWrites(unittest.TestCase):
+    def apply(self, lte, umts, after, *, initial=('eutran-7', 'utran-8'), delayed=False):
+        source = (SHARE / 'openstick.sh').read_text()
+        functions = source[source.index('modem_status() {'):source.index('case "$action" in')]
+        fragment = r'''
+base=$PWD
+work=$PWD
+uptime_s() { echo 100; }
+sleep() { :; }
+request() {
+    case "$1 $2" in
+        'GET status') cat "$step" > body; step=after ;;
+        'POST bands') echo "$3" >> writes; step=$next ;;
+        *) exit 2 ;;
+    esac
+}
+step=before
+set_bands "$1" "$2"
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name, cur in [('before', initial), ('after', after), ('status', ['any'])]:
+                modem = {'present': True, 'current_bands': cur,
+                         'supported_bands': ['utran-1', 'utran-8', 'eutran-3', 'eutran-7']}
+                (path / name).write_text(json.dumps({'modem': modem}))
+            (path / 'stamp').write_text('100')
+            result = subprocess.run(['busybox', 'ash', '-c', functions + fragment, 'test', lte, umts],
+                                    cwd=path, text=True, capture_output=True, timeout=5,
+                                    env=dict(os.environ, RES=str(SHARE), next='before' if delayed else 'after'))
+            self.assertEqual(result.stderr, '')
+            writes = path / 'writes'
+            return result.returncode, [json.loads(row) for row in writes.read_text().splitlines()] if writes.exists() else []
+
+    def test_only_changed_family_is_modified_and_readback_bypasses_cache(self):
+        self.assertEqual(self.apply('', '1', ['utran-1', 'eutran-7'], delayed=True),
+                         (0, [{'lte': '7', '3g': '1'}]))
+        self.assertEqual(self.apply('3', '', ['utran-8', 'eutran-3']), (0, [{'lte': '3', '3g': '8'}]))
+        self.assertEqual(self.apply('default', 'default', ['any']), (0, [{'lte': '3 7', '3g': '1 8'}]))
+        self.assertEqual(self.apply('3', '', ['utran-8', 'utran-1', 'eutran-3'], initial=['any']),
+                         (0, [{'lte': '3', '3g': '1 8'}]))
+
+    def test_skips_unchanged_and_rejects_bad_writes_and_wrong_readback(self):
+        self.assertEqual(self.apply('7', '', []), (0, []))
+        self.assertEqual(self.apply('20', '', []), (1, []))
+        self.assertEqual(self.apply('', '1', [], initial=[]), (1, []))
+        for wrong in (['utran-8', 'eutran-7'], ['utran-1', 'eutran-3'], []):
+            self.assertEqual(self.apply('3', '', wrong), (1, [{'lte': '3', '3g': '8'}]))
+
+
+class OpenStickApplyResult(unittest.TestCase):
+    def test_combined_mode_and_bands_report(self):
+        source = (SHARE / 'bands.sh').read_text()
+        block = source[source.index('_sa_resfile() {'):source.index('if [ "$_bs_am" = mt60 ]')]
+        block = block.replace('. /usr/share/5gmodem/lib.sh;', '').replace('/usr/share/5gmodem/openstick.sh', 'bridge')
+        stubs = '''
+active_modem() { echo 1-1; }
+uci() { :; }
+openstick_netdev() { echo usb0; }
+_bands_flush() { :; }
+bridge() {
+    case "$2" in
+        setmode) [ "$3" = 4 ] ;;
+        setbands) [ "$3/$4" = "3 7/8" ] && [ "$reject" = 0 ] ;;
+        *) exit 2 ;;
+    esac
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            for reject in ('0', '1'):
+                result = subprocess.run(['busybox', 'ash', '-c', stubs + block.replace('/tmp/5gmodem', tmp),
+                                         'test', 'setall', 'lte=3 7', '3g=8', 'mode=4'],
+                                        env=dict(os.environ, reject=reject), capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report['state'], 'done')
+                self.assertCountEqual(report['applied'], ['mode'] if reject == '1' else ['mode', 'lte', '3g'])
+                self.assertCountEqual([e['what'] for e in report['failed']], ['lte', '3g'] if reject == '1' else [])
