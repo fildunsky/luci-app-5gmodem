@@ -2839,205 +2839,6 @@ zx_battery() {
 	printf '%s' "$_zb_o"
 }
 
-_zte_get_auth() {
-	local addr="$1" cmd="$2" path="$3" key="$4" r
-	r=$(_zte_get "$addr" "$cmd" "$path")
-	if [ -z "$(_zj "$r" "$key")" ]; then
-		rm -f "$CACHE_DIR/ztestok_$(_sk "$addr" "$path")"
-		_zte_login "$addr" "$path" >/dev/null 2>&1 && r=$(_zte_get "$addr" "$cmd" "$path")
-	fi
-	printf '%s' "$r"
-}
-
-_zte_sup_merge() {
-	local key="$1" cur="$2" path="$3" sec old merged
-	sec="m_$(printf '%s' "$path" | sed 's/[^A-Za-z0-9]/_/g')"
-	old=$(uci -q get "$CFG.$sec.$key")
-	merged=$(printf '%s %s\n' "$old" "$cur" | tr -c '0-9' '\n' | grep -E '^[0-9]+$' | sort -nu | xargs)
-	if [ -n "$merged" ] && [ "$merged" != "$old" ]; then
-		uci -q set "$CFG.$sec.$key=$merged" && uci -q commit "$CFG"
-	fi
-	printf '%s' "${merged:-$cur}"
-}
-
-_zte_band_read() {
-	local path
-	path=$(_hl_path "$1")
-	_hl_ctx "$path" || return 1
-	_ZBR_R=$(_zte_get_auth "$_HC_A" "lte_band_lock,wcdma_band_lock,gsm_band_lock" "$path" lte_band_lock)
-	_ZBR_L=$(_zj "$_ZBR_R" lte_band_lock)
-	_ZBR_W=$(_zj "$_ZBR_R" wcdma_band_lock)
-	_ZBR_P="$path"
-	[ -n "$_ZBR_L" ]
-}
-
-_zte_bands_rat() {
-	local rat="$1" raw key cur sup
-	_zte_band_read "$2" || return 1
-	case "$rat" in
-		3g) raw="$_ZBR_W"; key=zte_sup_3g ;;
-		*)  raw="$_ZBR_L"; key=zte_sup_lte ;;
-	esac
-	[ -n "$raw" ] || return 1
-	cur=$(_mask_to_bands "$raw")
-	sup=$(_zte_sup_merge "$key" "$cur" "$_ZBR_P")
-	[ -n "$sup" ] || return 1
-	printf '%s|%s\n' "$sup" "$cur"
-}
-
-zte_bands() { _zte_bands_rat lte "$1"; }
-zte_bands_3g() { _zte_bands_rat 3g "$1"; }
-
-_zte_setbands_rat() {
-	local rat="$1" wanted="$2" path="$3" raw key cur sup mask b body res
-	_zte_band_read "$path" || { echo '{"success":false}'; return 1; }
-	case "$rat" in
-		3g) raw="$_ZBR_W"; key=zte_sup_3g ;;
-		*)  raw="$_ZBR_L"; key=zte_sup_lte ;;
-	esac
-	[ -n "$raw" ] || { echo '{"success":false}'; return 1; }
-	cur=$(_mask_to_bands "$raw")
-	sup=$(_zte_sup_merge "$key" "$cur" "$_ZBR_P")
-	[ "$wanted" != default ] && [ -n "$wanted" ] || wanted="$sup"
-	case "$wanted" in *[!0-9\ ]*) echo '{"success":false,"error":"bad band"}'; return 1 ;; esac
-	for b in $wanted; do
-		case " $sup " in *" $b "*) ;; *) echo '{"success":false,"error":"unsupported band"}'; return 1 ;; esac
-	done
-	mask=$(_bands_to_mask "$wanted" | tr 'A-F' 'a-f')
-	[ -n "$mask" ] && [ "$mask" != "0" ] || { echo '{"success":false}'; return 1; }
-	if [ "$rat" = 3g ]; then
-		body="goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=${_ZBR_L}&wcdma_band_lock=0x$mask"
-	else
-		body="goformId=SET_NETWORK_BAND_LOCK&lte_band_lock=0x$mask&wcdma_band_lock=${_ZBR_W:-0x000000081}"
-	fi
-	res=$(_zte_post_auth "$_HC_A" "$body" "$_ZBR_P")
-	case "$res" in *success*) echo '{"success":true}' ;; *) echo '{"success":false}'; return 1 ;; esac
-}
-
-zte_setbands() { _zte_setbands_rat lte "$1" "$2"; }
-zte_setbands_3g() { _zte_setbands_rat 3g "$1" "$2"; }
-
-_zte_ucs2_decode() {
-	printf '%s' "$1" | awk '
-		function hv(s,   i, d, v) {
-			v = 0
-			for (i = 1; i <= length(s); i++) {
-				d = index("0123456789abcdef", tolower(substr(s, i, 1))) - 1
-				if (d < 0) return -1
-				v = v * 16 + d
-			}
-			return v
-		}
-		{
-			for (i = 1; i + 3 <= length($0); i += 4) {
-				c = hv(substr($0, i, 4))
-				if (c < 0) { printf "%s", $0; exit }
-				if (c == 0) continue
-				if (c < 128) printf "%c", c
-				else if (c < 2048) printf "%c%c", 192 + int(c / 64), 128 + (c % 64)
-				else printf "%c%c%c", 224 + int(c / 4096), 128 + (int(c / 64) % 64), 128 + (c % 64)
-			}
-		}'
-}
-
-zte_ussd() {
-	local act="$1" code="$2" path a r op field res n f info data dcs uact more
-	path=$(_hl_path "$3")
-	a=$(_addr_for "$path") || { echo '{"error":"no address"}'; return 1; }
-	case "$act" in
-		cancel)
-			_zte_post_auth "$a" "goformId=USSD_PROCESS&USSD_operator=ussd_cancel" "$path" >/dev/null 2>&1
-			echo '{"actionRequired":false,"reply":""}'; return 0 ;;
-		initiate|send) op=ussd_send; field=USSD_send_number ;;
-		respond|reply) op=ussd_reply; field=USSD_reply_number ;;
-		*) echo '{"error":"bad action"}'; return 1 ;;
-	esac
-	[ -n "$code" ] || { echo '{"error":"empty code"}'; return 1; }
-	if [ "$op" = ussd_send ]; then
-		r=$(_zte_get_auth "$a" net_select "$path" net_select)
-		if [ "$(_zj "$r" net_select)" = Only_LTE ]; then
-			echo '{"error":"USSD is blocked in 4G Only mode; switch Network Mode to Auto or 3G first"}'
-			return 1
-		fi
-	fi
-	res=$(_zte_post_auth "$a" "goformId=USSD_PROCESS&USSD_operator=$op&$field=$(_zte_urlenc "$code")&notCallback=true" "$path")
-	case "$res" in *success*) ;; *) echo '{"error":"Modem rejected USSD request"}'; return 1 ;; esac
-	n=0
-	while [ "$n" -lt 30 ]; do
-		sleep 1
-		f=$(_zj "$(_zte_get "$a" "ussd_write_flag&nomd" "$path")" ussd_write_flag)
-		case "$f" in
-			15|"") n=$((n + 1)); continue ;;
-			16)
-				info=$(_zte_get "$a" "ussd_data_info&nomd" "$path")
-				data=$(_zj "$info" ussd_data)
-				dcs=$(_zj "$info" ussd_dcs)
-				uact=$(_zj "$info" ussd_action)
-				if [ "$dcs" != 15 ] && [ -n "$data" ]; then
-					case "$data" in *[!0-9A-Fa-f]*) ;; *) [ $(( ${#data} % 4 )) -eq 0 ] && data=$(_zte_ucs2_decode "$data") ;; esac
-				fi
-				more=false; [ "$uact" = 1 ] && more=true
-				printf '{"actionRequired":%s,"reply":"%s"}\n' "$more" "$(jsafe "$data")"
-				return 0 ;;
-			1) echo '{"error":"No service"}'; return 1 ;;
-			2) echo '{"error":"Network terminated USSD session"}'; return 1 ;;
-			3|4|unknown) echo '{"error":"USSD request timed out"}'; return 1 ;;
-			10) echo '{"error":"Modem asked to retry USSD"}'; return 1 ;;
-			41|99) echo '{"error":"USSD is not supported by network or tariff"}'; return 1 ;;
-			*) echo '{"error":"USSD failed"}'; return 1 ;;
-		esac
-	done
-	echo '{"error":"USSD request timed out"}'
-	return 1
-}
-
-zte_getmode() {
-	_a=$(_addr_for "$1") || return 1
-	_zg_r=$(_zte_get_auth "$_a" net_select "$1" net_select)
-	case "$(_zj "$_zg_r" net_select)" in
-		Only_LTE) echo 4 ;;
-		Only_WCDMA) echo 2 ;;
-		Only_GSM) echo 8 ;;
-		*) echo 1 ;;
-	esac
-}
-
-zte_setmode() {
-	_a=$(_addr_for "$2") || { echo '{"error":"no address"}'; return 1; }
-	_zsr=$(_zte_get_auth "$_a" "net_select,net_priority" "$2" net_select)
-	_zsp=$(_zj "$_zsr" net_priority)
-	if [ -n "$_zsp" ]; then
-		case "$1" in
-			1) _zsm=NETWORK_auto ;;
-			8) _zsm=Only_GSM ;;
-			2) _zsm=Only_WCDMA ;;
-			4) _zsm=Only_LTE ;;
-			*) echo '{"error":"bad mode"}'; return 1 ;;
-		esac
-		_zsb="goformId=SET_BEARER_PREFERENCE&BearerPreference=$_zsm%0A$_zsp"
-	else
-		case "$1" in
-			1) _zsm=WCDMA_AND_LTE ;;
-			8) _zsm=Only_GSM ;;
-			2) _zsm=Only_WCDMA ;;
-			4) _zsm=Only_LTE ;;
-			*) echo '{"error":"bad mode"}'; return 1 ;;
-		esac
-		_zsb="goformId=SET_BEARER_PREFERENCE&BearerPreference=$_zsm"
-	fi
-	if _zte_post_auth "$_a" "$_zsb" "$2" >/dev/null; then
-		echo '{"success":true}'
-	elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ]; then
-		if _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
-			echo '{"success":true}'
-		else
-			echo '{"success":false}'; return 1
-		fi
-	else
-		echo '{"success":false}'; return 1
-	fi
-}
-
 hl_getmode() {
 	case "$(_api_vid "$(_hl_path "$1")")" in 1286:4e31) echo 1; return 0 ;; esac
 	_nm=$(api_get /api/net/net-mode "$1" | xval NetworkMode)
@@ -3411,12 +3212,17 @@ case "$1" in
 		esac ;;
 	mt60bands)   mt60_bands "$2"; exit $? ;;
 	mt60setbands) mt60_setbands "$2" "$3"; exit $? ;;
-	ztebands)      zte_bands "$2" ;;
-	ztesetbands)   zte_setbands "$2" "$3"; exit $? ;;
-	ztebands3g)    zte_bands_3g "$2" ;;
-	ztesetbands3g) zte_setbands_3g "$2" "$3"; exit $? ;;
-	zteussd)       zte_ussd "$2" "$3" "$4"; exit $? ;;
-	zgetmode)    zte_getmode "$2" ;;
+	ztebands|ztesetbands|ztebands3g|ztesetbands3g|zteussd|zgetmode|zsetmode)
+		. "$RES/zte-ext.sh"
+		case "$1" in
+			ztebands)      zte_bands "$2" ;;
+			ztesetbands)   zte_setbands "$2" "$3"; exit $? ;;
+			ztebands3g)    zte_bands_3g "$2" ;;
+			ztesetbands3g) zte_setbands_3g "$2" "$3"; exit $? ;;
+			zteussd)       zte_ussd "$2" "$3" "$4"; exit $? ;;
+			zgetmode)      zte_getmode "$2" ;;
+			zsetmode)      zte_setmode "$2" "$3" ;;
+		esac ;;
 	mtkbands)    mtk_bands_json "$2" ;;
 	mtksetbands) mtk_setbands "$2" "$3" ;;
 	mtkgetmode)  mtk_getmode "$2" ;;
@@ -3425,7 +3231,6 @@ case "$1" in
 	mtksetbands3g) mtk_setbands_rat 3g "$2" "$3" ;;
 	mtksetbands2g) mtk_setbands_rat 2g "$2" "$3" ;;
 	mtksetmode)  mtk_setmode "$2" "$3" ;;
-	zsetmode)    zte_setmode "$2" "$3" ;;
 	setmode)     hl_setmode "$2" "$3" ;;
 	getroaming)  hl_getroaming "$2" ;;
 	setroaming)  hl_setroaming "$2" "$3" ;;
