@@ -40,7 +40,9 @@ curl() {
             esac ;;
         */api/sms/delete-sms*) touch deleted; echo '<response>OK</response>' ;;
         *modem_main_state*) echo '{"modem_main_state":"modem_init_complete","network_type":"LTE","lte_rsrp":"-95","rmcc":"001","rmnc":"01","network_provider":"Example"}' ;;
-        *cmd=net_select*) echo '{"net_select":"Only_LTE"}' ;;
+        *cmd=net_select*) if [ -f zte_auto ]; then echo '{"net_select":"WCDMA_AND_LTE"}'
+                          else echo '{"net_select":"Only_LTE"}'; fi ;;
+        *BearerPreference=WCDMA_AND_LTE*) touch zte_auto; echo '{"result":"success"}' ;;
         *) return 1 ;;
     esac
 }
@@ -118,6 +120,8 @@ class USBTest(unittest.TestCase):
         modes = device.bands('mgmtjson',[])['bands']
         self.assertEqual(modes['currentmode'],'4')
         self.assertTrue(modes['nobandctl'])
+        self.assertEqual(device.bands('setmode', ['1']), 'ok')
+        self.assertEqual(device.bands('getmode', []), '1')
         with self.assertRaises(ValueError):
             device.bands('setall',['lte=1'])
 

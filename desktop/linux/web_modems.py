@@ -59,7 +59,8 @@ def shared_driver():
     start = source.index('_hl_path()')
     end = source.index('\nif [ "$2" = mt60 ]', start)
     helpers = '\n'.join(shell_functions(lib, ('sig_percent', 'opname_brand', 'operator_clean', 'opname_pretty', 'uptime_s')))
-    return (helpers + '\n' + source[start:end]).replace('/usr/share/5gmodem/', '$RES/').replace('/tmp/5gmodem/', './')
+    driver = '\n'.join((helpers, source[start:end], (RES / 'zte-ext.sh').read_text()))
+    return driver.replace('/usr/share/5gmodem/', '$RES/').replace('/tmp/5gmodem/', './')
 
 
 @dataclass(frozen=True)

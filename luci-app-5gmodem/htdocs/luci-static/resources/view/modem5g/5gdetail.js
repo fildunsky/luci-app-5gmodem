@@ -261,23 +261,26 @@ function paintIpRow(kind) {
 	var val = document.getElementById(v4 ? 'modemip' : 'modemip6');
 	if (!row || !val) { return; }
 	var local = _ipLast[kind];
-	if (!local) { row.style.display = 'none'; return; }
-	var st = extip.state(_extScope);
+	// The empty scope belongs to the router's default route, not this modem.
+	var st = _extScope ? extip.state(_extScope) : {};
 	var ext = v4 ? st.ip : st.ip6;
+	if (!local && !ext) { row.style.display = 'none'; return; }
 	var src = v4 ? st.src : st.src6;
 	var country = v4 || st.cc6 == null ? st.cc : st.cc6;
 	var srcTxt = src ? (' (' + src + ')') : '';
 	var same = !!(ext && ext === local);
-	val.classList.toggle('has-ext', !!(ext && !same));
+	val.classList.toggle('has-ext', !!(local && ext && !same));
 	row.style.display = '';
 	// Called twice per poll tick: keep the nodes (and an open tooltip) when nothing changed.
-	if (sameRender(val, [ local, ext || '', country || '', srcTxt ].join('|'))) { return; }
+	if (sameRender(val, [ local || '', ext || '', country || '', srcTxt ].join('|'))) { return; }
 	var extEl = function(tip) {
 		return E('span', { 'class': 'tginfo-extip', 'data-tooltip': tip },
 			extip.withFlag(ext, country));
 	};
 	var kids;
-	if (!ext) {
+	if (!local) {
+		kids = [ extEl(_('External address as seen from the internet%s').format(srcTxt)) ];
+	} else if (!ext) {
 		kids = [ E('span', { 'class': 'tginfo-locip' }, local) ];
 	} else if (same) {
 		kids = [ extEl(_('The address is public: the interface has exactly what the internet sees%s').format(srcTxt)) ];
@@ -292,6 +295,18 @@ function paintIpRow(kind) {
 }
 
 function applyExtIp() { paintIpRow('v4'); paintIpRow('v6'); }
+
+function updateIpRows(json) {
+	var iface = json.iface && json.iface !== '-' ? json.iface : '';
+	if (iface !== _extScope) {
+		if (_extScope) { extip.unwatch(_extScope); }
+		_extScope = iface;
+	}
+	if (_extScope) { extip.watch(_extScope); }
+	_ipLast.v4 = (json.ipaddr  && json.ipaddr  != '-') ? json.ipaddr  : '';
+	_ipLast.v6 = (json.ipaddr6 && json.ipaddr6 != '-') ? json.ipaddr6 : '';
+	applyExtIp();
+}
 
 function SIMdata(data) {
 	var sdata = {};
@@ -2308,17 +2323,7 @@ function applyMetrics(json) {
 						}
 					}
 
-					if (json.iface) {
-						if (json.iface !== _extScope) {
-							extip.unwatch(_extScope);
-							_extScope = json.iface;
-						}
-						extip.watch(_extScope);
-					}
-					_ipLast.v4 = (json.ipaddr  && json.ipaddr  != '-') ? json.ipaddr  : '';
-					_ipLast.v6 = (json.ipaddr6 && json.ipaddr6 != '-') ? json.ipaddr6 : '';
-					paintIpRow('v4');
-					paintIpRow('v6');
+					updateIpRows(json);
 
 					if (document.getElementById('modem')) {
 						var view = document.getElementById("modem");

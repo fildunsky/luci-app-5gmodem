@@ -494,7 +494,7 @@ return view.extend({
 					if (self.ussdSessionActive) { ex.waiting(); }
 					return;
 				}
-				if (st.native === 'openstick' || st.native === 'linux') {
+				if (st.native === 'openstick' || st.native === 'linux' || st.native === 'zte') {
 					ex.answer(self.formatReply('', { stdout: body, stderr: decB64(st.err) }));
 					self.setSession(st.continue === true);
 					if (self.ussdSessionActive) { ex.waiting(); }
@@ -642,7 +642,7 @@ return view.extend({
 	ussdTransport: function() {
 		var amp = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 		var ams = 'm_' + amp.replace(/[^A-Za-z0-9]/g, '_');
-		if (this._linuxNative || mutil.isOpenStick(uci, ams) || (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004'))
+		if (this._zteNative === ams || this._linuxNative || mutil.isOpenStick(uci, ams) || (amp === 'mt60' && uci.get('5gmodem', ams, 'vidpid') === '0e8d:2004'))
 			return { native: true, section: ams };
 		var port = uci.get('5gmodem', ams, 'ussd_port') || uci.get('5gmodem', 'sms', 'ussdport');
 		var mm = uci.get('5gmodem', 'sms', 'ussd_via_mm') == '1';
@@ -833,7 +833,7 @@ return view.extend({
 		var unavailable = L.env && L.env.standalone && String(st.supported) !== '1';
 		var noAtPort = notSupported && st.reason === 'no_at_port';
 		var smsOnly = !notSupported && (String(st.sms_only) === '1');
-		var csfb = !(L.env && L.env.standalone) && !notSupported && !smsOnly && /^(LTE|5G)/i.test(rat);
+		var csfb = !tp.native && !(L.env && L.env.standalone) && !notSupported && !smsOnly && /^(LTE|5G)/i.test(rat);
 		var via3g = (uci.get('5gmodem', tp.section, 'ussd_3g') == '1');
 
 		var kind = 'ok', pillText = _('USSD works'), main = _('Ready to send USSD codes'), loc = '', isub = rat, alert = '';
@@ -863,6 +863,7 @@ return view.extend({
 		}
 
 		var badge = tp.mm ? 'ModemManager' : ('sms_tool' + (tp.port ? ' · ' + tp.port : ''));
+		if (st.native === 'zte') { badge = 'ZTE Web'; }
 		var ico = E('div', { 'class': 'tginfo-signal tg-ussd-ico' + (kind === 'warn' ? ' warn' : '') });
 		ico.innerHTML = svg('hash', 36);
 		ico.appendChild(E('medium', {}, isub || 'USSD'));
@@ -917,6 +918,7 @@ return view.extend({
 			} catch (e) { return {}; }
 		})();
 		this._linuxNative = !!(L.env && L.env.standalone && st.linux_native);
+		this._zteNative = st.native === 'zte' ? 'm_' + (uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '').replace(/[^A-Za-z0-9]/g, '_') : null;
 		var tp = this.ussdTransport();
 		var hd = this.renderHead(st, tp);
 		if (hd.unavailable) { return E('div', { 'class': 'tg-ussd' }, [ hd.head ]); }

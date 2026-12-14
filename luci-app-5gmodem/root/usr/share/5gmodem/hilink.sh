@@ -289,9 +289,25 @@ _web_set() {
 _zte_pass() { _web_pass "$1"; }
 
 _zte_b64() {
-	if command -v base64 >/dev/null 2>&1; then printf '%s' "$1" | base64 | tr -d '\n'; return; fi
-	if command -v openssl >/dev/null 2>&1; then printf '%s' "$1" | openssl base64 | tr -d '\n'; return; fi
-	printf '%s' "$1"
+	if command -v base64 >/dev/null 2>&1; then
+		printf '%s' "$1" | base64 | tr -d '\n'
+		return
+	fi
+	if command -v openssl >/dev/null 2>&1; then
+		printf '%s' "$1" | openssl base64 | tr -d '\n'
+		return
+	fi
+	printf '%s' "$1" | hexdump -v -e '/1 "%u\n"' | awk '
+		BEGIN { t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" }
+		{ b[n++] = $1 }
+		END {
+			for (i = 0; i < n; i += 3) {
+				x = b[i] * 65536 + (i + 1 < n ? b[i + 1] : 0) * 256 + (i + 2 < n ? b[i + 2] : 0)
+				o = o substr(t, int(x / 262144) % 64 + 1, 1) substr(t, int(x / 4096) % 64 + 1, 1)
+				o = o (i + 1 < n ? substr(t, int(x / 64) % 64 + 1, 1) : "=") (i + 2 < n ? substr(t, x % 64 + 1, 1) : "=")
+			}
+			printf "%s", o
+		}'
 }
 
 _zte_login_secret() {
@@ -328,8 +344,12 @@ _zte_login() {
 		return 1
 	fi
 	_zl_src=$(_hl_src "$1" "$2")
-	_zl_secret=$(_zte_login_secret "$1" "$2") || return 1
 	_zl_jar="$CACHE_DIR/ztejar_$(_sk "$1" "$2")"
+	if [ -f "$_zl_f.b64" ]; then
+		_zl_secret="base64:$(_zte_b64 "$(_zte_pass "$2")" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g')"
+	else
+		_zl_secret=$(_zte_login_secret "$1" "$2") || return 1
+	fi
 	_zl_h=$(curl -s -i --max-time 8 ${_zl_src:+--interface "$_zl_src"} -A "$UA" \
 		-b "$_zl_jar" -c "$_zl_jar" \
 		-H "Referer: http://$1/index.html" \
@@ -338,19 +358,19 @@ _zte_login() {
 		-d "isTest=false&goformId=LOGIN&password=${_zl_secret#*:}" \
 		"http://$1/$(_zte_setpath "$1" "$2")" 2>/dev/null)
 	_zl_t=$(printf '%s' "$_zl_h" | sed -n 's/.*[Ss]et-[Cc]ookie: *stok=\([^;[:space:]]*\).*/\1/p' | head -1)
-	_zl_result=$(printf '%s' "$_zl_h" | sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tail -1)
+	_zl_res=$(printf '%s' "$_zl_h" | sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tail -1)
 	if [ -z "$_zl_t" ]; then
-		case "$_zl_result" in 0|4) _zl_t="-" ;; esac
+		case "$_zl_res" in 0|4) _zl_t="-" ;; esac
 	fi
-	case "$_zl_result" in ''|0|4) : ;; *) _zl_t="" ;; esac
+	case "$_zl_res" in ''|0|4) : ;; *) _zl_t="" ;; esac
 	# no HTTP answer at all (stick rebooting, web server stuck) is not a wrong password:
 	# no 15-minute back-off, or the levels would stay hidden long after the stick is back
 	[ -n "$_zl_t" ] || [ -n "$_zl_h" ] || return 1
 	if [ -n "$_zl_t" ]; then
 		rm -f "$_zl_bad"
 		case "$_zl_secret" in
-			sha256:*) : > "$_zl_f.sha256" ;;
-			*) rm -f "$_zl_f.sha256" ;;
+			sha256:*) rm -f "$_zl_f.b64"; : > "$_zl_f.sha256" ;;
+			*) rm -f "$_zl_f.sha256"; : > "$_zl_f.b64" ;;
 		esac
 		printf '%s' "$_zl_t" > "$_zl_f"
 		printf '%s' "$_zl_t"
@@ -429,7 +449,10 @@ _zte_set() {
 		goformId=LOGIN\&*) : ;;
 		*)
 			if [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").sha256" ]; then
-				_zs_ad=$(_zte_ad "$1" "$4") || return 1
+				# Distinguish an expired session before POST from a lost reply.
+				_zs_ad=$(_zte_ad "$1" "$4") || return 125
+				_zs_body="$_zs_body&AD=$_zs_ad"
+			elif [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").b64" ] && _zs_ad=$(_zte_ad "$1" "$4" 2>/dev/null); then
 				_zs_body="$_zs_body&AD=$_zs_ad"
 			fi ;;
 	esac
@@ -1022,10 +1045,28 @@ zte_metrics_json() {
 	_zm_signal="$(_zj "$_r" lte_rsrp)$(_zj "$_r" rssi)"
 	[ -z "$_z_mt60" ] || _zm_signal="$_zm_signal$(_zj "$_r" rsrp)"
 	case "$_zm_signal" in
-		'') if _zte_login "$_a" "$_HLP" >/dev/null 2>&1; then
-			_r2=$(_zte_get "$_a" "$_zm_cmd" "$_HLP")
-			case "$_r2" in *'"modem_main_state"'*|*'"ppp_status"'*) _r="$_r2" ;; esac
-		   fi ;;
+		'')
+			rm -f "$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
+			_zm_ok=0
+			if _zte_login "$_a" "$_HLP" >/dev/null 2>&1; then
+				_zm_ok=1
+			else
+				_zm_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
+				if [ ! -f "$_zm_tokf.sha256" ] && [ ! -f "$_zm_tokf.b64" ] && [ -n "$(_zj "$_r" wa_inner_version)" ]; then
+					_zm_src=$(_hl_src "$_a" "$_HLP")
+					_zm_cfg=$(curl -s --max-time 3 ${_zm_src:+--interface "$_zm_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
+					case "$_zm_cfg" in
+						*PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*)
+							rm -f "$_zm_tokf.fail"
+							: > "$_zm_tokf.b64"
+							_zte_login "$_a" "$_HLP" >/dev/null 2>&1 && _zm_ok=1 ;;
+					esac
+				fi
+			fi
+			if [ "$_zm_ok" = 1 ]; then
+				_r2=$(_zte_get "$_a" "$_zm_cmd" "$_HLP")
+				case "$_r2" in *'"modem_main_state"'*|*'"ppp_status"'*) _r="$_r2" ;; esac
+			fi ;;
 	esac
 	_model="ZTE"
 	case "$(_vidpid_for "$_HLP")" in 19d2:*|"") ;; *) _model="" ;; esac
@@ -1207,6 +1248,14 @@ ZX_EOF
 					[ "$_pps" = ppp_connected ] && _wanip=$(zx_wanip "$_HLP") ;;
 				esac
 			fi
+		fi ;;
+	esac
+	case "$_wanip" in ''|0.0.0.0)
+		if [ "$_pps" = ppp_connected ]; then
+			case "$_HC_S" in
+				*.*.*.*) _wanip="$_HC_S" ;;
+				*) [ -n "$_HC_D" ] && _wanip=$(ip -4 addr show dev "$_HC_D" 2>/dev/null | sed -n 's|.*inet \([0-9.]*\)/.*|\1|p' | head -1) ;;
+			esac
 		fi ;;
 	esac
 	_reg=0
@@ -1895,8 +1944,8 @@ zte_sms_send() {
 	_zte_login "$_zd_a" "$_zd_p" >/dev/null 2>&1
 	_zd_n=$(printf '%s' "$1" | sed 's/+/%2B/g')
 	_zd_b=$(_zte_ucs2hex "$2")
-	_zd_r=$(_zte_set "$_zd_a" \
-		"goformId=SEND_SMS&notCallback=true&Number=$_zd_n&sms_time=$(_zte_smstime)&MessageBody=$_zd_b&ID=-1&encode_type=UNICODE" "" "$_zd_p")
+	_zd_r=$(_zte_post_auth "$_zd_a" \
+		"goformId=SEND_SMS&notCallback=true&Number=$_zd_n&sms_time=$(_zte_smstime)&MessageBody=$_zd_b&ID=-1&encode_type=UNICODE" "$_zd_p")
 	case "$_zd_r" in
 		*success*) echo '{"success":true}' ;;
 		*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_zd_r" result)" ;;
@@ -1908,7 +1957,7 @@ zte_sms_delete() {
 	_zx_a=$(_addr_for "$_zx_p") || { echo '{"success":false}'; return 1; }
 	_zte_login "$_zx_a" "$_zx_p" >/dev/null 2>&1
 	# $1: one id or a list "1;2;3", as the stick's own page sends it
-	_zx_r=$(_zte_set "$_zx_a" "goformId=DELETE_SMS&msg_id=$1;&notCallback=true" "" "$_zx_p")
+	_zx_r=$(_zte_post_auth "$_zx_a" "goformId=DELETE_SMS&msg_id=$1;&notCallback=true" "$_zx_p")
 	case "$_zx_r" in
 		*success*) ;;
 		*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_zx_r" result)"; return 1 ;;
@@ -2389,9 +2438,21 @@ $_zlj_p"
 }
 
 _zte_post_auth() {
+	local status=0
 	_zpa_j="$CACHE_DIR/ztejar_$(_sk "$1" "$3")"
-	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3")
+	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3") || status=$?
 	case "$_zpa_r" in *'"success"'*) printf '%s' "$_zpa_r"; return 0 ;; esac
+	# A modem may already have sent the message or advanced the dialogue.
+	# Only retry if the request never went out or was explicitly denied.
+	case "$2" in
+		goformId=SEND_SMS\&*|goformId=DELETE_SMS\&*|goformId=USSD_PROCESS\&*)
+			if [ "$status" != 125 ]; then
+				case "$(_zj "$_zpa_r" result)" in
+					unauthorized|not_login) ;;
+					*) printf '%s' "$_zpa_r"; return 1 ;;
+				esac
+			fi ;;
+	esac
 	_zpa_jt=0; [ -z "$_zpa_r" ] && _zpa_jt=1
 	_zte_login_jar "$1" "$3" "$_zpa_jt" || return 1
 	_zpa_r=$(_zte_set "$1" "$2" "$_zpa_j" "$3")
@@ -2791,33 +2852,6 @@ zx_battery() {
 	printf '%s' "$_zb_o"
 }
 
-zte_getmode() {
-	_a=$(_addr_for "$1") || return 1
-	case "$(_zj "$(_zte_get "$_a" net_select "$1")" net_select)" in
-		Only_LTE) echo 4 ;;
-		Only_WCDMA) echo 2 ;;
-		Only_GSM) echo 8 ;;
-		*) echo 1 ;;
-	esac
-}
-
-zte_setmode() {
-	case "$1" in
-		1) _zsm=NETWORK_auto ;;
-		8) _zsm=Only_GSM ;;
-		2) _zsm=Only_WCDMA ;;
-		4) _zsm=Only_LTE ;;
-		*) echo '{"error":"bad mode"}'; return 1 ;;
-	esac
-	_a=$(_addr_for "$2") || { echo '{"error":"no address"}'; return 1; }
-	_zsp=$(_zj "$(_zte_get "$_a" net_priority "$2")" net_priority)
-	if _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=$_zsm%0A${_zsp:-LTE_preferred}" "$2" >/dev/null; then
-		echo '{"success":true}'
-	else
-		echo '{"success":false}'
-	fi
-}
-
 hl_getmode() {
 	case "$(_api_vid "$(_hl_path "$1")")" in 1286:4e31) echo 1; return 0 ;; esac
 	_nm=$(api_get /api/net/net-mode "$1" | xval NetworkMode)
@@ -3074,7 +3108,14 @@ case "$1" in
 		esac
 		_r=$(_zte_get "$_a" modem_main_state "$2")
 		case "$_r" in
-			*'"modem_main_state"'*) printf '{"hilink":1,"addr":"%s","classify":"zte"}\n' "$_a"; exit 0 ;;
+			*'"modem_main_state"'*)
+				_zp_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$2")"
+				if [ ! -f "$_zp_tokf.sha256" ] && [ ! -f "$_zp_tokf.b64" ]; then
+					_zp_src=$(_hl_src "$_a" "$2")
+					_zp_cfg=$(curl -s --max-time 3 ${_zp_src:+--interface "$_zp_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
+					case "$_zp_cfg" in *PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*) : > "$_zp_tokf.b64" ;; esac
+				fi
+				printf '{"hilink":1,"addr":"%s","classify":"zte"}\n' "$_a"; exit 0 ;;
 		esac
 		case "$(_yota_get "$_a" "$2")" in
 			*InterfaceType*=*) printf '{"hilink":1,"addr":"%s","classify":"yota"}\n' "$_a" ;;
@@ -3184,7 +3225,17 @@ case "$1" in
 		esac ;;
 	mt60bands)   mt60_bands "$2"; exit $? ;;
 	mt60setbands) mt60_setbands "$2" "$3"; exit $? ;;
-	zgetmode)    zte_getmode "$2" ;;
+	ztebands|ztesetbands|ztebands3g|ztesetbands3g|zteussd|zgetmode|zsetmode)
+		. "$RES/zte-ext.sh"
+		case "$1" in
+			ztebands)      zte_bands "$2" ;;
+			ztesetbands)   zte_setbands "$2" "$3"; exit $? ;;
+			ztebands3g)    zte_bands_3g "$2" ;;
+			ztesetbands3g) zte_setbands_3g "$2" "$3"; exit $? ;;
+			zteussd)       zte_ussd "$2" "$3" "$4"; exit $? ;;
+			zgetmode)      zte_getmode "$2" ;;
+			zsetmode)      zte_setmode "$2" "$3" ;;
+		esac ;;
 	mtkbands)    mtk_bands_json "$2" ;;
 	mtksetbands) mtk_setbands "$2" "$3" ;;
 	mtkgetmode)  mtk_getmode "$2" ;;
@@ -3193,7 +3244,6 @@ case "$1" in
 	mtksetbands3g) mtk_setbands_rat 3g "$2" "$3" ;;
 	mtksetbands2g) mtk_setbands_rat 2g "$2" "$3" ;;
 	mtksetmode)  mtk_setmode "$2" "$3" ;;
-	zsetmode)    zte_setmode "$2" "$3" ;;
 	setmode)     hl_setmode "$2" "$3" ;;
 	getroaming)  hl_getroaming "$2" ;;
 	setroaming)  hl_setroaming "$2" "$3" ;;

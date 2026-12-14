@@ -50,7 +50,7 @@ def stage_profiles(target):
         copytree(RES / name, target / name, dirs_exist_ok=True)
     for name in ('5gmodem.sh', 'bands.sh', 'lib.sh', 'lte-earfcn.tsv', 'apn.list', 'providers.tsv',
                  'iscompal.sh', 'android-probe.sh', 'android-cells.dex', 'gps.sh',
-                 'hilink.sh', 'listmodems.sh', 'mccmnc.dat'):
+                 'hilink.sh', 'zte-ext.sh', 'listmodems.sh', 'mccmnc.dat'):
         copy2(RES / name, target / name)
     for parser in RES.glob('*.awk'):
         copy2(parser, target / parser.name)
