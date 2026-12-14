@@ -10,7 +10,7 @@ from subprocess import run, CalledProcessError
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-from connection import NetworkError, check_settings
+from connection import NetworkError, check_settings, network_options
 from direct_link import Device, run_owner
 
 STORE = Path('/etc/5gmodem-direct')
@@ -62,8 +62,8 @@ def supervise(key):
     if uid != config['uid']:
         raise ValueError('Учётная запись изменилась.')
 
-    def save(enabled, apn, metric):
-        write(path, dict(config, enabled=enabled, apn=apn, metric=metric))
+    def save(enabled, apn, metric, options):
+        write(path, dict(config, enabled=enabled, apn=apn, metric=metric, **options))
 
     previous = None
     while True:
@@ -74,7 +74,10 @@ def supervise(key):
                     run_owner(device, uid, observe=True)
                     return
                 # The lease refuses active bearers, PIN locks and mismatched ports.
-                initial = (config['enabled'], check_settings(config['apn'], config['metric']), config['metric'])
+                options = network_options([config.get('ip_type', 'ipv4'), '1' if config['use_dns'] else '0',
+                                           '1' if config.get('allow_roaming') is True else '0'],
+                                          device.protocol == 'mbim')
+                initial = (config['enabled'], check_settings(config['apn'], config['metric']), config['metric'], options)
                 run_owner(device, uid, borrow=True, use_dns=config['use_dns'], initial=initial, save=save)
                 return
             except (NetworkError, OSError) as exc:

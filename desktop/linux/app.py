@@ -20,7 +20,7 @@ from gi.repository import Gio, GLib, Gtk, WebKit2
 from features import Features
 from gps_widgets import GpsWidgets
 from luci_adapter import LuCIAdapter, modem_path
-from luci_host import EMBEDDED, LuCIHost, VIEW_ROOT, checkout, webkit_icon_style
+from luci_host import EMBEDDED, LuCIHost, VIEW_ROOT, checkout, webkit_icon_style, webkit_reports
 from maps import Maps
 from native_pages import NativePages
 from modem import LinuxProvider, snapshot
@@ -194,6 +194,7 @@ class Desktop(Gtk.Application):
             bridge.register_script_message_handler("desktopError")
             bridge.connect("script-message-received::desktopError", self.page_error)
             self.web = WebKit2.WebView.new_with_user_content_manager(bridge)
+            webkit_reports(self.web, self.host.origin + self.host.prefix + "/cgi-bin/luci" + VIEW_ROOT.rstrip("/"))
             self.web.connect("decide-policy", self.navigation_policy)
             self.web.connect("load-changed", self.page_loaded)
             layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -311,6 +312,9 @@ class Desktop(Gtk.Application):
             action = decision.get_navigation_action()
             uri = action.get_request().get_uri()
             base = self.host.origin + self.host.prefix + "/cgi-bin/luci" + VIEW_ROOT
+            if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION and uri.startswith("blob:" + self.host.origin + "/"):
+                decision.download()
+                return True
             if uri.startswith(base) and kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
                 page = urlsplit(uri).path.rsplit("/", 1)[-1]
                 if page == self.active_page and page in EMBEDDED:

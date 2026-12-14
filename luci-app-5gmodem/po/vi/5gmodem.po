@@ -7824,8 +7824,8 @@ msgstr "Khóa đã lưu (chưa xác nhận): %s"
 msgid "Sign in to the USB modem"
 msgstr "Đăng nhập vào modem USB"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "Tải xuống số liệu modem, danh sách thiết bị USB và cổng. Không bao gồm SMS hay mật khẩu."
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "Kiểm tra modem, USB, định tuyến, DNS và kết nối. Báo cáo gồm các sự kiện hệ thống gần đây, không chứa SMS hoặc mật khẩu."
 
 msgid "Hide the network and cell identifiers"
 msgstr "Ẩn mã mạng và mã ô"

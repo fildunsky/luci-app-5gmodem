@@ -138,6 +138,7 @@ class Website:
         directory = desktop.features.directory if desktop else Path("/var/lib/5gmodem-web")
         self.widgets = Widgets(directory / "widgets.json", not desktop)
         self.telemetry = WebTelemetry(directory)
+        self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
         self.access = Access(directory / 'access') if desktop else None
 

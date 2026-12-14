@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 import direct_client
 from connection import NetworkError
 from direct_link import Device, Owner, Link, serve
-from direct_radio import Radio, ipv4, measurements, registration
+from direct_radio import Radio, ipv4, mbim_ipv6, measurements, registration
 from features import Features
 from luci_adapter import LuCIAdapter, metrics, modem_path
 from modem import BEARER, MODEM, ModemLease, SIM_MISSING
@@ -67,6 +67,27 @@ class Fake:
 
 
 class TemporaryOwner(unittest.TestCase):
+    def test_mbim_ipv6_fields_are_separate_and_optional(self):
+        self.assertIsNone(mbim_ipv6(NET.split('IPv6')[0]))
+        for invalid in ('::/64', '::1/128', 'ff02::1/64', 'fe80::2%wwan8/64', '192.0.2.1/24'):
+            self.assertIsNone(mbim_ipv6(NET.replace('2001:db8::1/64', invalid)))
+        self.assertEqual(mbim_ipv6(NET + "\n    Gateway: 'fe80::1'\n    DNS [0]: '2001:db8::53'\n"),
+                         ('2001:db8::1/64', 'fe80::1', ['2001:db8::53']))
+
+    def test_optional_ipv6_rollback_preserves_ipv4(self):
+        def execute(*args):
+            if args[:4] == ('ip', '-6', 'route', 'add'):
+                raise NetworkError('rejected')
+            return ''
+        calls = Mock(side_effect=execute)
+        link = Link(Fake(), calls, use_dns=False)
+        self.assertIn('IPv6', link.start(EXPECTED, 900, mbim_ipv6(NET)))
+        self.assertEqual(calls.call_args.args, ('ip', '-6', 'address', 'del', '2001:db8::1/64', 'dev', 'wwan9'))
+        self.assertEqual(len(link.undo), 3)
+        self.assertIsNotNone(link.started)
+        link.stop()
+        self.assertFalse(any(c.args[0] == 'resolvectl' for c in calls.call_args_list))
+
     def setUp(self):
         self.dev = Device.__new__(Device)
         self.dev.port, self.dev.nic, self.dev.parent = 'cdc-wdm9', 'wwan9', Path('/fake/usb')
@@ -335,12 +356,69 @@ class Cycle(unittest.TestCase):
             '--query-packet-service-state': "Packet service state: 'attached'",
             '--query-connection-state=0': f"Activation state: '{self.state}'",
             '--connect=access-string=example,ip-type=ipv4': "Activation state: 'activated'",
+            '--connect=access-string=example,ip-type=ipv4v6': "Activation state: 'activated'",
             '--query-ip-configuration=0': NET, '--disconnect=0': '',
         }[operation]
 
     def connect(self):
         self.owner.request('connect', self.dev.id, ['example', '500'])
         self.owner.poll()
+
+    def test_dual_stack_over_mbim_with_dns_disabled(self):
+        self.owner.save = Mock()
+        self.owner.request('connect', self.dev.id, ['example', '900', 'ipv4v6', '0', '0'])
+        self.owner.poll()
+        self.assertIn('--connect=access-string=example,ip-type=ipv4v6', self.commands)
+        self.assertIn('ipv4v6', self.owner.sample['direct']['ip_types'])
+        self.assertEqual(self.owner.save.call_args.args[3], dict(ip_type='ipv4v6', use_dns=False, allow_roaming=False))
+        with patch('direct_link.interface_network', return_value={'ipv4':'192.0.2.10', 'ipv6':'2001:db8::1'}):
+            self.owner.poll()
+            self.assertEqual(metrics(self.owner.sample, 0)['ipaddr6'], '2001:db8::1')
+        self.owner.request('disconnect', self.dev.id, [])
+        self.owner.poll()
+        self.assertEqual(self.owner.sample['direct']['ip_type'], 'ipv4v6')
+        cmds = [c.args for c in self.owner.link.execute.call_args_list]
+        for act in ('add', 'del'):
+            self.assertIn(('ip','-6','route',act,'default','dev','wwan9','metric','900'), cmds)
+        self.assertFalse(any(cmd[0] == 'resolvectl' for cmd in cmds))
+
+    def test_late_ipv6_never_redials_ipv4(self):
+        def delay(*args, **kw):
+            if args[-1] == '--query-ip-configuration=0':
+                return NET.partition('IPv6')[0]
+            return self.cli(*args, **kw)
+        self.owner.radio.execute = delay
+        self.owner.request('connect', self.dev.id, ['example', '900', 'ipv4v6', '0', '0'])
+        self.owner.poll()
+        self.assertEqual(self.owner.sample['state'], 'connected')
+        self.assertIn('IPv6', self.owner.sample['direct']['notice'])
+        self.owner.radio.execute = self.cli
+        self.owner.ipv6_retries = [0]
+        self.owner.poll()
+        self.assertFalse(self.owner.ipv6_retries)
+        self.assertNotIn('--disconnect=0', self.commands)
+        self.assertEqual(sum(name.startswith('--connect=') for name in self.commands), 1)
+        self.assertEqual(self.owner.link.execute.call_args.args[:4], ('ip', '-6', 'route', 'add'))
+
+    def test_dual_rejection_retries_only_on_idle_session(self):
+        def reject(*args, **kw):
+            if args[-1].endswith('=ipv4v6'):
+                raise NetworkError('refused')
+            return self.cli(*args, **kw)
+        self.owner.radio.execute = reject
+        self.owner.request('connect', self.dev.id, ['example','900','ipv4v6','0','0'])
+        self.owner.poll()
+        self.assertEqual(self.owner.sample['state'], 'connected')
+        self.assertIn('--connect=access-string=example,ip-type=ipv4', self.commands)
+        self.assertNotIn('--disconnect=0', self.commands)
+
+    def test_validates_extended_dial_options(self):
+        for args in (['ipv6','0','0'], ['ipv4v6','yes','0'], ['ipv4v6','1','-1']):
+            with self.assertRaises(NetworkError):
+                self.owner.request('connect', self.dev.id, ['example','900',*args])
+        self.dev.protocol = 'qmi'
+        with self.assertRaises(NetworkError):
+            self.owner.request('connect', self.dev.id, ['example','900','ipv4v6','0','0'])
 
     def test_mbim_sim_details_follow_the_ready_report(self):
         def view():

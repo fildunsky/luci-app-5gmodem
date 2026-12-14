@@ -7824,8 +7824,8 @@ msgstr "Penguncian tersimpan (belum dikonfirmasi): %s"
 msgid "Sign in to the USB modem"
 msgstr "Masuk ke panel modem USB"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "Mengunduh laporan pengukuran modem, perangkat USB, dan port. SMS dan kata sandi tidak disertakan."
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "Memeriksa modem, USB, rute, DNS, dan konektivitas. Menyertakan peristiwa sistem terbaru tanpa SMS atau kata sandi."
 
 msgid "Hide the network and cell identifiers"
 msgstr "Sembunyikan ID jaringan dan sel"

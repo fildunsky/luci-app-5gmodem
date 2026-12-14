@@ -74,8 +74,8 @@
 .netpribar .netpri-btn {
 	padding: .35em 1em; border-radius: 6px; cursor: pointer; font-weight: 600;
 	display: flex; flex-direction: column; align-items: flex-start; text-align: left;
-	line-height: 1.15;
-	gap: 0;
+	box-sizing: border-box; max-width: 100%; line-height: 1.2;
+	gap: 1px;
 }
 [data-page^="admin-modem-5gmodem"] .cbi-dropdown > ul.dropdown {
   max-height: min(50vh, 26em) !important;
@@ -246,10 +246,27 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 	cursor: pointer; opacity: .55; margin-right: .5em; font-weight: 400;
 }
 .netpribar .netpribar-title .netpri-gear:hover { opacity: 1; }
-.netpribar .netpri-btn .netpri-name { display: flex; align-items: center; gap: .35em; }
+.netpribar .netpri-btn .netpri-name {
+	--tg-icon-size: 16px;
+	display: flex; align-items: center; gap: .35em;
+	min-height: max(1.35em, var(--tg-icon-size)); flex: none;
+	min-width: 0; max-width: 100%; box-sizing: border-box; white-space: nowrap;
+}
+.netpribar .netpri-btn .netpri-name:not(.netpri-st-speed) > span:last-child,
+.netpribar .netpri-btn > .netpri-sub,
+.netpribar .netpri-btn > .netpri-ip {
+	min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.netpribar .netpri-name > .netpri-ic,
+.netpribar .netpri-name > .netpri-pingico,
+.netpribar .netpri-name > .netpri-pingbadge,
+.netpribar .netpri-name > .netpri-ssclash-ic,
+.netpribar .netpri-st-speed .netpri-st-arrow {
+	box-sizing: border-box; align-self: center; flex: none;
+	padding: 0; margin: 0; object-fit: contain; vertical-align: middle;
+}
 .netpribar .netpri-btn .netpri-ic {
-  --tg-icon-size: 16px;
-  display: block; width: var(--tg-icon-size); height: var(--tg-icon-size); flex: 0 0 auto; border-radius: 4px;
+  display: block; width: var(--tg-icon-size, 16px); height: var(--tg-icon-size, 16px); flex: 0 0 auto; border-radius: 4px;
 }
 .netpribar .netpri-btn .netpri-ip { font-size: .78em; font-weight: 400; opacity: .75; font-variant-numeric: tabular-nums; }
 .netpribar .netpri-btn .netpri-ip.empty { opacity: .4; }
@@ -257,8 +274,25 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 	border-left: 3px solid var(--tg-accent) !important;
 }
 .netpribar .netpri-btn.netpri-st { align-items: flex-end; text-align: right; }
-.netpribar .netpri-st .netpri-st-speed { display: flex; align-items: center; gap: .15em; }
-.netpribar .netpri-st .netpri-st-arrow { display: block; width: 11px; height: 11px; flex: 0 0 auto; opacity: .85; }
+.netpribar .netpri-st .netpri-st-speed { flex-wrap: wrap; gap: 0 .15em; }
+.netpribar .netpri-st .netpri-st-pair { display: inline-flex; align-items: center; flex: none; gap: .2em; }
+.netpribar .netpri-st .netpri-st-arrow { display: block; width: 1em; height: 1em; opacity: .85; }
+/* Match the visible capitals and digits, keeping room for accents and descenders
+   inside truncated labels. The icon size is independent of the label width. */
+@supports (text-box: trim-both cap alphabetic) {
+	.netpribar .netpri-btn .netpri-name:not(.netpri-st-speed) > span:last-child,
+	.netpribar .netpri-st .netpri-st-num,
+	.netpribar .netpri-st .netpri-st-unit {
+		text-box: trim-both cap alphabetic; padding-block: .3em;
+	}
+}
+@supports not (text-box: trim-both cap alphabetic) {
+	.netpribar .netpri-name > .netpri-ic,
+	.netpribar .netpri-name > .netpri-pingico,
+	.netpribar .netpri-name > .netpri-pingbadge,
+	.netpribar .netpri-name > .netpri-ssclash-ic,
+	.netpribar .netpri-st-speed .netpri-st-arrow { position: relative; top: -.08em; }
+}
 .netpribar .netpri-st .netpri-st-unit { font-size: .72em; font-weight: 400; opacity: .7; margin-left: .3em; }
 .netpribar .netpri-st { position: relative; overflow: hidden; transition: border-color .3s ease; }
 .netpribar .netpri-st.st-dl { --st-c: #2ea043; }
@@ -320,7 +354,7 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 .netpribar .netpri-st .netpri-st-num { font-variant-numeric: tabular-nums; }
 .netpribar .netpri-st .netpri-st-num.dim { opacity: .35; }
 .netpribar .netpri-st .netpri-st-icon { display: block; width: 14px; height: 14px; flex: 0 0 auto; }
-.netpribar .netpri-ssclash .netpri-ssclash-ic {
+.netpribar .netpri-name > .netpri-ssclash-ic {
 	display: inline-flex; align-items: center; justify-content: center;
 	flex: 0 0 auto; width: 16px; height: 16px;
 	border-radius: 4px;
@@ -328,7 +362,7 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 	border: 1px solid #565a5d;
 	color: #e8eef2;
 }
-.netpribar .netpri-ssclash .netpri-ssclash-ic svg { display: block; width: 11px; height: 11px; }
+.netpribar .netpri-name > .netpri-ssclash-ic svg { display: block; width: 11px; height: 11px; }
 .netpri-svcdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%;
 	margin-left: .4em; flex: 0 0 auto; vertical-align: middle;
 	transition: background .3s, box-shadow .3s; }
@@ -344,7 +378,8 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 .netpribar .netpri-status .netpri-pingbadge.custom { background: transparent; font-size: 15px; }
 .netpribar .netpri-status .netpri-pingico { display: inline-flex; align-items: center;
 	justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; }
-.netpribar .netpri-status .netpri-pingico svg { display: block; width: 16px; height: 16px; }
+.netpribar .netpri-name .netpri-pingico svg,
+.netpribar .netpri-name .netpri-pingico img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .netpri-svcdot.unknown { background: rgba(127,127,127,.55); box-shadow: none; }
 @media (max-width: 680px) {
 	.netpribar .netpri-row > .netpri-btn { flex: 1 1 auto; min-width: 7.5em; }
@@ -808,7 +843,15 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
   gap: .2em;
   white-space: nowrap;
 }
-.tg-conn-stat svg { flex: none; }
+.tg-conn-stat > svg { display: block; flex: none; }
+/* Centre icons on the digits, keeping the height of the surrounding rows. */
+@supports (text-box: trim-both cap alphabetic) {
+  .tg-conn-stat { min-height: 1lh; }
+  .tg-conn-stat > span { text-box: trim-both cap alphabetic; }
+}
+@supports not (text-box: trim-both cap alphabetic) {
+  .tg-conn-stat > svg { position: relative; top: -.08em; }
+}
 .tg-conn-clock { padding-right: .45em; border-right: 1px solid rgba(128,128,128,.4); }
 .tginfo-info .tginfo-band.btn {
   padding: .06em .45em !important;
@@ -2572,7 +2615,8 @@ html.tg-theme-cyberpunk .tginfo-simslot .cbi-button.tg-slot-empty {
   body.tg-mv .netpribar .netpri-row > .netpri-btn { padding: .4em .5em; }
   body.tg-mv .netpribar .netpri-btn .netpri-name { font-size: .9em; padding-left: 6px; margin-left: -6px; }
   body.tg-mv .netpribar .netpri-btn .netpri-ip { font-size: .72em; }
-  body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-ic { --tg-icon-size: 14px; }
+  body.tg-mv .netpribar .netpri-btn .netpri-name { --tg-icon-size: 14px; }
+  body.tg-mv .netpribar .netpri-btn .netpri-st-speed { column-gap: .15em; }
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-ssclash-ic,
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-pingbadge,
   body.tg-mv .netpribar .netpri-btn .netpri-name .netpri-pingico,

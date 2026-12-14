@@ -30,7 +30,7 @@ def stage(root):
     control = root / 'DEBIAN'
     control.mkdir()
     (control / 'control').write_text("""Package: 5gmodem-direct
-Version: 0.1.0~local5
+Version: 0.1.0~local6
 Architecture: all
 Maintainer: 5gmodem project <noreply@example.invalid>
 Depends: python3 (>= 3.10), python3-gi, iproute2, libmbim-utils, libqmi-utils, modemmanager, systemd, udev

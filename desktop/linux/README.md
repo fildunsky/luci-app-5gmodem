@@ -59,6 +59,12 @@ Web shows icons by default. Use the double chevron to switch between
 labels and icons. Each browser remembers its own choice. On phones the tabs
 stay visible in two rows. Modem detection does not move the tabs.
 
+Under **Settings → Internet priority**, check the interfaces to show on
+the Network page. Each checkbox saves immediately. The gear on the Network
+page opens the same cards for batch changes. Hiding a card leaves the
+system connection up. If an unlisted route would prevent a priority change,
+Web reports the conflict and leaves the route metrics untouched.
+
 Enable **Alignment** in **Settings → Advanced settings** to show the antenna
 alignment tab. The shared LuCI view at `/align` reads the selected modem's
 signal measurements. Polling the page more often than the Linux collector
@@ -133,6 +139,23 @@ menu entry again to refresh discovery. Open **Modem** to sign in to a USB
 panel and to download a diagnostic report. **Settings** manages the Web
 application password. On the embedded server the device account also
 protects the initial login to the server.
+
+**Modem → Diagnostics → Collect logs** downloads a text file. The native
+window saves it in Downloads with owner-only permissions and keeps earlier
+reports. The browser uses its own download settings.
+
+The report compares the selected modem's snapshot, USB drivers, radio and
+SIM state, bearer settings, Linux addresses, default route metrics and DNS
+counts. It checks reachability over the modem when a default route exists.
+The separate DNS lookup uses the system resolver, which may use another
+connection. Recent journal events from this boot are reduced to categories
+and timestamps. Service events can involve other interfaces. Missing tools
+or permissions leave partial results. Collection never takes over a port
+or starts an AT or eSIM session.
+
+Anonymous mode is on by default and omits operator and cell identifiers.
+Turning it off includes those fields. Neither mode includes subscriber or
+device serial numbers, IP addresses, SMS contents, passwords or raw logs.
 
 The Linux Web backend uses the OpenWrt USB vendor list and the functions
 in `hilink.sh` for HiLink, ZTE and Yota network readings. It needs curl
@@ -211,8 +234,8 @@ sudo /usr/sbin/5gmodem-direct observe cdc-wdm0
 sudo /usr/sbin/5gmodem-direct disable cdc-wdm0
 ```
 
-The service remembers the desired connection state, APN, metric and
-DNS policy across reboots. It matches the USB profile, protocol and serial,
+The service remembers the desired connection state, APN, metric, IP type,
+DNS and roaming policy across reboots. It matches the USB profile, protocol and serial,
 falling back to the physical port if the serial is unavailable. It waits
 when the match is ambiguous. The Web app and tray can be closed independently.
 
@@ -262,8 +285,14 @@ and open **Modem → Connection**. Verify the APN and route metric, then click
 stops its connection. Unplugging the modem ends the helper to avoid applying
 the previous device's settings to a replacement.
 
-This path currently supports home-network IPv4 with address settings from
-the modem, without PIN entry or APN authentication. QMI requires matching
+Direct connections default to IPv4 and home networks. To request dual stack,
+disconnect in **Modem → Connection**, select **IPv4 and IPv6**, check the
+route metric and operator DNS setting, then reconnect. The data session
+shows the address families actually assigned. Direct MBIM retains IPv4
+if IPv6 is unavailable and checks for a late prefix without redialling.
+The NetworkManager GSM profile can also request both families. Direct QMI
+and Fibocom currently configure only IPv4. PIN entry and APN authentication
+are unavailable in the direct helper. QMI requires matching
 driver and modem framing. The helper leaves firmware and global network
 settings unchanged. Incoming SMS can be read via MBIM or QMI WMS where
 supported. Read markers are local to the SIM. Sending and deleting SMS

@@ -2220,7 +2220,7 @@ msgstr ""
 msgid "Sign in to the USB modem"
 msgstr ""
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
 msgstr ""
 
 msgid "Hide the network and cell identifiers"

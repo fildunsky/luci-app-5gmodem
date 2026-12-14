@@ -8,7 +8,7 @@ from time import monotonic
 
 from service_cards import DEFAULT_CARD_BACKGROUND, SERVICES, presets, service_status
 from web_net import ipv4
-from web_probes import CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, external, ping, probes, transfer
+from web_probes import CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, external, ipv6_routes, ping, probes, transfer
 
 CHOICES = {**PROBE_CHOICES, 'netpri_rank': {'0': 'Нет', '1': 'Номер приоритета', 'icon': 'Значки'}}
 
@@ -49,6 +49,7 @@ class Widgets:
     def __init__(self, path, stick):
         self.path = Path(path)
         self.stick = stick
+        self.telemetry = None
         self.lock = Lock()
         self.pending = {}
         self.cache = {}
@@ -104,9 +105,12 @@ class Widgets:
 
     def cached(self, key, ttl, function, pending, wait=0):
         with self.lock:
-            deadline, row = self.cache.get(key, (0, {}))
-            if monotonic() < deadline:
-                return row
+            now = monotonic()
+            for entry in list(self.cache):
+                if self.cache[entry][0] <= now:
+                    del self.cache[entry]
+            if key in self.cache:
+                return self.cache[key][1]
             if key not in self.pending and len(self.pending) < 6:
                 gen = self.generation
                 def run():
@@ -138,11 +142,23 @@ class Widgets:
             route = tuple(tuple(line.split()[:4]) + (line.split()[6],)
                           for line in Path('/proc/net/route').read_text().splitlines()
                           if len(line.split()) >= 7 and line.split()[1] == '00000000')
-            addr = str(ipv4(interface)) if interface else ''
         except OSError:
             return {}
+        routes6 = ipv6_routes(interface)
+        try:
+            addr = str(ipv4(interface)) if interface else ''
+        except OSError:
+            if not routes6:
+                return {}
+            addr = ''
+        try:
+            addresses6 = tuple((fields[0], fields[5]) for line in Path('/proc/net/if_inet6').read_text().splitlines()
+                               if len(fields := line.split()) == 6 and fields[3] == '00'
+                               and (not interface or fields[5] == interface)) if routes6 else ()
+        except OSError:
+            addresses6 = ()
         # Invalidate on a reconnect or a changed default route, even inside the TTL.
-        key = ('ip', interface, addr, route)
+        key = ('ip', interface, addr, route, routes6, addresses6)
         if cached_only:
             with self.lock:
                 expires, data = self.cache.get(key, (0, {}))
@@ -226,6 +242,15 @@ class Dashboard:
     def exec(self, command, args, overrides=None):
         args = args or []
         verb = args[0] if args else ''
+        if command == BIN + 'collect.sh' and args[:2] == ['linux', 'report']:
+            cfg = self.widgets.config
+            settings = dict(show_netpri=cfg['widget_netpri'] == '1', show_ping=cfg['widget_status'] == '1',
+                            external_ip=cfg['extip_enabled'] == '1')
+            if self.widgets.telemetry:
+                tele = self.widgets.telemetry.config
+                settings.update(telemetry=tele['enabled'], **{key: tele[key] for key in
+                                ('mqtt', 'http', 'publish_gps', 'publish_ip', 'publish_phone')})
+            overrides = dict(overrides or {}, report_settings=settings)
         if command == BIN + 'netpri.sh' and verb == 'svcall':
             cfg = self.widgets.config
             return service_status(args[1], cfg['services'] if cfg['widget_services'] == '1' else [])

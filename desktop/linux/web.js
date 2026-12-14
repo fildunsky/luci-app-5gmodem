@@ -160,7 +160,7 @@
             el.name = key;
             el.onchange = () => {
                 config[key] = el.value;
-                if (key === 'netpri_rank') refresh();
+                if (key === 'netpri_rank') { refresh(); redrawInterfaces(); }
                 if (key === 'speedtest_url' && el.value === 'internetometer') {
                     config.speedtest_up_url = el.value;
                     view.querySelector('[name=speedtest_up_url]').value = el.value;
@@ -172,6 +172,38 @@
         field(routes, 'netpri_rank', 'Фон карточек');
         add(routes, 'small', onDevice ? 'Показывать маршрут мобильной сети.' :
             'Менять приоритет можно на странице «Сеть» для активных подключений NetworkManager.');
+        // Use the Network page's renderer and the same per-interface preferences.
+        // On a self-hosted stick there is only one non-configurable uplink.
+        let redrawInterfaces = () => {};
+        if (!onDevice) {
+            const panel = add(routes, 'div', 'Загрузка интерфейсов…', 'web-interfaces');
+            const loadInterfaces = async () => {
+                const netpri = await L.require('view.modem5g.netpri');
+                const {field, cards, setRank} = await netpri.visibilityCards(rank());
+                redrawInterfaces = () => setRank(rank());
+                redrawInterfaces();
+                panel.replaceChildren(field || 'Интерфейсы не найдены.');
+                for (const {input, iface} of cards) {
+                    input.onchange = async () => {
+                        const checked = input.checked;
+                        input.disabled = true;
+                        const num = ++seq;
+                        status.textContent = 'Сохранение…';
+                        try {
+                            const reply = await netpri.setCardVisible(iface, checked);
+                            if (!reply || reply.code) throw new Error();
+                            if (seq === num) status.textContent = 'Сохранено на компьютере';
+                        } catch (_) {
+                            input.checked = !checked;
+                            if (seq === num) status.textContent = 'Не удалось сохранить видимость интерфейса';
+                        } finally {
+                            input.disabled = false;
+                        }
+                    };
+                }
+            };
+            loadInterfaces().catch(() => { panel.textContent = 'Не удалось загрузить интерфейсы.'; });
+        }
         const controls = groups.services;
         Object.entries(services).forEach(([key, title]) => {
             const line = add(controls, 'label', '', 'web-check');

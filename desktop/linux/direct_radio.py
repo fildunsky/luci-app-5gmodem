@@ -1,5 +1,5 @@
 """Radio side of an explicitly reserved Linux WDM link. No netifd or MM calls."""
-from ipaddress import IPv4Address, IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface, IPv6Address, IPv6Interface
 import re
 from subprocess import DEVNULL, run, TimeoutExpired
 from time import monotonic
@@ -68,6 +68,28 @@ def ipv4_config(address, gw, servers):
         raise NetworkError('Модем не выдал корректные параметры IPv4.') from exc
 
 
+def mbim_ipv6(text):
+    """Extract optional IPv6 parameters without accepting IPv4 fields or a bare DNS reply."""
+    data = text.partition('IPv6 configuration available')[2]
+    if not data:
+        return None
+    try:
+        addresses = [IPv6Interface(value) for n in range(8) if (value := field(data, f'IP [{n}]'))]
+        gateway = IPv6Address(field(data, 'Gateway') or '::')
+        servers = [IPv6Address(value) for n in range(2) if (value := field(data, f'DNS [{n}]'))]
+    except ValueError:
+        return None
+    def unicast(ip):
+        return not (ip.scope_id or ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.ipv4_mapped)
+    addresses = [a for a in addresses if a.network.prefixlen and unicast(a.ip) and not a.scope_id]
+    if not addresses or (int(gateway) and not unicast(gateway)):
+        return None
+    # Some devices supply the IID for host SLAAC instead of a global address.
+    address = min(addresses, key=lambda a: a.ip.is_link_local)
+    return (str(address), str(gateway) if int(gateway) else '',
+            list(dict.fromkeys(str(s) for s in servers if unicast(s))))
+
+
 def measurements(mode, text, mbim):
     values = {}
     if mbim:
@@ -133,6 +155,7 @@ class Radio:
         self.device = device
         self.execute = execute
         self.mbim = device.protocol == 'mbim'
+        self.ipv6 = None
         self.cid = self.handle = None
         self.owned = False
         self.imei = None
@@ -249,17 +272,24 @@ class Radio:
         value = field(call('--wds-get-packet-service-status'), 'Connection status')
         return {'connected': True, 'disconnected': False}.get(value)
 
-    def start(self, apn):
+    def start(self, apn, ip_type='ipv4'):
+        if ip_type != 'ipv4' and not (self.mbim and ip_type == 'ipv4v6'):
+            raise NetworkError('Этот режим IP недоступен для текущего протокола.')
         if self.owned or self.cid or self.state() is not False:
             raise NetworkError('Модем уже подключён или занят.')
         if self.mbim:
             if field(self.cli('--query-packet-service-state'), 'Packet service state') != 'attached':
                 self.cli('--attach-packet-service', timeout=35)
-            reply = self.cli('--connect=access-string=' + apn + ',ip-type=ipv4', timeout=65)
+            self.ipv6 = None
+            reply = self.cli('--connect=access-string=' + apn + ',ip-type=' + ip_type, timeout=65)
             if field(reply, 'Activation state') != 'activated':
                 raise NetworkError('MBIM не подтвердил подключение.')
             self.owned = True
-            return ipv4(self.cli('--query-ip-configuration=0'), True)
+            config = self.cli('--query-ip-configuration=0')
+            primary = ipv4(config, True)
+            if ip_type == 'ipv4v6':
+                self.ipv6 = mbim_ipv6(config)
+            return primary
         fmt = field(self.cli('--wda-get-data-format'), 'Link layer protocol')
         if fmt != self.device.format():
             raise NetworkError('Форматы пакетов QMI и драйвера различаются.')
@@ -277,6 +307,7 @@ class Radio:
         return ipv4(self.wds('--wds-get-current-settings'), False)
 
     def stop(self, lost=False):
+        self.ipv6 = None
         if self.mbim:
             if self.owned and not lost:
                 self.cli('--disconnect=0', timeout=35)

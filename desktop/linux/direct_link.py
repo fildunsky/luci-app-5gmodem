@@ -16,7 +16,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 
 from android_details import interface_network
-from connection import NetworkError, automatic_apn, check_settings
+from connection import NetworkError, automatic_apn, check_settings, network_options
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
@@ -179,7 +179,7 @@ class Link:
         self.execute(*setup)
         self.undo.append(rollback)
 
-    def start(self, cfg, metric):
+    def start(self, cfg, metric, ipv6=None):
         address, gateway, dns = cfg
         nic = self.device.nic
         route = ('default',) + (('via', gateway) if gateway else ()) + ('dev', nic, 'metric', str(metric))
@@ -191,15 +191,47 @@ class Link:
                    ('ip', 'address', 'del', address, 'dev', nic))
         self.apply(('ip', '-4', 'route', 'add', *route), ('ip', '-4', 'route', 'del', *route))
         self.started = monotonic()
+        warning = ''
+        if ipv6:
+            try:
+                self.add_ipv6(ipv6, metric)
+                dns = [*dns, *ipv6[2]]
+            except NetworkError:
+                # IPv6 is optional. Do not retry the active IPv4 session.
+                warning = 'IPv4 подключён. Не удалось настроить IPv6 на интерфейсе.'
         if dns and self.use_dns:
             try:
                 self.apply(('resolvectl', 'dns', nic, *dns), ('resolvectl', 'revert', nic))
             except NetworkError:
                 return 'Адрес получен, но не удалось применить DNS через systemd-resolved.'
-        return ''
+        return warning
+
+    def add_ipv6(self, cfg, metric):
+        from ipaddress import IPv6Interface
+        address, gateway, _ = cfg
+        nic = self.device.nic
+        # A link-local IID alone must not be used as a routable address.
+        # Let the kernel accept router advertisements on this link.
+        local = IPv6Interface(address).ip.is_link_local
+        before = len(self.undo)
+        try:
+            self.apply(('ip', '-6', 'address', 'add', address, 'dev', nic),
+                       ('ip', '-6', 'address', 'del', address, 'dev', nic))
+            if not local:
+                route = ('default',) + (('via', gateway) if gateway else ()) + ('dev', nic, 'metric', str(metric))
+                if gateway:
+                    route += ('onlink',)
+                self.apply(('ip', '-6', 'route', 'add', *route), ('ip', '-6', 'route', 'del', *route))
+        except NetworkError:
+            self.rollback(before)
+            raise
 
     def stop(self):
-        while self.undo:
+        self.rollback(0)
+        self.started = None
+
+    def rollback(self, before):
+        while len(self.undo) > before:
             self.device.check()
             rollback = self.undo.pop()
             try:
@@ -210,7 +242,6 @@ class Link:
             except NetworkError:
                 # The kernel can already have removed a dependent address/route.
                 continue
-        self.started = None
 
 
 class Owner:
@@ -229,6 +260,9 @@ class Owner:
         self.enabled = False
         self.apn = self.error = self.warning = ''
         self.metric = 700
+        self.options = dict(ip_type='ipv4', use_dns=use_dns, allow_roaming=False)
+        self.ipv6_retries = []
+        self.primary_dns = []
         self.retry_at = self.misses = 0
         self.missing_since = None
 
@@ -251,13 +285,14 @@ class Owner:
             if (ident != self.device.id or state['busy'] or state['external'] or age > 30
                     or not isinstance(args, list)):
                 raise NetworkError('Порт занят или устройство сменилось.')
-            if action == 'connect' and not self.enabled and len(args) == 2 and isinstance(args[1], str):
+            if action == 'connect' and not self.enabled and len(args) in (2, 5) and isinstance(args[1], str):
                 if not re.fullmatch('[0-9]{1,5}', args[1]):
                     raise NetworkError('Некорректная метрика.')
                 metric = int(args[1])
-                requested = True, check_settings(args[0], metric), metric
+                opts = network_options(args[2:], self.device.protocol == 'mbim') if len(args) == 5 else self.options
+                requested = True, check_settings(args[0], metric), metric, opts
             elif action == 'disconnect' and self.enabled and not args:
-                requested = False, self.apn, self.metric
+                requested = False, self.apn, self.metric, self.options
             else:
                 raise NetworkError('Операция недоступна.')
             if self.save:
@@ -339,12 +374,17 @@ class Owner:
             state = dict(enabled=self.enabled, automatic=True, apn=self.apn, metric=self.metric,
                          suggested=automatic_apn(row), busy=busy or self.pending is not None,
                          external=external, error=self.error or self.warning, direct=True, managed=bool(self.save))
+            state.update(self.options, ip_types=['ipv4', 'ipv4v6'] if self.device.protocol == 'mbim' else ['ipv4'])
+            if row.get('ip_status') and not state['error']:
+                state['notice'] = 'Подключён IPv4. Глобальный адрес IPv6 пока не получен.'
             can_select = (self.device.protocol == 'qmi' or
                           (self.device.protocol == 'mbim' and
                            bool(capabilities(getattr(self.device, 'profile', None)).get('PROFILE_MBIM_NAS'))))
             self.sample = dict(row, at=monotonic(), direct=state, direct_bands=can_select and not external)
 
     def stop(self, lost=False):
+        self.ipv6_retries.clear()
+        self.primary_dns = []
         self.link.stop()
         self.warning = ''
         self.radio.stop(lost)
@@ -355,7 +395,7 @@ class Owner:
         self.device.check()
         with self.lock:
             if self.pending:
-                self.enabled, self.apn, self.metric = self.pending
+                self.enabled, self.apn, self.metric, self.options = self.pending
                 self.pending = None
                 self.retry_at = 0
                 self.error = ''
@@ -398,8 +438,8 @@ class Owner:
             self.publish(row)
             return
         apn = self.apn or automatic_apn(row)
-        if row.get('roaming') or not apn:
-            self.error = 'Проверьте роуминг.' if row.get('roaming') else 'Укажите APN.'
+        if (row.get('roaming') and not self.options['allow_roaming']) or not apn:
+            self.error = 'Укажите APN.' if not apn else 'Проверьте роуминг.'
             self.enabled = False
             self.publish(row)
             return
@@ -407,8 +447,22 @@ class Owner:
         self.error = ''
         self.publish(dict(row, state='connecting'), busy=True)
         try:
-            cfg = self.radio.start(check_settings(apn, self.metric))
-            self.warning = self.link.start(cfg, self.metric)
+            apn = check_settings(apn, self.metric)
+            dual = self.options['ip_type'] == 'ipv4v6'
+            try:
+                cfg = self.radio.start(apn, 'ipv4v6') if dual else self.radio.start(apn)
+            except NetworkError:
+                # Retry only on confirmed rejection. Never stop an unknown or
+                # activating session to force a change of requested IP family.
+                if not dual or self.radio.owned or self.radio.state() is not False:
+                    raise
+                cfg = self.radio.start(apn)
+                dual = False
+            self.link.use_dns = self.options['use_dns']
+            self.warning = self.link.start(cfg, self.metric, self.radio.ipv6 if dual else None)
+            self.primary_dns = list(cfg[2])
+            if dual and self.radio.ipv6 is None:
+                self.ipv6_retries = [monotonic() + sec for sec in (5, 15, 30)]
         except NetworkError:
             self.retry_at = monotonic() + 60
             self.stop()
@@ -419,8 +473,27 @@ class Owner:
         link = interface_network(self.device.nic)
         self.error = ''
         if link and self.link.started is not None:
+            if link.get('ipv6'):
+                self.ipv6_retries.clear()
+            elif self.ipv6_retries and monotonic() >= self.ipv6_retries[0]:
+                # Many networks report the prefix after the IPv4 leg is up.
+                from direct_radio import mbim_ipv6
+                self.ipv6_retries.pop(0)
+                try:
+                    extra = mbim_ipv6(self.radio.cli('--query-ip-configuration=0'))
+                    if extra:
+                        self.link.add_ipv6(extra, self.metric)
+                        self.ipv6_retries.clear()
+                        if self.link.use_dns and extra[2]:
+                            nic = self.device.nic
+                            self.link.apply(('resolvectl', 'dns', nic, *self.primary_dns, *extra[2]),
+                                            ('resolvectl', 'revert', nic))
+                except NetworkError:
+                    pass
             link['seconds'] = int(monotonic() - self.link.started)
             row.update(connection=link, state='connected')
+            if self.options['ip_type'] == 'ipv4v6' and not link.get('ipv6') and not self.warning:
+                row['ip_status'] = 'connected-v4-only'
             if self.device.protocol == 'mbim':
                 self.probes.collect_proxy(row)
         self.publish(row)
@@ -503,7 +576,7 @@ def run_owner(device, uid, *, borrow=False, use_dns=True, initial=None, save=Non
         with reservation, serial as port:
             owner = Owner(device, Fibocom(device, port) if port else None, use_dns=use_dns, save=save)
             if initial:
-                owner.enabled, owner.apn, owner.metric = initial
+                owner.enabled, owner.apn, owner.metric, owner.options = initial
             run_server(owner, uid)
     return True
 

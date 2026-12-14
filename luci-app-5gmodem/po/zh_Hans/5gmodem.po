@@ -7824,8 +7824,8 @@ msgstr "已保存的锁定（未确认）：%s"
 msgid "Sign in to the USB modem"
 msgstr "登录 USB 调制解调器"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "下载调制解调器测量数据、USB 设备和端口列表。不含短信或密码。"
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "检查调制解调器、USB、路由、DNS 和网络连接。报告包含近期系统事件，不含短信和密码。"
 
 msgid "Hide the network and cell identifiers"
 msgstr "隐藏网络和小区标识符"

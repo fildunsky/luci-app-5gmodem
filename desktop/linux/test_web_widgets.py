@@ -100,6 +100,25 @@ class WidgetTests(unittest.TestCase):
             self.assertEqual(self.widgets.check(host)['ms'], 5)
             check.assert_called_once_with(host)
 
+    def test_external_ip_cache_tracks_late_ipv6_on_one_interface(self):
+        route = '0' * 32 + ' 00 ' + '0' * 32 + ' 00 ' + '0' * 32 + ' 00000384 00000001 00000000 00000001 '
+        with patch.object(Path, 'read_text', return_value=route + 'wwan9') as read:
+            self.assertFalse(probes.ipv6_routes('wwan8'))
+            expected = probes.ipv6_routes('wwan9')
+            self.assertTrue(expected)
+            read.return_value = route.replace('00000001', '00000002') + 'wwan9'
+            self.assertEqual(probes.ipv6_routes('wwan9'), expected)
+        with patch('web_widgets.ipv4', return_value='192.0.2.1'), patch.object(Path, 'read_text', return_value=''), \
+                patch('web_widgets.ipv6_routes', return_value=()) as routes, \
+                patch('web_widgets.external', return_value={'ip': '192.0.2.1'}) as lookup:
+            self.assertNotIn('ip6', self.widgets.location('wwan9'))
+            routes.return_value = expected
+            self.assertEqual(self.widgets.location('wwan9', cached_only=True), {})
+            lookup.return_value = {'ip': '192.0.2.1', 'ip6': '2001:db8::1'}
+            self.assertEqual(self.widgets.location('wwan9')['ip6'], '2001:db8::1')
+            self.assertEqual(self.widgets.location('wwan9')['ip6'], '2001:db8::1')
+            self.assertEqual(lookup.call_count, 2)
+
     def test_local_country_edges(self):
         (self.base / 'geoip').write_text('# table\n100,120,AA\n129,200,BB\n201,203,??\n')
         (self.base / 'geoip6').write_text('2001:db8::,2001:db8::ff,CC\n')

@@ -218,3 +218,25 @@
   align-items:flex-end;
   gap:12px;
 }
+#desktop-connection .tg-dialer-fields {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items:end;
+  flex:1 0 100%;
+  min-width:0;
+  gap:12px;
+}
+#desktop-connection .tg-dialer-flags {
+  flex:1 1 540px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 20px;
+  align-self:center;
+}
+#desktop-connection .tg-dialer-flags label {
+  flex:0 1 auto;
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+#desktop-connection .tg-dialer-flags input { margin:0; flex:none; }

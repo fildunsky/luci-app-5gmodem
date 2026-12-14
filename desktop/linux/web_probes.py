@@ -169,6 +169,17 @@ def country(cfg, ip, bind):
     return parse_location(fetch(service.replace('{ip}', ip), bind=bind), True)
 
 
+def ipv6_routes(bind=None):
+    """Stable default-route identity, excluding kernel reference/use counters."""
+    try:
+        rows = Path('/proc/net/ipv6_route').read_text().splitlines()
+    except OSError:
+        return ()
+    return tuple((fields[4], fields[5], fields[9]) for line in rows
+                 if len(fields := line.split()) == 10 and fields[0] == '0' * 32 and fields[1] == '00'
+                 and fields[9] != 'lo' and (not bind or fields[9] == bind))
+
+
 def external(config, bind=None):
     url = config['extip_url']
     result = {}
@@ -181,9 +192,7 @@ def external(config, bind=None):
     except ERRORS:
         pass
     try:
-        routes = Path('/proc/net/ipv6_route').read_text().splitlines()
-        if any(line.startswith('0'*32 + ' 00 ') and line.split()[-1] != 'lo' and
-               (not bind or line.split()[-1] == bind) for line in routes):
+        if ipv6_routes(bind):
             ip, _ = parse_location(fetch('https://api6.ipify.org', socket.AF_INET6, bind))
             if ip and ip_address(ip).version == 6:
                 result.update(ip6=ip, src6='api6.ipify.org', cc6='')

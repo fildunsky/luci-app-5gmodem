@@ -141,7 +141,8 @@ def interface_network(name):
                  capture_output=True, timeout=3, check=True)
     entries = json.loads(result.stdout)
     addresses = {item["family"]: item["local"] for entry in entries
-                 for item in entry.get("addr_info", []) if item["scope"] == "global"}
+                 for item in entry.get("addr_info", []) if item["scope"] == "global"
+                 and not (item.get("tentative") or item.get("dadfailed"))}
     if not addresses:
         return {}
     output = {"interface": name, "ipv4": addresses.get("inet"), "ipv6": addresses.get("inet6")}

@@ -62,6 +62,8 @@ class SharedWebAssets(unittest.TestCase):
                     stage(dest, root / 'vendor', linux=linux)
                     rule = Path('desktop/linux/89-almond-lcd-lt4120.rules')
                     self.assertTrue((dest / 'desktop/linux/qmi_bands.py').is_file())
+                    self.assertTrue((dest / 'desktop/linux/diagnostic_system.py').is_file())
+                    self.assertRegex((dest / 'desktop/linux/build-version').read_text(), r'^PKG_VERSION:=[0-9.]+$')
                     self.assertEqual((dest / 'desktop/linux/direct_bands.py').is_file(), linux)
                     self.assertEqual((dest / 'desktop/linux/dialer.py').is_file(), linux)
                     self.assertEqual((dest / 'desktop/linux/direct_sms.py').is_file(), linux)

@@ -5,6 +5,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
+import os
 from mimetypes import guess_type
 from pathlib import Path
 import re
@@ -40,12 +41,58 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' http
        "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
 
 
+def save_diagnostic(directory, text, name):
+    """Create a private report, without accepting paths or replacing earlier files."""
+    if (not re.fullmatch(r'5gmodem-diag-[0-9]{8}-[0-9]{4}(?:-anon)?\.txt', name)
+            or not text.startswith("5gmodem Web · Linux\n") or len(text) > 512 * 1024):
+        raise ValueError("Invalid report")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for index in range(1000):
+        target = directory / (name if not index else f"{name[:-4]} ({index}).txt")
+        try:
+            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as file:
+                file.write(text)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+        return target
+    raise FileExistsError("Too many reports")
+
+
+def webkit_reports(view, origin):
+    """WebKit blocks blob: navigation. Only accept reports from our own Modem page."""
+    manager = view.get_user_content_manager()
+    if not hasattr(manager, 'register_script_message_handler_with_reply'):
+        return
+
+    def save(_manager, value, reply):
+        try:
+            if (view.get_uri() or '').split('?', 1)[0].split('#', 1)[0] != origin + '/diagnostics':
+                raise ValueError("Wrong page")
+            data = json.loads(value.to_string())
+            directory = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+            save_diagnostic(Path(directory) if directory else Path.home() / 'Downloads', data['text'], data['name'])
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+            reply.return_error_message("Could not save report")
+        else:
+            reply.return_value(value.new_boolean(value.get_context(), True))
+        return True
+
+    manager.connect("script-message-with-reply-received::saveModemReport", save)
+    manager.register_script_message_handler_with_reply("saveModemReport", None)
+
+
 def webkit_icon_style(webkit, manager):
     # WebKitGTK rasterizes masks inside SVG images at CSS resolution even
     # on HiDPI screens. Give the mask twice the pixels at the same layout size.
     css = """
     @media (min-resolution: 1.5dppx) {
-      img:is(#simicon, .tg-esim-himg, .tg-esim-pic img, .tg-stats-trname img, .modemtab-ic, .netpri-ic) {
+      img:is(#simicon, .tg-esim-himg, .tg-esim-pic img, .tg-stats-trname img, .modemtab-ic,
+             .netpri-name > .netpri-ic[src*="/op-"]) {
         width: calc(2 * var(--tg-icon-size, 16px)) !important;
         height: calc(2 * var(--tg-icon-size, 16px)) !important;
         max-width: none !important;

@@ -94,6 +94,26 @@ class RedialTest(unittest.TestCase):
         self.watchdog.tick()
         self.watchdog.backend.change_connection.assert_called_once_with("test", True, "", 700)
 
+    def test_network_choices_follow_watchdog_redial_and_reject_invalid_requests(self):
+        from connection import apply_request, NetworkError
+        from time import monotonic
+        modem = dict(id="test", primary_port="cdc-wdm9", state="registered", sim_state="ready", roaming=True)
+        watch = self.watchdog
+        watch.backend.read.return_value = modem
+        request = dict(id="test", port="cdc-wdm9", enabled=True, apn="example", metric=900, at=monotonic())
+        for options in (["ipv4v6", "0", "0"], ["unknown", "0", "1"], ["ipv4", "0", True], None):
+            with self.assertRaises(NetworkError):
+                apply_request(modem, dict(request, network=options), watch.config)
+        watch.tick()
+        watch.backend.change_connection.assert_not_called()
+        request["network"] = ["ipv4v6", "0", "1"]
+        watch.config = apply_request(modem, request, watch.config)
+        watch.tick()
+        watch.backend.change_connection.assert_called_once_with(
+            "test", True, "example", 900, options=dict(ip_type="ipv4v6", use_dns=False, allow_roaming=True))
+        stopped = apply_request(modem, dict(request, enabled=False), watch.config)
+        self.assertEqual(stopped["network"], watch.config["network"])
+
     def test_phone_failure_resets_once_and_waits_for_usb_to_settle(self):
         self.watchdog.backend.read.return_value = {"id": "test", "state": "registered", "sim_state": "ready"}
         failure = GLOBALS["DialError"](GLOBALS["PHONE_FAILURE"], "MBIM failure")

@@ -84,7 +84,23 @@ def check_settings(apn, metric):
     return apn.strip()
 
 
-def change_link(modem, device, connect, apn, metric, *, runner=None, label="5gmodem"):
+def network_options(args, dual=True):
+    """Same connection fields for direct MBIM and NetworkManager."""
+    if (not isinstance(args, (list, tuple)) or len(args) != 3
+            or args[0] not in (('ipv4', 'ipv4v6') if dual else ('ipv4',))
+            or any(value not in ('0', '1') for value in args[1:])):
+        raise NetworkError("Проверьте тип IP, DNS и роуминг.")
+    return dict(ip_type=args[0], use_dns=args[1] == '1', allow_roaming=args[2] == '1')
+
+
+def nm_options(modem, saved=None):
+    if modem.get("nm_type") == "cdma":
+        return {}
+    return dict(ip_types=["ipv4", "ipv4v6"], **(saved or dict(
+        ip_type="ipv4v6", use_dns=True, allow_roaming=False)))
+
+
+def change_link(modem, device, connect, apn, metric, *, runner=None, label="5gmodem", options=None):
     cli = runner or nmcli
     port, active, profile, owner = device
     if not connect:
@@ -101,6 +117,11 @@ def change_link(modem, device, connect, apn, metric, *, runner=None, label="5gmo
     cdma = modem.get("nm_type") == "cdma"
     settings = (() if cdma else ("gsm.apn", apn, "gsm.auto-config", "no" if apn else "yes")) + (
         "ipv4.route-metric", str(metric), "ipv6.route-metric", str(metric))
+    if options and not cdma:
+        ignore = "no" if options["use_dns"] else "yes"
+        settings += ("ipv4.method", "auto", "ipv6.method", "auto" if options["ip_type"] == "ipv4v6" else "disabled",
+                     "ipv6.may-fail", "yes", "ipv4.ignore-auto-dns", ignore, "ipv6.ignore-auto-dns", ignore,
+                     "gsm.home-only", "no" if options["allow_roaming"] else "yes")
     profiles = cli("-g", "UUID", "connection", "show").splitlines()
     if profile in profiles:
         cli("connection", "modify", "uuid", profile, "connection.autoconnect", "no", *settings)
@@ -111,13 +132,15 @@ def change_link(modem, device, connect, apn, metric, *, runner=None, label="5gmo
     cli("connection", "up", "uuid", profile, "ifname", port, wait=30)
 
 
-def owner_request(modem, action, apn, metric, root):
+def owner_request(modem, action, apn, metric, root, options=None):
     """Exclusive, short-lived submission to the same loop that decides redial."""
     enabled = action == "connect"
     if enabled:
         apn = check_settings(apn, metric)
     message = dict(id=modem["id"], port=modem["primary_port"], at=monotonic(),
                    enabled=enabled, apn=apn, metric=metric)
+    if enabled and options:
+        message["network"] = options
     try:
         with NamedTemporaryFile(dir=root, mode="w") as out:
             json.dump(message, out)
@@ -139,7 +162,12 @@ def apply_request(modem, request, config):
     if request["enabled"] is not True or modem.get("connection_owner") or modem.get("state") in (
             "connected", "disconnecting", "connecting"):
         raise NetworkError("На модеме уже используется подключение.")
-    if modem.get("roaming") or modem.get("sim_state") in ("absent", "locked"):
+    if "network" in request:
+        if modem.get("nm_type") == "cdma":
+            raise NetworkError("Этот тип подключения не поддерживает параметры GSM.")
+        config = dict(config, network=network_options(request["network"]))
+    if ((modem.get("roaming") and not config.get("network", {}).get("allow_roaming"))
+            or modem.get("sim_state") in ("absent", "locked")):
         raise NetworkError("Проверьте SIM-карту и роуминг.")
     apn = check_settings(request["apn"], request["metric"])
     return dict(config, enabled=True, apn=apn, metric=request["metric"])
@@ -148,10 +176,12 @@ def apply_request(modem, request, config):
 def link_control(manager, selected, action, args):
     if action not in ("status", "connect", "disconnect") or not selected or selected.get("transport") != "mm":
         return {}
-    apn, metric = "", 700
+    apn, metric, options = "", 700, None
     if action == "connect":
-        if len(args) != 2 or not re.fullmatch(r"[0-9]{1,5}", args[1]):
+        if len(args) not in (2, 5) or not re.fullmatch(r"[0-9]{1,5}", args[1]):
             raise NetworkError("Проверьте APN и метрику маршрута.")
+        if len(args) == 5:
+            options = network_options(args[2:])
         apn, metric = args[0], int(args[1])
         apn = check_settings(apn, metric)
     elif args:
@@ -166,21 +196,35 @@ def link_control(manager, selected, action, args):
         raise NetworkError("Модем сменился. Повторите действие.")
     managed = item.get("dial")
     if managed is not None:
+        if options and options["ip_type"] not in managed.get("ip_types", []):
+            raise NetworkError("Параметрами подключения управляет системная служба.")
         # Only the primary device is managed by the automatic dial loop.
         if action != "status":
             if managed["busy"] or managed.get("external") or managed.get("error_device"):
                 raise NetworkError("Подключение занято.")
-            owner_request(item, action, apn, metric, ENDPOINT.parent)
+            owner_request(item, action, apn, metric, ENDPOINT.parent, args[2:])
             return {"pending": True}
         return dict(managed, automatic=True, suggested=automatic_apn(item))
     if item is items[0] and ENDPOINT.exists():
         raise NetworkError("Обновите системную службу 5gmodem.")
     device = cellular_device(item)
     _, _, profile, owner = device
+    if options and item["nm_type"] == "cdma":
+        raise NetworkError("Этот тип подключения не поддерживает параметры GSM.")
     if action == "status":
+        extra = nm_options(item)
         if profile in nmcli("-g", "UUID", "connection", "show").splitlines():
-            raw = nmcli("--escape", "no", "-g", "gsm.apn,ipv4.route-metric", "connection", "show", "uuid", profile)
-            apn, _, value = raw.partition("\n")
+            fields = "gsm.apn,ipv4.route-metric,ipv6.method,ipv4.ignore-auto-dns,gsm.home-only" if extra else "ipv4.route-metric"
+            raw = nmcli("--escape", "no", "-g", fields, "connection", "show", "uuid", profile)
+            if extra:
+                values = raw.split("\n")
+                if len(values) != 5:
+                    raise NetworkError("Не удалось прочитать параметры подключения.")
+                apn, value, v6, dns, home = values
+                extra.update(ip_type="ipv4" if v6 in ("disabled", "ignore") else "ipv4v6",
+                             use_dns=dns != "yes", allow_roaming=home == "no")
+            else:
+                value = raw
             if value.isdigit() and 1 <= int(value) <= 32767:
                 metric = int(value)
             if apn == "--":
@@ -188,8 +232,8 @@ def link_control(manager, selected, action, args):
         active = bool(owner or item["state"] == "connected")
         return dict(automatic=False, apn=apn, metric=metric, suggested=automatic_apn(item),
                     enabled=active, external=active and owner != profile,
-                    busy=item["state"] in ("connecting", "disconnecting"), cdma=item["nm_type"] == "cdma")
-    change_link(item, device, action == "connect", apn, metric)
+                    busy=item["state"] in ("connecting", "disconnecting"), cdma=item["nm_type"] == "cdma", **extra)
+    change_link(item, device, action == "connect", apn, metric, options=options)
     return {"pending": False}
 
 

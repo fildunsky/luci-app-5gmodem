@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from subprocess import SubprocessError
 import re
-from threading import Event, Lock
+from threading import Event, Lock, RLock
 from time import monotonic, time
 from uuid import uuid4
 
@@ -21,7 +21,7 @@ from linux_esim import Esim
 from usb_sms import Inbox as USBInbox
 from sms_common import decorate_inbox, shared_inbox, request_seen, owner_key, fingerprint
 from service_cards import DEFAULT_CARD_BACKGROUND, service_status
-from connection import NetworkError, link_control, owner_priority
+from connection import NetworkError, automatic_apn, link_control, owner_priority
 from direct_client import control as direct_control
 from uplink_health import uplinks
 from gi.repository import GLib
@@ -155,7 +155,7 @@ class LuCIAdapter:
     def __init__(self, features):
         self.features = features
         self.device_lock = Lock()
-        self.config_lock = Lock()
+        self.config_lock = RLock()
         self.config_dirty = False
         self.snapshots = ([], monotonic())
         self.snapshot_seen = False
@@ -409,6 +409,7 @@ class LuCIAdapter:
             default_visible = uplink_visible(row, kind == "modem")
             managed = modem is not None and modem.get("transport") in ("mm", "direct") and modem.get("state") == "connected"
             output.append(dict(iface=name, sub=name, metric=row["metrics"].get("4", row["metrics"].get("6")),
+                               proto=protocol(modem) if modem and modem.get("transport") else row["kind"],
                                metrics=row["metrics"], route_editable=row["editable"] or (managed and has_route), has_route=has_route,
                                type=kind, label=(modem.get("operator") or name) if modem else uplink_label(row),
                                ip=row["address"], live=name == primary,
@@ -449,31 +450,37 @@ class LuCIAdapter:
             self.config["main"]["widget_order"] = " ".join(args)
             self.save()
             return ""
-        if action == "setvisibility":
-            # Record overrides only. An unchecked LAN may become an uplink later.
-            hidden = set(self.config["main"].get("desktop_hidden", []))
-            shown = set(self.config["main"].get("desktop_shown", []))
-            for row in self.route_list(peer):
-                name = row["iface"]
-                if (name not in args) == row["visible"]:
-                    continue
-                hidden.discard(name)
-                shown.discard(name)
-                if name in args and row["default_visible"]:
-                    hidden.add(name)
-                elif name not in args and not row["default_visible"]:
-                    shown.add(name)
-            self.native_settings(desktop_hidden=sorted(hidden), desktop_shown=sorted(shown))
+        if action in ("setvisibility", "setvisible"):
+            # The modal posts the entire list. An instant checkbox change only
+            # affects its own card, even if a new device appeared in between.
+            rows = {r["iface"]: r["default_visible"] for r in self.route_list(peer)}
+            if action == "setvisible":
+                if len(args) != 2 or args[0] not in rows or args[1] not in ("0", "1"):
+                    raise ValueError("Проверьте выбранный интерфейс.")
+                updates = {args[0]: args[1] == "1"}
+            else:
+                updates = {name: name not in args for name in rows}
+            with self.config_lock:
+                hidden = set(self.config["main"].get("desktop_hidden", []))
+                shown = set(self.config["main"].get("desktop_shown", []))
+                for name, visible in updates.items():
+                    if visible == ((name in shown or rows[name]) and name not in hidden):
+                        continue
+                    hidden.discard(name)
+                    shown.discard(name)
+                    if visible != rows[name]:
+                        (shown if visible else hidden).add(name)
+                self.native_settings(desktop_hidden=sorted(hidden), desktop_shown=sorted(shown))
             return ""
         if action == "setmetric":
             name, family, value = args
-            if not any(row["iface"] == name and row["route_editable"] for row in self.route_list()):
+            if not any(row["iface"] == name and row["visible"] and row["route_editable"]
+                       for row in self.route_list(peer)):
                 raise ValueError("Для изменения метрики нужен активный маршрут NetworkManager.")
             self.features.dispatch("routes.prefer", {"name": name, "metrics": {family: int(value)}}, None)
             return ""
         if action == "visibility":
-            return [{**row, "proto": "modemmanager" if row["type"] == "modem" and row["iface"] != peer
-                     else "dhcp"} for row in self.route_list(peer)]
+            return self.route_list(peer)
         if action == "list":
             rows = uplinks.decorate(self.route_list(peer))
             hidden = next((row["iface"] for row in rows if row["live"] and not row["visible"]), "")
@@ -726,6 +733,9 @@ class LuCIAdapter:
             result = link_control(self.features.provider.modemmanager, modem, op, params)
         if result and op == "status":
             result["control"] = "at" if modem.get("control") == "fibocom" else modem.get("control", "")
+            connection = modem.get("connection") or {}
+            result.update(interface=connection.get("interface"),
+                          active_ips=[label for label in ("IPv4", "IPv6") if connection.get(label.lower())])
             if self.local_dialer:
                 import dialer
                 if switch:
@@ -779,7 +789,22 @@ class LuCIAdapter:
             return self.modems()
         if command == "collect.sh":
             row = metrics(modem, monotonic() - self.snapshots[1]) if modem else {"error": "no_modem"}
-            return diagnostic(args, row, modem)
+            context = dict((overrides or {}).get('report_settings', {}))
+            if args[:2] == ['linux', 'report']:
+                context.update(modems=len(self.snapshots[0]), collect_stats=self.features.settings['collect'],
+                               handoff_pending=bool(self.handoff))
+                if modem:
+                    esim = self.esim.handle(None, modem, modem_path(modem), ['status-cached'])
+                    profile = key_for(modem)
+                    context.update(esim_available=bool(esim.get('available')), esim_reason=esim.get('reason'),
+                                   esim_lease_active=self.esim.target == modem_path(modem), at_transport=at_console(modem),
+                                   profile=profile, features=profile_capabilities(profile))
+                    configured = (modem.get('direct') or modem.get('dial') or {}).get('apn')
+                    suggested = automatic_apn(modem)
+                    context['expected_apn'] = suggested
+                    if suggested and configured:
+                        context['apn_matches_operator'] = configured == suggested
+            return diagnostic(args, row, modem, context=context)
         if command == "5gmodem.sh" and action in ("peek", "cached"):
             if action == "peek" and len(args) > 1:
                 modem = self.modem(args[1])

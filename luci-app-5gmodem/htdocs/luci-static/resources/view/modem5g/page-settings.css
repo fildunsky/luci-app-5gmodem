@@ -92,7 +92,7 @@
 .tg-set .tg-wprev { grid-column: 1 / -1; grid-row: 2; align-self: stretch; display: flex; align-items: center; justify-content: center; margin: 0; padding: 10px 8px; min-height: 64px; border-radius: 6px; background: rgba(128,128,128,.08); cursor: pointer; transition: opacity .2s, filter .2s; }
 .tg-set .tg-wprev .netpri-row { flex-wrap: nowrap; justify-content: center; max-width: 100%; }
 .tg-set .tg-wprev .netpri-btn { pointer-events: none; margin: 0; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
-.tg-set .tg-wprev .netpri-btn { display: flex; align-items: flex-start; gap: 0; }
+.tg-set .tg-wprev .netpri-btn { display: flex; align-items: flex-start; }
 .tg-set .tg-wprev .netpri-btn.netpri-status, .tg-set .tg-wprev .netpri-btn.netpri-ssclash, .tg-set .tg-wprev .netpri-btn.netpri-st { align-items: flex-end; }
 .tg-set .tg-wprev .netpri-btn .netpri-name { max-width: 100%; }
 /* two cards share a tile: a little less side padding than on the Network page, so names fit */
@@ -107,7 +107,6 @@
 .tg-set .tg-wprev .netpri-btn .netpri-pingbadge { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; font-size: 15px; line-height: 1; }
 .tg-set .tg-wprev .netpri-btn .netpri-pingico { display: inline-flex; flex: 0 0 auto; width: 16px; height: 16px; }
 .tg-set .tg-wprev .netpri-btn .netpri-pingico svg { display: block; width: 16px; height: 16px; }
-.tg-set .tg-wprev .netpri-st .netpri-st-arrow { display: block; width: 11px; height: 11px; }
 .tg-set .tg-wtile-off .tg-wprev { opacity: .4; filter: grayscale(1); }
 
 /* ping and service cards: one compact row per card, inline edit and remove, add under them */

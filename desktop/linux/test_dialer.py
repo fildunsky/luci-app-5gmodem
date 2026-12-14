@@ -10,7 +10,7 @@ import dialer
 import direct_service
 from features import Features
 from luci_adapter import LuCIAdapter, modem_path
-from connection import NetworkError
+from connection import NetworkError, change_link, link_control, network_options
 
 
 class HandoffTest(unittest.TestCase):
@@ -44,6 +44,48 @@ class HandoffTest(unittest.TestCase):
     def call(self, item, action, *args):
         return self.adapter.exec('/usr/share/5gmodem/mkiface.sh',
                                  [action, 'for=' + modem_path(item), *args])
+
+    def test_selected_ip_type_does_not_imply_assigned_addresses(self):
+        self.state.update(enabled=True, ip_type='ipv4v6')
+        self.direct['connection'] = dict(interface='wwan9', ipv4='192.0.2.1')
+        self.adapter.update({'modems': [self.direct]})
+        row = self.call(self.direct, 'status')
+        self.assertEqual(row['active_ips'], ['IPv4'])
+        self.assertEqual(row['ip_type'], 'ipv4v6')
+        self.assertEqual(row['interface'], 'wwan9')
+        self.direct['connection']['ipv6'] = '2001:db8::1'
+        self.adapter.update({'modems': [self.direct]})
+        self.assertEqual(self.call(self.direct, 'status')['active_ips'], ['IPv4', 'IPv6'])
+
+    def test_networkmanager_options_do_not_change_other_connections(self):
+        modem = dict(state='registered', sim_state='ready', nm_type='gsm')
+        for family, method in [('ipv4', 'disabled'), ('ipv4v6', 'auto')]:
+            cli = Mock(return_value='other\nexample')
+            change_link(modem, ('cdc-wdm9', '', 'example', None), True, 'test', 900,
+                        runner=cli, options=network_options([family, '0', '0']))
+            update = cli.call_args_list[1].args
+            self.assertEqual(update[:4], ('connection', 'modify', 'uuid', 'example'))
+            config = dict(zip(update[4::2], update[5::2]))
+            self.assertEqual(config['ipv6.method'], method)
+            for f in ('ipv4', 'ipv6'):
+                self.assertEqual(config[f + '.ignore-auto-dns'], 'yes')
+                self.assertEqual(config[f + '.route-metric'], '900')
+            self.assertEqual(config['gsm.home-only'], 'yes')
+            self.assertEqual(config['ipv6.may-fail'], 'yes')
+
+    def test_saved_networkmanager_options_and_legacy_lcd(self):
+        modem = dict(self.mm, nm_type='gsm', state='registered')
+        with patch('connection.owner_snapshot', return_value=[modem]), \
+                patch('connection.ENDPOINT', Path('/nonexistent/5gmodem-test')), \
+                patch('connection.cellular_device', return_value=('cdc-wdm9', '', 'example', None)), \
+                patch('connection.nmcli', side_effect=['example', 'test\n900\ndisabled\nyes\nno']):
+            status = link_control(None, modem, 'status', [])
+            self.assertEqual((status['ip_type'], status['use_dns'], status['allow_roaming'], status['metric']),
+                             ('ipv4', False, True, 900))
+            modem['dial'] = {'enabled': False, 'busy': False}
+            self.assertNotIn('ip_types', link_control(None, modem, 'status', []))
+            with self.assertRaises(NetworkError):
+                link_control(None, modem, 'connect', ['', '900', 'ipv4v6', '0', '0'])
 
     def test_roundtrip(self):
         for old, new, driver, command in (

@@ -79,7 +79,8 @@ class LinuxNetworkTest(unittest.TestCase):
         item['operator_code'] = ''
         self.assertNotIn('operator_mnc', metrics(item, 0))
 
-    def test_diagnostics(self):
+    @patch('diagnostics.SystemChecks.command', return_value=None)
+    def test_diagnostics(self, _command):
         item = example()
         row = metrics(item, 0)
         row.update(phone='0000000000', web_pass='confidential', neighbors=[{'cell': 'private cell'}])

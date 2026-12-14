@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import gi
 from gi.repository import Gio, GLib
 
-from luci_host import checkout, webkit_icon_style
+from luci_host import checkout, webkit_icon_style, webkit_reports
 from web import DesktopBackend, Website, WebServer
 from web_net import auto_panel
 
@@ -126,6 +126,9 @@ class Launcher(Application):
         uri = action.get_request().get_uri()
         if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION and uri.startswith(self.server.host.origin + '/'):
             return False
+        if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION and uri.startswith('blob:' + self.server.host.origin + '/'):
+            decision.download()
+            return True
         decision.ignore()
         if action.is_user_gesture() and urlsplit(uri).scheme in ('https', 'http'):
             Gio.AppInfo.launch_default_for_uri(uri, None)
@@ -150,6 +153,7 @@ class Launcher(Application):
             self.window.connect('delete-event', self.close_window)
             self.view = WebKit.WebView()
             webkit_icon_style(WebKit, self.view.get_user_content_manager())
+            webkit_reports(self.view, self.server.host.origin)
             self.view.connect('decide-policy', self.navigation)
             self.window.add(self.view)
             self.view.show()

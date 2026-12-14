@@ -761,7 +761,7 @@ function pvZapret(rank) {
 // fill keeps its transition the way the real card does
 function pvSpeed() {
 	var num = function(cls, ico, dir) {
-		return E('span', { 'style': 'display:inline-flex;align-items:center;gap:.15em' }, [
+		return E('span', { 'class': 'netpri-st-pair' }, [
 			E('span', { 'class': 'netpri-st-num ' + cls }), pvImg(ico, 'netpri-st-arrow ' + dir) ]);
 	};
 	var card = pvCard('netpri-st', [

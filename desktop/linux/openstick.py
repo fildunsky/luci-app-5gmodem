@@ -407,14 +407,18 @@ class OpenStick:
         raise ValueError("Настройки OpenWrt недоступны")
 
     def exec(self, command, args, overrides=None):
+        if command == "/usr/share/5gmodem/collect.sh":
+            with self.lock:
+                reading = self.snapshot()
+            link = dict(interface=self.panel.interface or reading.get("iface"))
+            return diagnostic(args, reading, dict(transport="openstick", control=reading.get("protocol"), connection=link),
+                              context=(overrides or {}).get('report_settings'))
         with self.lock:
             args = args or []
             if not command.startswith("/usr/share/5gmodem/") or not isinstance(args, list):
                 raise ValueError("Недоступная операция")
             name = command.removeprefix("/usr/share/5gmodem/")
             verb = args[0] if args else ""
-            if name == "collect.sh":
-                return diagnostic(args, self.snapshot())
             if name == 'reboot_modem.sh':
                 if verb in ('haspower','hasusbpower'):
                     return ''

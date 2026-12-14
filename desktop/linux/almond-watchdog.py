@@ -13,7 +13,7 @@ from gi.repository import GLib
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
-from connection import apply_request
+from connection import apply_request, nm_options
 from features import network_inventory, set_route_priority, uplink_label, uplink_visible
 from profile_bands import mmcli, read_radio
 from profile_probes import radio_snapshot
@@ -181,6 +181,7 @@ class Watchdog:
                             metric=self.config["metric"], busy=busy or (RUN / "connection.json").exists(),
                             external=radio.get("connection_owner") == "other",
                             error_device=bool(radio.get("dial_error")), error=self.error or radio.get("dial_error", ""))
+                dial.update(nm_options(radio, self.config.get("network")), cdma=radio.get("nm_type") == "cdma")
                 devices[0] = dict(devices[0], dial=dial)
             self.publisher.publish(devices, seconds)
         write_json(RUN / "radio.json", radio_snapshot(modem, seconds), mode=0o600)
@@ -349,7 +350,9 @@ class Watchdog:
         self.inbox.tick(modem)
         self.publish(modem, routes)
         self.health.tick(modem if self.config["enabled"] else None, routes)
-        if not modem or not self.config["enabled"] or modem.get("dial_error") or modem.get("roaming"):
+        options = self.config.get("network", {})
+        if (not modem or not self.config["enabled"] or modem.get("dial_error")
+                or (modem.get("roaming") and not options.get("allow_roaming"))):
             self.missing_since = None
             self.phone_failures = 0
             return
@@ -372,7 +375,8 @@ class Watchdog:
         if recover:
             self.backend.change_connection(modem["id"], False, "", self.config["metric"])
         try:
-            self.backend.change_connection(modem["id"], True, self.config["apn"], self.config["metric"])
+            self.backend.change_connection(modem["id"], True, self.config["apn"], self.config["metric"],
+                                           **({"options": options} if options else {}))
         except NetworkError as error:
             if not isinstance(error, DialError) or error.code != PHONE_FAILURE:
                 self.phone_failures = 0

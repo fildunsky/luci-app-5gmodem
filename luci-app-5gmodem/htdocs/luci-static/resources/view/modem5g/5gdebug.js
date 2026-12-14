@@ -854,7 +854,7 @@ return view.extend({
 	// The platform only supplies device access and configuration. Both hosts
 	// use the same header, diagnostic actions, report and output panel.
 	modemSections: function(activeIsHilink, mIfExists, mIfName, apnIsManual) {
-		var collectDesc = L.env.desktop ? _('Downloads modem measurements, USB devices and ports. No SMS or passwords are included.') : _('Collects settings, modem ports, AT command output, ModemManager and eSIM state, and system logs into one text file and downloads it. Attach it to a bug report. The file contains modem and SIM identifiers (IMEI, IMSI, ICCID, EID) and the operator name; it does not contain passwords or Wi-Fi keys.');
+		var collectDesc = L.env.desktop ? _('Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords.') : _('Collects settings, modem ports, AT command output, ModemManager and eSIM state, and system logs into one text file and downloads it. Attach it to a bug report. The file contains modem and SIM identifiers (IMEI, IMSI, ICCID, EID) and the operator name; it does not contain passwords or Wi-Fi keys.');
 		var COLLECT_STEPS = {
 			start:  _('starting'),
 			system: _('system'),
@@ -883,6 +883,7 @@ return view.extend({
 		if (L.env.desktop) { anonBox.checked = true; }
 		else try { anonBox.checked = window.localStorage.getItem('5gmodem.diag.anon') === '1'; } catch (e) {}
 		var runCollect = function() {
+			var anonymous = anonBox.checked;
 			var msg = E('p', { 'class': 'spinning' }, _('Collecting logs…'));
 			var barFill = E('div', { 'class': 'tg-mbar-fill', 'style': 'width:3%;background:var(--tg-accent)' });
 			ui.showModal(_('Diagnostic report'), [ msg,
@@ -906,7 +907,7 @@ return view.extend({
 			};
 
 			var download = L.env.desktop
-				? fs.exec_direct('/usr/share/5gmodem/collect.sh', [ 'linux', 'report', anonBox.checked ? 'anon' : 'full' ]).then(function(text) {
+				? fs.exec_direct('/usr/share/5gmodem/collect.sh', [ 'linux', 'report', anonymous ? 'anon' : 'full' ]).then(function(text) {
 					if (!text) { throw new Error(_('Collecting logs failed')); }
 					return new Blob([ text ], { type: 'text/plain;charset=utf-8' });
 				})
@@ -920,12 +921,21 @@ return view.extend({
 					+ ('0' + d.getDate()).slice(-2)
 					+ '-' + ('0' + d.getHours()).slice(-2)
 					+ ('0' + d.getMinutes()).slice(-2);
+				var name = '5gmodem-diag-' + stamp + (anonymous ? '-anon' : '') + '.txt';
+				var nativeSave = L.env.desktop && window.webkit && window.webkit.messageHandlers &&
+					window.webkit.messageHandlers.saveModemReport;
+				if (nativeSave) {
+					return blob.text().then(function(text) {
+						return nativeSave.postMessage(JSON.stringify({ name: name, text: text }));
+					});
+				}
 				var url = window.URL.createObjectURL(blob);
-				var a = E('a', { 'href': url, 'download': '5gmodem-diag-' + stamp + (anonBox.checked ? '-anon' : '') + '.txt' });
+				var a = E('a', { 'href': url, 'download': name });
 				document.body.appendChild(a);
 				a.click();
 				document.body.removeChild(a);
 				window.setTimeout(function() { window.URL.revokeObjectURL(url); }, 5000);
+			}).then(function() {
 				ui.hideModal();
 				ui.addNotification(null, E('p', _('The report has been downloaded. Attach it to your bug report.')), 'info');
 			}).catch(function(err) {
@@ -1067,8 +1077,8 @@ return view.extend({
 			select.value = state.drivers.indexOf(desired) >= 0 ? desired : state.driver;
 			select.disabled = state.external || state.busy;
 			select.onchange = function() {
-				desired = select.value;
-				var changed = desired !== state.driver;
+				var changed = select.value !== state.driver;
+				desired = changed ? select.value : null;
 				apply.disabled = !changed || state.driver_busy;
 				btn.disabled = state.external || state.busy || (changed && !state.enabled);
 				hint.textContent = !changed ? original : state.driver_busy ? strings.active :
@@ -1092,38 +1102,96 @@ return view.extend({
 			};
 			return E('div', { 'class': 'tg-dialer' }, [ E('label', {}, [ _('Interface protocol'), select ]), apply ]);
 		}
-		function paint(state) {
+		function watchAddresses(state, left) {
+			if (state.enabled && left > 0 && !state.error && !state.external &&
+					(state.notice || !state.active_ips || !state.active_ips.length ||
+						(state.ip_type === 'ipv4v6' && state.active_ips.indexOf('IPv6') < 0))) {
+				refresh(null, 0, left - 1, state);
+			}
+		}
+		function paint(state, noticePolls) {
 			var hint = E('small', { 'role': 'status' });
 			if (state.error_device) { dom.content(wrap, [ E('small', {}, state.error) ]); return; }
-			var apn = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'maxlength': 100,
+			var locked = state.enabled || state.external || state.busy;
+			var apnMode = E('select', { id: 'desktop-apn-mode', 'class': 'cbi-input-select' }, [
+				E('option', { value: 'auto' }, _('Automatic (by operator)')),
+				E('option', { value: 'manual' }, _('Manual'))
+			]);
+			var apn = E('input', { id: 'desktop-apn', 'class': 'cbi-input-text', 'type': 'text', 'maxlength': 100,
 				'autocomplete': 'off', 'placeholder': state.suggested || _('Automatic'), 'value': state.apn || '' });
-			var metric = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 1,
+			apnMode.value = state.apn ? 'manual' : 'auto';
+			apnMode.onchange = function() {
+				apn.disabled = locked || apnMode.value === 'auto';
+				apn.required = apnMode.value === 'manual';
+				apn.placeholder = apn.required ? '' : state.suggested || _('Automatic');
+				if (!apn.required) { apn.value = ''; }
+			};
+			apnMode.onchange();
+			var metric = E('input', { id: 'desktop-metric', 'class': 'cbi-input-text', 'type': 'number', 'min': 1,
 				'max': 32767, 'step': 1, 'value': state.metric });
-			var btn = E('button', { 'class': 'cbi-button cbi-button-action', 'type': 'button' },
+			// Old services and shared LCD owners accept only APN and metric.
+			var options = Array.isArray(state.ip_types) && state.ip_types.indexOf(state.ip_type) >= 0;
+			var ip, dns, roaming, flags;
+			if (options) {
+				ip = E('select', { id: 'desktop-ip-type', 'class': 'cbi-input-select' },
+					state.ip_types.map(function(type) {
+						return E('option', { value: type }, type === 'ipv4v6' ? _('IPv4 and IPv6') : _('IPv4 only (recommended)'));
+					}));
+				ip.value = state.ip_type;
+				ip.disabled = locked || state.ip_types.length === 1;
+				dns = E('input', { id: 'desktop-use-dns', type: 'checkbox' });
+				roaming = E('input', { id: 'desktop-roaming', type: 'checkbox' });
+				dns.checked = !!state.use_dns;
+				roaming.checked = !!state.allow_roaming;
+				dns.disabled = roaming.disabled = locked;
+				flags = E('div', { 'class': 'tg-dialer-flags' }, [
+					E('label', {}, [ dns, _('Use DNS servers advertised by peer') ]),
+					E('label', {}, [ roaming, _('Allow data roaming') ])
+				]);
+			}
+			var btn = E('button', { id: 'desktop-connect', 'class': 'cbi-button cbi-button-action', 'type': 'button' },
 				state.enabled ? _('Disconnect') : _('Connect'));
-			apn.disabled = metric.disabled = state.enabled || state.external || state.busy;
+			apnMode.disabled = metric.disabled = locked;
 			btn.disabled = state.external || state.busy;
 			hint.textContent = state.error || (state.external ? _('Managed by another connection') :
 				(state.automatic ? _('Automatic reconnection') : 'NetworkManager'));
 			if (!state.error && /^(?:mbim|qmi|at)$/.test(state.control)) {
 				hint.textContent += (state.direct ? ' · ' : ' · ModemManager / ') + state.control.toUpperCase();
 			}
-			dom.content(wrap, [ driverRow(state, hint, btn), state.cdma ? null : E('label', {}, [ _('APN'), apn ]),
-				E('label', {}, [ _('Metric'), metric ]), btn, hint ]);
+			var ports = [];
+			if (state.interface) { ports.push(_('Interface') + ' ' + state.interface); }
+			if (state.active_ips && state.active_ips.length) {
+				ports.push(_('Data session') + ' ' + state.active_ips.join(' + '));
+			}
+			if (state.notice && !state.error) { hint.textContent += ' · ' + state.notice; }
+			dom.content(wrap, [ driverRow(state, hint, btn),
+				ports.length ? E('small', { id: 'desktop-link-state' }, ports.join(' · ')) : null,
+				E('div', { 'class': 'tg-dialer-fields' }, [
+				state.cdma ? null : E('label', {}, [ _('APN selection'), apnMode ]),
+				state.cdma ? null : E('label', {}, [ _('APN'), apn ]),
+				options ? E('label', {}, [ _('IP type'), ip ]) : null,
+				E('label', {}, [ _('Metric'), metric ])
+			]), flags || null, btn, hint ]);
 			btn.onclick = function() {
 				if (busy || btn.disabled) { return; }
 				if (!state.enabled && (!metric.value || !metric.reportValidity())) { return; }
-				busy = btn.disabled = true;
-				var select = wrap.querySelector('#desktop-driver');
-				if (select) { select.disabled = true; }
+				if (!state.enabled && !state.cdma && apn.required) {
+					apn.value = apn.value.trim();
+					if (!apn.reportValidity()) { return; }
+				}
+				var args = [ apnMode.value === 'manual' ? apn.value.trim() : '', metric.value ];
+				if (options) { args.push(ip.value, dns.checked ? '1' : '0', roaming.checked ? '1' : '0'); }
+				busy = true;
+				wrap.querySelectorAll('input,button,select').forEach(function(el) { el.disabled = true; });
 				hint.textContent = _('Please wait…');
-				dial(state.enabled ? 'disconnect' : 'connect', state.enabled ? [] : [ apn.value.trim(), metric.value ])
+				dial(state.enabled ? 'disconnect' : 'connect', state.enabled ? [] : args)
 					.then(function(result) {
 						if (result.error || result.pending == null) { throw new Error(result.error || _('Error')); }
-						refresh(state.enabled, 12);
+						refresh(state.enabled, 12, 8);
 					}).catch(fail);
 			};
-			if (state.busy) { refresh(null, 1); }
+			if (state.busy) { refresh(null, 1, noticePolls); }
+			else { watchAddresses(state, noticePolls); }
 		}
 		function fail(err) {
 			busy = false;
@@ -1131,23 +1199,28 @@ return view.extend({
 			retry.onclick = function() { window.location.reload(); };
 			dom.content(wrap, [ E('small', { role: 'alert' }, err.message || _('Error')), retry ]);
 		}
-		function refresh(old, left) {
+		function refresh(old, left, noticePolls, previous) {
 			window.setTimeout(function() {
-				if (!wrap.isConnected) { return; }
+				if (!wrap.isConnected || (previous && (busy || desired))) { return; }
 				dial('status').then(function(state) {
+					if (!wrap.isConnected || (previous && (busy || desired))) { return; }
+					if (previous && JSON.stringify(previous) === JSON.stringify(state)) {
+						watchAddresses(state, noticePolls);
+						return;
+					}
 					if (state.enabled == null && !state.error) { throw new Error(_('Error')); }
-					if (left && old === state.enabled && !state.error) { refresh(old, left - 1); return; }
+					if (left && old === state.enabled && !state.error) { refresh(old, left - 1, noticePolls); return; }
 					busy = false;
-					paint(state);
-				}).catch(fail);
-			}, 1200);
+					paint(state, noticePolls);
+				}).catch(function(err) { if (!previous) { fail(err); } });
+			}, previous ? 5000 : 1200);
 		}
 		return exec('modemswitch', [ 'active' ]).then(function(active) {
 			if (!/^(mm|direct)_/.test(active)) { return null; }
 			path = active;
 			return dial('status').then(function(status) {
 				if (status.enabled == null && !status.error) { return null; }
-				paint(status);
+				paint(status, 2);
 				return collapsible('mconnection', _('Connection'), [ wrap ], true).node;
 			});
 		}).catch(function() { return null; });

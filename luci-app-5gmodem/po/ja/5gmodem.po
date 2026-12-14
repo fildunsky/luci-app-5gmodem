@@ -7824,8 +7824,8 @@ msgstr "保存済みのロック（未確認） %s"
 msgid "Sign in to the USB modem"
 msgstr "USB モデムにログイン"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "モデムの測定値、USB デバイス、ポートの情報をダウンロードします。SMS とパスワードは含まれません。"
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "モデム、USB、経路、DNS、接続状況を確認し、直近のシステムイベントを記録します。SMS とパスワードは含めません。"
 
 msgid "Hide the network and cell identifiers"
 msgstr "ネットワーク ID とセル ID を隠す"

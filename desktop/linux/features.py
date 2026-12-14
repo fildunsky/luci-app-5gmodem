@@ -98,7 +98,10 @@ def _nm_ssid(name):
 def uplink_label(row):
     if row["kind"] == "wifi":
         return row.get("ssid") or "Wi-Fi"
-    return "WAN" if row["name"] in ("wan", "wan6") else row["name"]
+    if row["name"] in ("wan", "wan6"):
+        return "WAN"
+    return {"ethernet": "Ethernet", "wireguard": "WireGuard", "tun": "TUN", "bridge": "Bridge",
+            "ip-tunnel": "IP tunnel", "vpn": "VPN", "gsm": "GSM", "cdma": "CDMA"}.get(row["kind"], row["name"])
 
 
 def uplink_visible(row, cellular=False):
@@ -247,6 +250,13 @@ def set_route_priority(name, order=None, explicit=None, minimum=0, pinned=()):
             ranks[family] = {key: floor + 10 * i for i, key in enumerate(ifaces)}
     changes = []
     for row in [selected, *(row for row in rows if row != selected)]:
+        # A drag or click submits only visible, editable interfaces. Never
+        # lower the priority of a hidden VPN or an unmanaged route.
+        if order and row["name"] not in order:
+            if any(row["metrics"].get(family, math.inf) <= ranks[family][name]
+                   for family in minima if name in ranks.get(family, {})):
+                raise ValueError("Скрытый или недоступный маршрут имеет больший или равный приоритет.")
+            continue
         if row["name"] in pinned:
             continue
         metrics = {family: (value if row == selected else value + 10)

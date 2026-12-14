@@ -7824,8 +7824,8 @@ msgstr "已儲存的鎖定（未確認）：%s"
 msgid "Sign in to the USB modem"
 msgstr "登入 USB 數據機"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "下載數據機測量資料、USB 裝置和連接埠清單。不含簡訊或密碼。"
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "檢查數據機、USB、路由、DNS 和網路連線。報告包含近期系統事件，不含簡訊和密碼。"
 
 msgid "Hide the network and cell identifiers"
 msgstr "隱藏網路和基地台識別碼"

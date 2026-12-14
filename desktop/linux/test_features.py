@@ -94,6 +94,19 @@ class FeatureTest(unittest.TestCase):
             set_route_priority("usb", ["usb", "wifi", "wan"])
         self.assertEqual([20, 0, 10], [r["metrics"]["4"] for r in nm.routes()])
 
+    def test_explicit_order_never_reapplies_an_unlisted_route(self):
+        nm = NetworkManager()
+        nm.current["vpn"] = (connection(0), 9)
+        original = dict(nm.current)
+        with patch("features.Gio.bus_get_sync", return_value=nm), patch("features.routes", nm.routes):
+            with self.assertRaises(ValueError):
+                set_route_priority("usb", ["usb", "wan"])
+            self.assertEqual(nm.current, original)
+            nm.current["vpn"] = (connection(15), 10)
+            set_route_priority("usb", ["usb", "wan"])
+            self.assertEqual(nm.current["vpn"][1], 10)
+            self.assertEqual([10, 0, 15], [r["metrics"]["4"] for r in nm.routes()])
+
     def test_explicit_metric_is_applied_to_one_route(self):
         nm = NetworkManager()
         with patch("features.Gio.bus_get_sync", return_value=nm), patch("features.routes", nm.routes):
@@ -152,6 +165,33 @@ class FeatureTest(unittest.TestCase):
         self.assertFalse(shown("wlan0", "wifi", route=True, wireless_mode="AP", connected=True))
         self.assertFalse(shown("wg0", "wireguard", route=True))
         self.assertTrue(shown("wwan0", "gsm"))
+
+    @patch("luci_adapter.network_inventory")
+    def test_single_card_visibility_persists_without_touching_other_routes(self, inventory):
+        inventory.return_value = [dict(name=name, kind=kind, physical=True, address="",
+                                       metrics={"4": 20}, preferred=[], editable=True)
+                                  for name, kind in (("wan", "ethernet"), ("wg0", "wireguard"))]
+        with tempfile.TemporaryDirectory() as path:
+            adapter = LuCIAdapter(Features(None, path))
+            self.addCleanup(adapter.close)
+            with patch.object(adapter.features, "dispatch") as network:
+                adapter.netpri_call("setvisible", ["wan", "0"])
+                for args in (["vanished", "1"], ["wg0", "yes"], [], ["wan", "1", "wg0"]):
+                    with self.assertRaises(ValueError):
+                        adapter.netpri_call("setvisible", args)
+                self.assertFalse(any(row["visible"] for row in adapter.route_list()))
+                adapter.netpri_call("setvisible", ["wg0", "1"])
+                for action, args in (("order", ["wan"]), ("setmetric", ["wan", "4", "1"])):
+                    with self.assertRaises(ValueError):
+                        adapter.netpri_call(action, args)
+                network.assert_not_called()
+            restored = LuCIAdapter(Features(None, path))
+            self.addCleanup(restored.close)
+            self.assertEqual([r["iface"] for r in restored.route_list() if r["visible"]], ["wg0"])
+            restored.netpri_call("setvisible", ["wan", "1"])
+            restored.netpri_call("setvisible", ["wg0", "0"])
+            self.assertEqual(restored.config["main"]["desktop_hidden"], [])
+            self.assertEqual(restored.config["main"]["desktop_shown"], [])
 
     @patch("luci_adapter.network_inventory")
     def test_visibility_overrides_and_usb_without_a_default_route(self, inventory):

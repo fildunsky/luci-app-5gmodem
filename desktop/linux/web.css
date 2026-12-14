@@ -103,6 +103,15 @@ html[data-darkmode=true] #login img { outline-offset:-3px }
 .web-settings .web-toggle { cursor:pointer; font-size:17px }
 .web-settings .web-fields, .web-hosts { display:grid; gap:12px; margin-top:14px; min-width:0; grid-template-columns:100% }
 .web-settings .web-hosts { margin:0 }
+.web-interfaces { min-width:0 }
+.web-interfaces .netpri-visibility { margin:0; width:100%; box-sizing:border-box }
+.web-interfaces .netpri-visibility-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:8px }
+.web-interfaces .netpri-visibility label.netpri-visibility-item {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  width:auto; min-width:0; box-sizing:border-box; padding:0 8px 0 0; gap:0
+}
+.web-interfaces .netpri-sub { overflow-wrap:anywhere; white-space:normal; line-height:1.2 }
+.web-interfaces legend { font-size:14px }
 .web-fields label { justify-content:space-between; font-size:14px }
 .web-fields label.web-check { justify-content:flex-start }
 .web-settings input, .web-settings button, .web-settings select { font:inherit; margin:0; min-width:0; width:auto; color:inherit; box-sizing:border-box }

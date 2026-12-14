@@ -4,6 +4,25 @@ const path = require('node:path');
 
 const source = fs.readFileSync(path.resolve(__dirname,
     '../../htdocs/luci-static/resources/view/modem5g/netpri.js'), 'utf8');
+
+// The router gets interface names and live labels in separate calls.
+// The desktop inventory already contains both, including offline cards.
+for (const desktop of [false, true]) {
+    const render = new Function('L', 'E', 'nameEl', 'rankEl', '_',
+        source.slice(source.indexOf('function visibilityCards('), source.indexOf('function visibilityField('))
+        + '\nreturn visibilityCards;')({env: {desktop}},
+        (tag, attrs, children) => ({tag, attrs, children}), card => card.label, (_, card, rank) => rank, s => s);
+    const live = {iface:'sta0', label:'Test Wi-Fi', type:'wifi', live:true, has_route:true};
+    const choices = [{iface:'sta0', visible:true, ...(desktop ? live : {})},
+                     {iface:'wg0', proto:'wireguard', visible:false}];
+    const cards = render(choices, desktop ? [] : [live], 'icon');
+    assert.deepEqual(cards.map(c => c.input.checked), [true, false]);
+    assert.equal(cards[0].row.children[0], 'icon');
+    assert.equal(cards[0].row.children[1].children[1], 'Test Wi-Fi');
+    assert.match(cards[0].row.attrs.class, / active$/);
+    assert.equal(cards[1].row.children[1].children[1], 'WireGuard');
+    assert.equal(Boolean(cards[1].row.children[1].children[2]), desktop);
+}
 const body = source.slice(source.indexOf('function _npEnd('), source.indexOf('function _npEnableReorder('));
 
 for (const type of ['pointercancel', 'lostpointercapture']) {

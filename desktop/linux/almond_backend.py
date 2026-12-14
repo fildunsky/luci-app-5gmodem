@@ -136,13 +136,13 @@ class AlmondBackend(ProfileProbes):
         self.mm.call(path, MODEM, "Reset", timeout=20000)
         return True
 
-    def change_connection(self, modem_id, connect, apn, metric):
+    def change_connection(self, modem_id, connect, apn, metric, *, options=None):
         modem = next((item for item in self.mm.read() if item["id"] == modem_id), None)
         if not modem:
             raise NetworkError("USB-модем отключён.")
         device = cellular_device(modem)
         try:
-            change_link(modem, device, connect, apn, metric, runner=nmcli, label="5gmodem LCD")
+            change_link(modem, device, connect, apn, metric, runner=nmcli, label="5gmodem LCD", options=options)
         except NetworkError as error:
             if connect and not device[3]:
                 failure = self.bearer_error(modem_id, apn.strip() or automatic_apn(modem))

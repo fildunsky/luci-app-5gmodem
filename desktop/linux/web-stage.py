@@ -4,6 +4,7 @@ from argparse import ArgumentParser
 import json
 from pathlib import Path
 from shutil import copyfile
+from diagnostics import version
 from profile_catalog import stage_profiles
 from luci_host import ASSET_TYPES, ROOT, MENU, STATIC, TEMPLATES, checkout, russian_catalog
 
@@ -20,11 +21,12 @@ def stage(destination, source, linux=False):
                 copy(file, dest / file.relative_to(folder))
 
     here = Path(__file__).resolve().parent
-    for name in ("web.py", "service_cards.py", "diagnostics.py", "uplink_health.py", "web_access.py", "web_net.py", "web_peer.py", "openstick.py", "luci_host.py", "web.html", "web.css",
+    for name in ("web.py", "service_cards.py", "diagnostics.py", "diagnostic_system.py", "uplink_health.py", "web_access.py", "web_net.py", "web_peer.py", "openstick.py", "luci_host.py", "web.html", "web.css",
                  "5gmodem-radio.service", "openstick_radio.py", "openstick_qmi.py", "openstick_loc.py", "qmi_bands.py",
                  "radio_common.py", "web_probes.py", "web_widgets.py", "telemetry.py", "web_telemetry.py",
                  "web.js", "5gmodem.svg", "5gmodem-web.service"):
         copy(here / name)
+    (destination / "desktop/linux/build-version").write_text("PKG_VERSION:=" + version() + "\n")
     if linux:
         for name in ("modem.py", "modem_snapshot.py", "sms_common.py", "web_modems.py", "usb_at.py", "usb_sms.py", "web-profile.sh",
                      "android_details.py", "features.py", "luci_adapter.py",

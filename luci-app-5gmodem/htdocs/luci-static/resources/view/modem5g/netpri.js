@@ -74,7 +74,7 @@ function stSpeedContent() {
 		return E('span', { 'class': cls }, txt);
 	};
 	var pair = function(node, arrow) {
-		return E('span', { 'style': 'display:inline-flex; align-items:center; gap:.15em' }, [ node, stArrow(arrow) ]);
+		return E('span', { 'class': 'netpri-st-pair' }, [ node, stArrow(arrow) ]);
 	};
 
 	if (_st.phase === 'fail') { return [ E('span', {}, _('Test failed')) ]; }
@@ -949,8 +949,9 @@ function chevron() {
 	return s;
 }
 
-function rankEl(idx, o) {
-	if (_netpriRank === 'icon') {
+function rankEl(idx, o, rank) {
+	if (rank == null) { rank = _netpriRank; }
+	if (rank === 'icon') {
 		var src = null;
 		if (o && o.type === 'modem') {
 			var oi = mutil.operatorIcon(o.label);
@@ -964,7 +965,7 @@ function rankEl(idx, o) {
 		return E('img', { 'class': 'netpri-rank netpri-rank-ic', 'src': src,
 			'alt': '', 'aria-hidden': 'true' });
 	}
-	if (_netpriRank !== 'num') { return ''; }
+	if (rank !== 'num') { return ''; }
 	var sp = E('span', { 'class': 'netpri-rank', 'aria-hidden': 'true' }, String(idx + 1));
 	_rankFit(sp);
 	return sp;
@@ -1206,6 +1207,41 @@ function _npEnableReorder(row, commit, attr) {
 	});
 }
 
+function visibilityCards(choices, uplinks, rank) {
+	var knownProto = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', qmi: 'QMI', mbim: 'MBIM',
+		modemmanager: 'ModemManager', dhcp: 'DHCP', pppoe: 'PPPoE', ncm: 'NCM', ccmni: 'CCMNI' };
+	var cards = choices.map(function(o, idx) {
+		var live = L.env.desktop ? o : uplinks.find(function(link) { return link.iface === o.iface; });
+		var type = live ? live.type : /^(qmi|mbim|ncm|modemmanager|ccmni|3g)$/.test(o.proto) ? 'modem'
+			: /^wwan/.test(o.iface) ? 'wifi' : /^wan/.test(o.iface) ? 'wan' : 'other';
+		var input = E('input', { 'type': 'checkbox', 'class': 'netpri-visibility-check',
+			'aria-label': o.iface });
+		input.checked = o.visible;
+		var proto = knownProto[o.proto] || o.proto;
+		var card = { iface: o.iface, type: type,
+			label: live && live.label && live.label !== o.iface ? live.label : (proto || o.iface) };
+		return { iface: o.iface, input: input, row: E('label', {
+			'class': 'btn cbi-button netpri-btn netpri-visibility-item' + (live && live.live ? ' active' : '')
+		}, [
+			rankEl(idx, card, rank),
+			E('span', { 'class': 'netpri-visibility-preview' }, [
+				E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
+				nameEl(card),
+				L.env.desktop && !o.has_route ? E('span', { 'class': 'netpri-sub' }, _('No default route')) : null
+			]),
+			E('span', { 'class': 'netpri-visibility-control' }, [ input ])
+		]) };
+	});
+	return cards;
+}
+
+function visibilityField(cards) {
+	return cards.length ? E('fieldset', { 'class': 'netpribar netpri-visibility' + (isDarkUI(document.body) ? ' netpri-dark' : '') }, [
+		E('legend', {}, [ _('Interface cards') ]),
+		E('div', { 'class': 'netpri-visibility-list' }, cards.map(function(o) { return o.row; }))
+	]) : '';
+}
+
 function healthModal(redraw) {
 	var desktop = L.env.desktop && window.webkit && window.webkit.messageHandlers.desktopRouteSettings;
 	if (desktop) { desktop.postMessage('open'); return; }
@@ -1216,35 +1252,9 @@ function healthModal(redraw) {
 		[ 'change', 'widget-change', 'cbi-dynlist-change' ].forEach(function(event) {
 			hf.node.addEventListener(event, function() { watchdogDirty = true; });
 		});
-		var knownProto = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', qmi: 'QMI', mbim: 'MBIM',
-			modemmanager: 'ModemManager', dhcp: 'DHCP', pppoe: 'PPPoE', ncm: 'NCM', ccmni: 'CCMNI' };
-		var cards = choices.map(function(o, idx) {
-			var live = L.env.desktop ? o : d.uplinks.find(function(link) { return link.iface === o.iface; });
-			var type = live ? live.type : /^(qmi|mbim|ncm|modemmanager|ccmni|3g)$/.test(o.proto) ? 'modem'
-				: /^wwan/.test(o.iface) ? 'wifi' : /^wan/.test(o.iface) ? 'wan' : 'other';
-			var input = E('input', { 'type': 'checkbox', 'class': 'netpri-visibility-check',
-				'aria-label': o.iface });
-			input.checked = o.visible;
-			var proto = knownProto[o.proto] || o.proto;
-			var card = { iface: o.iface, type: type,
-				label: live && live.label && live.label !== o.iface ? live.label : (proto || o.iface) };
-			return { iface: o.iface, input: input, row: E('label', {
-				'class': 'btn cbi-button netpri-btn netpri-visibility-item' + (live && live.live ? ' active' : '')
-			}, [
-				rankEl(idx, card),
-				E('span', { 'class': 'netpri-visibility-preview' }, [
-					E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
-					nameEl(card),
-					L.env.desktop && !o.has_route ? E('span', { 'class': 'netpri-sub' }, _('No default route')) : null
-				]),
-				E('span', { 'class': 'netpri-visibility-control' }, [ input ])
-			]) };
-		});
+		var cards = visibilityCards(choices, d.uplinks);
 		ui.showModal(_('Internet priority'), [
-			cards.length ? E('fieldset', { 'class': 'netpribar netpri-visibility' + (isDarkUI(document.body) ? ' netpri-dark' : '') }, [
-				E('legend', {}, [ _('Interface cards') ]),
-				E('div', { 'class': 'netpri-visibility-list' }, cards.map(function(o) { return o.row; }))
-			]) : '',
+			visibilityField(cards),
 			hf.node,
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
@@ -1332,7 +1342,7 @@ function buildBar(list, redraw) {
 				L.resolveDefault(fs.exec(BIN, [ 'order', '--select' ].concat(order)), {}).then(function(res) {
 					if (res.code) {
 						ui.addNotification(null, E('p', [
-							_('Could not switch to the selected interface.')
+							L.env.desktop && res.stderr ? res.stderr : _('Could not switch to the selected interface.')
 						]), 'error');
 					}
 					loadList().then(function(l2) { redraw(l2); _done(); });
@@ -1542,6 +1552,23 @@ function npWatchTheme() {
 
 return baseclass.extend({
 	API: 40200,
+	setCardVisible: function(iface, visible) {
+		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
+	},
+	visibilityCards: function(rank) {
+		return fs.exec_direct(BIN, [ 'visibility' ]).then(function(text) {
+			var choices = JSON.parse(text);
+			var cards = visibilityCards(choices, choices, rank);
+			return { field: visibilityField(cards), cards: cards, setRank: function(value) {
+				cards.forEach(function(item, index) {
+					var old = item.row.querySelector('.netpri-rank');
+					if (old) { old.remove(); }
+					var icon = rankEl(index, choices[index], value);
+					if (icon) { item.row.insertBefore(icon, item.row.firstChild); }
+				});
+			} };
+		});
+	},
 	mount: function() {
 		var wrap = E('div', { 'class': 'netpri-mount' });
 		try { window.localStorage.removeItem('netpri-last'); } catch (e) {}

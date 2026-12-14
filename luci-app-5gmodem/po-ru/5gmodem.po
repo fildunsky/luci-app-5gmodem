@@ -8109,8 +8109,8 @@ msgstr "Сохранённая фиксация (без подтверждени
 msgid "Sign in to the USB modem"
 msgstr "Войти в панель USB-модема"
 
-msgid "Downloads modem measurements, USB devices and ports. No SMS or passwords are included."
-msgstr "Скачивает отчёт с показателями модема, списком USB-устройств и портов. SMS и пароли в отчёт не попадают."
+msgid "Checks the modem, USB, routes, DNS and connectivity. Includes recent system events. Excludes SMS and passwords."
+msgstr "Проверяет модем, USB, маршруты, DNS и доступ в интернет. В отчёт входят недавние системные события. SMS и пароли исключены."
 
 msgid "Hide the network and cell identifiers"
 msgstr "Скрыть идентификаторы сети и соты"
