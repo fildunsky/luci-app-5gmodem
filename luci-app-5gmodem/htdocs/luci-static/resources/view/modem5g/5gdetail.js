@@ -261,7 +261,8 @@ function paintIpRow(kind) {
 	var val = document.getElementById(v4 ? 'modemip' : 'modemip6');
 	if (!row || !val) { return; }
 	var local = _ipLast[kind];
-	var st = extip.state(_extScope);
+	// The empty scope belongs to the router's default route, not this modem.
+	var st = _extScope ? extip.state(_extScope) : {};
 	var ext = v4 ? st.ip : st.ip6;
 	if (!local && !ext) { row.style.display = 'none'; return; }
 	var src = v4 ? st.src : st.src6;
@@ -294,6 +295,18 @@ function paintIpRow(kind) {
 }
 
 function applyExtIp() { paintIpRow('v4'); paintIpRow('v6'); }
+
+function updateIpRows(json) {
+	var iface = json.iface && json.iface !== '-' ? json.iface : '';
+	if (iface !== _extScope) {
+		if (_extScope) { extip.unwatch(_extScope); }
+		_extScope = iface;
+	}
+	if (_extScope) { extip.watch(_extScope); }
+	_ipLast.v4 = (json.ipaddr  && json.ipaddr  != '-') ? json.ipaddr  : '';
+	_ipLast.v6 = (json.ipaddr6 && json.ipaddr6 != '-') ? json.ipaddr6 : '';
+	applyExtIp();
+}
 
 function SIMdata(data) {
 	var sdata = {};
@@ -2310,17 +2323,7 @@ function applyMetrics(json) {
 						}
 					}
 
-					if (json.iface) {
-						if (json.iface !== _extScope) {
-							extip.unwatch(_extScope);
-							_extScope = json.iface;
-						}
-						extip.watch(_extScope);
-					}
-					_ipLast.v4 = (json.ipaddr  && json.ipaddr  != '-') ? json.ipaddr  : '';
-					_ipLast.v6 = (json.ipaddr6 && json.ipaddr6 != '-') ? json.ipaddr6 : '';
-					paintIpRow('v4');
-					paintIpRow('v6');
+					updateIpRows(json);
 
 					if (document.getElementById('modem')) {
 						var view = document.getElementById("modem");
