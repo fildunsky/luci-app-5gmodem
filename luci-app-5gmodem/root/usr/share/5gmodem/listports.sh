@@ -24,7 +24,11 @@ for t in /dev/ttyUSB* /dev/ttyACM* /dev/cdc-wdm* /dev/wwan*; do
 		path=$(basename "$p" 2>/dev/null)
 		sec="m_$(printf '%s' "$path" | sed 's/[^A-Za-z0-9]/_/g')"
 		vp=$(uci -q get "5gmodem.$sec.vidpid" 2>/dev/null)
-		vid="${vp%%:*}"; [ "$vid" != "$vp" ] && pid="${vp#*:}" || { vid="05c6"; pid="8916"; }
+		if [ -z "$vp" ]; then
+			. /usr/share/5gmodem/lib.sh
+			vp=$(soc_modem_vidpid)
+		fi
+		vid="${vp%%:*}"; pid="${vp#*:}"
 		prod=$(esc "$(uci -q get "5gmodem.$sec.model" 2>/dev/null)")
 	else
 		continue

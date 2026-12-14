@@ -28,7 +28,11 @@ done
 command -v mmcli >/dev/null 2>&1 || { echo "mmcli not found" >&2; exit 1; }
 
 MMIDX=$(/usr/share/5gmodem/modemswitch.sh mmindex ${MM_MODEM_PATH:+"$MM_MODEM_PATH"} 2>/dev/null)
-case "$MMIDX" in ''|*[!0-9]*) MMIDX=any ;; esac
+case "$MMIDX" in
+	''|*[!0-9]*)
+		[ -z "$MM_MODEM_PATH" ] || { echo "selected modem is unavailable" >&2; exit 1; }
+		MMIDX=any ;;
+esac
 
 sms_index() {
 	echo "${1##*/}"
@@ -181,7 +185,7 @@ delete)
 		done
 		echo "delete msg from 0 to $N"
 	else
-		mmcli -m "$MMIDX" --messaging-delete-sms="$A1" >/dev/null 2>&1
+		mmcli -m "$MMIDX" --messaging-delete-sms="$A1" >/dev/null 2>&1 || exit 1
 		echo "delete msg from $A1 to $A1"
 	fi
 	;;

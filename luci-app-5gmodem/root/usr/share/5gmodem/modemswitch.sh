@@ -77,13 +77,10 @@ mm_index_for_path() {
 	command -v mmcli >/dev/null 2>&1 || return 1
 	for m in $(mmcli -L 2>/dev/null | grep -oE '/Modem/[0-9]+' | grep -oE '[0-9]+$'); do
 		_mk=$(mmcli -m "$m" -K 2>/dev/null)
-		d=$(printf '%s\n' "$_mk" | sed -n 's/^modem\.generic\.device *: *//p' | xargs)
-		case "$d" in */"$1") echo "$m"; return 0 ;; esac
-		case "$d" in
-			/*) ;;
-			*) d=$(printf '%s\n' "$_mk" | sed -n 's/^modem\.generic\.physdev *: *//p' | xargs)
-			   case "$d" in */"$1"|*/"$1":*) echo "$m"; return 0 ;; esac ;;
-		esac
+		for d in $(printf '%s\n' "$_mk" | sed -n -e 's/^modem\.generic\.device *: *//p' \
+				-e 's/^modem\.generic\.physdev *: *//p'); do
+			mm_path_matches "$d" "$1" && { echo "$m"; return 0; }
+		done
 	done
 	return 1
 }

@@ -6,13 +6,16 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem/hilink.sh').read_text()
-FUNCTIONS = SOURCE[SOURCE.index('_sess_file()'):SOURCE.index('\nnettype_name()')]
+LIB = (Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem/lib.sh').read_text()
+B64 = LIB[LIB.index('_b64() {'):].split('\n}', 1)[0] + '\n}\n'
+FUNCTIONS = B64 + SOURCE[SOURCE.index('_sess_file()'):SOURCE.index('\nnettype_name()')]
 SMS = SOURCE[SOURCE.index('sms_list() {'):SOURCE.index('\nsms_send() {')]
 
 
@@ -114,6 +117,15 @@ api_post /api/sms/sms-list '' path
         text = '&#47; &#x2f; &#1046; &#x1F600; &amp;#47; &#38;lt; &#0; &#xD800;'
         xml = '<response><Messages><Message><Index>1</Index><Content>' + text + '</Content></Message></Messages></response>'
         self.assertEqual(self.parse(xml)['msg'][0]['content'], '/ / Ж 😀 &#47; &lt; &#0; &#xD800;')
+
+    def test_base64_on_minimal_busybox(self):
+        with tempfile.TemporaryDirectory() as work:
+            for applet in ('awk', 'hexdump'):
+                (Path(work) / applet).symlink_to(shutil.which('busybox'))
+            for value in ('a', 'ab', 'abc', 'a+Б&'):
+                result = subprocess.run(['busybox', 'ash', '-c', B64 + 'PATH=$1; _b64 "$2"',
+                                         'test', work, value], capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout, base64.b64encode(value.encode()).decode())
 
     def test_login_and_session(self):
         for kind in ('3', '4'):

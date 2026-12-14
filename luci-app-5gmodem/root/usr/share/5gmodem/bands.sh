@@ -74,6 +74,11 @@ if [ "$1" = "mmsetbands" ]; then
 	_mb_old=$(_mb_cb "$3")
 	_mb_try=0
 	while :; do
+		if [ -n "$BANDS_ACTIVE_MODEM" ] &&
+		   [ "$(/usr/share/5gmodem/modemswitch.sh mmindex "$BANDS_ACTIVE_MODEM" 2>/dev/null)" != "$3" ]; then
+			echo "selected modem changed"
+			exit 1
+		fi
 		_mb_out=$(mmcli -m "$3" --set-current-bands="$2" 2>&1)
 		_mb_rc=$?
 		[ "$_mb_rc" = 0 ] || break
@@ -2267,17 +2272,21 @@ case $1 in
 			"$(printf '%s\n' "$_mi_cur" | grep -v '^$' | grep -vE '^(utran-|eutran-|ngran-)' | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')"
 		;;
 	"setmodemm")
-		_smm_sec="m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g')"
-		_smm_if=$(uci -q get "5gmodem.$_smm_sec.network")
+		_smm_if=$(uci -q get "5gmodem.$_bs_sec.network")
 		logger -t 5gmodem "setmodemm: allowed='$2' preferred='$3' iface='$_smm_if'"
 		[ -n "$_smm_if" ] || { echo '{"error":"no iface"}'; exit 0; }
 		note_foreign_uci network "bands setmodemm"
-		_smm_idx=$(/usr/share/5gmodem/modemswitch.sh mmindex "$(active_modem)" 2>/dev/null)
+		_smm_idx=$(/usr/share/5gmodem/modemswitch.sh mmindex "$_bs_am" 2>/dev/null)
 		_smm_k=""
 		[ -n "$_smm_idx" ] && _smm_k=$(mmcli -m "$_smm_idx" -K 2>/dev/null)
 		_smm_dflt=""
 		_smm_downed=""
 		[ -z "$2" ] || [ "$2" = "default" ] && _smm_dflt=1
+		_smm_fail() {
+			echo '{"error":"the modem did not accept the mode"}'
+			exit 0
+		}
+		[ -z "$_smm_dflt" ] || [ -n "$_smm_k" ] || _smm_fail
 		if [ -n "$_smm_k" ]; then
 			_smm_caps=$(_mm_vals "$_smm_k" supported-capabilities | tr ',' '\n' | tr -d ' ')
 			_smm_b=$(_mm_vals "$_smm_k" supported-bands)
@@ -2313,6 +2322,7 @@ case $1 in
 				fi
 			elif [ -n "$_smm_dflt" ]; then
 				_smm_now=$(printf '%s\n' "$_smm_k" | sed -n 's/^modem\.generic\.current-modes[[:space:]]*:[[:space:]]*allowed: \([^;]*\);.*/\1/p' | sed 's/, /|/g')
+				[ -n "$_smm_now" ] || _smm_fail
 				_smm_short=""
 				for _smm_t in $(echo "$_smm_all" | tr '|' ' '); do
 					case "|$_smm_now|" in *"|$_smm_t|"*) ;; *) _smm_short=1 ;; esac
@@ -2320,16 +2330,24 @@ case $1 in
 				if [ -n "$_smm_short" ]; then
 					_smm_set_dflt() {
 						if _mm_vals "$_smm_k" supported-modes | grep -qxF "allowed: $(echo "$_smm_all" | sed 's/|/, /g'); preferred: $_smm_top"; then
-							mmcli -m "$_smm_idx" --set-allowed-modes="$_smm_all" --set-preferred-mode="$_smm_top" >/dev/null 2>&1
+							mmcli -m "$_smm_idx" --set-allowed-modes="$_smm_all" --set-preferred-mode="$_smm_top"
 						else
-							mmcli -m "$_smm_idx" --set-allowed-modes=any >/dev/null 2>&1
+							mmcli -m "$_smm_idx" --set-allowed-modes=any
 						fi
 					}
-					if ! _smm_set_dflt && [ -n "$_smm_if" ]; then
-						ifdown "$_smm_if" >/dev/null 2>&1
+					if ! _smm_err=$(_smm_set_dflt 2>&1); then
+						case "$_smm_err" in
+							*DeviceInUse*|*"Device in use"*|*"device in use"*) ;;
+							*) _smm_fail ;;
+						esac
+						mm_iface_up_for "$_smm_if" "$_bs_am" "$_smm_k" || _smm_fail
+						trap '[ -z "$_smm_downed" ] || ifup "$_smm_if" >/dev/null 2>&1' EXIT
+						trap 'exit 143' INT TERM HUP
 						_smm_downed=1
+						ifdown "$_smm_if" >/dev/null 2>&1 || _smm_fail
 						sleep 1
-						_smm_set_dflt
+						[ "$(/usr/share/5gmodem/modemswitch.sh mmindex "$_bs_am" 2>/dev/null)" = "$_smm_idx" ] &&
+							_smm_set_dflt >/dev/null 2>&1 || _smm_fail
 					fi
 				fi
 			fi
@@ -2361,7 +2379,8 @@ case $1 in
 		fi
 		uci -q commit network
 		# reload, not down/up: see docs/subsystems/bands.md#modemmanager-network-mode
-		( ubus call network reload; [ -n "$_smm_downed" ] && ifup "$_smm_if" ) >/dev/null 2>&1 </dev/null &
+		( ubus call network reload; [ -z "$_smm_downed" ] || ifup "$_smm_if" ) >/dev/null 2>&1 </dev/null &
+		[ -z "$_smm_downed" ] || trap - EXIT INT TERM HUP
 		echo '{"result":"ok"}'
 		;;
 	"restorebands")

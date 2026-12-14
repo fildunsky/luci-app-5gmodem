@@ -19,7 +19,7 @@ function page(proto, selected, stored, standalone) {
 	};
 	const ctx = vm.createContext({
 		uci: { get: (...args) => entries[args.join('.')] },
-		L: { env: { standalone } }, isFg360SmsModem: () => false
+		L: { env: { standalone } }, isFg360SmsModem: () => false, isOpenStickSmsModem: () => false
 	});
 	vm.runInContext(util.slice(util.indexOf('var MM_PROTOS'), util.indexOf('function pdpLabel')), ctx);
 	ctx.mutil = { isOpenStick: () => false, isMMProto: ctx.isMMProto };
@@ -44,4 +44,11 @@ test('managed and direct SMS clients keep distinct names', () => {
 	for (const proto of ['mbim','qmi']) {
 		assert.equal(page(proto, false, undefined, true).sms_transport(), proto.toUpperCase());
 	}
+});
+
+test('portless sending requires the selected ModemManager transport', () => {
+	assert.equal(page('modemmanager', true).smsCanSend(''), true);
+	assert.equal(page('modemmanager', false).smsCanSend(''), false);
+	assert.equal(page('qmi', true).smsCanSend(''), false);
+	assert.equal(page('qmi', false).smsCanSend('/dev/ttyUSB0'), true);
 });

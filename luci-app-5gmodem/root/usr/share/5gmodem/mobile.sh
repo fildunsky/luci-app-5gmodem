@@ -49,9 +49,10 @@ _mm_idx() {
 		for _mx_m in $_mx_l; do
 			_mx_k=$(mmcli -m "$_mx_m" -K 2>/dev/null)
 			for _mx_d in $(printf '%s\n' "$_mx_k" | sed -n -e 's/^modem\.generic\.device *: *//p' -e 's/^modem\.generic\.physdev *: *//p'); do
-				case "$_mx_d" in */"$_mx_p"|*/"$_mx_p":*) printf '%s' "$_mx_m"; return 0 ;; esac
+				mm_path_matches "$_mx_d" "$_mx_p" && { printf '%s' "$_mx_m"; return 0; }
 			done
 		done
+		case "$_mx_p" in *.remoteproc) return 1 ;; esac
 		# not found by path: the single modem counts only when the page modem runs under ModemManager
 		_mx_i=$(_iface) || return 1
 		proto_in mm "$(uci -q get "network.$_mx_i.proto")" || return 1

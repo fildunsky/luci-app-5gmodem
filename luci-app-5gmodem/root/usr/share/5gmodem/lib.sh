@@ -1241,6 +1241,28 @@ drop_dial_port() {
 	printf '%s\n' "${_ddp_out# }"
 }
 
+# Match only a complete sysfs node. A remoteproc child adds ":<driver>",
+# whereas colons are part of a PCI address.
+mm_path_matches() {
+	local leaf="${1##*/}"
+	[ -n "$2" ] || return 1
+	case "$1" in /*) ;; *) return 1 ;; esac
+	[ "$leaf" = "$2" ] && return 0
+	case "$2" in *.remoteproc) [ "${leaf%%:*}" = "$2" ] ;; *) return 1 ;; esac
+}
+
+# Before a temporary disconnect verify both netifd's device and its live state.
+mm_iface_up_for() {
+	local iface="$1" path="$2" snapshot="$3" dev
+	[ -n "$iface" ] && [ -n "$path" ] || return 1
+	[ "$(uci -q get "network.$iface.proto")" = modemmanager ] || return 1
+	dev=$(uci -q get "network.$iface.device")
+	[ -n "$dev" ] || return 1
+	mm_path_matches "$dev" "$path" ||
+		[ "$dev" = "$(printf '%s\n' "$snapshot" | sed -n 's/^modem\.generic\.device *: *//p')" ] || return 1
+	[ "$(ifstatus "$iface" 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]
+}
+
 mm_owns_path() {
 	[ -n "$1" ] || return 1
 	pgrep -f '/usr/sbin/ModemManager' >/dev/null 2>&1 || return 1

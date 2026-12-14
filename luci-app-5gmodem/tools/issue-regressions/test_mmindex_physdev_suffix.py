@@ -7,7 +7,7 @@ import unittest
 from test_runtime_audit import function, shell
 
 
-MMCLI = r'''
+MMCLI = function('mm_path_matches', 'lib.sh') + r'''
 mmcli() {
 	case "$*" in
 	'-L') echo '/org/freedesktop/ModemManager1/Modem/0' ;;
@@ -34,3 +34,12 @@ class MmIndexPhysdevSuffix(unittest.TestCase):
                        + '\nmm_index_for_path 12340000.remoteprocX')
         self.assertEqual((result.returncode, result.stderr), (1, ''))
         self.assertEqual(result.stdout, '')
+
+    def test_driver_normalization_keeps_pci_addresses_and_nested_paths(self):
+        code = function('mm_path_matches', 'lib.sh') + """
+mm_path_matches /sys/devices/pci/0000:01:00.0 0000:01:00.0 || exit 1
+mm_path_matches /sys/devices/pci/0000:01:00.0 0000 && exit 2
+mm_path_matches /sys/platform/12340000.remoteproc:bam-dmux/other 12340000.remoteproc && exit 3
+exit 0
+"""
+        self.assertEqual(shell(code).returncode, 0)
