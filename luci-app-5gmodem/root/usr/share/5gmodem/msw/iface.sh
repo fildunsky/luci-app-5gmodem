@@ -291,7 +291,8 @@ iface_for_path() {
 			case "$_dev" in
 				/sys/*) _p="${_dev##*/}" ;;
 				*) _p=$(mmcli --modem="$_dev" -K 2>/dev/null | sed -n 's/^modem\.generic\.physdev *: *//p' | head -1)
-				   _p="${_p##*/}" ;;
+				   _p="${_p##*/}"
+				   _p="${_p%%:*}" ;;
 			esac
 			[ -n "$_p" ] && [ "$_p" = "$_want" ] && { echo "$_if"; return 0; }
 			continue

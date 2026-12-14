@@ -106,12 +106,14 @@ _mm_is_cs() {
 _mm_restore() {
 	_mr_al=$(printf '%s' "$2" | sed -n 's/^allowed: *\([^;]*\);.*/\1/p' | sed 's/, */|/g')
 	_mr_pr=$(printf '%s' "$2" | sed -n 's/.*preferred: *//p')
-	[ -n "$_mr_al" ] || return 0
-	case "$_mr_pr" in
-		''|none) mmcli -m "$1" --set-allowed-modes="$_mr_al" >/dev/null 2>&1 ;;
-		*) mmcli -m "$1" --set-allowed-modes="$_mr_al" --set-preferred-mode="$_mr_pr" >/dev/null 2>&1 ;;
-	esac
-	_mr_if=$(uci -q get "$CFG.$(secname "$(active_path)").network" 2>/dev/null)
+	_mr_if="$3"
+	[ -n "$_mr_if" ] || _mr_if=$(uci -q get "$CFG.$(secname "$(active_path)").network" 2>/dev/null)
+	if [ -n "$_mr_al" ]; then
+		case "$_mr_pr" in
+			''|none) mmcli -m "$1" --set-allowed-modes="$_mr_al" >/dev/null 2>&1 ;;
+			*) mmcli -m "$1" --set-allowed-modes="$_mr_al" --set-preferred-mode="$_mr_pr" >/dev/null 2>&1 ;;
+		esac
+	fi
 	[ -n "$_mr_if" ] && ifup "$_mr_if" >/dev/null 2>&1
 }
 
@@ -195,21 +197,31 @@ mm)
 	fi
 	_st running sending
 	(
-		MMSW=""
+		MMSW=""; MMIF=""
 		if [ "$3" = initiate ] && [ "$(_need3g)" = 1 ] && ! _mm_is_cs "$(_mm_act "$2")" \
 		   && mmcli -m "$2" -K 2>/dev/null | grep -q 'supported-modes\.value\[[0-9]*\] *: *allowed: 3g; preferred: none'; then
 			MMCM=$(mmcli -m "$2" -K 2>/dev/null | sed -n 's/^modem\.generic\.current-modes *: *//p')
 			_st running switching
+			# Tear down netifd interface first so ModemManager's disconnect hotplug does not immediately revert modes to 'any' (LTE)
+			_cand_if=$(uci -q get "$CFG.$(secname "$(active_path)").network" 2>/dev/null)
+			if [ -n "$_cand_if" ] && ifstatus "$_cand_if" 2>/dev/null | grep -q '"up": *true'; then
+				MMIF="$_cand_if"
+				ifdown "$MMIF" >/dev/null 2>&1
+				sleep 1
+			fi
 			if mmcli -m "$2" --set-allowed-modes=3g >/dev/null 2>&1; then
 				MMSW=1
-				trap '_mm_restore "$2" "$MMCM"' EXIT INT TERM
+				trap '_mm_restore "$2" "$MMCM" "$MMIF"' EXIT INT TERM
 				logger -t 5gmodem "ussd: modem $2 switched to 3G for the request (was: $MMCM)"
 				_w=0
 				while [ "$_w" -lt "$REG_WAIT" ]; do
-					sleep 2; _w=$((_w + 2))
 					_mm_is_cs "$(_mm_act "$2")" && break
+					sleep 2; _w=$((_w + 2))
 				done
 				_mm_is_cs "$(_mm_act "$2")" || logger -t 5gmodem "ussd: no 3G registration within ${REG_WAIT}s - sending the request as is"
+			elif [ -n "$MMIF" ]; then
+				ifup "$MMIF" >/dev/null 2>&1
+				MMIF=""
 			fi
 			_st running sending
 		fi
@@ -219,9 +231,12 @@ mm)
 			ERR=$(cat /tmp/5gmodem/ussd.err 2>/dev/null)
 			rm -f /tmp/5gmodem/ussd.err
 			[ "$3" = initiate ] && [ "$_try" -lt 2 ] || break
-			case "$ERR" in *Aborted*|*"terminated by network"*) : ;; *) break ;; esac
+			case "$ERR" in
+				*"a session is already active"*|*"WrongState"*|*"Aborted"*|*"terminated by network"*) : ;;
+				*) break ;;
+			esac
 			_try=$((_try + 1))
-			logger -t 5gmodem "ussd: network aborted the request, retry $_try"
+			logger -t 5gmodem "ussd: retrying request after session error (try $_try): $ERR"
 			_st running retrying
 			mmcli -m "$2" --timeout=8 --3gpp-ussd-cancel >/dev/null 2>&1
 			[ "$_try" = 2 ] && mmcli -m "$2" -e >/dev/null 2>&1
@@ -230,7 +245,7 @@ mm)
 		if [ -n "$MMSW" ]; then
 			mmcli -m "$2" --timeout=8 --3gpp-ussd-cancel >/dev/null 2>&1
 			_st running restoring
-			_mm_restore "$2" "$MMCM"
+			_mm_restore "$2" "$MMCM" "$MMIF"
 			trap - EXIT INT TERM
 		fi
 		_st done "" ',"out":"'"$(_b64 "$OUT")"'","err":"'"$(_b64 "$ERR")"'"'

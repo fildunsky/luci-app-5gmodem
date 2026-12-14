@@ -1,0 +1,129 @@
+_BAND_VIA=mmcli
+_MMIDX=$(/usr/share/5gmodem/modemswitch.sh mmindex "$(active_modem 2>/dev/null)" 2>/dev/null)
+[ -n "$_MMIDX" ] || _MMIDX=$(/usr/share/5gmodem/modemswitch.sh mmindex 2>/dev/null)
+[ -n "$_MMIDX" ] || _MMIDX=any
+_DEFAULT_LTE_BANDS="1 3 5 8"
+_DEFAULT_3G_BANDS="1 5 8"
+
+getinfo() {
+	_m=$(uci -q get "5gmodem.m_$(active_modem 2>/dev/null | sed 's/[^A-Za-z0-9]/_/g').model" 2>/dev/null)
+	[ -n "$_m" ] || _m=$(mmcli -m "$_MMIDX" -K 2>/dev/null | sed -n 's/^modem\.generic\.model *: *//p' | head -1)
+	echo "${_m:-Qualcomm MSM8916}"
+}
+
+_mm_band_nums() {
+	mmcli -m "$_MMIDX" -K 2>/dev/null \
+		| sed -n "s/^modem\.generic\.$1\.value\[[0-9]*\] *: *$2-\([0-9]*\)\$/\1/p" \
+		| sort -nu | xargs
+}
+
+_mm_other_bands() {
+	_mob_p="$1"
+	mmcli -m "$_MMIDX" -K 2>/dev/null \
+		| sed -n 's/^modem\.generic\.current-bands\.value\[[0-9]*\] *: *//p' \
+		| while read -r _mob_b; do
+			case "$_mob_b" in
+				"$_mob_p"*) ;;
+				*) [ -n "$_mob_b" ] && printf '%s ' "$_mob_b" ;;
+			esac
+		done
+}
+
+_mm_join_pipe() {
+	_mjp_o=""
+	for _mjp_b in "$@"; do
+		[ -n "$_mjp_b" ] || continue
+		_mjp_o="${_mjp_o}${_mjp_o:+|}${_mjp_b}"
+	done
+	echo "$_mjp_o"
+}
+
+getsupportedbands() {
+	_b=$(_mm_band_nums supported-bands eutran)
+	echo "${_b:-$_DEFAULT_LTE_BANDS}"
+}
+
+getbands() {
+	_mm_band_nums current-bands eutran
+}
+
+setbands() {
+	_sb_w="$1"
+	[ "$_sb_w" = "default" ] && _sb_w=$(getsupportedbands)
+	_sb_new=""
+	for _sb_b in $_sb_w; do
+		case "$_sb_b" in ''|*[!0-9]*) continue ;; esac
+		_sb_new="${_sb_new}${_sb_new:+|}eutran-${_sb_b}"
+	done
+	[ -n "$_sb_new" ] || return 1
+	_sb_other=$(_mm_other_bands "eutran-")
+	_sb_full=$(_mm_join_pipe $_sb_other)
+	_sb_full="${_sb_full}${_sb_full:+|}${_sb_new}"
+	mmcli -m "$_MMIDX" "--set-current-bands=$_sb_full"
+}
+
+bands3g_style() { echo mask; }
+
+getsupportedbands3g() {
+	_b=$(_mm_band_nums supported-bands utran)
+	echo "${_b:-$_DEFAULT_3G_BANDS}"
+}
+
+getbands3g() {
+	_mm_band_nums current-bands utran
+}
+
+setbands3g() {
+	_sb3_w="$1"
+	[ "$_sb3_w" = "default" ] && _sb3_w=$(getsupportedbands3g)
+	_sb3_new=""
+	for _sb3_b in $_sb3_w; do
+		case "$_sb3_b" in ''|*[!0-9]*) continue ;; esac
+		_sb3_new="${_sb3_new}${_sb3_new:+|}utran-${_sb3_b}"
+	done
+	[ -n "$_sb3_new" ] || return 1
+	_sb3_other=$(_mm_other_bands "utran-")
+	_sb3_full=$(_mm_join_pipe $_sb3_other)
+	_sb3_full="${_sb3_full}${_sb3_full:+|}${_sb3_new}"
+	mmcli -m "$_MMIDX" "--set-current-bands=$_sb3_full"
+}
+
+getsupportedmodes() {
+	echo "1:Auto 2:3G 4:4G"
+}
+
+getmode() {
+	_gm_al=$(mmcli -m "$_MMIDX" -K 2>/dev/null \
+		| sed -n 's/^modem\.generic\.current-modes *: *allowed: *\([^;]*\).*/\1/p' | head -1 | tr -d ' ')
+	case "$_gm_al" in
+		3g) echo 2 ;;
+		4g) echo 4 ;;
+		*3g*4g*|*4g*3g*) echo 1 ;;
+		*) echo 1 ;;
+	esac
+}
+
+setmode() {
+	_sm_sec="m_$(active_modem 2>/dev/null | sed 's/[^A-Za-z0-9]/_/g')"
+	_sm_if=$(uci -q get "5gmodem.$_sm_sec.network" 2>/dev/null)
+	case "$1" in
+		1) _sm_a="3g|4g"; _sm_p="4g" ;;
+		2) _sm_a="3g";    _sm_p="" ;;
+		4) _sm_a="4g";    _sm_p="" ;;
+		*) return 1 ;;
+	esac
+	if [ -n "$_sm_p" ]; then
+		mmcli -m "$_MMIDX" --set-allowed-modes="$_sm_a" --set-preferred-mode="$_sm_p" || return 1
+	else
+		mmcli -m "$_MMIDX" --set-allowed-modes="$_sm_a" || return 1
+	fi
+	if [ -n "$_sm_if" ] && [ "$(uci -q get "network.$_sm_if.proto" 2>/dev/null)" = "modemmanager" ]; then
+		uci -q set "network.$_sm_if.allowedmode=$_sm_a"
+		if [ -n "$_sm_p" ]; then
+			uci -q set "network.$_sm_if.preferredmode=$_sm_p"
+		else
+			uci -q delete "network.$_sm_if.preferredmode" 2>/dev/null
+		fi
+		uci -q commit network 2>/dev/null
+	fi
+}

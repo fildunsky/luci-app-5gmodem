@@ -436,6 +436,10 @@ Both take an optional USB path. Without it they answered for the active modem,
 and callers working on another modem got the wrong index or node: `netpri.sh`
 cached a neighbour's operator for 30 min, and the metrics poll wrote another
 modem's QMI extras into sticky `/tmp/5gmodem/qmi_<key>` files.
+Platform modems report `modem.generic.physdev` with a colon suffix after the
+node name (`<path>:<driver>`); matching that suffix as well as the exact path
+keeps the ModemManager index of built-in SoC modems, whose operator, SIM and
+signal fields the UI otherwise loses.
 
 ## setalias
 

@@ -62,7 +62,7 @@ inhibit_pass() {
 	for _ip_pf in "$RUN"/*.pid; do
 		[ -f "$_ip_pf" ] || continue
 		_ip_p="${_ip_pf##*/}"; _ip_p="${_ip_p%.pid}"
-		[ -d "/sys/bus/usb/devices/$_ip_p" ] && continue
+		{ [ -d "/sys/bus/usb/devices/$_ip_p" ] || [ -d "/sys/bus/platform/devices/$_ip_p" ]; } && continue
 		kill "$(cat "$_ip_pf" 2>/dev/null)" 2>/dev/null
 		rm -f "$_ip_pf"
 	done

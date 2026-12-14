@@ -57,7 +57,7 @@ mm_enable() {
 		_me_k=$(mmcli -m "$_me_m" -K 2>/dev/null)
 		for _me_d in $(printf '%s\n' "$_me_k" | sed -n -e 's/^modem\.generic\.device *: *//p' \
 				-e 's/^modem\.generic\.physdev *: *//p'); do
-			case "$_me_d" in */"$_me_p") _me_i="$_me_m"; break 2 ;; esac
+			case "$_me_d" in */"$_me_p"|*/"$_me_p":*) _me_i="$_me_m"; break 2 ;; esac
 		done
 	done
 	if [ -z "$_me_i" ]; then

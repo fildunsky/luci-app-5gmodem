@@ -1241,12 +1241,15 @@ fi
 
 [ -n "$PORT" ] || PORT=$(uci -q get 5gmodem.sms.readport)
 [ -n "$PORT" ] || PORT=$("$RES/detect.sh" 2>/dev/null)
+if [ -z "$PORT" ] && _via_mm; then
+	PORT="mm:${_TGT_PATH:-0}"
+fi
 [ -n "$PORT" ] || [ "$BOX" = delete-run ] || { echo "[]"; exit 0; }
 
 _SMS_SIM_ONLY=""
 case "$BOX" in
 	recv|unseen|sent|dump|status|archive-run|archive-why|delete|delete-start|delete-run)
-		if sms_sim_only_storage "$PORT" && ! _via_mm && ! _port_proxy_mm "$PORT"; then STORE=SM; _SMS_SIM_ONLY=1; fi ;;
+		if ! _via_mm && sms_sim_only_storage "$PORT" && ! _port_proxy_mm "$PORT"; then STORE=SM; _SMS_SIM_ONLY=1; fi ;;
 esac
 
 if [ "$BOX" = "queue-run" ]; then
@@ -1265,7 +1268,8 @@ _LIVE_HIT=""
 case "$BOX" in recv|unseen|archive-run) _live_bg && _live_fresh && _LIVE_HIT=1 ;; esac
 if [ "$BOX" = delete-run ]; then _AT_LOCKED=1
 elif [ -n "$_LIVE_HIT" ]; then _AT_LOCKED=0
-elif ! _via_mm && at_long_busy "$PORT"; then _AT_LOCKED=1
+elif _via_mm; then _AT_LOCKED=0
+elif at_long_busy "$PORT"; then _AT_LOCKED=1
 else at_lock "$PORT" 15; _AT_LOCKED=$?; fi
 
 _ST_CACHE="/tmp/5gmodem/smsstatus_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')"
@@ -1288,8 +1292,8 @@ fi
 
 _sms_run() {
 	_sr_t="$1"; shift
-	if [ "$_AT_LOCK_HELD" != "$(basename "$PORT")" ] && command -v at_long_busy >/dev/null 2>&1 \
-	   && ! _via_mm && at_long_busy "$PORT"; then
+	if ! _via_mm && [ "$_AT_LOCK_HELD" != "$(basename "$PORT")" ] && command -v at_long_busy >/dev/null 2>&1 \
+	   && at_long_busy "$PORT"; then
 		return 1
 	fi
 	_sr_o=$(mktemp /tmp/5gmodem-smsrun.XXXXXX) || return 1
@@ -2054,7 +2058,9 @@ case "$BOX" in
 			_dr_live=$(printf '%s\n' "$_dr_live" | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -rn)
 		fi
 		_dr_why=""
-		if [ -z "$PORT" ]; then
+		if _via_mm; then
+			_AT_LOCKED=0
+		elif [ -z "$PORT" ]; then
 			_dr_why=noport
 		else
 			_dr_try=0
@@ -2126,7 +2132,7 @@ case "$BOX" in
 		[ -n "$SND_TO" ] || { echo "no number" >&2; exit 2; }
 		SND_TO=$(_norm_num "$SND_TO")
 		if [ "$_AT_LOCKED" != 0 ] || \
-			{ [ -n "$_AT_LOCK_HELD" ] && [ "$_AT_LOCK_HELD" != "$(basename "$PORT")" ]; }; then
+			{ ! _via_mm && [ -n "$_AT_LOCK_HELD" ] && [ "$_AT_LOCK_HELD" != "$(basename "$PORT")" ]; }; then
 			if _q_enqueue "$SND_TO" "$SND_TXT" "$PORT"; then
 				echo "sms queued: port is busy, will send when possible"
 				exit 0

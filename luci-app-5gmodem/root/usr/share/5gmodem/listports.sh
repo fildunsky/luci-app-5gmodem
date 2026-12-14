@@ -11,14 +11,24 @@ for t in /dev/ttyUSB* /dev/ttyACM* /dev/cdc-wdm* /dev/wwan*; do
 	b=$(basename "$t")
 	p=$(readlink -f "/sys/class/tty/$b/device" 2>/dev/null)
 	[ -n "$p" ] || p=$(readlink -f "/sys/class/usbmisc/$b/device" 2>/dev/null)
+	[ -n "$p" ] || p=$(readlink -f "/sys/class/wwan/$b/device" 2>/dev/null)
 	[ -n "$p" ] || p=$(readlink -f "/sys/class/net/$b/device" 2>/dev/null)
-	while [ -n "$p" ] && [ "$p" != "/" ] && [ ! -f "$p/idVendor" ]; do p="${p%/*}"; done
-	[ -f "$p/idVendor" ] || continue
-	vid=$(cat "$p/idVendor" 2>/dev/null)
-	pid=$(cat "$p/idProduct" 2>/dev/null)
-	command -v usb_is_modem >/dev/null 2>&1 && ! usb_is_modem "$p" && continue
-	prod=$(esc "$(cat "$p/product" 2>/dev/null)")
-	path=$(basename "$p" 2>/dev/null)
+	while [ -n "$p" ] && [ "$p" != "/" ] && [ ! -f "$p/idVendor" ] && [ ! -d "$p/remoteproc" ]; do p="${p%/*}"; done
+	if [ -f "$p/idVendor" ]; then
+		vid=$(cat "$p/idVendor" 2>/dev/null)
+		pid=$(cat "$p/idProduct" 2>/dev/null)
+		command -v usb_is_modem >/dev/null 2>&1 && ! usb_is_modem "$p" && continue
+		prod=$(esc "$(cat "$p/product" 2>/dev/null)")
+		path=$(basename "$p" 2>/dev/null)
+	elif [ -d "$p/remoteproc" ]; then
+		path=$(basename "$p" 2>/dev/null)
+		sec="m_$(printf '%s' "$path" | sed 's/[^A-Za-z0-9]/_/g')"
+		vp=$(uci -q get "5gmodem.$sec.vidpid" 2>/dev/null)
+		vid="${vp%%:*}"; [ "$vid" != "$vp" ] && pid="${vp#*:}" || { vid="05c6"; pid="8916"; }
+		prod=$(esc "$(uci -q get "5gmodem.$sec.model" 2>/dev/null)")
+	else
+		continue
+	fi
 	[ "$first" = 1 ] || printf ','
 	first=0
 	printf '"%s":{"vidpid":"%s:%s","product":"%s","path":"%s"}' "$t" "$vid" "$pid" "$prod" "$path"

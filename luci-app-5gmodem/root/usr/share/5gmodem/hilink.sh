@@ -154,13 +154,12 @@ _hl_login() (
 		"http://$_a/api/user/state-login" 2>/dev/null)
 	_type=$(printf '%s' "$_state" | xval password_type)
 	_user=$(_web_user "$_p"); _pass=$(_web_pass "$_p")
-	command -v base64 >/dev/null 2>&1 || { echo '<error><code>base64_missing</code></error>'; return 1; }
 	case "$_type" in
 		4)
 			command -v sha256sum >/dev/null 2>&1 || { echo '<error><code>sha256_missing</code></error>'; return 1; }
-			_hash=$(printf '%s' "$_pass" | sha256sum | cut -d ' ' -f1 | tr -d '\n' | base64 | tr -d '\n')
-			_enc=$(printf '%s' "$_user$_hash$_tok" | sha256sum | cut -d ' ' -f1 | tr -d '\n' | base64 | tr -d '\n') ;;
-		''|0|3) _type=3; _enc=$(printf '%s' "$_pass" | base64 | tr -d '\n') ;;
+			_hash=$(_b64 "$(printf '%s' "$_pass" | sha256sum | cut -d ' ' -f1 | tr -d '\n')")
+			_enc=$(_b64 "$(printf '%s' "$_user$_hash$_tok" | sha256sum | cut -d ' ' -f1 | tr -d '\n')") ;;
+		''|0|3) _type=3; _enc=$(_b64 "$_pass") ;;
 		*) echo '<error><code>unsupported_login_type</code></error>'; return 1 ;;
 	esac
 	_r=$(_hl_post_once "$_a" "$_d" "$_p" /api/user/login \

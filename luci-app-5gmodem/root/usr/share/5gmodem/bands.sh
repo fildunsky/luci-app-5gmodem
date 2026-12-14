@@ -2276,6 +2276,7 @@ case $1 in
 		_smm_k=""
 		[ -n "$_smm_idx" ] && _smm_k=$(mmcli -m "$_smm_idx" -K 2>/dev/null)
 		_smm_dflt=""
+		_smm_downed=""
 		[ -z "$2" ] || [ "$2" = "default" ] && _smm_dflt=1
 		if [ -n "$_smm_k" ]; then
 			_smm_caps=$(_mm_vals "$_smm_k" supported-capabilities | tr ',' '\n' | tr -d ' ')
@@ -2317,10 +2318,18 @@ case $1 in
 					case "|$_smm_now|" in *"|$_smm_t|"*) ;; *) _smm_short=1 ;; esac
 				done
 				if [ -n "$_smm_short" ]; then
-					if _mm_vals "$_smm_k" supported-modes | grep -qxF "allowed: $(echo "$_smm_all" | sed 's/|/, /g'); preferred: $_smm_top"; then
-						mmcli -m "$_smm_idx" --set-allowed-modes="$_smm_all" --set-preferred-mode="$_smm_top" >/dev/null 2>&1
-					else
-						mmcli -m "$_smm_idx" --set-allowed-modes=any >/dev/null 2>&1
+					_smm_set_dflt() {
+						if _mm_vals "$_smm_k" supported-modes | grep -qxF "allowed: $(echo "$_smm_all" | sed 's/|/, /g'); preferred: $_smm_top"; then
+							mmcli -m "$_smm_idx" --set-allowed-modes="$_smm_all" --set-preferred-mode="$_smm_top" >/dev/null 2>&1
+						else
+							mmcli -m "$_smm_idx" --set-allowed-modes=any >/dev/null 2>&1
+						fi
+					}
+					if ! _smm_set_dflt && [ -n "$_smm_if" ]; then
+						ifdown "$_smm_if" >/dev/null 2>&1
+						_smm_downed=1
+						sleep 1
+						_smm_set_dflt
 					fi
 				fi
 			fi
@@ -2352,7 +2361,7 @@ case $1 in
 		fi
 		uci -q commit network
 		# reload, not down/up: see docs/subsystems/bands.md#modemmanager-network-mode
-		( ubus call network reload ) >/dev/null 2>&1 </dev/null &
+		( ubus call network reload; [ -n "$_smm_downed" ] && ifup "$_smm_if" ) >/dev/null 2>&1 </dev/null &
 		echo '{"result":"ok"}'
 		;;
 	"restorebands")
