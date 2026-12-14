@@ -288,10 +288,26 @@ _web_set() {
 
 _zte_pass() { _web_pass "$1"; }
 
-_zte_b64() { _b64 "$1"; }
-
-_zte_b64_param() {
-	_zte_b64 "$1" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g'
+_zte_b64() {
+	if command -v base64 >/dev/null 2>&1; then
+		printf '%s' "$1" | base64 | tr -d '\n'
+		return
+	fi
+	if command -v openssl >/dev/null 2>&1; then
+		printf '%s' "$1" | openssl base64 | tr -d '\n'
+		return
+	fi
+	printf '%s' "$1" | hexdump -v -e '/1 "%u\n"' | awk '
+		BEGIN { t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" }
+		{ b[n++] = $1 }
+		END {
+			for (i = 0; i < n; i += 3) {
+				x = b[i] * 65536 + (i + 1 < n ? b[i + 1] : 0) * 256 + (i + 2 < n ? b[i + 2] : 0)
+				o = o substr(t, int(x / 262144) % 64 + 1, 1) substr(t, int(x / 4096) % 64 + 1, 1)
+				o = o (i + 1 < n ? substr(t, int(x / 64) % 64 + 1, 1) : "=") (i + 2 < n ? substr(t, x % 64 + 1, 1) : "=")
+			}
+			printf "%s", o
+		}'
 }
 
 _zte_login_secret() {
@@ -310,27 +326,8 @@ _zte_login_secret() {
 		[ "${#secret}" = 64 ] || return 1
 		printf 'sha256:%s' "$secret"
 	else
-		printf 'base64:%s' "$(_zte_b64_param "$(_zte_pass "$2")")"
+		printf 'base64:%s' "$(_zte_b64 "$(_zte_pass "$2")" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g')"
 	fi
-}
-
-_zte_login_try() {
-	local addr="$1" path="$2" secret="$3" jar="$4" h tok res
-	h=$(curl -s -i --max-time 8 ${_zl_src:+--interface "$_zl_src"} -A "$UA" \
-		-b "$jar" -c "$jar" \
-		-H "Referer: http://$addr/index.html" \
-		-H "X-Requested-With: XMLHttpRequest" \
-		-H "Content-Type: application/x-www-form-urlencoded" \
-		-d "isTest=false&goformId=LOGIN&password=${secret#*:}" \
-		"http://$addr/$(_zte_setpath "$addr" "$path")" 2>/dev/null)
-	tok=$(printf '%s' "$h" | sed -n 's/.*[Ss]et-[Cc]ookie: *stok=\([^;[:space:]]*\).*/\1/p' | head -1)
-	res=$(printf '%s' "$h" | sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tail -1)
-	if [ -z "$tok" ]; then
-		case "$res" in 0|4) tok="-" ;; esac
-	fi
-	case "$res" in ''|0|4) : ;; *) tok="" ;; esac
-	_zl_h="$h"; _zl_t="$tok"
-	[ -n "$tok" ]
 }
 
 # $2: modem path, so that the web password is the one of this modem and not of the active one.
@@ -349,16 +346,23 @@ _zte_login() {
 	_zl_src=$(_hl_src "$1" "$2")
 	_zl_jar="$CACHE_DIR/ztejar_$(_sk "$1" "$2")"
 	if [ -f "$_zl_f.b64" ]; then
-		_zl_secret="base64:$(_zte_b64_param "$(_zte_pass "$2")")"
+		_zl_secret="base64:$(_zte_b64 "$(_zte_pass "$2")" | sed 's/+/%2B/g; s/\//%2F/g; s/=/%3D/g')"
 	else
 		_zl_secret=$(_zte_login_secret "$1" "$2") || return 1
 	fi
-	if ! _zte_login_try "$1" "$2" "$_zl_secret" "$_zl_jar" && [ -n "$_zl_h" ]; then
-		if [ ! -f "$_zl_f.sha256" ] && [ "${_zl_secret%%:*}" = sha256 ]; then
-			_zl_secret="base64:$(_zte_b64_param "$(_zte_pass "$2")")"
-			_zte_login_try "$1" "$2" "$_zl_secret" "$_zl_jar"
-		fi
+	_zl_h=$(curl -s -i --max-time 8 ${_zl_src:+--interface "$_zl_src"} -A "$UA" \
+		-b "$_zl_jar" -c "$_zl_jar" \
+		-H "Referer: http://$1/index.html" \
+		-H "X-Requested-With: XMLHttpRequest" \
+		-H "Content-Type: application/x-www-form-urlencoded" \
+		-d "isTest=false&goformId=LOGIN&password=${_zl_secret#*:}" \
+		"http://$1/$(_zte_setpath "$1" "$2")" 2>/dev/null)
+	_zl_t=$(printf '%s' "$_zl_h" | sed -n 's/.*[Ss]et-[Cc]ookie: *stok=\([^;[:space:]]*\).*/\1/p' | head -1)
+	_zl_res=$(printf '%s' "$_zl_h" | sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tail -1)
+	if [ -z "$_zl_t" ]; then
+		case "$_zl_res" in 0|4) _zl_t="-" ;; esac
 	fi
+	case "$_zl_res" in ''|0|4) : ;; *) _zl_t="" ;; esac
 	# no HTTP answer at all (stick rebooting, web server stuck) is not a wrong password:
 	# no 15-minute back-off, or the levels would stay hidden long after the stick is back
 	[ -n "$_zl_t" ] || [ -n "$_zl_h" ] || return 1
@@ -372,7 +376,6 @@ _zte_login() {
 		printf '%s' "$_zl_t"
 		return 0
 	fi
-	rm -f "$_zl_f.b64"
 	[ -f "$_zl_bad" ] || logger -t 5gmodem "hilink(zte): login to $1 failed - not retrying for 15 minutes so the stick does not lock its web login; set the web password in the modem section (web_pass)"
 	: > "$_zl_bad"
 	return 1
@@ -448,7 +451,7 @@ _zte_set() {
 			if [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").sha256" ]; then
 				_zs_ad=$(_zte_ad "$1" "$4") || return 1
 				_zs_body="$_zs_body&AD=$_zs_ad"
-			elif _zs_ad=$(_zte_ad "$1" "$4" 2>/dev/null); then
+			elif [ -f "$CACHE_DIR/ztestok_$(_sk "$1" "$4").b64" ] && _zs_ad=$(_zte_ad "$1" "$4" 2>/dev/null); then
 				_zs_body="$_zs_body&AD=$_zs_ad"
 			fi ;;
 	esac
@@ -1043,7 +1046,23 @@ zte_metrics_json() {
 	case "$_zm_signal" in
 		'')
 			rm -f "$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
+			_zm_ok=0
 			if _zte_login "$_a" "$_HLP" >/dev/null 2>&1; then
+				_zm_ok=1
+			else
+				_zm_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
+				if [ ! -f "$_zm_tokf.sha256" ] && [ ! -f "$_zm_tokf.b64" ] && [ -n "$(_zj "$_r" wa_inner_version)" ]; then
+					_zm_src=$(_hl_src "$_a" "$_HLP")
+					_zm_cfg=$(curl -s --max-time 3 ${_zm_src:+--interface "$_zm_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
+					case "$_zm_cfg" in
+						*PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*)
+							rm -f "$_zm_tokf.fail"
+							: > "$_zm_tokf.b64"
+							_zte_login "$_a" "$_HLP" >/dev/null 2>&1 && _zm_ok=1 ;;
+					esac
+				fi
+			fi
+			if [ "$_zm_ok" = 1 ]; then
 				_r2=$(_zte_get "$_a" "$_zm_cmd" "$_HLP")
 				case "$_r2" in *'"modem_main_state"'*|*'"ppp_status"'*) _r="$_r2" ;; esac
 			fi ;;
@@ -1234,7 +1253,7 @@ ZX_EOF
 		if [ "$_pps" = ppp_connected ]; then
 			case "$_HC_S" in
 				*.*.*.*) _wanip="$_HC_S" ;;
-				*) _wanip=$(ip -4 addr show dev "$_HC_D" 2>/dev/null | sed -n 's|.*inet \([0-9.]*\)/.*|\1|p' | head -1) ;;
+				*) [ -n "$_HC_D" ] && _wanip=$(ip -4 addr show dev "$_HC_D" 2>/dev/null | sed -n 's|.*inet \([0-9.]*\)/.*|\1|p' | head -1) ;;
 			esac
 		fi ;;
 	esac
@@ -3275,7 +3294,14 @@ case "$1" in
 		esac
 		_r=$(_zte_get "$_a" modem_main_state "$2")
 		case "$_r" in
-			*'"modem_main_state"'*) printf '{"hilink":1,"addr":"%s","classify":"zte"}\n' "$_a"; exit 0 ;;
+			*'"modem_main_state"'*)
+				_zp_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$2")"
+				if [ ! -f "$_zp_tokf.sha256" ] && [ ! -f "$_zp_tokf.b64" ]; then
+					_zp_src=$(_hl_src "$_a" "$2")
+					_zp_cfg=$(curl -s --max-time 3 ${_zp_src:+--interface "$_zp_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
+					case "$_zp_cfg" in *PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*) : > "$_zp_tokf.b64" ;; esac
+				fi
+				printf '{"hilink":1,"addr":"%s","classify":"zte"}\n' "$_a"; exit 0 ;;
 		esac
 		case "$(_yota_get "$_a" "$2")" in
 			*InterfaceType*=*) printf '{"hilink":1,"addr":"%s","classify":"yota"}\n' "$_a" ;;

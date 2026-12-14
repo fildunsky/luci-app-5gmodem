@@ -155,15 +155,17 @@ send|reply|cancel)
 			exit $?
 		fi
 	fi
-	_u_sec=$(secname "$_ussd_path")
-	_u_at=$(uci -q get "$CFG.$_u_sec.at_port")
-	if [ -n "$_ussd_path" ] && [ -z "$_u_at" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ]; then
-		_u_hl=$(uci -q get "$CFG.$_u_sec.hl_api")
-		[ -n "$_u_hl" ] || _u_hl=$("$RES/hilink.sh" probe "$_ussd_path" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
-		if [ "$_u_hl" = zte ]; then
-			case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
-			_native_ussd zte "Modem rejected or did not answer the USSD request" \
-				"$RES/hilink.sh" zteussd "$_ussd_action" "$2" "$_ussd_path"
+	if command -v secname >/dev/null 2>&1 && command -v uci >/dev/null 2>&1; then
+		_u_sec=$(secname "$_ussd_path")
+		_u_at=$(uci -q get "$CFG.$_u_sec.at_port")
+		if [ -n "$_ussd_path" ] && [ -z "$_u_at" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ]; then
+			_u_hl=$(uci -q get "$CFG.$_u_sec.hl_api")
+			[ -n "$_u_hl" ] || _u_hl=$("$RES/hilink.sh" probe "$_ussd_path" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
+			if [ "$_u_hl" = zte ]; then
+				case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
+				_native_ussd zte "Modem rejected or did not answer the USSD request" \
+					"$RES/hilink.sh" zteussd "$_ussd_action" "$2" "$_ussd_path"
+			fi
 		fi
 	fi ;;
 esac
