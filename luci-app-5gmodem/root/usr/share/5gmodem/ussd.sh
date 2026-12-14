@@ -115,27 +115,36 @@ _mm_restore() {
 	[ -n "$_mr_if" ] && ifup "$_mr_if" >/dev/null 2>&1
 }
 
+_native_ussd() {
+	local tag="$1" err_def="$2"
+	shift 2
+	mkdir -p /tmp/5gmodem
+	exec 6>"$LOCK.$tag"
+	flock -n 6 || { echo '{"error":"busy"}'; exit 2; }
+	_st running sending
+	(
+		if _ussd_json=$("$@"); then
+			_ussd_more=false
+			[ "$(jsonfilter -s "$_ussd_json" -e '@.actionRequired')" != true ] || _ussd_more=true
+			_ussd_reply=$(jsonfilter -s "$_ussd_json" -e '@.reply')
+			_st done "" ',"native":"'"$tag"'","out":"'"$(_b64 "$_ussd_reply")"'","err":"","continue":'"$_ussd_more"
+		else
+			_ussd_err=$(jsonfilter -s "$_ussd_json" -e '@.error')
+			[ -n "$_ussd_err" ] || _ussd_err="$err_def"
+			_st done "" ',"native":"'"$tag"'","out":"","err":"'"$(_b64 "$_ussd_err")"'","continue":false'
+		fi
+	) </dev/null >/dev/null 2>&1 &
+	echo '{"status":"running","stage":"sending"}'
+	exit 0
+}
+
 case "$1" in
 send|reply|cancel)
 	_ussd_path=$(active_path)
 	if [ -n "$_ussd_path" ] && openstick_netdev "/sys/bus/usb/devices/$_ussd_path" >/dev/null; then
 		case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
-		mkdir -p /tmp/5gmodem
-		exec 6>"$LOCK.openstick"
-		flock -n 6 || { echo '{"error":"busy"}'; exit 2; }
-		_st running sending
-		(
-			if _ussd_json=$("$RES/openstick.sh" "$_ussd_path" ussd "$_ussd_action" "$2"); then
-				_ussd_more=false
-				[ "$(jsonfilter -s "$_ussd_json" -e '@.actionRequired')" != true ] || _ussd_more=true
-				_ussd_reply=$(jsonfilter -s "$_ussd_json" -e '@.reply')
-				_st done "" ',"native":"openstick","out":"'"$(_b64 "$_ussd_reply")"'","err":"","continue":'"$_ussd_more"
-			else
-				_st done "" ',"native":"openstick","out":"","err":"'"$(_b64 'Modem rejected or did not answer the USSD request')"'","continue":false'
-			fi
-		) </dev/null >/dev/null 2>&1 &
-		echo '{"status":"running","stage":"sending"}'
-		exit 0
+		_native_ussd openstick "Modem rejected or did not answer the USSD request" \
+			"$RES/openstick.sh" "$_ussd_path" ussd "$_ussd_action" "$2"
 	fi
 	if [ -r "$RES/mt60-web.sh" ] && [ -r "$RES/mt60-ussd.sh" ] && [ "$(active_path 2>/dev/null)" = mt60 ]; then
 		. "$RES/mt60-web.sh"
@@ -144,6 +153,19 @@ send|reply|cancel)
 			mkdir -p /tmp/5gmodem
 			mt60_ussd_dispatch "$@"
 			exit $?
+		fi
+	fi
+	if command -v secname >/dev/null 2>&1 && command -v uci >/dev/null 2>&1; then
+		_u_sec=$(secname "$_ussd_path")
+		_u_at=$(uci -q get "$CFG.$_u_sec.at_port")
+		if [ -n "$_ussd_path" ] && [ -z "$_u_at" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ]; then
+			_u_hl=$(uci -q get "$CFG.$_u_sec.hl_api")
+			[ -n "$_u_hl" ] || _u_hl=$("$RES/hilink.sh" probe "$_ussd_path" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
+			if [ "$_u_hl" = zte ]; then
+				case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
+				_native_ussd zte "Modem rejected or did not answer the USSD request" \
+					"$RES/hilink.sh" zteussd "$_ussd_action" "$2" "$_ussd_path"
+			fi
 		fi
 	fi ;;
 esac

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_runtime_audit import function, shell
+from test_runtime_audit import SHARE, function, shell
 from test_hilink_poll_context import one_liner
 
 
@@ -250,6 +250,77 @@ zx_wan_stats 1-1
 """
         result = shell(source)
         self.assertEqual(result.stdout.splitlines(), ['81||4096', '|1024|'])
+
+    def test_config_js_password_encode_new_false_switches_to_base64_with_ad(self):
+        public = {'modem_main_state': 'modem_init_complete', 'ppp_status': 'ppp_disconnected',
+                  'wa_inner_version': 'BD_TEST_V1'}
+        private = dict(public, lte_rsrp='-95', signalbar='4')
+        rd = 'FEDCBA9876543210'
+        result, requests, files = self.run_action(
+            "zte_metrics_json 1-2\n"
+            "_zte_post_auth 192.0.2.1 'goformId=DELETE_SMS&msg_id=1;' 1-2\n",
+            [
+                {'body': public},
+                self.challenge(),
+                {'body': {'result': '3'}},
+                {'body': 'define({PASSWORD_ENCODE_NEW:!1})'},
+                self.success(),
+                {'body': private},
+                {'body': {'RD': rd, 'wa_inner_version': 'BD_TEST', 'cr_version': '_V1'}},
+                {'body': {'result': 'success'}},
+            ],
+            metrics=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(json.loads(lines[0])['rsrp'], '-95')
+        self.assertEqual(json.loads(lines[1])['result'], 'success')
+        self.assertIn('ztestok_192_0_2_1_1_2.b64', files)
+        self.assertNotIn('ztestok_192_0_2_1_1_2.fail', files)
+        self.assertEqual(requests[4]['data']['password'][0],
+                         base64.b64encode(b'synthetic password').decode())
+        delete_req = requests[7]
+        self.assertEqual(delete_req['data']['goformId'], ['DELETE_SMS'])
+        ad_token = hashlib.md5(b'BD_TEST_V1').hexdigest()
+        self.assertEqual(delete_req['data']['AD'], [
+            hashlib.md5((ad_token + rd).encode()).hexdigest()
+        ])
+        self.assertTrue(delete_req['cookie'])
+
+    def test_zte_ext_mode_and_ucs2_ussd(self):
+        ext = (SHARE / 'zte-ext.sh').read_text()
+        setup = (
+            "_addr_for() { echo 192.0.2.1; }\n"
+            "_zte_urlenc() { printf '%s' \"$1\"; }\n"
+            "jsafe() { printf '%s' \"$1\"; }\n"
+            + ext + "\n"
+            "zte_setmode 1 1-2\n"
+            "zte_ussd initiate '*100#' 1-2 || true\n"
+            "zte_ussd initiate '*100#' 1-2\n"
+        )
+        result, requests, _ = self.run_action(setup, [
+            {'body': {'net_select': 'Only_LTE', 'net_priority': ''}},
+            {'body': {'result': 'failure'}},
+            self.challenge(),
+            self.success(),
+            {'body': {'RD': 'R1', 'wa_inner_version': 'W', 'cr_version': 'C'}},
+            {'body': {'result': 'failure'}},
+            {'body': {'RD': 'R2', 'wa_inner_version': 'W', 'cr_version': 'C'}},
+            {'body': {'result': 'success'}},
+            {'body': {'net_select': 'Only_LTE'}},
+            {'body': {'net_select': 'WCDMA_AND_LTE'}},
+            {'body': {'RD': 'R3', 'wa_inner_version': 'W', 'cr_version': 'C'}},
+            {'body': {'result': 'success'}},
+            {'body': {'ussd_write_flag': '16'}},
+            {'body': {'ussd_data': '04110430043b', 'ussd_dcs': '8', 'ussd_action': '0'}},
+        ])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(lines[0], {'success': True})
+        self.assertIn('4G Only', lines[1]['error'])
+        self.assertEqual(lines[2], {'actionRequired': False, 'reply': 'Бал'})
+        mode_posts = [r['data'].get('BearerPreference', [''])[0] for r in requests if 'BearerPreference' in r['data']]
+        self.assertEqual(mode_posts, ['WCDMA_AND_LTE', 'WCDMA_AND_LTE', 'NETWORK_auto'])
 
 
 if __name__ == '__main__':
