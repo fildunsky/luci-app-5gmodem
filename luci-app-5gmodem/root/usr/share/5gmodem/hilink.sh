@@ -1038,7 +1038,7 @@ zte_metrics_json() {
 	_HLP=$(_hl_path "$1")
 	_hl_ctx "$_HLP" || return 1
 	_a="$_HC_A"
-	_zm_cmd="modem_main_state,ppp_status,network_type,network_provider,network_provider_fullname,signalbar,lte_rsrp,lte_rsrq,lte_rssi,lte_snr,rssi,rscp,ecio,cell_id,lac_code,rmcc,rmnc,hmcc,hmnc,wan_ipaddr,imei,msisdn,sim_imsi,iccid,wa_inner_version,cr_version,wan_apn,lte_pci,lte_band,wan_active_band,hardware_version,battery_vol_percent,battery_charging,realtime_time,realtime_rx_bytes,realtime_tx_bytes,nv_rsrp,nv_rsrq,nv_sinr,nv_pci,nv_arfcn,mcc,mnc,tac_code,rsrq,Z_SINR"
+	_zm_cmd="modem_main_state,ppp_status,network_type,network_provider,network_provider_fullname,signalbar,lte_rsrp,lte_rsrq,lte_rssi,lte_snr,rssi,rscp,ecio,cell_id,lac_code,rmcc,rmnc,hmcc,hmnc,wan_ipaddr,ipv6_wan_ipaddr,imei,msisdn,sim_imsi,iccid,ziccid,wa_inner_version,cr_version,wan_apn,lte_pci,lte_band,wan_active_band,hardware_version,battery_vol_percent,battery_charging,realtime_time,realtime_rx_bytes,realtime_tx_bytes,nv_rsrp,nv_rsrq,nv_sinr,nv_pci,nv_arfcn,mcc,mnc,tac_code,rsrq,Z_SINR"
 	_z_mt60=""
 	if olax_mt60_usb "$_HLP"; then
 		_z_mt60=1
@@ -1138,13 +1138,17 @@ zte_metrics_json() {
 	_imei=$(_zj "$_r" imei)
 	_imsi=$(_zj "$_r" sim_imsi)
 	_iccid=$(_zj "$_r" iccid)
+	[ -n "$_iccid" ] || _iccid=$(_zj "$_r" ziccid)
 	_fw=$(_zj "$_r" wa_inner_version)
 	[ -n "$_fw" ] || _fw=$(_zj "$_r" cr_version)
 	_phone=$(_zj "$_r" msisdn)
 	_mfm=$(printf '%s' "$_fw" | grep -oE 'MF[0-9]+[A-Za-z]*' | head -1 | sed 's/V$//')
 	[ -n "$_mfm" ] || _mfm=$(_zj "$_r" hardware_version | grep -oE 'MF[0-9]+[A-Za-z]*' | head -1 | sed 's/V$//')
 	case "$_fw" in
-		*_OLAX_*) _model="Olax"; [ -n "$_mfm" ] || _mfm=$(printf '%s' "$_fw" | grep -oE '^[A-Z]{1,4}[0-9]+' | head -1) ;;
+		OLAX_*|*_OLAX_*)
+			_model="Olax"
+			[ -n "$_mfm" ] || _mfm=$(printf '%s' "$_fw" | sed -n 's/.*OLAX_\([A-Za-z][0-9][A-Za-z0-9]*\).*/\1/p')
+			[ -n "$_mfm" ] || _mfm=$(printf '%s' "$_fw" | grep -oE '^[A-Z]{1,4}[0-9]+' | head -1) ;;
 	esac
 	# OEM clones without "MF" in the strings: the model is the head of hardware_version
 	# (GW510U-MB_B -> GW510-U, the name AT+CGMM reports).
@@ -1276,6 +1280,15 @@ ZX_EOF
 			esac
 		fi ;;
 	esac
+	_wanip6=""
+	if [ "$_pps" = ppp_connected ]; then
+		[ -n "$_HC_D" ] && _wanip6=$(ip -6 addr show dev "$_HC_D" scope global 2>/dev/null \
+			| sed -n 's|.*inet6 \([0-9a-fA-F:]*\)/.*|\1|p' | grep -vi '^fe80:' | head -1)
+		if [ -z "$_wanip6" ]; then
+			_zw6=$(_zj "$_r" ipv6_wan_ipaddr)
+			case "$_zw6" in ''|::|fe80:*|FE80:*) ;; *:*) _wanip6="$_zw6" ;; esac
+		fi
+	fi
 	_reg=0
 	if [ "$_pps" = "ppp_connected" ]; then
 		if [ -n "$_mcc" ] && [ "$_mcc" = "$(_zj "$_r" hmcc)" ]; then _reg=1; else _reg=5; fi
@@ -1313,6 +1326,7 @@ ZX_EOF
 	printf '"pci":"%s","pband":"%s","enbid":"%s",' "$_zpci" "$_zpband" "$_zenb"
 	[ -n "$_zearfcn" ] && printf '"earfcn":"%s",' "$_zearfcn"
 	printf '"ipaddr":"%s",' "$_wanip"
+	[ -n "$_wanip6" ] && printf '"ipaddr6":"%s",' "$_wanip6"
 	case "$_ntype:$_lac" in *LTE*:[0-9A-Fa-f]*) _ztd=$(printf '%d' "0x$_lac" 2>/dev/null) && [ "$_ztd" -gt 0 ] && printf '"tac_dec":"%s",' "$_ztd" ;; esac
 	_zapn=$(_zj "$_r" wan_apn)
 	[ -n "$_zapn" ] && printf '"iface_apn":"%s",' "$(jsafe "$_zapn")"
