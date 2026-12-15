@@ -1792,7 +1792,7 @@ sms_send() {
 <Content>$(_xesc "$_t")</Content><Length>${#_t}</Length><Reserved>1</Reserved><Date>$_d</Date>" "$3")
 	case "$_r" in
 		*'<response>OK</response>'*) echo '{"success":true}' ;;
-		*) printf '{"success":false,"code":"%s"}\n' "$(printf '%s' "$_r" | xval code)" ;;
+		*) printf '{"success":false,"code":"%s"}\n' "$(printf '%s' "$_r" | xval code)"; return 1 ;;
 	esac
 }
 
@@ -1959,18 +1959,30 @@ _zte_smstime() {
 }
 
 zte_sms_send() {
-	[ -n "$1" ] && [ -n "$2" ] || { echo '{"error":"no number or text"}'; return 1; }
+	[ -n "$(printf '%s' "$1" | tr -d ' \t\r\n')" ] && [ -n "$2" ] || { echo '{"error":"no number or text"}'; return 1; }
 	_zd_p=$(_hl_path "$3")
 	_zd_a=$(_addr_for "$_zd_p") || { echo '{"success":false}'; return 1; }
 	_zte_login "$_zd_a" "$_zd_p" >/dev/null 2>&1
 	_zd_n=$(printf '%s' "$1" | sed 's/+/%2B/g')
 	_zd_b=$(_zte_ucs2hex "$2")
+	_zd_t=$(_zte_urlenc "$(_zte_smstime)")
 	_zd_r=$(_zte_post_auth "$_zd_a" \
-		"goformId=SEND_SMS&notCallback=true&Number=$_zd_n&sms_time=$(_zte_smstime)&MessageBody=$_zd_b&ID=-1&encode_type=UNICODE" "$_zd_p")
+		"goformId=SEND_SMS&notCallback=true&Number=$_zd_n&sms_time=$_zd_t&MessageBody=$_zd_b&ID=-1&encode_type=UNICODE" "$_zd_p")
 	case "$_zd_r" in
-		*success*) echo '{"success":true}' ;;
-		*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_zd_r" result)" ;;
+		*success*) ;;
+		*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_zd_r" result)"; return 1 ;;
 	esac
+	_zd_i=0
+	while [ "$_zd_i" -lt 20 ]; do
+		sleep 1
+		case "$(_zj "$(_zte_get "$_zd_a" "sms_cmd_status_info&sms_cmd=4&nomd" "$_zd_p")" sms_cmd_status_result)" in
+			3) echo '{"success":true}'; return 0 ;;
+			2) echo '{"success":false,"code":"cmd"}'; return 1 ;;
+			'') break ;;
+		esac
+		_zd_i=$((_zd_i + 1))
+	done
+	echo '{"success":true}'
 }
 
 zte_sms_delete() {
@@ -2107,7 +2119,7 @@ tenda_sms_send() {
 	_td_r=$(_tenda_set "$_td_a" sendSms \
 		"{\"sendSms\":{\"phone\":\"$_td_n\",\"content\":\"$(_zte_ucs2hex "$2")\",\"encode_type\":\"$_td_e\",\"id\":\"-1\",\"time\":\"$(date +%s)\"}}" "$_td_p")
 	if _tenda_ok "$_td_r"; then echo '{"success":true}'; else
-		printf '{"success":false,"code":"%s"}\n' "$(_zj "$_td_r" errCode)"; fi
+		printf '{"success":false,"code":"%s"}\n' "$(_zj "$_td_r" errCode)"; return 1; fi
 }
 
 tenda_sms_markread() {
@@ -3224,12 +3236,14 @@ case "$1" in
 			asr) asr_sms_send "$2" "$3" "$4" ;;
 			zte|mt60|yota-zte) if _is_tenda "$4"; then tenda_sms_send "$2" "$3" "$4"; else zte_sms_send "$2" "$3" "$4"; fi ;;
 			*) sms_send "$2" "$3" "$4" ;;
-		esac ;;
+		esac
+		exit $? ;;
 	smsdel)      case "$(_web_api "$3")" in
 			asr) asr_sms_delete "$2" "$3" ;;
 			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_delete "$2" "$3"; else zte_sms_delete "$2" "$3"; fi ;;
 			*) sms_delete "$2" "$3" ;;
-		esac ;;
+		esac
+		exit $? ;;
 	smsmarkread) case "$(_web_api "$3")" in
 			asr) asr_sms_markread "$2" "$3" ;;
 			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_markread "$2" "$3"; else echo '{"success":true}'; fi ;;
@@ -3263,7 +3277,7 @@ case "$1" in
 			ztesetbands3g) zte_setbands_3g "$2" "$3"; exit $? ;;
 			zteussd)       zte_ussd "$2" "$3" "$4"; exit $? ;;
 			zgetmode)      zte_getmode "$2" ;;
-			zsetmode)      zte_setmode "$2" "$3" ;;
+			zsetmode)      zte_setmode "$2" "$3"; exit $? ;;
 		esac ;;
 	mtkbands)    mtk_bands_json "$2" ;;
 	mtksetbands) mtk_setbands "$2" "$3" ;;
