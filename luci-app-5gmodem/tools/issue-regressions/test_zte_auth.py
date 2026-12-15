@@ -354,6 +354,16 @@ zx_wan_stats 1-1
         mode_posts = [r['data'].get('BearerPreference', [''])[0] for r in requests if 'BearerPreference' in r['data']]
         self.assertEqual(mode_posts, ['WCDMA_AND_LTE', 'WCDMA_AND_LTE', 'NETWORK_auto'])
 
+    def test_demo_webs_ip_session_retries_failure_on_ussd_or_sms(self):
+        result, requests, _ = self.run_action(
+            "printf '%s' '-' > \"$CACHE_DIR/ztestok_192_0_2_1_1_2\"\n"
+            "_zte_login_jar() { return 0; }\n"
+            "_zte_post_auth 192.0.2.1 'goformId=USSD_PROCESS&notCallback=true' 1-2",
+            [{'body': {'result': 'failure'}}, {'body': {'result': 'success'}}],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r['data']['goformId'] for r in requests], [['USSD_PROCESS'], ['USSD_PROCESS']])
+
 
 if __name__ == '__main__':
     unittest.main()
