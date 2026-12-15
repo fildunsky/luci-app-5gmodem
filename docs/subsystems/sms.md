@@ -134,7 +134,7 @@ Rules: a leading `+` is kept. A leading `00` becomes `+` only if at least 9 digi
 
 `_send_pdu <port> <number> <text>`:
 - `AT+CMGS=<len>` is answered with a `>` prompt, and only then does the modem accept the PDU terminated by Ctrl-Z. `sms_tool at` cannot hold such a dialog.
-- gcom was tried and proved unreliable: on a Compal RXM-G1 it timed out even on `AT+CMGF=0` while `sms_tool` worked on the same port. The bridge now does the exchange itself: `stty raw -echo`, `exec 3<>port`, `AT+CMGF=0`, a 1 s sleep, `AT+CMGS=<len>`, a 2 s sleep, then the PDU and `\032`. Answers are read for up to 25 s. The `>` arrives without a newline, so `read` cannot catch it, and fixed pauses are used instead (busybox has no fractional sleep). Success is a `+CMGS:` line.
+- gcom was tried and proved unreliable: on a Compal RXM-G1 it timed out even on `AT+CMGF=0` while `sms_tool` worked on the same port. The bridge now does the exchange itself: `stty raw -echo` (falling back to `-echo` on TTY drivers without `raw`), `exec 3<>port`, `AT+CMGF=0`, a 1 s sleep, `AT+CMGS=<len>`, a 2 s sleep, then the PDU and `\032`. Answers are read for up to 25 s. The `>` arrives without a newline, so `read` cannot catch it, and fixed pauses are used instead (busybox has no fractional sleep). Success is a `+CMGS:` line. When `AT+CNMI?` reports `mt=2` (direct TE routing on modems without working web storage), `_cnmi_fix` switches to `AT+CNMI=3,1,0,1,0` so incoming SMS are saved to `SM`.
 - Long text is sent part by part (one `AT+CMGS` per part). Any failed part stops the send: an honest error is better than half a message at the recipient.
 - On failure the bridge writes ESC (0x1B) to the port. If the modem already showed `>`, it is waiting for a body, and the next metrics command would go out as SMS text. ESC cancels input, as 27.005 specifies. It then logs `AT+CEER`.
 - On a port owned by ModemManager the bridge refuses at once (return 3). MM keeps the port open and swallows both `>` and `+CMGS:`. On the Compal RXM-G1 neither gcom nor a direct exchange got an answer, although single `sms_tool` commands pass (they sometimes win the read race). This used to look like a two-minute page hang.
@@ -142,7 +142,7 @@ Rules: a leading `+` is kept. A leading `00` becomes `+` only if at least 9 digi
 
 ### Success line
 
-Only the code that actually sent the message prints the success line. `sms_tool` and `sms_tool_mm` print `sms sent sucessfully: N`, with `sms_tool`'s typo, while our PDU path is silent. The `send` branch prints its own line only when no `*sucessfully*` line came back. Otherwise the page showed two lines. `sms_tool_mm` keeps the typo on purpose, because callers match it.
+Only the code that actually sent the message prints the success line. `sms_tool` and `sms_tool_mm` print `sms sent sucessfully: N`, with `sms_tool`'s typo, while our PDU path and `hilink.sh` web-API senders are silent on success. The `send` branch prints `sms sent sucessfully` when the HiLink path succeeds or when no `*sucessfully*` line came back from AT/MM, and exits non-zero on web-API failure (`{"success":false...}` or `{"error":...}`). Otherwise the page showed two lines or masked send errors. `sms_tool_mm` keeps the typo on purpose, because callers match it.
 
 ### Outgoing queue
 

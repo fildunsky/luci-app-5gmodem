@@ -2268,10 +2268,40 @@ hl_web_metrics() {
 	hl_brovi "$1"
 }
 
+hl_web_sms_disabled() {
+	[ "$(uci -q get "5gmodem.$1.vidpid")" = "19d2:0536" ] || return 1
+	local port path cache snap fw addr
+	port=$(uci -q get "5gmodem.$1.at_port")
+	[ -n "$port" ] && [ -c "$port" ] || return 1
+	path=$(uci -q get "5gmodem.$1.path")
+	[ -n "$path" ] || return 1
+	cache="/tmp/5gmodem/hl_nosms_$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+	if [ -f "$cache" ]; then
+		[ "$(cat "$cache" 2>/dev/null)" = 1 ] && return 0 || return 1
+	fi
+	snap="/tmp/5gmodem/metrics_$(snap_key "$path").json"
+	[ -s "$snap" ] || return 1
+	fw=$(jsonfilter -i "$snap" -e '@.firmware' 2>/dev/null)
+	case "$fw" in
+		OLAX_F90_*) ;;
+		*) return 1 ;;
+	esac
+	addr=$(jsonfilter -i "$snap" -e '@.cport' 2>/dev/null)
+	mkdir -p /tmp/5gmodem 2>/dev/null
+	if [ -n "$addr" ] && command -v curl >/dev/null 2>&1; then
+		case "$(curl -s --max-time 2 "http://$addr/reqproc/proc_get?isTest=false&cmd=sms_cmd_status_info&sms_cmd=1" 2>/dev/null)" in
+			*'"sms_cmd_status_result"'*) echo 0 > "$cache"; return 1 ;;
+		esac
+	fi
+	echo 1 > "$cache"
+	return 0
+}
+
 hl_sms_web() {
 	[ "$(uci -q get "5gmodem.$1.kind")" = hilink ] || return 1
 	case "$2" in hilink|[0-9]*.[0-9]*.[0-9]*.[0-9]*) return 0 ;; esac
 	case "$(uci -q get "5gmodem.$1.vidpid")" in 12d1:*) return 0 ;; esac
+	hl_web_sms_disabled "$1" && return 1
 	hl_web_metrics "$1" && return 0
 	local port
 	port=$(uci -q get "5gmodem.$1.at_port")

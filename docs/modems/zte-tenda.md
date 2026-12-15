@@ -54,7 +54,8 @@ ZTE has no `/api/sms/*`. The messages are behind goform (`sms_data_total&page=0&
 - SMS list requests omit `multi_data=1` on both API paths. Olax F90 (USB `19d2:0536`, firmware `F90_P42U17_16`, `reqproc/proc_get`) returns `{"sms_data_total":""}` with that flag, but returns the `messages` array without it, matching its own web UI ([issue #70](https://github.com/fildunsky/luci-app-5gmodem/issues/70)). Other reads, including SMS capacity and batched metrics, retain the flag. Authentication, store selection and SMS writes are unchanged.
 - **Messages are not marked read** on display. goform has `SET_MSG_READ`, but marking ahead of time would suppress the Telegram bridge, which only forwards new messages (the same rule as the AT path). Only the user marks a message read.
 - `zte_sms_count` returns the Huawei XML shape (`<LocalInbox>`), so `smsbridge.sh` parses one format.
-- Send: `SEND_SMS&Number=...&MessageBody=<UCS2 hex>&encode_type=UNICODE`. `_zte_ucs2hex` uses the same UTF-8 parser as `smspdu.sh`.
+- Send: `SEND_SMS&Number=...&MessageBody=<UCS2 hex>&encode_type=UNICODE` with URL-encoded `sms_time`. `_zte_ucs2hex` uses the same UTF-8 parser as `smspdu.sh`. After posting `SEND_SMS`, `zte_sms_send` polls `sms_cmd=4` (`sms_cmd_status_result`) so asynchronous goform send failures propagate back to callers.
+- Web SMS disable / AT fallback (`19d2:0536`, `OLAX_F90_*`): WebUI builds such as Olax F90 (`OLAX_F90_*`) accept `goform` `SEND_SMS` requests over HTTP without transmitting over GSM and default `AT+CNMI?` to `mt=2` (dropping incoming SMS before `SM` storage). When an AT port is present, `hl_web_sms_disabled` probes `sms_cmd_status_info&sms_cmd=1` once for `sms_cmd_status_result` and, when absent, caches web-SMS bypass so `hl_sms_web` falls back to the AT serial port (`cnmi=1` in `catalog.tsv` + `_cnmi_fix` setting `AT+CNMI=3,1,0,1,0` keeps incoming SMS in `SM`).
 
 ## Tenda Mi-Fi API
 

@@ -989,7 +989,7 @@ _send_pdu() {
 			fi
 			continue
 		fi
-		stty -F "$_sp_port" 115200 raw -echo 2>/dev/null
+		stty -F "$_sp_port" raw -echo 2>/dev/null || stty -F "$_sp_port" 115200 raw -echo 2>/dev/null
 		_sp_ans=""
 		if command exec 3<>"$_sp_port" 2>/dev/null; then
 			printf 'AT+CMGF=0\r' >&3
@@ -1237,15 +1237,18 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 			fi
 			_dj_write done ;;
 		send)
-			if [ -n "$_openstick_sms" ]; then
-				if "$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH" >/dev/null; then
-					echo 'sms sent sucessfully'
-				else
-					echo 'SMS sending could not be confirmed'
-					exit 1
-				fi
+			_ss_out=$("$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH" 2>&1)
+			_ss_rc=$?
+			if [ "$_ss_rc" = 0 ] && ! printf '%s' "$_ss_out" | grep -qE '"success"[[:space:]]*:[[:space:]]*false|"error"[[:space:]]*:'; then
+				echo 'sms sent sucessfully'
 			else
-				"$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH"
+				_ss_err=$(printf '%s' "$_ss_out" | jsonfilter -e '@.error' -e '@.code' 2>/dev/null | head -1)
+				if [ -n "$_openstick_sms" ]; then
+					echo "${_ss_err:-SMS sending could not be confirmed}"
+				else
+					echo "${_ss_err:-SMS sending failed}"
+				fi
+				exit 1
 			fi ;;
 		*)    _kb_out "$("$RES/hilink.sh" smsread in "$_TGT_PATH")" ;;
 	esac
@@ -1959,6 +1962,10 @@ _cnmi_fix() {
 		*"+CNMI:0,0"*)
 			sms_tool -d "$PORT" at "AT+CNMI=2,1,0,0,0" >/dev/null 2>&1
 			logger -t 5gmodem "sms: $PORT had CNMI 0,0 (reset by the modem), set 2,1,0,0,0 so incoming SMS are stored" ;;
+		*"+CNMI:"*,2,*)
+			sms_tool -d "$PORT" at "AT+CNMI=3,1,0,1,0" >/dev/null 2>&1
+			sms_tool -d "$PORT" at "AT+CSAS" >/dev/null 2>&1
+			logger -t 5gmodem "sms: $PORT had CNMI mt=2, set 3,1,0,1,0 so incoming SMS are stored" ;;
 	esac
 }
 [ "$BOX" = delete-run ] || [ -n "$_BG_SKIP" ] || [ -n "$_LIVE_HIT" ] || { _store_pick; _cnmi_fix; }

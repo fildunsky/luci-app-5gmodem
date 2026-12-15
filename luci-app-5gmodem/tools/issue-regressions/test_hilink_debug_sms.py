@@ -26,6 +26,7 @@ uci() {
 class HilinkDebugSms(unittest.TestCase):
     def decision(self, **env):
         source = PREFIX + function('hl_sms_web', 'lib.sh') + r'''
+hl_web_sms_disabled() { return 1; }
 hl_web_metrics() { return 1; }
 hl_sms_web m_1_1 "$SMSPORT"
 '''
@@ -50,19 +51,68 @@ hl_sms_web m_1_1 "$SMSPORT"
         branch = source[start:stop]
         with tempfile.TemporaryDirectory() as temp:
             worker = Path(temp) / 'hilink.sh'
-            worker.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+            worker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$WORKDIR/call"\nprintf "%s\\n" "${HILINK_OUT:-ok}"\nexit "${HILINK_RC:-0}"\n')
             worker.chmod(0o755)
+            call_file = Path(temp) / 'call'
             for action, expected in [('recv', 'smsread in 1-1'), ('sent', 'smsread out 1-1'),
                                      ('send', 'smssend 123 hello 1-1'), ('delete', 'smsdel 7 1-1')]:
-                program = PREFIX + function('hl_sms_web', 'lib.sh') + r'''
+                call_file.unlink(missing_ok=True)
+                program = PREFIX + function('hl_web_sms_disabled', 'lib.sh') + '\n' + function('hl_sms_web', 'lib.sh') + '\n' + r'''
 RES="$WORKDIR"; _TGT_SEC=m_1_1; _TGT_PATH=1-1
 PORT=""; SND_TO=123; SND_TXT=hello; DEL=7
 hl_web_metrics() { return 1; }
 _kb_out() { printf '%s\n' "$1"; }
 ''' + branch + '\necho wrong-at-transport\n'
-                result = shell(program, dict(os.environ, WORKDIR=temp, BOX=action, SMSPORT='/dev/null'))
+                result = shell(program, dict(os.environ, WORKDIR=temp, BOX=action, SMSPORT='/dev/null', HILINK_OUT=''))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(call_file.read_text().strip(), expected)
+                if action == 'send':
+                    self.assertEqual(result.stdout.strip(), 'sms sent sucessfully')
+
+            program = PREFIX + function('hl_web_sms_disabled', 'lib.sh') + '\n' + function('hl_sms_web', 'lib.sh') + '\n' + r'''
+RES="$WORKDIR"; _TGT_SEC=m_1_1; _TGT_PATH=1-1
+PORT=""; SND_TO=123; SND_TXT=hello; DEL=7
+hl_web_metrics() { return 1; }
+_kb_out() { printf '%s\n' "$1"; }
+jsonfilter() { echo "modem busy"; }
+''' + branch + '\necho wrong-at-transport\n'
+            fail_res = shell(program, dict(os.environ, WORKDIR=temp, BOX='send', SMSPORT='/dev/null', HILINK_OUT='{"success":false,"error":"modem busy"}'))
+            self.assertEqual(fail_res.returncode, 1)
+            self.assertEqual(fail_res.stdout.strip(), 'modem busy')
+
+            disabled = shell(
+                PREFIX + function('hl_web_sms_disabled', 'lib.sh') + '\n' + function('hl_sms_web', 'lib.sh') + '\n' + '''
+SEC="m_olax_$$"
+PATH="$WORKDIR/bin:$PATH"
+mkdir -p "$WORKDIR/bin" /tmp/5gmodem
+printf '%s\n' '#!/bin/sh' 'printf "{}\\n"' > "$WORKDIR/bin/curl"
+chmod +x "$WORKDIR/bin/curl"
+cat > "/tmp/5gmodem/metrics_test_olax_$$.json" <<'EOF'
+{"firmware":"OLAX_F90_P42U17_06","cport":"192.0.2.1"}
+EOF
+trap 'rm -f "/tmp/5gmodem/metrics_test_olax_$$.json" "/tmp/5gmodem/hl_nosms_${SEC}"' EXIT
+uci() {
+    case "$*" in
+        *".kind") echo hilink ;;
+        *".vidpid") echo 19d2:0536 ;;
+        *".at_port") echo /dev/null ;;
+        *".path") echo "test_olax_$$" ;;
+    esac
+}
+snap_key() { printf '%s' "$1"; }
+jsonfilter() {
+    case "$*" in
+        *'@.firmware'*) echo OLAX_F90_P42U17_06 ;;
+        *'@.cport'*) echo 192.0.2.1 ;;
+    esac
+}
+hl_web_metrics() { return 0; }
+hl_sms_web "$SEC" /dev/null || echo web-disabled
+''',
+                dict(os.environ, WORKDIR=temp),
+            )
+            self.assertEqual(disabled.returncode, 0, disabled.stderr)
+            self.assertEqual(disabled.stdout.strip(), 'web-disabled')
 
     def test_ussd_override_is_independent_and_bound_to_its_modem(self):
         source = PREFIX + function('_port', 'ussd.sh') + r'''
