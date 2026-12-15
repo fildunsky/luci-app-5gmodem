@@ -80,16 +80,25 @@ _parse6() {
 
 _fetch() {
 	_fu="$1"; _ff="$2"; _fa="$3"
+	[ $# -ge 4 ] && _fd="$4" || _fd="$DEV"
 	case "$_fu" in http://*|https://*) ;; *) return 1 ;; esac
 	if command -v curl >/dev/null 2>&1; then
 		set -- -"$_ff" -fsL --max-time "$TMO"
 		case "$_fu" in https://*) set -- "$@" --proto-redir '=https' ;; esac
-		[ -n "$DEV" ] && set -- "$@" --interface "$DEV"
+		if [ -n "$_fd" ]; then
+			if [ "$_ff" = "6" ]; then
+				_fsrc6=$(ip -6 -o addr show dev "$_fd" scope global 2>/dev/null \
+					| awk '{for(i=1;i<=NF;i++) if($i=="inet6"){sub(/\/.*/,"",$(i+1)); if($(i+1) !~ /^fe80:/){print $(i+1); exit}}}')
+				[ -n "$_fsrc6" ] && set -- "$@" --interface "$_fsrc6" || set -- "$@" --interface "$_fd"
+			else
+				set -- "$@" --interface "$_fd"
+			fi
+		fi
 		[ -n "$_fa" ] && set -- "$@" -A "$_fa"
 		case "$_fu" in *-internet.yandex.net/*) set -- "$@" -H "Origin: https://yandex.ru" ;; esac
 		curl "$@" "$_fu" 2>/dev/null
 	else
-		[ -n "$DEV" ] && return 0
+		[ -n "$_fd" ] && return 0
 		if [ -n "$_fa" ]; then
 			wget -"$_ff" -q -O - -T "$TMO" -U "$_fa" "$_fu" 2>/dev/null
 		else
@@ -116,17 +125,20 @@ _refresh() {
 		[ -z "$IP4" ] || CC=$(_parsecc "$_o")
 		[ -n "$IP4" ] && SRC4=$(_host "$URL4")
 	fi
-	if [ -z "$CC" ] && [ -n "$IP4" ]; then
-		_cu=$(_ccurl)
-		if [ -n "$_cu" ]; then
-			CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$IP4|g")" 4 "$UA")")
-		fi
-	fi
 	if [ -n "$URL6" ] && _has_v6; then
 		_o6=$(_fetch "$URL6" 6 "$UA")
 		IP6=$(_parse6 "$_o6")
 		[ -n "$IP6" ] && SRC6=$(_host "$URL6")
 		[ -z "$IP6" ] || [ -n "$CC" ] || CC=$(_parsecc "$_o6")
+	fi
+	if [ -z "$CC" ] && [ -n "${IP4:-$IP6}" ]; then
+		_cu=$(_ccurl)
+		if [ -n "$_cu" ]; then
+			_ccip="${IP4:-$IP6}"
+			CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$_ccip|g")" 4 "$UA" "")")
+			[ -n "$CC" ] || [ -z "$IP4" ] || [ -z "$IP6" ] || \
+				CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$IP6|g")" 4 "$UA" "")")
+		fi
 	fi
 
 	_write "$(printf '{"enabled":1,"dev":"%s","ip":"%s","ip6":"%s","cc":"%s","src":"%s","src6":"%s","ts":%s,"rk":"%s"}' \
