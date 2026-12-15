@@ -277,7 +277,15 @@ gnss_parse_mm() {
 		la = r["lat"] + 0; lo = r["lon"] + 0; al = r["alt"] + 0
 		rok = num(r["lat"]) && num(r["lon"]) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180
 		ra = num(r["alt"]) && al > -2000 && al < 100000
-		if (n["fix"] == "0" || (n["lat"] == "" && !rok)) { print "fix=0"; exit }
+		if (n["fix"] == "0" || (n["lat"] == "" && !rok)) {
+			print "fix=0"
+			if (n["sats"] != "") print "sats=" n["sats"]
+			else if (n["inview"] != "") print "sats=0"
+			if (n["inview"] != "") print "inview=" n["inview"]
+			if (n["hdop"] != "") print "hdop=" n["hdop"]
+			if (n["utc"] != "") print "utc=" n["utc"]
+			exit
+		}
 		if (n["lat"] == "") {
 			print "fix=" (ra ? 3 : 2)
 			printf "lat=%.6f\nlon=%.6f\n", la, lo
@@ -541,7 +549,10 @@ _mm_setup() {
 		[ "$1" = on ] && _mu_a="$_mu_a --location-enable-$_mu_x" || _mu_a="$_mu_a --location-disable-$_mu_x"
 	done
 	[ -n "$_mu_a" ] || return 1
-	_mm -m "$_mu_i" $_mu_a | grep -q 'successfully setup'
+	rm -f "$TD/gnss_mmgsv_$_K"
+	_mm -m "$_mu_i" $_mu_a | grep -q 'successfully setup' || return 1
+	[ "$1" = on ] && _mm -m "$_mu_i" --location-set-gps-refresh-rate=2 >/dev/null 2>&1
+	return 0
 }
 
 # USB GNSS receiver that is not a modem -> "port family how" (how: explicit|auto).
@@ -836,7 +847,19 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 			_st=$(_kv "$_ms" state)
 			# MM forgets the setup on its own restart and on a modem restart: the stored choice brings it back
 			[ "$_st" = off ] && _qwant && _mm_setup on && _st=on
-			[ "$_st" = on ] && _d=$(_mm -m "$(_kv "$_ms" mmidx)" -J --location-get | gnss_parse_mm)
+			if [ "$_st" = on ]; then
+				_mm_o=$(_mm -m "$(_kv "$_ms" mmidx)" -J --location-get)
+				if [ ! -f "$TD/gnss_mmgsv_$_K" ] && printf '%s' "$_mm_o" | grep -q '"nmea"' \
+				   && ! printf '%s' "$_mm_o" | grep -q 'GSV'; then
+					: > "$TD/gnss_mmgsv_$_K"
+					_mm -m "$(_kv "$_ms" mmidx)" --location-set-gps-refresh-rate=2 >/dev/null 2>&1 || true
+					if _q --loc-set-nmea-types="gga|rmc|gsa|gsv|vtg" >/dev/null 2>&1; then
+						sleep 2
+						_mm_o=$(_mm -m "$(_kv "$_ms" mmidx)" -J --location-get)
+					fi
+				fi
+				_d=$(printf '%s' "$_mm_o" | gnss_parse_mm)
+			fi
 		else
 			# MM let the modem go (other protocol, modem gone): probe again next time
 			rm -f "$CAPS"

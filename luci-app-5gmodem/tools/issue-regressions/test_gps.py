@@ -613,9 +613,59 @@ esac
             self.assertFalse((t / 'on').exists())
             mm = (t / 'mm').read_text()
             for a in ('--timeout=15 -m 3 -J --location-status', '-m 3 --location-enable-gps-nmea --location-enable-gps-raw',
-                      '-m 3 -J --location-get', '-m 4 --location-enable-gps-nmea', '-m 4 --location-disable-gps-nmea --location-disable-gps-raw'):
+                      '-m 3 --location-set-gps-refresh-rate=2', '-m 3 -J --location-get',
+                      '-m 4 --location-enable-gps-nmea', '-m 4 --location-disable-gps-nmea --location-disable-gps-raw'):
                 self.assertIn(a, mm)
             self.assertFalse((t / 'tmp/sent').exists())                    # no AT on a port MM holds
+
+    def test_mm_parse_keeps_inview_without_fix(self):
+        nofix = [
+            '$GPGSA,A,1,,,,,,,,,,,,,,,*1E',
+            '$GPRMC,,V,,,,,,,,,,N*53',
+            '$GPGSV,2,1,08,33,,,35,37,,,34,38,,,34,40,,,34*78',
+            '$GPGSV,2,2,08,41,,,36,42,,,34,46,,,35,51,,,34*77',
+            '$GPGGA,,,,,,0,,,,,,,,*66',
+        ]
+        d, _ = parse('parse-mm', mm_location_get(nofix))
+        self.assertEqual((d['fix'], d['sats'], d['inview']), ('0', '0', '8'))
+        self.assertNotIn('lat', d)
+
+    def test_mm_enables_gsv_once_when_missing(self):
+        nofix = ['$GPGSA,A,1,,,,,,,,,,,,,,,*1E', '$GPRMC,,V,,,,,,,,,,N*53', '$GPGGA,,,,,,0,,,,,,,,*66']
+        with_sv = nofix + ['$GPGSV,2,1,08,33,,,35,37,,,34,38,,,34,40,,,34*78']
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            (t / 'bin').mkdir(); (t / 'tmp').mkdir(); (t / 'res').mkdir()
+            (t / 'sys/bus/usb/devices/1-1').mkdir(parents=True)
+            (t / 'res/lib.sh').write_text(f'secname() {{ echo m_1_1; }}\nis_devpath() {{ return 0; }}\n'
+                                          f'mm_owns_path() {{ return 0; }}\n'
+                                          f'qmicli_p() {{ echo "$*" >> "{t}/qmi"; case "$*" in *--loc-set-nmea-types*) echo ok ;; esac; }}\n')
+            (t / 'res/listmodems.sh').write_text('#!/bin/sh\necho \'[{"path":"1-1","wdm":["/dev/wwan0qmi0"],"tty":[]}]\'\n')
+            (t / 'res/listmodems.sh').chmod(0o755)
+            (t / 'res/modemswitch.sh').write_text('#!/bin/sh\necho 0\n'); (t / 'res/modemswitch.sh').chmod(0o755)
+            (t / 'get').write_text(mm_location_get(nofix))
+            (t / 'get2').write_text(mm_location_get(with_sv))
+            (t / 'st').write_text(mm_location_status(['3gpp-lac-ci', 'gps-raw', 'gps-nmea'], ['3gpp-lac-ci', 'gps-raw', 'gps-nmea']))
+            (t / 'bin/mmcli').write_text(f'''#!/bin/sh
+T={t}
+case "$*" in
+	*--location-status*) cat "$T/st" ;;
+	*--location-get*) [ -f "$T/qmi" ] && cat "$T/get2" || cat "$T/get" ;;
+esac
+''')
+            (t / 'bin/mmcli').chmod(0o755)
+            (t / 'bin/ubus').write_text('#!/bin/sh\nexit 1\n'); (t / 'bin/ubus').chmod(0o755)
+            (t / 'bin/uci').write_text('#!/bin/sh\ncase "$*" in *active_modem) echo 1-1 ;; *m_1_1.vidpid) echo 05c6:8916 ;; *m_1_1.network) echo wwan ;; *network.wwan.proto) echo modemmanager ;; esac\n')
+            (t / 'bin/uci').chmod(0o755)
+            env = dict(stub_bin(t), GPS_RES=str(t / 'res'), GPS_TMP=str(t / 'tmp'), GPS_SYS=str(t / 'sys'))
+            j = json.loads(shell(f'sh {GPS} status', env=env).stdout)
+            self.assertEqual((j['fix'], j['sats'], j['inview']), (0, 0, 8))
+            qmi_calls = (t / 'qmi').read_text().splitlines()
+            self.assertEqual(len(qmi_calls), 1)
+            self.assertIn('--loc-set-nmea-types=gga|rmc|gsa|gsv|vtg', qmi_calls[0])
+            (t / 'tmp/gnss_last_m_1_1.json').unlink()
+            shell(f'sh {GPS} status', env=env)
+            self.assertEqual(len((t / 'qmi').read_text().splitlines()), 1)
 
     def test_quectel_cold_start_order(self):
         r, sent = self.run_gps('2c7c:0800', {'AT+QGPS?': '+QGPS: 1', 'AT+QGPSEND': '',

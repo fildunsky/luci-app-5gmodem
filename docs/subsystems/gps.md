@@ -207,13 +207,18 @@ longer knows the modem the cached caps are dropped.
 - `mmcli -J -m <i> --location-status`: `modem.location.capabilities[]` must hold `gps-nmea` or
   `gps-raw`; the receiver is on when `modem.location.enabled[]` holds one of them.
 - On / off: `--location-enable-gps-nmea --location-enable-gps-raw` / `--location-disable-...`, only
-  for the sources the modem has (one Setup call). The choice is kept in `5gmodem.m_<path>.gps_on`
+  for the sources the modem has (one Setup call). Enabling also requests `--location-set-gps-refresh-rate=2`
+  so MM does not stay at its 30 s default. On the first active `status` poll whose `nmea[]` omits
+  `GSV`, `gps.sh` issues `--loc-set-nmea-types="gga|rmc|gsa|gsv|vtg"` once over `_q` (marked in
+  `/tmp/5gmodem/gnss_mmgsv_<modem>`) for Qualcomm firmware where `MM` starts LOC without `GSV`.
+  The choice is kept in `5gmodem.m_<path>.gps_on`
   like the QMI session: when a poll finds the GPS sources disabled (after an MM or modem restart),
   it enables them again. No start modes.
 - `mmcli -J -m <i> --location-get` (`parse-mm`): `modem.location.gps.nmea[]` holds the last NMEA
   traces and goes through the NMEA parser (speed, course, satellites, HDOP, date); `latitude`,
   `longitude`, `altitude` (GPS-raw, `"%lf"` strings, `--` when unknown) fill in when there is no
-  NMEA. MM builds GPS-raw from GGA only and reports an unknown altitude as `-G_MAXDOUBLE`, which is
+  NMEA. When there is no fix yet (`fix=0`), `inview`, `sats=0`, `hdop` and `utc` from NMEA are
+  still emitted so the tab shows visible satellites while searching. MM builds GPS-raw from GGA only and reports an unknown altitude as `-G_MAXDOUBLE`, which is
   dropped.
 - Every call is `mmcli --timeout=15` (the D-Bus call) inside `timeout 20` when busybox has it.
 
