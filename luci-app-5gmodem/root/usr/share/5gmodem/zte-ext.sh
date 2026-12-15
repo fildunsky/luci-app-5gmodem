@@ -120,7 +120,7 @@ _zte_ucs2_decode() {
 }
 
 zte_ussd() {
-	local act="$1" code="$2" path a r op field res n f info data dcs uact more attempt
+	local act="$1" code="$2" path a r op field res n f info data dcs uact more settled=0
 	path=$(_hl_path "$3")
 	a=$(_addr_for "$path") || { echo '{"error":"no address"}'; return 1; }
 	case "$act" in
@@ -141,48 +141,40 @@ zte_ussd() {
 				return 1 ;;
 		esac
 	fi
-	_zte_login "$a" "$path" >/dev/null 2>&1
-	attempt=0
-	while [ "$attempt" -lt 2 ]; do
-		attempt=$((attempt + 1))
-		res=$(_zte_post_auth "$a" "goformId=USSD_PROCESS&USSD_operator=$op&$field=$(_zte_urlenc "$code")&notCallback=true" "$path")
-		case "$res" in *success*) ;; *) echo '{"error":"Modem rejected USSD request"}'; return 1 ;; esac
-		n=0
-		while [ "$n" -lt 30 ]; do
-			sleep 1
-			f=$(_zj "$(_zte_get "$a" "ussd_write_flag&nomd" "$path")" ussd_write_flag)
-			case "$f" in
-				15|"") n=$((n + 1)); continue ;;
-				16)
-					info=$(_zte_get "$a" "ussd_data_info&nomd" "$path")
-					data=$(_zj "$info" ussd_data)
-					dcs=$(_zj "$info" ussd_dcs)
-					uact=$(_zj "$info" ussd_action)
-					if [ "$dcs" != 15 ] && [ -n "$data" ]; then
-						case "$data" in *[!0-9A-Fa-f]*) ;; *) [ $(( ${#data} % 4 )) -eq 0 ] && data=$(_zte_ucs2_decode "$data") ;; esac
-					fi
-					more=false; [ "$uact" = 1 ] && more=true
-					printf '{"actionRequired":%s,"reply":"%s"}\n' "$more" "$(jsafe "$data")"
-					return 0 ;;
-				1) echo '{"error":"No service"}'; return 1 ;;
-				2) echo '{"error":"Network terminated USSD session"}'; return 1 ;;
-				3|4|unknown) echo '{"error":"USSD request timed out"}'; return 1 ;;
-				10) echo '{"error":"Modem asked to retry USSD"}'; return 1 ;;
-				99)
-					if [ "$op" = ussd_send ] && [ "$attempt" -eq 1 ]; then
-						sleep 3
-						break
-					fi
-					echo '{"error":"USSD is not supported by network or tariff"}'; return 1 ;;
-				41) echo '{"error":"USSD is not supported by network or tariff"}'; return 1 ;;
-				*) echo '{"error":"USSD failed"}'; return 1 ;;
-			esac
-		done
-		[ "$f" = 99 ] && continue
-		echo '{"error":"USSD request timed out"}'
-		return 1
+	case "$(_zte_setpath "$a" "$path")" in reqproc/*) _zte_login "$a" "$path" >/dev/null 2>&1 ;; esac
+	res=$(_zte_post_auth "$a" "goformId=USSD_PROCESS&USSD_operator=$op&$field=$(_zte_urlenc "$code")&notCallback=true" "$path")
+	[ "$?" = 0 ] && [ "$(_zj "$res" result)" = success ] || { echo '{"error":"Modem rejected USSD request"}'; return 1; }
+	n=0
+	while [ "$n" -lt 30 ]; do
+		sleep 1
+		f=$(_zj "$(_zte_get "$a" "ussd_write_flag&nomd" "$path")" ussd_write_flag)
+		case "$f" in
+			15|"") n=$((n + 1)); continue ;;
+			16)
+				info=$(_zte_get "$a" "ussd_data_info&nomd" "$path")
+				data=$(_zj "$info" ussd_data)
+				dcs=$(_zj "$info" ussd_dcs)
+				uact=$(_zj "$info" ussd_action)
+				if [ "$dcs" != 15 ] && [ -n "$data" ]; then
+					case "$data" in *[!0-9A-Fa-f]*) ;; *) [ $(( ${#data} % 4 )) -eq 0 ] && data=$(_zte_ucs2_decode "$data") ;; esac
+				fi
+				more=false; [ "$uact" = 1 ] && more=true
+				printf '{"actionRequired":%s,"reply":"%s"}\n' "$more" "$(jsafe "$data")"
+				return 0 ;;
+			1) echo '{"error":"No service"}'; return 1 ;;
+			2) echo '{"error":"Network terminated USSD session"}'; return 1 ;;
+			3|4|unknown) echo '{"error":"USSD request timed out"}'; return 1 ;;
+			10) echo '{"error":"Modem asked to retry USSD"}'; return 1 ;;
+			41|99)
+				# A late status update is safe to read. Replaying a code can charge the SIM twice.
+				if [ "$op:$f:$settled" = ussd_send:99:0 ] && [ "$n" -lt 27 ]; then
+					settled=1; sleep 2; n=$((n + 3)); continue
+				fi
+				echo '{"error":"USSD is not supported by network or tariff"}'; return 1 ;;
+			*) echo '{"error":"USSD failed"}'; return 1 ;;
+		esac
 	done
-	echo '{"error":"USSD is not supported by network or tariff"}'
+	echo '{"error":"USSD request timed out"}'
 	return 1
 }
 

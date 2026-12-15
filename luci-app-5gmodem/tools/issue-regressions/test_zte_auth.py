@@ -170,6 +170,46 @@ zx_battery() { return 1; }
         self.assertEqual(len(requests), 3)
         self.assertFalse(any(req['data'].get('goformId') == ['REBOOT_DEVICE'] for req in requests))
 
+    def test_demo_webs_ip_session_retries_failure_on_ussd_initiation(self):
+        result, requests, _ = self.run_action(
+            "printf '%s' '-' > \"$CACHE_DIR/ztestok_192_0_2_1_1_2\"\n"
+            "_zte_login_jar() { return 0; }\n"
+            "_zte_post_auth 192.0.2.1 'goformId=USSD_PROCESS&USSD_operator=ussd_send&notCallback=true' 1-2",
+            [{'body': {'result': 'failure'}}, {'body': {'result': 'success'}}],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r['data']['goformId'] for r in requests], [['USSD_PROCESS'], ['USSD_PROCESS']])
+
+    def test_ip_session_failure_never_replays_sms_or_a_reply(self):
+        for form in ('SEND_SMS', 'DELETE_SMS', 'USSD_PROCESS&USSD_operator=ussd_reply'):
+            result, requests, _ = self.run_action(
+                "printf '%s' '-' > \"$CACHE_DIR/ztestok_192_0_2_1_1_2\"\n"
+                "_zte_login_jar() { return 0; }\n"
+                f"_zte_post_auth 192.0.2.1 'goformId={form}&notCallback=true' 1-2",
+                [{'body': {'result': 'failure'}}],
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(len(requests), 1)
+
+    def test_late_ussd_result_is_polled_without_resending(self):
+        setup = (SHARE / 'zte-ext.sh').read_text() + """
+_hl_path() { echo 1-2; }
+_addr_for() { echo 192.0.2.1; }
+_zte_urlenc() { echo test; }
+secname() { echo m_1_2; }
+uci() { :; }
+sleep() { :; }
+jsafe() { echo "$1"; }
+zte_ussd initiate test 1-2
+"""
+        result, calls, _ = self.run_action(setup, [{'body': body} for body in [
+            {'net_select': 'NETWORK_auto'}, {'result': 'success'}, {'ussd_write_flag': '99'},
+            {'ussd_write_flag': '16'}, {'ussd_data': 'ok', 'ussd_dcs': '15'},
+        ]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['reply'], 'ok')
+        self.assertEqual(sum('goformId' in r['data'] for r in calls), 1)
+
     def test_legacy_control_keeps_its_request_format(self):
         result, requests, _ = self.run_action(
             '_zte_set 192.0.2.1 goformId=REBOOT_DEVICE "" 1-2',
@@ -353,16 +393,6 @@ zx_wan_stats 1-1
         self.assertEqual(lines[2], {'actionRequired': False, 'reply': 'Бал'})
         mode_posts = [r['data'].get('BearerPreference', [''])[0] for r in requests if 'BearerPreference' in r['data']]
         self.assertEqual(mode_posts, ['WCDMA_AND_LTE', 'WCDMA_AND_LTE', 'NETWORK_auto'])
-
-    def test_demo_webs_ip_session_retries_failure_on_ussd_or_sms(self):
-        result, requests, _ = self.run_action(
-            "printf '%s' '-' > \"$CACHE_DIR/ztestok_192_0_2_1_1_2\"\n"
-            "_zte_login_jar() { return 0; }\n"
-            "_zte_post_auth 192.0.2.1 'goformId=USSD_PROCESS&notCallback=true' 1-2",
-            [{'body': {'result': 'failure'}}, {'body': {'result': 'success'}}],
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([r['data']['goformId'] for r in requests], [['USSD_PROCESS'], ['USSD_PROCESS']])
 
 
 if __name__ == '__main__':

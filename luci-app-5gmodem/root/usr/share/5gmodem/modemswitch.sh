@@ -310,7 +310,7 @@ ussdsupport)
 	_us_has_at=0
 	[ -n "$_us_at" ] && [ -c "$_us_at" ] && _us_has_at=1
 	if [ "$(uci -q get "$CFG.$_s.kind")" = "hilink" ] \
-	   && { [ "$_us_has_at" = 0 ] || hl_sms_web "$_s" ""; }; then
+	   && { [ "$_us_has_at" = 0 ] || hl_web_metrics "$_s"; }; then
 		_us_hl=$(uci -q get "$CFG.$_s.hl_api")
 		[ -n "$_us_hl" ] || _us_hl=$("$RES/hilink.sh" probe "$_p" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
 		if [ "$_us_hl" = zte ]; then

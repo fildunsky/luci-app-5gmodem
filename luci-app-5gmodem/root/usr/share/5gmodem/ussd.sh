@@ -183,7 +183,7 @@ send|reply|cancel)
 	if command -v secname >/dev/null 2>&1 && command -v uci >/dev/null 2>&1; then
 		_u_sec=$(secname "$_ussd_path")
 		_u_at=$(uci -q get "$CFG.$_u_sec.at_port")
-		if [ -n "$_ussd_path" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ] && { [ ! -c "$_u_at" ] || hl_sms_web "$_u_sec" ""; }; then
+		if [ -n "$_ussd_path" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ] && { [ ! -c "$_u_at" ] || hl_web_metrics "$_u_sec"; }; then
 			_u_hl=$(uci -q get "$CFG.$_u_sec.hl_api")
 			[ -n "$_u_hl" ] || _u_hl=$("$RES/hilink.sh" probe "$_ussd_path" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
 			if [ "$_u_hl" = zte ]; then

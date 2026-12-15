@@ -120,4 +120,4 @@ The expandable USSD settings panel exposes **USSD sending port** independently o
 
 ## Hybrid ZTE HiLink web USSD
 
-Hybrid ZTE HiLink sticks (such as `19d2:0536` in debug mode) expose serial AT ports alongside the web API, and AT `+CUSD` can return `+CUSD: 4` on those ports. Both `ussd.sh` and `modemswitch.sh ussdsupport` check `hl_sms_web` in addition to missing `at_port`, so hybrid ZTE HiLink modems still route USSD through `hilink.sh zteussd` and report `"native":"zte"`.
+Hybrid ZTE HiLink sticks (such as `19d2:0536` in debug mode) expose serial AT ports alongside the web API, and AT `+CUSD` can return `+CUSD: 4` on those ports. Both `ussd.sh` and `modemswitch.sh ussdsupport` check the hybrid Web profile independently of the SMS transport in addition to missing `at_port`, so hybrid ZTE HiLink modems still route USSD through `hilink.sh zteussd` and report `"native":"zte"`.

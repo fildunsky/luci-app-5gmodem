@@ -2470,7 +2470,13 @@ _zte_post_auth() {
 			if [ "$status" != 125 ]; then
 				case "$(_zj "$_zpa_r" result)" in
 					unauthorized|not_login) ;;
-					failure) [ "$(cat "$CACHE_DIR/ztestok_$(_sk "$1" "$3")" 2>/dev/null)" = "-" ] || { printf '%s' "$_zpa_r"; return 1; } ;;
+					failure)
+						# IP sessions can still read net_select after login expires.
+						case "$2" in
+							goformId=USSD_PROCESS\&USSD_operator=ussd_send\&*)
+								[ "$(cat "$CACHE_DIR/ztestok_$(_sk "$1" "$3")" 2>/dev/null)" = "-" ] && [ "$status" = 0 ] ;;
+							*) false ;;
+						esac || { printf '%s' "$_zpa_r"; return 1; } ;;
 					*) printf '%s' "$_zpa_r"; return 1 ;;
 				esac
 			fi ;;
