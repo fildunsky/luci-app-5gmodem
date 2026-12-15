@@ -348,6 +348,7 @@ fi
 _K=$(printf '%s' "${_sec:-none}" | tr -c 'A-Za-z0-9_\n' '_')
 CAPS="$TD/gnss_caps_$_K"
 LAST="$TD/gnss_last_$_K.json"
+OS_RETRY="$TD/gnss_osretry_$_K"
 
 _at() { at_query "$_atp" "$1" "${2:-6}" 8; }
 
@@ -615,6 +616,7 @@ _usbgps() {
 # (docs/modems/android-phones.md#gnss). On/off is our own choice in gps_on: the phone's
 # location switch is not touched.
 _android() { [ "$_kind" = tether ] && command -v android_tether_path >/dev/null 2>&1 && android_tether_path "$_TGT"; }
+_openstick() { [ "$_kind" = tether ] && command -v openstick_netdev >/dev/null 2>&1 && openstick_netdev "$SYS/bus/usb/devices/$_TGT" >/dev/null; }
 _android_fix() {
 	command -v android_cells_ready >/dev/null 2>&1 || . "$RES/android.sh"
 	_as=$(android_cells_ready "$_TGT") || return 1
@@ -656,6 +658,25 @@ _qwant_set() {
 	uci -q commit 5gmodem
 }
 
+_openstick_power() {
+	local _result _enabled
+	_result=$("$RES/openstick.sh" "$_TGT" "gps-$1" 2>/dev/null) || return 1
+	[ "$(jsonfilter -s "$_result" -e '@.ok' 2>/dev/null)" = true ] || return 1
+	_enabled=$(jsonfilter -s "$_result" -e '@.enabled' 2>/dev/null)
+	case "$1:$_enabled" in on:true|off:false|on:|off:) return 0 ;; *) return 1 ;; esac
+}
+
+_openstick_restore() {
+	local _age
+	_qwant || return 1
+	if [ -f "$OS_RETRY" ]; then
+		_age=$(( $(date +%s) - $(date -r "$OS_RETRY" +%s 2>/dev/null || echo 0) ))
+		[ "$_age" -ge 0 ] && [ "$_age" -lt 60 ] && return 1
+	fi
+	: > "$OS_RETRY"
+	_openstick_power on
+}
+
 _caps() {
 	# the cache belongs to one modem: another modem on the same USB port gets a fresh probe
 	# (the usb hotplug script 71-5gmodem-resolve drops these files as well)
@@ -664,6 +685,7 @@ _caps() {
 		_current_family=$(_family_hint)
 		if [ "$(sed -n 's/^vp=//p' "$CAPS" | head -n 1)" = "$_vp" ] \
 			&& grep -qE '^(sup=1|confirmed=1)$' "$CAPS" \
+			&& { [ "$_cached_family" = openstick ] || ! _openstick; } \
 			&& { { [ "$_cached_family" != compal ] && [ "$_current_family" != compal ]; } || [ "$_cached_family" = "$_current_family" ]; }; then
 			cat "$CAPS"; return
 		fi
@@ -684,6 +706,36 @@ _caps() {
 	if [ "$_kind" = hilink ]; then printf '%s\n' "sup=0" "fam=" "loc=" "modes=" "reboot=0" "hw=" "lock=" "outport="; return; fi
 	if _android; then
 		printf '%s\n' "sup=1" "fam=android" "loc=android" "modes=cold" "reboot=0" "hw=" "lock=" "outport="
+		return
+	fi
+	if _openstick; then
+		_og=$("$RES/openstick.sh" "$_TGT" gps-status 2>/dev/null)
+		if [ -n "$_og" ] && [ "$(jsonfilter -s "$_og" -e '@.supported' 2>/dev/null)" = true ]; then
+			_c="sup=1
+fam=openstick
+loc=openstick
+modes=
+reboot=0
+hw=
+lock=
+outport=
+vp=$_vp"
+			printf '%s\n' "$_c" > "$CAPS"; rm -f "$CAPS.neg"
+			printf '%s\n' "$_c"
+			return
+		fi
+		_c="sup=0
+fam=openstick
+loc=
+modes=
+reboot=0
+hw=
+lock=
+outport=
+vp=$_vp"
+		# The bridge also returns supported=false while MM is starting.
+		printf '%s\n' "$_c" > "$CAPS.neg"
+		printf '%s\n' "$_c" 'pending=1'
 		return
 	fi
 	_fam=$(_family_hint)
@@ -870,6 +922,21 @@ _status() {
 			[ -n "$_um" ] && _d="$_d
 utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 		fi
+	elif [ "$(_kv "$_c" loc)" = openstick ]; then
+		_src=mm
+		_og=$("$RES/openstick.sh" "$_TGT" gps-status 2>/dev/null)
+		if [ "$(jsonfilter -s "$_og" -e '@.supported' 2>/dev/null)" = true ]; then
+			case "$(jsonfilter -s "$_og" -e '@.enabled' 2>/dev/null)" in
+				true) _st=on; rm -f "$OS_RETRY" ;;
+				false) _st=off; _og=""; _openstick_restore && _st=on ;;
+			esac
+			if [ "$_st" = on ] && [ -n "$_og" ]; then
+				_ol=$(printf '%s' "$_og" | jsonfilter -e '@.location' 2>/dev/null)
+				[ -n "$_ol" ] && _d=$(printf '%s' "$_ol" | gnss_parse_mm)
+			fi
+		else
+			rm -f "$CAPS"
+		fi
 	elif [ "$(_kv "$_c" loc)" = mm ]; then
 		_src=mm
 		if _ms=$(_mm_status); then
@@ -1015,6 +1082,16 @@ _power() {
 		rm -f "$TD/gnss_awl_$_K"
 		if [ "$_v" = 1 ]; then _android_wl add; else _android_wl del; fi
 		_reply 1 "$1"; return
+	fi
+	if [ "$(_kv "$_c" loc)" = openstick ]; then
+		if _openstick_power "$1"; then
+			if [ "$1" = on ]; then _qwant_set 1; else _qwant_set 0; fi
+			rm -f "$OS_RETRY" "$LAST"
+			_reply 1 "$1"
+		else
+			_reply 0 "modem refused"
+		fi
+		return
 	fi
 	if [ "$(_kv "$_c" loc)" = mm ]; then
 		# the choice is kept like the QMI session: the next poll after a restart enables it again

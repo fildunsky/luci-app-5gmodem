@@ -185,5 +185,9 @@ case "$action" in
 		json_add_string action "$3"
 		json_add_string code "$4"
 		request POST ussd "$(json_dump)" 50 && cat "$work/body" ;;
+	gps-status)
+		request GET gps "" 8 && cat "$work/body" ;;
+	gps-on|gps-off)
+		request POST gps "{\"action\":\"${action#gps-}\"}" 26 && cat "$work/body" ;;
 	*) exit 1 ;;
 esac

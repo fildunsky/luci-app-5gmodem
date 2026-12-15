@@ -160,6 +160,22 @@ is passed as `acc` in the parser output only.
 - A poll takes 3-7 s (app_process start plus up to 4 s of GNSS), so the page shows a new
   position every 5-10 s.
 
+## OpenStick HTTP bridge
+
+An OpenStick stick in RNDIS tethering mode (`kind=tether`, matched by `openstick_netdev` in
+`lib.sh`) exposes `GET /api/gps` and `POST /api/gps` through `openstick.sh` (`gps-status`,
+`gps-on`, `gps-off`).
+
+- `_caps` queries `openstick.sh <path> gps-status` before falling through to AT/QMI probes. When
+  `supported: true`, it records `fam=openstick`, `loc=openstick`. A timeout or
+  `supported: false` is cached for one minute because the bridge may start before ModemManager.
+- `_status` reports `source:"mm"` (the stick runs `ModemManager` locally), honors
+  `5gmodem.m_<path>.gps_on` across stick restarts, and feeds `@.location` directly into
+  `gnss_parse_mm`.
+- On / off: `openstick.sh <path> gps-on` / `gps-off`, storing the preference in
+  `5gmodem.m_<path>.gps_on` after acknowledgement. Automatic restoration retries at most
+  once per minute while the receiver stays off.
+
 ## QMI location service
 
 Qualcomm modems carry a GNSS engine behind the QMI LOC service, also on boards whose vendor gives
