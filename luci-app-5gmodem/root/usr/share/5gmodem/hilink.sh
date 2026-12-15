@@ -2470,6 +2470,7 @@ _zte_post_auth() {
 			if [ "$status" != 125 ]; then
 				case "$(_zj "$_zpa_r" result)" in
 					unauthorized|not_login) ;;
+					failure) [ "$(cat "$CACHE_DIR/ztestok_$(_sk "$1" "$3")" 2>/dev/null)" = "-" ] || { printf '%s' "$_zpa_r"; return 1; } ;;
 					*) printf '%s' "$_zpa_r"; return 1 ;;
 				esac
 			fi ;;

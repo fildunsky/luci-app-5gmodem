@@ -117,3 +117,7 @@ Cancellation and the AT worker honour failed `at_lock` acquisition. Cancellation
 ## Independent per-modem AT port
 
 The expandable USSD settings panel exposes **USSD sending port** independently of the SMS backend. Its value is stored as `5gmodem.m_<path>.ussd_port`; clearing it restores automatic selection. `ussd.sh` prefers this override only if the character device still exists and `tty_usbpath` identifies the same active modem. Otherwise the existing global-port/registry/detection fallback applies. Automatic SMS port synchronization cannot overwrite this per-modem option. A Huawei HiLink in debug mode can therefore use HTTP for SMS while retaining a serial AT port for USSD and metrics. This setting affects the AT path; the separate ModemManager option still selects the ModemManager USSD path.
+
+## Hybrid ZTE HiLink web USSD
+
+Hybrid ZTE HiLink sticks (such as `19d2:0536` in debug mode) expose serial AT ports alongside the web API, and AT `+CUSD` can return `+CUSD: 4` on those ports. Both `ussd.sh` and `modemswitch.sh ussdsupport` check `hl_sms_web` in addition to missing `at_port`, so hybrid ZTE HiLink modems still route USSD through `hilink.sh zteussd` and report `"native":"zte"`.

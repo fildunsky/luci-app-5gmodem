@@ -307,16 +307,19 @@ ussdsupport)
 	_s=$(secname "$_p")
 	_us_at=$(uci -q get "$CFG.$_s.at_port")
 	_us_native=""
+	_us_has_at=0
+	[ -n "$_us_at" ] && [ -c "$_us_at" ] && _us_has_at=1
 	if [ "$(uci -q get "$CFG.$_s.kind")" = "hilink" ] \
-	   && ! { [ -n "$_us_at" ] && [ -c "$_us_at" ]; }; then
+	   && { [ "$_us_has_at" = 0 ] || hl_sms_web "$_s" ""; }; then
 		_us_hl=$(uci -q get "$CFG.$_s.hl_api")
 		[ -n "$_us_hl" ] || _us_hl=$("$RES/hilink.sh" probe "$_p" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
-		if [ "$_us_hl" != zte ]; then
+		if [ "$_us_hl" = zte ]; then
+			_us_native=',"native":"zte"'
+		elif [ "$_us_has_at" = 0 ]; then
 			printf '{"supported":0,"reason":"no_at_port","model":"%s"}\n' \
 				"$(uci -q get "$CFG.$_s.model")"
 			exit 0
 		fi
-		_us_native=',"native":"zte"'
 	fi
 	_v=""
 	command -v ussd_supported_for >/dev/null 2>&1 && _v=$(ussd_supported_for \
