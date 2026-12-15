@@ -4,9 +4,9 @@ Open-source HTTP/JSON API, Web UI, and IPv4/IPv6 IP Passthrough (Bridge) daemon 
 
 ## Purpose and Source
 
-This daemon replaces the closed-source server bundled in the AI OpenStick firmware distribution ([ai-openstick-firmware](https://github.com/rodyukov89/ai-openstick-firmware/releases), [aistick.ru](https://aistick.ru/), [`OpenStickSetup.exe`](https://firmware.aistick.ru/OpenStickSetup.exe)) on sticks running standard Debian, so `luci-app-5gmodem` (`openstick.sh`, `openstick-api.uc`, `gps.sh`) can manage the stick over USB RNDIS (`192.168.5.1`).
+Standard Debian OpenStick builds ([OpenStick/OpenStick](https://github.com/OpenStick/OpenStick) with `ModemManager` + `NetworkManager`) have no built-in HTTP server matching `luci-app-5gmodem`, while the stock AI OpenStick firmware ([ai-openstick-firmware](https://github.com/rodyukov89/ai-openstick-firmware/releases), [aistick.ru](https://aistick.ru/), [`OpenStickSetup.exe`](https://firmware.aistick.ru/OpenStickSetup.exe)) targets Debian 11 / kernel 5.15 on `UFI001C_MB_V01` boards and replaces `ModemManager` with its own Go services.
 
-In addition to keeping compatibility with the base AI OpenStick endpoints (`/api/login`, `/api/status`, `/api/radio`, `/api/sms*`, `/api/ussd`, `/api/network-mode`, `/api/usb-mode`), `openstick-bridge` implements:
+`openstick-bridge` bridges that gap for sticks running standard Debian (e.g. Debian 13, kernel 6.6, `UFI003` and similar MSM8916 boards): it keeps `ModemManager` + `NetworkManager` intact, emulates the AI OpenStick HTTP/JSON API expected by `luci-app-5gmodem` (`openstick.sh`, `openstick-api.uc`, `gps.sh`) over USB RNDIS (`192.168.5.1`), and adds features missing from both upstream distributions:
 - **IPv4 + IPv6 IP Passthrough (Bridge) mode** (`net_mode.py`) while keeping stick management reachable at `192.168.5.1` and preserving internet access on the stick itself, plus automatic route re-apply after `usb0` link bounces;
 - **Extended QMI/SIM radio telemetry & band control** (`modem_ctrl.py`, `/api/bands`) for LTE/3G band selection, neighbor cells, TA distance, `IMSI`/`ICCID`, and SoC thermal zones;
 - **QMI Voice USSD fallback** alongside GSM `AT+CUSD` over `/dev/wwan0at0`;
