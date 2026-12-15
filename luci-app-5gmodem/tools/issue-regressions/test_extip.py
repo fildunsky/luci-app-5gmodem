@@ -171,3 +171,40 @@ uci() {
         for value in ('2001:db8::1', '100.64.0.1', '256.0.0.1', '::ffff:198.51.100.42'):
             self.assertEqual(self.run_ip('probe', 'https://test.invalid', '4', FAKE4=value)['ok'], 0)
         self.assertNotIn('/country/', (self.root / 'calls').read_text())
+
+    def test_scoped_ipv6_source_and_country_lookup_fallback(self):
+        (self.root / 'net').mkdir()
+        (self.root / 'net' / 'test1').write_text('')
+        script = self.stub + r'''
+ip() {
+    case "$*" in
+        "-4 route show default") echo "default dev eth0" ;;
+        "-6 route show default") echo "default via fe80::1 dev test1" ;;
+        "-6 -o addr show dev test1 scope global") echo "2: test1 inet6 2001:db8::99/64 scope global" ;;
+        "-4 -o addr show dev test1") echo "2: test1 inet 192.0.2.2/24" ;;
+    esac
+}
+_fetch_fake() {
+    echo "$*" >> "$RUN/calls"
+    case " $* " in
+        *" -6 "*) echo "2001:db8::1" ;;
+        *"api.country.is/2001:db8::1"*) echo '{"ip":"2001:db8::1","country":"KZ"}' ;;
+        *"http://custom.invalid/ip"*) echo "" ;;
+    esac
+}
+curl() { _fetch_fake "$@"; }
+''' + self.source.replace('/sys/class/net', str(self.root / 'net'))
+        res = subprocess.run(['busybox', 'sh', '-c', script, 'extip.sh', 'now', 'test1'],
+                             env={**self.env, 'ENDPOINT': 'http://custom.invalid/ip'},
+                             text=True, capture_output=True, timeout=5)
+        self.assertEqual((res.returncode, res.stderr), (0, ''))
+        info = json.loads(res.stdout)
+        self.assertEqual((info['dev'], info['ip'], info['ip6'], info['cc']),
+                         ('test1', '', '2001:db8::1', 'KZ'))
+        calls = (self.root / 'calls').read_text().splitlines()
+        v4_call = [c for c in calls if 'custom.invalid' in c][0]
+        v6_call = [c for c in calls if 'api6.ipify.org' in c][0]
+        cc_call = [c for c in calls if 'api.country.is/2001:db8::1' in c][0]
+        self.assertIn('--interface test1', v4_call)
+        self.assertIn('--interface 2001:db8::99', v6_call)
+        self.assertNotIn('--interface', cc_call)
