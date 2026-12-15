@@ -12,12 +12,14 @@ from threading import Event, Lock, RLock
 from time import monotonic, time
 from uuid import uuid4
 
-from features import DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url, uplink_label, uplink_visible
+from features import (DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url,
+                      uplink_label, uplink_visible, ussd_3g_default)
 from radio_common import RES, sim_fields
 from profile_bands import band_call, shared_view
 from profile_catalog import capabilities as profile_capabilities, key_for, usb_layout
 from diagnostics import diagnostic
 from linux_esim import Esim
+from luci_host import target_options
 from usb_sms import Inbox as USBInbox
 from sms_common import decorate_inbox, shared_inbox, request_seen, owner_key, fingerprint
 from service_cards import DEFAULT_CARD_BACKGROUND, service_status
@@ -194,6 +196,21 @@ class LuCIAdapter:
     def update(self, snapshot):
         self.snapshots = (snapshot.get("modems", []), monotonic())
         self.snapshot_seen = True
+        self.check_outbox(self.snapshots[0])
+
+    def check_outbox(self, modems):
+        if self.features.outbox.due():
+            self.executor.submit(self.retry_sms, modems)
+
+    def retry_sms(self, modems):
+        try:
+            with self.device_lock:
+                self.features.outbox.retry(self.features.provider.modemmanager, modems)
+        except (OSError, GLib.Error, ValueError):
+            return  # Keep pending entries when MM or the storage is unavailable.
+        for modem in modems:
+            if modem.get("transport") == "mm":
+                self.invalidate_sms(modem["id"])
 
     def modem(self, path=None):
         devices, _ = self.snapshots
@@ -228,6 +245,8 @@ class LuCIAdapter:
             if device and device['transport'] == 'direct' and 'sms_read' in device['capabilities']:
                 values['sms']['readport'] = port_for(device)
             values["sms"]["ussd_via_mm"] = "1" if device and "ussd" in device["capabilities"] else "0"
+            if device and device["transport"] == "mm":
+                values["sms"]["ussd_3g"] = str(int(self.ussd_3g(device)))
             for modem in self.modems():
                 name = "m_" + re.sub(r"[^A-Za-z0-9]", "_", modem["path"])
                 values[name] = {".name": name, ".type": "modem", ".index": len(values),
@@ -307,7 +326,34 @@ class LuCIAdapter:
         self.config_dirty = False
         self.features.settings["collect"] = self.config["main"].get("show_stats") != "0"
 
+    @staticmethod
+    def ussd_key(modem):
+        # MM object numbers can be reused after a reboot or USB reconnection.
+        ident = modem.get("statistics_id")
+        if not ident or ident == modem["id"]:
+            ident = (modem.get("bus_path"), modem.get("primary_port"), key_for(modem))
+        return "ussd_3g_" + fingerprint(ident)
+
+    def ussd_3g(self, modem):
+        with self.config_lock:
+            saved = self.config["sms"].get(self.ussd_key(modem))
+        return saved == "1" if saved is not None else ussd_3g_default(modem)
+
+    def set_ussd_3g(self, modem, enabled):
+        if not modem or modem["transport"] != "mm" or "ussd" not in modem["capabilities"]:
+            raise ValueError("USSD недоступен.")
+        with self.config_lock:
+            original = self.config["sms"]
+            self.config["sms"] = {**original, self.ussd_key(modem): str(int(enabled))}
+            try:
+                self.save()
+            except OSError:
+                self.config["sms"] = original
+                raise
+
     def call_device(self, operation, data, modem):
+        if operation == "ussd.start" and modem and modem["transport"] == "mm":
+            data = dict(data, via_3g=self.ussd_3g(modem))
         if modem and modem["transport"] == "direct" and operation.startswith("ussd."):
             from direct_client import request
             if "ussd" not in modem["capabilities"]:
@@ -567,7 +613,11 @@ class LuCIAdapter:
         if action == "send":
             result = self.call_device("sms.send", {"number": args[0], "text": args[1]}, modem)
             self.invalidate_sms(key)
+            if mm:
+                return "sms queued" if result.get("queued") else "sms sent sucessfully"
             return result
+        if action == "queue-list":
+            return {"queued": self.features.outbox.listing(modem) if mm else []}
         if action == "delete-start":
             indexes = [int(index) for index in args[0].split(",")]
             if readonly or len(indexes) > 500:
@@ -584,7 +634,7 @@ class LuCIAdapter:
                 return job.result()
             return {"state": "running"} if job else {"state": "none"}
         if action not in ("status", "recv", "sent", "unseen", "newcount", "seen", "seen-add", "markread"):
-            return {"queue": []} if action == "queue-list" else {}
+            return {}
         if action == "seen":
             # The list supplies per-message native_read for each supported transport.
             return {"keys": []}
@@ -688,6 +738,8 @@ class LuCIAdapter:
                 return {"status": "done", "out": "", "native": "linux", "err": b64encode(str(error).encode()).decode()}
         if job and not job.done():
             return {"error": "A USSD request is already running"}
+        if action == "mm" and (modem["transport"] != "mm" or args[1] != key.rsplit("/", 1)[-1]):
+            return {"error": "Модем сменился. Обновите страницу."}
         mode, code = (args[2], args[3]) if action == "mm" else (action, args[1])
         operation = "ussd." + {"send": "start", "initiate": "start", "reply": "reply", "respond": "reply"}[mode]
         self.ussd_jobs[key] = self.executor.submit(self.call_device, operation, {"code": code}, modem)
@@ -747,9 +799,10 @@ class LuCIAdapter:
 
     def exec(self, command, args, overrides=None):
         args = args or []
-        path = next((arg[4:] for arg in args if arg.startswith("for=")), None)
+        options = target_options(command, args)
+        path = next((arg[4:] for arg in options if arg.startswith("for=")), None)
         modem = self.modem(path or (overrides or {}).get("SMS_MODEM") or
-                           next((arg for arg in args if arg.startswith("/dev/5gmodem/")), None))
+                           next((arg for arg in options if arg.startswith("/dev/5gmodem/")), None))
         action = args[0] if args else ""
         if command == "/usr/bin/mmcli":
             return self.mmcli(args, modem)
@@ -835,7 +888,13 @@ class LuCIAdapter:
                         reason = "Не удалось получить список служб MBIM. Обновите страницу."
                 return {"supported": int(supported), "hint": reason,
                         "linux_native": bool(modem and modem["transport"] != "mm"),
+                        "via_3g": self.ussd_3g(modem) if supported and modem["transport"] == "mm" else None,
                         "model": modem["name"] if modem else "", "rat": modem.get("mode") if modem else ""}
+            if action == "smsopt" and len(args) == 3 and args[1] in ("ussd_3g=0", "ussd_3g=1"):
+                if not modem or args[2] != "for=" + modem_path(modem):
+                    raise ValueError("Модем сменился.")
+                self.set_ussd_3g(modem, args[1].endswith("1"))
+                return "ok"
             if action == "mmindex":
                 return modem["id"].rsplit("/", 1)[-1] if modem and modem["transport"] == "mm" else ""
             if action in ("smsopt", "hidenumberhint"):
@@ -899,6 +958,9 @@ class LuCIAdapter:
         # with caller-supplied flags over the local web interface.
         if "-L" in args:
             return "\n".join(m["id"].removeprefix("mm:") for m in self.snapshots[0] if m["transport"] == "mm")
+        if "-m" in args and any(arg.startswith("--3gpp-ussd-") for arg in args):
+            if not modem or modem["transport"] != "mm" or args[args.index("-m") + 1] != modem["id"].rsplit("/", 1)[-1]:
+                raise ValueError("Модем сменился. Обновите страницу.")
         if "--3gpp-ussd-cancel" in args:
             return self.ussd_call("cancel", [], modem)
         if "--3gpp-ussd-status" in args and modem:

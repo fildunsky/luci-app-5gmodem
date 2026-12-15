@@ -1,5 +1,6 @@
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -94,6 +95,19 @@ class RedialTest(unittest.TestCase):
         self.watchdog.tick()
         self.watchdog.backend.change_connection.assert_called_once_with("test", True, "", 700)
 
+    def test_temporary_radio_operation_pauses_redial_only_while_locked(self):
+        modem = dict(id="test", state="registered", sim_state="ready")
+        self.watchdog.backend.read.return_value = modem
+        self.watchdog.publish = Mock()
+        with TemporaryDirectory() as tmp, patch.dict(GLOBALS, {"RUN": Path(tmp)}):
+            with MODULE["radio_guard"](Path(tmp)):
+                self.watchdog.tick()
+                self.watchdog.publish.assert_called_once_with(modem, {4: [], 6: []}, busy=True)
+                self.watchdog.backend.change_connection.assert_not_called()
+                self.watchdog.request.assert_not_called()
+            self.watchdog.tick()
+            self.watchdog.backend.change_connection.assert_called_once_with("test", True, "", 700)
+
     def test_network_choices_follow_watchdog_redial_and_reject_invalid_requests(self):
         from connection import apply_request, NetworkError
         from time import monotonic
@@ -134,6 +148,27 @@ class RedialTest(unittest.TestCase):
     def test_radio_snapshot_is_private_and_reset_without_a_modem(self):
         self.watchdog.publish(None, {4: [], 6: []})
         GLOBALS["write_json"].assert_any_call(GLOBALS["RUN"] / "radio.json", {}, mode=0o600)
+
+    def test_backoff_ends_only_after_own_connection_has_a_route(self):
+        modem = dict(id="test", state="registered", sim_state="ready")
+        self.watchdog.backend.read.return_value = modem
+        self.watchdog.publish = Mock()
+        routes = {4: [], 6: []}
+        self.watchdog.network = Mock(return_value=(routes, []))
+        with patch.dict(GLOBALS, {"monotonic": Mock(return_value=10)}):
+            self.watchdog.tick()
+            self.watchdog.tick()
+            self.assertEqual(self.watchdog.backend.change_connection.call_count, 1)
+            modem.update(state="connected", connection_owner="lcd", connection={"interface":"wwan0"})
+            routes[4] = [{"dev":"wan"}]
+            self.watchdog.tick()
+            self.assertEqual(self.watchdog.next_try, 70)
+            routes[4].append({"dev":"wwan0"})
+            self.watchdog.tick()
+            modem.update(state="registered", connection_owner=None, connection={})
+            routes[4].pop()
+            self.watchdog.tick()
+            self.assertEqual(self.watchdog.backend.change_connection.call_count, 2)
 
     def test_redials_only_after_a_connected_profile_loses_its_route_long_enough(self):
         self.watchdog.backend.read.return_value = {"id": "test", "state": "connected",

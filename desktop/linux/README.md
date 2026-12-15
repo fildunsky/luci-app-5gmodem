@@ -76,6 +76,21 @@ mode the first existing MM inbox is considered read. Later messages are
 identified by a fingerprint scoped to the modem and SIM. Message text stays
 outside the general modem snapshot and public telemetry.
 
+For modems managed by ModemManager, Web and the GTK app can retry an SMS
+after a temporary refusal. Pending messages, including their text and
+destination, stay in private files in the smsq subdirectory of the app's
+configuration directory. The app checks the original modem and SIM before
+each retry. It stops after ten retries or one day. An ambiguous send result,
+including a timeout, stops automatic retries. Check delivery before resending.
+
+The **USSD** page has a per-modem 3G switch. Its default comes from the
+shared modem catalog. On a compatible modem this temporarily interrupts data
+for one request, ends any prompt and restores the previous network mode.
+Leave the switch off for interactive USSD menus. If a network mode change
+returns DeviceInUse, the app can retry once after pausing its own active
+NetworkManager connection. Both operations reuse the existing profile.
+The LCD watchdog defers redial until the operation finishes.
+
 The SSClash-Go card opens the local service in a new tab. On the LCD image
 the panel can run while the routing engine is stopped. A click on the card
 does not start or stop routing.

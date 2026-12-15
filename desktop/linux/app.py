@@ -300,6 +300,8 @@ class Desktop(Gtk.Application):
         signal_only = hidden and not self.features.settings["collect"]
         with self.adapter.device_lock:
             current = self.modems.read(configure_signal=not hidden, signal_only=signal_only)
+        if hidden:
+            self.adapter.check_outbox(current.get("modems", []))
         if not signal_only:
             try:
                 self.features.record(current.get("modems", []))

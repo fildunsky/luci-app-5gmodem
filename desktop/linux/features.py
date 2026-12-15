@@ -14,8 +14,10 @@ from gi.repository import Gio, GLib
 
 from android_details import DEX_COMMAND
 from radio_common import RES
-from modem import LOCATION, MESSAGING, MODEM, SMS, USSD
-from connection import NetworkError
+from modem import LOCATION, MESSAGING, MODEM, USSD, GSM, UMTS, LTE, NR
+from connection import NetworkError, paused_link
+from mm_outbox import Outbox
+from profile_catalog import for_modem
 from serial_at import exchange, exclusive_port, reserved_port
 
 PROPS = "org.freedesktop.DBus.Properties"
@@ -428,10 +430,92 @@ def upload_speed(url):
     return None
 
 
+def ussd_3g_default(modem):
+    return modem.get("transport") == "mm" and for_modem(modem).get("ussd") == "raw3g"
+
+
+def mm_ussd(manager, modem, props, action, data):
+    path = modem["id"].removeprefix("mm:")
+    method = {"ussd.start": "Initiate", "ussd.reply": "Respond", "ussd.cancel": "Cancel"}[action]
+    args = None
+    if method != "Cancel":
+        code = data["code"].strip()
+        if not code or len(code) > 182 or any(ord(char) < 32 for char in code):
+            raise ValueError("Введите USSD-запрос или ответ до 182 символов.")
+        args = GLib.Variant("(s)", (code,))
+
+    def request():
+        reply = manager.call(path, USSD, method, args, timeout=45000)
+        state, = manager.call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
+        return {"text": reply[0] if reply else "", "reply": state == 3}
+
+    # MMModemMode is a different bitmask from MMModemAccessTechnology.
+    third = (1 << 2, 0)
+    access = props.get("AccessTechnologies", 0)
+    previous = tuple(props.get("CurrentModes", ()))
+    via_3g = data["via_3g"] if "via_3g" in data else ussd_3g_default(modem)
+    if (method != "Initiate" or not via_3g
+            or not access & (LTE | NR) or access & (GSM | UMTS)
+            or len(previous) != 2 or not previous[0] or previous == third
+            or third not in props.get("SupportedModes", ())):
+        return request()
+
+    def check_target():
+        current = manager.properties(path, MODEM)
+        if any(current.get(k) != props.get(k) for k in ("PrimaryPort", "DeviceIdentifier", "Sim")):
+            raise ValueError("Модем или SIM-карта сменились.")
+        return current
+
+    def set_mode(mode):
+        manager.call(path, MODEM, "SetCurrentModes", GLib.Variant("((uu))", (mode,)), timeout=15000)
+
+    def restore_mode():
+        # A failed USSD can leave MM temporarily busy. Recheck the device
+        # before retrying and never repeat the USSD itself.
+        for attempt in range(2):
+            try:
+                check_target()
+                set_mode(previous)
+                return
+            except GLib.Error:
+                if attempt:
+                    raise
+                sleep(1)
+
+    if props.get("State") not in (8, 11) or props.get("PrimaryPort") != modem.get("primary_port"):
+        raise ValueError("Дождитесь регистрации модема в сети.")
+    try:
+        with paused_link(modem, connected=props["State"] == 11):
+            check_target()
+            try:
+                set_mode(third)
+                # Cold registration can take longer than 20 seconds. Check once
+                # immediately and once more after the final wait (40 s total).
+                for attempt in range(21):
+                    if attempt:
+                        sleep(2)
+                    current = check_target()
+                    if current.get("State") == 8 and current.get("AccessTechnologies", 0) & (GSM | UMTS):
+                        break
+                else:
+                    raise ValueError("Нет регистрации в 3G. Запрос USSD не отправлен.")
+                result = request()
+                # Do not keep a temporary radio mode across an abandoned chat.
+                if result["reply"]:
+                    manager.call(path, USSD, "Cancel", timeout=8000)
+                    result["reply"] = False
+                return result
+            finally:
+                restore_mode()
+    except NetworkError as error:
+        raise ValueError(str(error)) from error
+
+
 class Features:
     def __init__(self, provider, directory):
         self.provider = provider
         self.directory = Path(directory)
+        self.outbox = Outbox(self.directory / "smsq")
         self.settings = {"collect": False, "services": ["github.com", "google.com", "yandex.ru"]}
         self.history = {}
         self.gps_sources = {}
@@ -521,7 +605,7 @@ class Features:
         if action == "stats.get":
             return self.history.get(modem["statistics_id"], [])
         if action in ("radio.restart", "modem.restart") and modem["transport"] == "mm":
-            return self.mm_action(modem["id"], action, data)
+            return self.mm_action(modem, action, data)
         capability = {"gps.get": "gps", "gps.stop": "gps", "sms.list": "sms_read",
                       "sms.send": "sms_write", "sms.delete": "sms_write",
                       "ussd.start": "ussd", "ussd.reply": "ussd", "ussd.cancel": "ussd",
@@ -535,7 +619,7 @@ class Features:
             if not device:
                 raise ValueError("Телефон отключён.")
             return self.android_action(device, action, data)
-        return self.mm_action(modem_id, action, data)
+        return self.mm_action(modem, action, data)
 
     def android_action(self, device, action, data):
         if action == "gps.stop":
@@ -576,8 +660,8 @@ class Features:
                             for row in json.loads(parsed.stdout)["msg"])
         return sorted(messages, key=lambda row: row["time"], reverse=True)
 
-    def mm_action(self, modem_id, action, data):
-        manager, path, item, objects = self.managed(modem_id)
+    def mm_action(self, modem, action, data):
+        manager, path, item, objects = self.managed(modem["id"])
         call = manager.call
         if action == "modem.restart":
             call(path, MODEM, "Reset", timeout=35000)
@@ -608,16 +692,7 @@ class Features:
                 raise
             return {"text": result}
         if action.startswith("ussd."):
-            method = {"ussd.start": "Initiate", "ussd.reply": "Respond", "ussd.cancel": "Cancel"}[action]
-            args = None
-            if method != "Cancel":
-                code = data["code"].strip()
-                if not code or len(code) > 182 or any(ord(char) < 32 for char in code):
-                    raise ValueError("Введите USSD-запрос или ответ до 182 символов.")
-                args = GLib.Variant("(s)", (code,))
-            reply = call(path, USSD, method, args, timeout=45000)
-            state, = call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
-            return {"text": reply[0] if reply else "", "reply": state == 3}
+            return mm_ussd(manager, modem, item[MODEM], action, data)
         if action.startswith("gps."):
             return self.mm_gps(manager, path, item, action)
         messages = item.get(MESSAGING, {}).get("Messages", [])
@@ -632,16 +707,7 @@ class Features:
                 raise ValueError("Сообщение отсутствует в списке этого модема.")
             call(path, MESSAGING, "Delete", GLib.Variant("(o)", (data["id"],)))
             return {}
-        number, text = data["number"].strip(), data["text"]
-        if not re.fullmatch(r"\+?[0-9]{1,20}", number) or not text.strip() or len(text) > 1600:
-            raise ValueError("Проверьте номер и текст SMS.")
-        args = {key: GLib.Variant("s", value) for key, value in {"number": number, "text": text}.items()}
-        message, = call(path, MESSAGING, "Create", GLib.Variant("(a{sv})", (args,)))
-        try:
-            call(message, SMS, "Send", timeout=45000)
-        except GLib.Error as error:
-            raise ValueError(f"Модем не подтвердил отправку SMS. Проверьте список перед повтором: {error.message}") from error
-        return {}
+        return self.outbox.send(manager, modem, objects, data["number"].strip(), data["text"])
 
     def mm_gps(self, manager, path, item, action):
         props = item.get(LOCATION, {})

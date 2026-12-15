@@ -491,7 +491,12 @@ class NativePages:
         data = {"number": number.get_text(), "text": body.get_text()}
         dialog.destroy()
         if answer == Gtk.ResponseType.OK:
-            self.device("sms.send", data, lambda _result: refresh(), status)
+            def sent(result):
+                if result.get("queued"):
+                    status.set_text("SMS в очереди. Повторим отправку, когда модем освободится.")
+                else:
+                    refresh()
+            self.device("sms.send", data, sent, status)
 
     def ussd(self, page):
         heading(page, "USSD")
@@ -512,6 +517,22 @@ class NativePages:
             control.set_sensitive(self.can("sendussd"))
             page.pack_start(control, False, False, 0)
         code.connect("activate", lambda _control: send() if send_button.get_sensitive() else None)
+        modem = self.adapter.modem()
+        if self.can("sendussd") and modem["transport"] == "mm":
+            switch = Gtk.CheckButton.new_with_label("Переключать модем в 3G для USSD")
+            switch.set_tooltip_text("Мобильное соединение временно прервётся.")
+            switch.set_active(self.adapter.ussd_3g(modem))
+
+            def toggle(control):
+                try:
+                    self.adapter.set_ussd_3g(modem, control.get_active())
+                except (OSError, ValueError) as error:
+                    with control.handler_block(handler):
+                        control.set_active(self.adapter.ussd_3g(modem))
+                    status.set_text(str(error))
+
+            handler = switch.connect("toggled", toggle)
+            page.pack_start(switch, False, False, 0)
         if not self.can("sendussd"):
             status.set_text("USSD недоступен для выбранного модема.")
         page.pack_start(status, False, False, 0)

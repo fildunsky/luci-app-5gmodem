@@ -3,6 +3,7 @@ from http.client import HTTPConnection, HTTPException
 import json
 from threading import RLock
 
+from luci_host import target_options
 from openstick import Expired, OpenStick, PATH
 from web_net import usb_socket
 
@@ -145,7 +146,7 @@ class Combined:
                     raise ValueError('Модем отключён')
                 self.active = args[1]
                 return ''
-        target = next((arg[4:] for arg in args if arg.startswith('for=')), None)
+        target = next((arg[4:] for arg in target_options(command, args) if arg.startswith('for=')), None)
         if command == BIN + '5gmodem.sh' and verb == 'peek' and len(args) > 1:
             target = args[1]
         target = target or (overrides or {}).get('SMS_MODEM') or self.active

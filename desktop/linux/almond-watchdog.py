@@ -13,7 +13,7 @@ from gi.repository import GLib
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
-from connection import apply_request, nm_options
+from connection import apply_request, nm_options, radio_guard
 from features import network_inventory, set_route_priority, uplink_label, uplink_visible
 from profile_bands import mmcli, read_radio
 from profile_probes import radio_snapshot
@@ -173,6 +173,7 @@ class UplinkHealth:
 
 class Watchdog:
     def __init__(self):
+        self.radio_busy = False
         self.backend = AlmondBackend("/tmp/5gmodem/tele.json")
         self.publisher = None
         self.config = {**DEFAULTS, **load_json(CONFIG, {})}
@@ -395,6 +396,19 @@ class Watchdog:
 
     def tick(self):
         modem = self.backend.read()
+        self.radio_busy = False
+        if modem and RUN.is_dir():
+            with radio_guard(RUN) as acquired:
+                if not acquired:
+                    # The Web UI is temporarily using this radio, e.g. for USSD.
+                    # Keep publishing data, but do not compete for the bearer.
+                    self.radio_busy = True
+                    self.publish(modem, default_routes(), busy=True)
+                    return
+                return self.manage(modem)
+        return self.manage(modem)
+
+    def manage(self, modem):
         requested = self.request(modem)
         if requested:
             modem = self.backend.read()
@@ -415,6 +429,9 @@ class Watchdog:
         link = modem.get("connection", {})
         routable = any(r.get("dev") == link.get("interface") for rows in routes.values() for r in rows)
         if owner == "lcd" and modem["state"] == "connected" and routable:
+            # A second mode change can drop a newly established bearer. The
+            # previous attempt's backoff only applies until its route is up.
+            self.next_try = 0
             self.phone_failures = 0
             self.reset_attempted = False
         missing = owner == "lcd" and modem["state"] == "connected" and not routable
@@ -482,7 +499,8 @@ def main():
                         state.update(error=str(error), busy=False)
                         write_json(RUN / "state.json", state)
                 for _ in range(20):
-                    if not running or any((RUN / name).is_file() for name in ("priority.json", "connection.json", "request.json")):
+                    if not running or (not watchdog.radio_busy and any(
+                            (RUN / name).is_file() for name in ("priority.json", "connection.json", "request.json"))):
                         break
                     sleep(0.25)
         finally:

@@ -1,7 +1,10 @@
 """One ModemManager band adapter for the LCD and the web view."""
-from subprocess import check_output, SubprocessError
+import os
+from subprocess import CalledProcessError, PIPE, check_output, SubprocessError
 import re
 from time import monotonic
+
+from connection import NetworkError, paused_link
 
 GSM = {'egsm': 900, 'g850': 850, 'dcs': 1800, 'pcs': 1900}
 GROUPS = {'lte': '', '3g': '3g', '2g': '2g', 'nsa': '5gnsa'}
@@ -10,7 +13,8 @@ GROUPS = {'lte': '', '3g': '3g', '2g': '2g', 'nsa': '5gnsa'}
 def mmcli(path, *args):
     if not re.fullmatch(r'/org/freedesktop/ModemManager1/Modem/[0-9]+', path):
         raise ValueError('Invalid modem')
-    return check_output(['mmcli', '--timeout=15', '-m', path, *args], text=True, timeout=18)
+    return check_output(['mmcli', '--timeout=15', '-m', path, *args], text=True, timeout=18,
+                        stderr=PIPE, env={**os.environ, 'LC_ALL': 'C'})
 
 
 def read_radio(path):
@@ -23,8 +27,8 @@ def read_radio(path):
             data['available'].append(value)
         elif key.startswith('modem.generic.current-bands.value['):
             data['selected'].append(value)
-        elif key.startswith(('modem.generic.supported-modes.value[', 'modem.generic.current-modes ')):
-            match = re.fullmatch(r'allowed: ([2-5]g(?:, [2-5]g)*); preferred: (none|[2-5]g)', value)
+        elif key.startswith('modem.generic.supported-modes.value[') or key.strip() == 'modem.generic.current-modes':
+            match = re.fullmatch(r'allowed: (any|[2-5]g(?:, [2-5]g)*); preferred: (none|[2-5]g)', value)
             if match:
                 allowed, preferred = match.groups()
                 mode = allowed.replace(', ', '|') + ':' + preferred
@@ -80,7 +84,7 @@ def band_view(radio):
     data = dict(supported=[], enabled=[], currentmode=radio['current'], modes=[])
     for mode in radio['modes']:
         rats, pref = mode.split(':')
-        label = '+'.join(rats.upper().split('|'))
+        label = 'Auto' if rats == 'any' else '+'.join(rats.upper().split('|'))
         if pref != 'none':
             label += ' (' + pref.upper() + ')'
         data['modes'].append(dict(id=mode, label=label))
@@ -121,7 +125,19 @@ def band_call(item, action, args):
             raise ValueError('Unsupported mode')
         if args[0] != radio['current']:
             allowed, pref = args[0].split(':')
-            mmcli(path, '--set-allowed-modes=' + allowed, '--set-preferred-mode=' + pref)
+            flags = ['--set-allowed-modes=' + allowed]
+            if pref != 'none':
+                flags.append('--set-preferred-mode=' + pref)
+            try:
+                mmcli(path, *flags)
+            except CalledProcessError as error:
+                if not re.search(r'\bdevice\s*in\s*use\b', error.stderr or error.stdout or '', re.I):
+                    raise
+                try:
+                    with paused_link(item):
+                        mmcli(path, *flags)
+                except NetworkError as exc:
+                    raise ValueError(str(exc)) from exc
         return 'ok'
     if action == 'setall':
         chosen = selection(radio, args)

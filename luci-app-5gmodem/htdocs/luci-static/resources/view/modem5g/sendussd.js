@@ -974,6 +974,26 @@ return view.extend({
 				E('label', {}, [ c.rev, E('span', {}, _('Newest replies first')) ])
 			])
 		]);
+		if (L.env && L.env.standalone && tp.mm && typeof st.via_3g === 'boolean') {
+			var target = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+			var third = E('input', { 'type': 'checkbox', 'change': function() {
+				third.disabled = true;
+				return fs.exec('/usr/share/5gmodem/modemswitch.sh', [
+					'smsopt', 'ussd_3g=' + (third.checked ? '1' : '0'), 'for=' + target
+				]).then(function(r) {
+					if (!r || r.stdout !== 'ok') { throw new Error(_('Error')); }
+				}).catch(function() {
+					third.checked = !third.checked;
+					ui.addNotification(null, E('p', {}, _('Error')), 'error');
+				}).finally(function() { third.disabled = false; });
+			} });
+			third.checked = st.via_3g;
+			chat.querySelector('.tg-ussd-opts').appendChild(E('label', {
+				'title': _('USSD runs over the circuit-switched channel, which LTE does not have. Some modems handle this themselves; others answer nothing until the modem is actually in 3G. With this option the request switches the modem to 3G and switches it back - about twenty seconds without a connection. It is enabled automatically for modems already known to need it.')
+			}, [
+				third, E('span', {}, _('Switch the modem to 3G for USSD'))
+			]));
+		}
 		this.chatEmpty();
 
 		/* ---------- code lists ---------- */

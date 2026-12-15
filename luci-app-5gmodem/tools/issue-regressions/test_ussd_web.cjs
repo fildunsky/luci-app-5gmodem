@@ -71,3 +71,41 @@ async function checkZteDialogue() {
     assert.ok(!page.ussdTransport().native);
 }
 checkZteDialogue().catch(err => { console.error(err); process.exitCode = 1; });
+
+async function checkLinux3gOption() {
+    const body = source.slice(source.indexOf('renderMain: function'), source.indexOf('this.chatEmpty();', source.indexOf('renderMain: function')));
+    const options = element('div', {});
+    const make = (...args) => ({ ...element(...args), querySelector: () => options });
+    const script = '/usr/share/5gmodem/modemswitch.sh';
+    const calls = [];
+    const api = { exec: async (...args) => {
+        calls.push(args);
+        return { stdout: calls.length === 1 ? 'ok' : '' };
+    } };
+    let active = 'selected', errors = 0;
+    const context = { env: { standalone: true } };
+    const page = new Function('L', 'uci', 'fs', 'ui', 'E', '_', 'pill', 'iconButton',
+        'return ({' + body + '}});')(context, { get: () => active }, api,
+        { addNotification: () => errors++ }, make, text => text, make, make);
+    page.renderHead = () => ({ unavailable: false });
+    page.ussdTransport = () => ({ mm: true });
+    const render = data => page.renderMain([,,,,, JSON.stringify(data)]);
+    render({ via_3g: false });
+    const input = options.children[0].children[0];
+    assert.equal(input.checked, false);
+    active = 'other';
+    input.checked = true;
+    await input.attrs.change();
+    assert.equal(input.checked, true);
+    assert.deepEqual(calls[0], [script, ['smsopt', 'ussd_3g=1', 'for=selected']]);
+    input.checked = false;
+    await input.attrs.change();
+    assert.equal(input.checked, true);
+    assert.equal(input.disabled, false);
+    assert.equal(errors, 1);
+    render({});
+    context.env.standalone = false;
+    render({ via_3g: true });
+    assert.equal(options.children.length, 1);
+}
+checkLinux3gOption().catch(err => { console.error(err); process.exitCode = 1; });

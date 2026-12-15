@@ -1,4 +1,6 @@
 """One NetworkManager dial path for Web, desktop and the system watchdog."""
+from contextlib import contextmanager, nullcontext
+import fcntl
 import json
 import os
 import re
@@ -53,20 +55,23 @@ def nmcli(*args, wait=5):
     return result.stdout.removesuffix("\n")
 
 
-def cellular_device(modem, runner=None):
+def cellular_device(modem, runner=None, *, strict=False):
     cli = runner or nmcli
     port = modem.get("primary_port") or ""
     if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,63}", port):
         raise NetworkError("ModemManager не сообщил основной порт.")
-    info = cli("--escape", "no", "-g", "GENERAL.TYPE,GENERAL.UDI,GENERAL.CON-PATH",
+    fields = "GENERAL.TYPE,GENERAL.UDI,GENERAL.CON-PATH"
+    info = cli("--escape", "no", "-g", fields + (",GENERAL.STATE" if strict else ""),
                  "device", "show", port).split("\n")
-    if len(info) != 3 or info[0] not in ("gsm", "cdma", "wwan"):
+    if len(info) != (4 if strict else 3) or info[0] not in ("gsm", "cdma", "wwan"):
         raise NetworkError("NetworkManager не видит этот модем.")
-    if info[1].startswith("/org/freedesktop/ModemManager1/") and info[1] != modem["id"].removeprefix("mm:"):
+    if (strict or info[1].startswith("/org/freedesktop/ModemManager1/")) and info[1] != modem["id"].removeprefix("mm:"):
         raise NetworkError("Модем сменился. Повторите действие.")
     active = info[2]
     if active not in ("", "--") and not re.fullmatch(r"/org/freedesktop/NetworkManager/ActiveConnection/[0-9]+", active):
         raise NetworkError("Не удалось определить активное подключение.")
+    if strict and active.startswith("/") and not re.match(r"100\b", info[3]):
+        raise NetworkError("Дождитесь окончания подключения.")
     modem["nm_type"] = info[0]
     profile = str(uuid5(NAMESPACE_URL, "5gmodem:almond-lcd:" + port))
     owner = cli("-g", "connection.uuid", "connection", "show", "apath", active) if active.startswith(
@@ -74,6 +79,52 @@ def cellular_device(modem, runner=None):
     if active.startswith("/") and not owner:
         raise NetworkError("Не удалось определить владельца подключения.")
     return port, active, profile, owner
+
+
+@contextmanager
+def radio_guard(directory, *, wait=False):
+    """Keep the LCD redial loop out of a temporary radio change, even across processes."""
+    with (directory / "radio.lock").open("a") as lock:
+        # A normal LCD poll can include several seconds of reachability checks.
+        # Only interactive operations wait. The watchdog must never queue a dial.
+        deadline = monotonic() + 6 if wait else None
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if deadline is None or monotonic() >= deadline:
+                    yield False
+                    return
+                sleep(0.1)
+        yield True
+
+
+@contextmanager
+def paused_link(modem, *, connected=True):
+    """Only pause our exact active NM connection. Never rebuild a saved profile."""
+    dial = modem.get("dial")
+    if dial and (dial.get("busy") or dial.get("external")):
+        raise NetworkError("Подключение занято.")
+    guard = radio_guard(ENDPOINT.parent, wait=True) if dial is not None else nullcontext(True)
+    with guard as acquired:
+        if not acquired:
+            raise NetworkError("Подключение занято.")
+        if not connected:
+            yield
+            return
+        port, active, profile, owner = cellular_device(modem, strict=True)
+        if not owner or owner != profile:
+            raise NetworkError("Нельзя приостановить чужое или неактивное подключение.")
+        # A timeout on 'down' can still mean that NM disconnected the link.
+        try:
+            nmcli("connection", "down", "apath", active, wait=15)
+            if cellular_device(modem, strict=True)[3]:
+                raise NetworkError("Подключение всё ещё активно.")
+            yield
+        finally:
+            if not cellular_device(modem, strict=True)[3]:
+                nmcli("connection", "up", "uuid", profile, "ifname", port, wait=30)
 
 
 def check_settings(apn, metric):

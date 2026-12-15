@@ -65,6 +65,45 @@ def _known_profile(key):
                            or bool({'metrics', 'bands', 'variants'} & resolve(key).keys()))
 
 
+def _soc_profile(path):
+    """Resolve SoC IDs from kernel data, keeping USB/PCI devices on their own bus."""
+    mtk = Path('/sys/kernel/ccci').exists()
+    vendor = '0e8d' if mtk else '05c6'
+    pattern = rb'mediatek,mt([0-9]{4})' if mtk else rb'qcom,(?:msm|apq|sdm|sm)([0-9]{4})'
+    for source in (path / 'of_node/compatible', Path('/proc/device-tree/compatible'),
+                   Path('/sys/firmware/devicetree/base/compatible')):
+        try:
+            entries = source.read_bytes().split(b'\0')
+        except OSError:
+            continue
+        for entry in entries:
+            match = re.fullmatch(pattern + rb'(?:-.*)?', entry, re.I)
+            if match:
+                key = 'soc/' + vendor + match[1].decode()
+                if _known_profile(key):
+                    return key
+    if not mtk:
+        for source in ('/sys/devices/soc0/machine', '/sys/bus/soc/devices/soc0/machine'):
+            try:
+                machine = Path(source).read_text()
+            except (OSError, UnicodeError):
+                continue
+            match = re.search(r'(?:msm|apq|sdm|sm)\s*([0-9]{4})(?!\d)', machine, re.I)
+            key = 'soc/' + vendor + (match[1] if match else re.sub('[^0-9]', '', machine)[:4])
+            if _known_profile(key):
+                return key
+    return None
+
+
+def _platform_node(path):
+    # MM can point at the bam-dmux child instead of its remote processor.
+    for parent in (path, *path.parents):
+        if re.fullmatch(r'[^:]+\.remoteproc(?::[^:]+)?', parent.name):
+            base = parent.name.split(':', 1)[0]
+            return parent.parent if parent.parent.name == base else parent.with_name(base)
+    return path
+
+
 def profile_key(port):
     """Use the nearest physical bus. A USB controller is itself a PCI device."""
     path = Path(port).resolve()
@@ -87,17 +126,9 @@ def profile_key(port):
         except OSError:
             return None
         return result.lower() if valid(result.lower()) else None
-    if '/platform/' in str(path):
-        try:
-            if Path('/sys/kernel/ccci').exists():
-                ident = re.search(rb'mediatek,mt([0-9]{4})\x00', Path('/proc/device-tree/compatible').read_bytes(), re.I)
-                key = 'soc/0e8d' + ident[1].decode() if ident else ''
-            else:
-                key = 'soc/05c6' + re.sub('[^0-9]', '', Path('/sys/devices/soc0/machine').read_text())[:4]
-            if _known_profile(key):
-                return key
-        except OSError:
-            pass
+    node = _platform_node(path)
+    if 'platform' in path.parts or node.name.endswith('.remoteproc'):
+        return _soc_profile(node)
     return None
 
 
@@ -165,7 +196,7 @@ def physical_profile(modem):
         if physical.startswith('/sys/'):
             key = profile_key(physical)
             if key:
-                return key, physical
+                return key, str(_platform_node(Path(physical).resolve())) if key.startswith('soc/') else physical
     for port, _ in modem.get('Ports', []):
         if not re.fullmatch('[a-zA-Z0-9_.-]{1,63}', port):
             continue
@@ -176,6 +207,8 @@ def physical_profile(modem):
             key = profile_key(link)
             if key:
                 path = link.resolve()
+                if key.startswith('soc/'):
+                    return key, str(_platform_node(path))
                 parent = next((p for p in (path, *path.parents) if (p / 'idProduct').is_file()), path)
                 return key, str(parent)
     return None, modem.get('Physdev') or modem.get('Device') or ''

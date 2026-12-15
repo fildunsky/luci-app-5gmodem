@@ -140,6 +140,14 @@ def output(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def target_options(command, args):
+    # Recipient and body are literal SMS data, even if they look like a
+    # for= selector or a virtual port. Apply the same rule to USB peers.
+    if command == "/usr/share/5gmodem/smsbridge.sh" and args and args[0] == "send":
+        return args[3:]
+    return args
+
+
 class LuCIHost:
     def __init__(self, source, adapter, dark=False, maps=None):
         self.source = source
