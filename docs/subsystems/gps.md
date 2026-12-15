@@ -86,6 +86,9 @@ AP-side AT port (interface 3, `ttyUSB1` here). Everything else it forwards to th
   may poll that port, the stream is kept off (`AT+ELCSNMEACFG=0`) and `status` switches it on
   (`AT+ELCSNMEACFG=1`, every sentence type) for a 2 s read under the port lock. `AT+GTCFGNMEA=1`
   is not used: after a power cycle of the receiver it left only `$GNACCURACY` in the stream.
+- **Empty sky.** When the receiver reports no fix and an explicit `+ELCSSAT: 0`
+  without positive GSV or used-satellite counts, the GPS page shows `0 / 0`.
+  A missing report alone leaves the count unknown.
 - **What the parser takes from the stream.** A 2 s slice may hold no GGA sentence: the satellites
   in use are then the unique ids over the GSA sentences (one per system) and HDOP is the GSA value.
   With a fix the module also prints `+ELCSLOC: lat,lon,alt,speed,course,...,"date,time",pdop,hdop,vdop`

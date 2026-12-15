@@ -123,6 +123,10 @@ kata sandi, masukkan di halaman Modem: tanpa itu stik ini tidak memberikan apa p
 ## Tombol
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
+## API OpenStick untuk Debian
+
+[Hubungkan router OpenWrt ke stik Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) yang menjalankan 5gmodem Web dengan satu modem yang dikelola ModemManager. Versi pratinjau Linux tersedia dalam bentuk kode sumber.
+
 ## 5gtop
 
 Dasbor terminal, untuk saat Anda berada di SSH dan bukan di browser. Datanya

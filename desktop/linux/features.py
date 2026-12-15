@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+from datetime import datetime
 import re
 from tempfile import NamedTemporaryFile
 from subprocess import PIPE, Popen, TimeoutExpired, run
@@ -18,6 +19,7 @@ from modem import LOCATION, MESSAGING, MODEM, USSD, GSM, UMTS, LTE, NR
 from connection import NetworkError, paused_link
 from mm_outbox import Outbox
 from profile_catalog import for_modem
+from profile_probes import mm_wwan_qmi, proxy_nas
 from serial_at import exchange, exclusive_port, reserved_port
 
 PROPS = "org.freedesktop.DBus.Properties"
@@ -519,6 +521,7 @@ class Features:
         self.settings = {"collect": False, "services": ["github.com", "google.com", "yandex.ru"]}
         self.history = {}
         self.gps_sources = {}
+        self.gsv_retry = {}
         try:
             saved = json.loads((self.directory / "settings.json").read_text())
             self.set_settings(saved, save=False)
@@ -694,7 +697,7 @@ class Features:
         if action.startswith("ussd."):
             return mm_ussd(manager, modem, item[MODEM], action, data)
         if action.startswith("gps."):
-            return self.mm_gps(manager, path, item, action)
+            return self.mm_gps(manager, path, item, action, modem)
         messages = item.get(MESSAGING, {}).get("Messages", [])
         if action == "sms.list":
             rows = [{"id": message, "number": sms.get("Number") or "?",
@@ -709,33 +712,60 @@ class Features:
             return {}
         return self.outbox.send(manager, modem, objects, data["number"].strip(), data["text"])
 
-    def mm_gps(self, manager, path, item, action):
+    def mm_gps_setup(self, manager, path, item, action):
+        """Preserve cell location and settings owned by other location clients."""
         props = item.get(LOCATION, {})
         enabled = props.get("Enabled", 0)
+        signals = props.get("SignalsLocation", False)
         old = self.gps_sources.get(path)
         if action == "gps.stop":
-            if old and enabled == old[1] and props.get("SignalsLocation", False) == old[2]:
+            self.gsv_retry.pop(path, None)
+            if old and enabled == old[1] and signals == old[2]:
                 manager.call(path, LOCATION, "Setup", GLib.Variant("(ub)", (old[0], old[2])))
             self.gps_sources.pop(path, None)
-            return {}
+            return
         source = props.get("Capabilities", 0) & (GPS_RAW | GPS_NMEA)
         if not source:
             raise ValueError("Модем не отдаёт спутниковые координаты.")
-        source = GPS_RAW if source & GPS_RAW else GPS_NMEA
-        if not enabled & (GPS_RAW | GPS_NMEA):
-            signals = props.get("SignalsLocation", False)
-            manager.call(path, LOCATION, "Setup", GLib.Variant("(ub)", (enabled | source, signals)))
-            self.gps_sources[path] = (enabled, enabled | source, signals)
+        if action in ("on", "off"):
+            # An explicit receiver switch survives the Web session and process.
+            target = enabled | source if action == "on" else enabled & ~(GPS_RAW | GPS_NMEA)
+        elif action == "gps.get":
+            if enabled & (GPS_RAW | GPS_NMEA):
+                return
+            target = enabled | (GPS_RAW if source & GPS_RAW else GPS_NMEA)
+        else:
+            raise ValueError("Unknown GNSS operation")
+        if target != enabled:
+            manager.call(path, LOCATION, "Setup", GLib.Variant("(ub)", (target, signals)))
+        if action == "gps.get":
+            self.gps_sources[path] = (enabled, target, signals)
+        else:
+            self.gps_sources.pop(path, None)
+            self.gsv_retry.pop(path, None)
+            if action == "on":
+                try:
+                    manager.call(path, LOCATION, "SetGpsRefreshRate", GLib.Variant("(u)", (2,)))
+                except GLib.Error:
+                    pass  # Optional on older ModemManager versions.
+
+    def mm_locations(self, manager, path, modem):
         locations, = manager.call(path, LOCATION, "GetLocation")
-        if locations.get(GPS_RAW):
-            return valid_fix(locations[GPS_RAW])
-        if locations.get(GPS_NMEA):
-            result = command("sh", str(RES / "gps.sh"), "parse-nmea",
-                             input=locations[GPS_NMEA], text=True)
-            values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-            if values.get("fix") in ("2", "3"):
-                return valid_fix(values)
-        return {}
+        # Some LOC firmware reports valid NMEA but omits GSV by default.
+        nmea = locations.get(GPS_NMEA) or ""
+        if ("GSV," not in nmea and re.search(r"^\$G[A-Z]{4},", nmea, re.M)
+                and modem and mm_wwan_qmi(modem, "mm_gsv")
+                and monotonic() >= self.gsv_retry.get(path, 0)):
+            result = proxy_nas(modem["primary_port"], "--loc-set-nmea-types=gga|rmc|gsa|gsv|vtg", require="qmi")
+            self.gsv_retry[path] = monotonic() + 60 if result is None else math.inf
+        return locations
+
+    def mm_gps(self, manager, path, item, action, modem=None):
+        self.mm_gps_setup(manager, path, item, action)
+        if action == "gps.stop":
+            return {}
+        locations = self.mm_locations(manager, path, modem)
+        return mm_fix(locations.get(GPS_RAW), locations.get(GPS_NMEA))
 
     def close(self):
         manager = self.provider.modemmanager
@@ -745,6 +775,33 @@ class Features:
                 self.mm_gps(manager, path, objects.get(path, {}), "gps.stop")
             except GLib.Error:
                 pass
+
+
+def mm_fix(raw, nmea):
+    """Local MM and the USB peer use the same NMEA rules as the router."""
+    fix = valid_fix(raw or {})
+    if not nmea:
+        return fix
+    result = command("sh", str(RES / "gps.sh"), "parse-nmea", input=nmea, text=True)
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if values.get("fix") == "0":
+        # A fresh loss of fix overrides coordinates retained by ModemManager.
+        fix = {}
+    elif values.get("fix") in ("2", "3"):
+        parsed = valid_fix(values)
+        if parsed:
+            fix = {**({"alt": fix["alt"]} if "alt" in fix else {}), **parsed}
+    for key, name in (("sats", "used"), ("inview", "inview")):
+        if values.get(key, "").isdecimal():
+            fix[name] = int(values[key])
+    if values.get("fix") == "0" and ("used" in fix or "inview" in fix):
+        fix["used"] = 0
+    if "lat" in fix and values.get("utc", "").endswith("Z"):
+        try:
+            fix["at"] = int(datetime.fromisoformat(values["utc"][:-1] + "+00:00").timestamp() * 1000)
+        except (OverflowError, OSError, ValueError):
+            pass
+    return fix
 
 
 def valid_fix(raw):

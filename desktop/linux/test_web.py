@@ -103,6 +103,18 @@ class OpenStickTest(unittest.TestCase):
         self.panel.modem["mode"] = "4g"
         self.assertEqual(self.call("bands", "getmode"), "4")
 
+    def test_remote_plain_or_incomplete_panels_keep_basic_controls_only(self):
+        self.panel.interface = "usb0"
+        for selected in (None, [], ["unknown"], ["eutran-7"], ["eutran-1"]):
+            self.panel.modem.update(supported_bands=["eutran-1", "utran-1"], current_bands=selected)
+            self.api.status(True)
+            self.assertEqual(self.call("bands", "json")["nobandctl"], 1)
+            self.assertEqual(self.call("gps", "caps"), {"supported": 0})
+            self.assertEqual(self.api.snapshot()["ipaddr"], "-")
+            with self.assertRaises(ValueError):
+                self.call("bands", "setall", "lte=1")
+        self.assertEqual(self.panel.sent, [])
+
     def test_sms_seen_and_delete_check_slot_identity(self):
         first = self.call("smsbridge", "recv")["msg"][0]
         self.assertEqual(first["native_read"], 1)

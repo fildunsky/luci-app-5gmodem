@@ -27,6 +27,7 @@ gnss_parse_nmea() {
 		return sprintf("%.6f", v)
 	}
 	{ sub(/\*[0-9A-Fa-f][0-9A-Fa-f][ \t]*$/, ""); t = substr($1, 4, 3); tk = substr($1, 2, 2) }
+	/^\+ELCSSAT: *0 *$/ { empty_sky = 1; next }
 	$1 == "$PELCSLOC" {
 		if ($2 ~ /^-?[0-9]+\.[0-9]+$/ && $3 ~ /^-?[0-9]+\.[0-9]+$/ && !($2 + 0 == 0 && $3 + 0 == 0)) {
 			elat = sprintf("%.6f", $2); elon = sprintf("%.6f", $3)
@@ -98,8 +99,14 @@ gnss_parse_nmea() {
 		if (al != "") print "alt=" al
 		if (sp != "") print "speed=" sp
 		if (co != "") print "course=" co
-		if (su != "") print "sats=" su
-		if (n > 0) print "inview=" n
+		# FM350 sends ELCSSAT: 0 instead of GSV when it sees no satellites.
+		# Require an explicit no-fix epoch and prefer any positive readings.
+		if (empty_sky && q != "" && q == 0 && !n && !su) {
+			print "sats=0"; print "inview=0"
+		} else {
+			if (su != "") print "sats=" su
+			if (n > 0) print "inview=" n
+		}
 		if (hd != "") print "hdop=" hd
 		# Across midnight, wait for an RMC from the same date instead of stamping a GGA with the previous date.
 		if (dt != "" && tm ~ /^[0-9]{6}$/ && (tm == rt || (gq > 0 && rt ~ /^[0-9]{6}$/ && tm > rt))) print "utc=20" substr(dt, 5, 2) "-" substr(dt, 3, 2) "-" substr(dt, 1, 2) "T" substr(tm, 1, 2) ":" substr(tm, 3, 2) ":" substr(tm, 5, 2) "Z"
@@ -1051,7 +1058,8 @@ _fm_urc_read() {
 	_at 'AT+ELCSNMEACFG=0' >/dev/null
 	at_unlock
 	# +ELCSLOC (the ready position) goes along as a "$PELCSLOC," line for gnss_parse_nmea
-	tr -d '\r' < "$_fu_o" | sed -n -e 's/^+ELCSNMEA: *"\(\$G[^"]*\)".*/\1/p' -e 's/^+ELCSLOC: */$PELCSLOC,/p' | tail -n 60
+	tr -d '\r' < "$_fu_o" | sed -n -e 's/^+ELCSNMEA: *"\(\$G[^"]*\)".*/\1/p' \
+		-e 's/^+ELCSLOC: */$PELCSLOC,/p' -e '/^+ELCSSAT: *0 *$/p' | tail -n 60
 	rm -f "$_fu_o"
 }
 

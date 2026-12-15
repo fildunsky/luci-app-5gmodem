@@ -29,7 +29,7 @@ def stage(destination, source, linux=False):
     (destination / "desktop/linux/build-version").write_text("PKG_VERSION:=" + version() + "\n")
     if linux:
         for name in ("modem.py", "modem_snapshot.py", "sms_common.py", "web_modems.py", "usb_at.py", "usb_sms.py", "web-profile.sh",
-                     "android_details.py", "features.py", "mm_outbox.py", "luci_adapter.py",
+                     "android_details.py", "features.py", "mm_outbox.py", "luci_adapter.py", "openstick_api.py",
                      "connection.py", "dialer.py", "direct_client.py", "direct_link.py", "direct_radio.py", "direct_fibocom.py", "direct_bands.py",
                      "direct_sms.py", "direct_ussd.py", "serial_at.py", "usb_rules.py",
                      "linux_esim.py", "profile_catalog.py", "profile_probes.py", "profile_runtime.py", "profile-run.sh", "profile_bands.py", "qmi_thermal.py", "5gmodem-web.init"):

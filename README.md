@@ -215,6 +215,10 @@ password, enter it on the Modem page: without it these sticks give out nothing.
 ## Buttons
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
+## OpenStick API for Debian
+
+[Connect an OpenWrt router to a Debian stick](desktop/linux/README.md#serve-an-openwrt-router-from-debian) running 5gmodem Web with one ModemManager modem. The Linux preview is available from source.
+
 ## 5gtop
 
 A terminal dashboard, for when you are on SSH rather than in a browser. Same

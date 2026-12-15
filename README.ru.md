@@ -215,6 +215,10 @@ Full включает ModemManager и пакеты QMI/MBIM. Lite подходи
 свистка задан пароль, введите его на странице «Модем»: без него такие свистки
 не отдают ничего.
 
+## API OpenStick для Debian
+
+[Как подключить к роутеру с OpenWrt стик на Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) с одним модемом под управлением ModemManager. Для этого понадобится 5gmodem Web из исходников Linux-версии.
+
 ## 5gtop
 
 Панель в терминале — на случай, когда вы в SSH, а не в браузере. Те же данные,

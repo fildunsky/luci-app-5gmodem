@@ -122,7 +122,7 @@ class Session(LuCIHost):
 class Website:
     static = LuCIHost.static
 
-    def __init__(self, source, address, panel=None, desktop=None):
+    def __init__(self, source, address, panel=None, desktop=None, *, openstick_api=False):
         self.activity = monotonic()
         self.source = source
         self.address = address
@@ -141,6 +141,12 @@ class Website:
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
         self.access = Access(directory / 'access') if desktop else None
+        self.bridge = None
+        if openstick_api:
+            if not desktop or panel:
+                raise ValueError("The OpenStick API needs the local Linux modem provider")
+            from openstick_api import OpenStickAPI
+            self.bridge = OpenStickAPI(self)
 
     def export(self, *, discover=False, scheduled=True):
         cfg = self.telemetry.config
@@ -229,6 +235,8 @@ class Website:
                 raise Expired()
             self.access.save(data.get("password"))
             self.sessions.clear()
+            if self.bridge:
+                self.bridge.sessions.clear()
             return self.create(session.adapter)
 
     def detach(self, session):
@@ -323,10 +331,14 @@ class Website:
 
 
 class WebHandler(Handler):
-    def reply(self, status, data=b"", content_type="text/plain;charset=utf-8", asset=False, zipped=False):
+    def reply(self, status, data=b"", content_type="text/plain;charset=utf-8", asset=False, zipped=False, *, cookie=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        if self.server.host.bridge is not None and self.path_inside() == "/":
+            self.send_header("X-5gmodem-API", "openstick")
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Cache-Control", "private,max-age=60" if asset else "no-store")
         self.send_header("Content-Security-Policy", DESKTOP_CSP if self.path_inside() == BASE + "gps" else CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -344,9 +356,26 @@ class WebHandler(Handler):
     def json(self, data):
         self.reply(200, output(data).encode(), "application/json")
 
+    def openstick(self, path, body=None):
+        bridge = self.server.host.bridge
+        if bridge is None:
+            return self.reply(404)
+        try:
+            if body is not None and self.headers.get_content_type() != "application/json":
+                return self.reply(400)
+            data = json.loads(body) if body is not None else None
+            if body is not None and not isinstance(data, dict):
+                return self.reply(400)
+            code, result, cookie = bridge.request(path[5:], data, self.headers)
+            return self.reply(code, output(result).encode(), "application/json", cookie=cookie)
+        except (RecursionError, *REQUEST_ERRORS):
+            return self.reply(400, b'{"ok":false}', "application/json")
+
     def do_GET(self):
         host = self.server.host
         path = self.path_inside()
+        if path and path.startswith("/api/"):
+            return self.openstick(path)
         if path == "/access":
             return self.json(host.options())
         if path == HTTP_PATH:
@@ -381,6 +410,8 @@ class WebHandler(Handler):
             if not 0 < size <= 131072 or self.headers.get("Transfer-Encoding"):
                 return self.reply(400)
             body = self.rfile.read(size)
+            if path.startswith("/api/"):
+                return self.openstick(path, body)
             if path == "/usb-panel" and host.desktop:
                 data = json.loads(body)
                 session = host.session(data["token"])
@@ -476,7 +507,7 @@ class WebServer(ThreadingHTTPServer):
         self.server_bind()
         self.server_activate()
         self.host = site
-        site.origin = f"http://{site.address}:{self.server_port}"
+        site.origin = f"http://{site.address}" + ("" if self.server_port == 80 else f":{self.server_port}")
         site.prefix = ""
 
     def service_actions(self):
@@ -517,9 +548,13 @@ def main():
     mode.add_argument("--on-stick", action="store_true", help="Run on Debian AI OpenStick, bound only to USB")
     mode.add_argument("--openstick", type=IPv4Address, help="Local Linux server using the given USB peer")
     parser.add_argument("--port", type=int, default=8088)
+    parser.add_argument("--openstick-api", action="store_true",
+                        help="Serve the OpenWrt OpenStick client from one local ModemManager modem")
     parser.add_argument("--luci-source")
     parser.add_argument("--open", action="store_true", help="Launch the local browser")
     args = parser.parse_args()
+    if args.openstick_api and (args.on_stick or args.openstick):
+        parser.error("--openstick-api needs a local modem, not an OpenStick panel")
     address, interface, panel = "127.0.0.1", None, None
     if args.on_stick:
         interface = "usb0"
@@ -536,7 +571,7 @@ def main():
     source = checkout(args.luci_source)
     desktop = None if args.on_stick else DesktopBackend(panel)
     try:
-        site = Website(source, address, panel, desktop)
+        site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
         with WebServer(site, args.port, interface) as server:
             url = site.origin + "/"
             if args.open and not args.on_stick:

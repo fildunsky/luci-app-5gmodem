@@ -3,18 +3,19 @@
 from base64 import b64encode
 from diagnostics import diagnostic
 from collections import Counter, deque
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from http.cookies import SimpleCookie
+from ipaddress import ip_address
 import json
 from pathlib import Path
 import re
 from threading import RLock
-from time import monotonic, time
+from time import monotonic, sleep, time
 
 from web_net import ipv4, usb_socket
-from radio_common import sim_fields
+from radio_common import csq_from_rssi, sim_fields
 from uplink_health import uplinks
 import openstick_radio
 
@@ -136,6 +137,86 @@ def mobile_route():
     return None
 
 
+def peer_radio(data):
+    """Translate only fields advertised by the extended USB API."""
+    m = data["modem"]
+    q = data.get("qmi")
+    row = {}
+    if isinstance(q, dict) and q:
+        row["radio_metrics"] = True
+        for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "pci", "earfcn", "enbid", "bs_distance"):
+            if type(q.get(key)) in (int, float) and -10000 <= q[key] <= 2**36:
+                row[key] = str(q[key])
+        if "rssi" in row and -150 <= q["rssi"] < 0:
+            row["csq"] = str(csq_from_rssi(q["rssi"]))
+        for key in ("cid", "tac"):
+            if type(q.get(key)) is int and 0 <= q[key] < 2**36:
+                row[key + "_dec"] = str(q[key])
+                row[key + "_hex"] = format(q[key], "X")
+        if isinstance(q.get("band"), str) and q["band"] not in ("", "-"):
+            row["pband"] = q["band"]
+        if isinstance(q.get("neighbors"), list):
+            row["neighbors"] = [
+                {**{k: str(c[k]) for k in ("band", "pci", "earfcn", "rsrp", "rsrq", "rssi")
+                    if type(c.get(k)) in (str, int, float)}, "serving": int(c.get("serving") in (True, 1, "1"))}
+                for c in q["neighbors"] if isinstance(c, dict)]
+    for source, key in (("operator_code", "operator"), ("home_code", "home")):
+        code = m.get(source)
+        if isinstance(code, str) and re.fullmatch("[0-9]{5,6}", code):
+            row.update({key + "_mcc": code[:3], key + "_mnc": code[3:]})
+    for source, key in (("model", "modem"), ("home_operator", "home_operator"),
+                        ("sim_state", "sim_state"), ("firmware", "firmware")):
+        if isinstance(m.get(source), str) and m[source]:
+            row[key] = m[source]
+    if row.get("sim_state") == "absent":
+        row.update(waiting_sim=True, registration="SIM not inserted", operator_name="-")
+    radio = dict(metrics=row, gps=m.get("gps_supported") is True)
+    available, selected = m.get("supported_bands"), m.get("current_bands")
+    if not all(isinstance(group, list) and group and all(isinstance(x, str) and x
+               and x != "unknown" for x in group) for group in (available, selected)):
+        return radio
+    if ("any" in available or (selected != ["any"] and not set(selected) <= set(available))
+            or any(b.startswith(("utran-", "eutran-")) and not re.fullmatch("e?utran-[1-9][0-9]{0,2}", b)
+                   for b in available)):
+        return radio
+    # profile_bands is included in the desktop build only. A stock panel
+    # without these fields still works on the smaller on-stick image.
+    from profile_bands import band_view
+    state = dict(available=available, selected=selected, current="", modes=[])
+    view = band_view(state)
+    bands = {}
+    for suffix in ("", "3g"):
+        if view.get("supported" + suffix):
+            if not view.get("enabled" + suffix):
+                return radio
+            for key in ("supported" + suffix, "enabled" + suffix):
+                bands[key] = view[key]
+    if bands:
+        radio.update(bands=bands, state=state)
+    return radio
+
+
+def peer_link(bearer):
+    if not isinstance(bearer, dict) or bearer.get("connected") is not True:
+        return {}
+    link = {}
+    for key, name in (("rx_bytes", "rx"), ("tx_bytes", "tx"), ("duration", "seconds")):
+        if type(bearer.get(key)) is int and bearer[key] >= 0:
+            link[name] = bearer[key]
+    for key, version in (("ipv4", 4), ("ipv6", 6)):
+        if isinstance(bearer.get(key), str):
+            try:
+                address = ip_address(bearer[key].split("/")[0])
+            except ValueError:
+                continue
+            if address.version == version and not (address.is_loopback or address.is_link_local or address.is_unspecified):
+                link["ipaddr" if version == 4 else "ipaddr6"] = str(address)
+    for key, name in (("apn", "iface_apn"), ("ip_type", "iface_pdptype")):
+        if isinstance(bearer.get(key), str) and bearer[key]:
+            link[name] = bearer[key]
+    return link
+
+
 class OpenStick:
     def __init__(self, panel, local_radio=False):
         self.panel = panel
@@ -165,10 +246,12 @@ class OpenStick:
                     self.radio = openstick_radio.request()
                 except (ValueError, OSError):
                     pass
+            elif modem["present"] and self.panel.interface:
+                self.radio = peer_radio(data)
             self.status_at = monotonic()
             self.link = {}
             if modem["present"] and modem.get("connected"):
-                self.link = link_info(self.panel.interface)
+                self.link = (peer_link(data.get("bearer")) if self.panel.interface else link_info(None))
                 if self.connected_at is None or self.last_ip != self.link.get("ipaddr"):
                     self.last_ip = self.link.get("ipaddr")
                     self.connected_at = self.status_at
@@ -201,8 +284,11 @@ class OpenStick:
                       ipaddr=self.link.get("ipaddr", "-"), conn_time="-", internet=m.get("internet"),
                       ts=int(time() - (monotonic() - self.status_at)))
         if self.connected_at is not None:
-            seconds = int(self.status_at - self.connected_at)
+            seconds = self.link.get("seconds", int(self.status_at - self.connected_at))
             result.update(conn_time=str(seconds), conn_time_sec=seconds)
+            for key in ("ipaddr6", "iface_apn", "iface_pdptype"):
+                if key in self.link:
+                    result[key] = self.link[key]
             for key in ("rx", "tx"):
                 result[key] = f"{self.link[key]} B" if key in self.link else "-"
         if "modem" in self.sensors:
@@ -213,11 +299,75 @@ class OpenStick:
         metrics = self.radio.get('metrics', {})
         result.update(metrics)
         result['radio_restart'] = bool(self.local_radio and self.radio.get('at'))
-        if metrics.get('mode'):
+        if self.radio.get("bands"):
+            result["hl_modes"] = "1"
+        if self.panel.interface and result["mode"] != "-" and metrics.get("pband"):
+            result["mode"] += " | " + metrics["pband"]
+        elif metrics.get('mode'):
             result['radio_metrics'] = True
             if metrics.get('pband') not in (None, '-'):
                 result['mode'] += ' ' + metrics['pband']
         return sim_fields(result, m, m.get("sim_state"))
+
+    def set_peer_bands(self, changes):
+        from profile_bands import selection
+        if changes.keys() - {"lte", "3g"} or not self.radio.get("state"):
+            raise ValueError("Управление диапазонами недоступно")
+        before = self.radio["state"]
+        desired = selection(before, [key + "=" + value for key, value in changes.items()])
+
+        def actual(state):
+            return set(state["available"] if state["selected"] == ["any"] else state["selected"])
+
+        if actual(before) == set(desired):
+            return
+        # Send both supported groups, preserving the other technology.
+        # A lost acknowledgement must never cause a second write.
+        mask = {}
+        for key, prefix in (("lte", "eutran-"), ("3g", "utran-")):
+            numbers = sorted(int(b[len(prefix):]) for b in desired if re.fullmatch(prefix + "[1-9][0-9]{0,2}", b))
+            if numbers:
+                mask[key] = " ".join(map(str, numbers))
+        self.status_at = None
+        self.panel.request("bands", mask)
+        for retry in (False, True):
+            if retry:
+                sleep(1)
+            self.status(True)
+            if self.radio.get("state") and actual(self.radio["state"]) == set(desired):
+                return
+        raise ValueError("Модем не подтвердил диапазоны")
+
+    def peer_gps(self, action):
+        from features import mm_fix
+        self.status()
+        if not self.radio.get("gps"):
+            return {"supported": 0}
+        if action == "caps":
+            return {"supported": 1}
+        if action in ("on", "off"):
+            reply = self.panel.request("gps", {"action": action})
+            if reply.get("enabled") is not (action == "on"):
+                raise ValueError("Модем не подтвердил состояние GPS")
+            return dict(ok=1, supported=1, state=action, fix=0)
+        if action != "status":
+            raise ValueError("Недоступная операция GPS")
+        data = self.panel.request("gps")
+        if not data.get("supported"):
+            return {"supported": 0}
+        active = data.get("enabled") is True
+        row = dict(supported=1, state="on" if active else "off", source="mm", ts=int(time()), age=0, fix=0)
+        if active:
+            gps = data.get("location", {}).get("modem", {}).get("location", {}).get("gps", {})
+            lines = gps.get("nmea", [])
+            nmea = "\n".join(s for s in lines if isinstance(s, str)) if isinstance(lines, list) else ""
+            fix = mm_fix(gps, nmea)
+            row.update(fix, sats=fix.get("used"))
+            if "lat" in fix:
+                row["fix"] = 3 if "alt" in fix else 2
+                if "at" in fix:
+                    row.update(utcms=fix["at"], utc=datetime.fromtimestamp(fix["at"] / 1000, timezone.utc).isoformat())
+        return row
 
     def bands(self, action, args):
         if action == "mgmtjson":
@@ -233,11 +383,16 @@ class OpenStick:
                 if not sep or key not in ('lte', '3g', '2g') or key in changes:
                     raise ValueError("Неверный список диапазонов")
                 changes[key] = values
-            if not self.local_radio or not changes or not self.radio.get('bands'):
+            if not self.local_radio and self.panel.interface:
+                self.status(True)
+            if not changes or not self.radio.get('bands'):
                 raise ValueError("Управление диапазонами недоступно")
             self.status_at = None
             try:
-                self.radio = openstick_radio.request(changes)
+                if self.local_radio:
+                    self.radio = openstick_radio.request(changes)
+                else:
+                    self.set_peer_bands(changes)
                 failed = []
             except (OSError, ValueError):
                 failed = [dict(what=key, why='rejected') for key in changes]
@@ -264,11 +419,11 @@ class OpenStick:
                     **(bands if any(bands.get(k) for k in ('supported', 'supported3g', 'supported2g'))
                        else dict(supported=[], enabled=[], nobandctl=1)))
 
-    def messages(self, force=False):
-        if not force and self.messages_at is not None and monotonic() - self.messages_at < 4:
+    def messages(self, force=False, *, outgoing=False):
+        if not outgoing and not force and self.messages_at is not None and monotonic() - self.messages_at < 4:
             return self.rows
         rows, ids, seen_ids = [], {}, set()
-        data = self.panel.request("sms")
+        data = self.panel.request("sms/outgoing" if outgoing else "sms")
         if not isinstance(data, list):
             raise ValueError("Не удалось загрузить SMS")
         stores, occurrences = set(), Counter()
@@ -279,6 +434,8 @@ class OpenStick:
             # for the actual deletion, after matching the fresh list by content.
             stores.add(msg.get('storage'))
             fields = [msg.get(k) for k in ("storage", "number", "time", "text")]
+            if outgoing:
+                fields.append("out")
             fingerprint = sha256(json.dumps(fields).encode()).hexdigest()
             occurrences[fingerprint] += 1
             key = sha256((fingerprint + ':' + str(occurrences[fingerprint])).encode()).hexdigest()
@@ -298,6 +455,9 @@ class OpenStick:
                 pass
             rows.append(dict(index=index, key=key, sender=msg.get("number") or "", timestamp=stamp, tz=tz,
                              content=msg.get("text") or "", reference=0, part=1, total=1))
+        if outgoing:
+            # A sent-folder refresh must not replace the inbox deletion map.
+            return rows
         self.ambiguous = {i for i, (_, _, f) in ids.items() if occurrences[f] > 1}
         self.storage = 'SM' if stores == {'sim'} else 'ME' if stores in ({'modem'}, {'me'}) else 'MT'
         if self.first_list:
@@ -307,6 +467,8 @@ class OpenStick:
         return rows
 
     def sms(self, action, args):
+        if action == "sent":
+            return {"msg": self.messages(outgoing=True)}
         if action == "status":
             count = len(self.messages())
             return "Storage type: %s, used: %d, web: 1" % (self.storage, count)
@@ -451,6 +613,8 @@ class OpenStick:
                 if verb == 'clock':
                     now = datetime.now().astimezone()
                     return dict(offset=int(now.utcoffset().total_seconds()), zone=now.tzname(), now=int(time()))
+                if self.panel.interface and not self.local_radio:
+                    return self.peer_gps(verb)
                 if not self.local_radio or not self.radio.get('gps'):
                     return {"supported": 0}
                 return openstick_radio.request(gps=verb)

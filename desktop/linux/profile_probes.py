@@ -17,12 +17,17 @@ from serial_at import exchange, exclusive_port, reserved_port
 
 
 def proxy_transport(port):
-    """Require the listener for this port's actual USB driver."""
-    if not re.fullmatch(r"cdc-wdm[0-9]+", port):
-        return None
-    driver = Path("/sys/class/usbmisc") / port / "device/driver"
+    """Require the listener matching the USB driver or native WWAN port."""
     try:
-        transport = {"cdc_mbim": "mbim", "qmi_wwan": "qmi"}.get(driver.resolve().name)
+        if re.fullmatch(r"wwan[0-9]+qmi[0-9]+", port):
+            if not (Path("/sys/class/wwan") / port).exists():
+                return None
+            transport = "qmi"
+        elif re.fullmatch(r"cdc-wdm[0-9]+", port):
+            driver = Path("/sys/class/usbmisc") / port / "device/driver"
+            transport = {"cdc_mbim": "mbim", "qmi_wwan": "qmi"}.get(driver.resolve().name)
+        else:
+            return None
         if not transport:
             return None
         listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
@@ -45,6 +50,21 @@ def proxy_nas(port, command, *, require=None):
     except (OSError, TimeoutExpired):
         return None
     return response.stdout if response.returncode == 0 else None
+
+
+def mm_wwan_qmi(modem, flag):
+    port = modem.get("primary_port") or ""
+    return (modem.get("transport") == "mm" and modem.get("control") == "qmi"
+            and re.fullmatch(r"wwan[0-9]+qmi[0-9]+", port)
+            and port in modem.get("ports", []) and for_modem(modem).get(flag) == "1")
+
+
+def proxy_lte(modem):
+    if not modem or modem.get("state") != "connected" or modem.get("mode") != "4G":
+        return False
+    if modem.get("control") in (None, "mbim"):
+        return bool(for_modem(modem).get("PROFILE_MBIM_NAS"))
+    return bool(mm_wwan_qmi(modem, "mm_wwan_nas"))
 
 
 def proxy_band(port):
@@ -100,6 +120,20 @@ def apply_lte_measurements(modem, serving):
     if missing:
         values.update(missing)
         modem['signal'] = radio_signal_percent('lte', **{k: values.get(k) for k in ('rsrp','rsrq','sinr','rssi')})
+
+
+def soc_modem_temperature(root=Path("/sys/class/thermal")):
+    """Only a dedicated modem sensor belongs in the modem temperature field."""
+    for zone in root.glob("thermal_zone*"):
+        try:
+            if (zone / "type").read_text().strip() != "modem-thermal":
+                continue
+            value = int((zone / "temp").read_text())
+            if 0 < value <= 125000:
+                return round(value / 1000, 1)
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def ts_temperature(port, sensors):
@@ -309,9 +343,7 @@ class ProfileProbes:
             self.native_job = key, self.cell_executor.submit(native_cells, manager, modem['id'].removeprefix('mm:'))
 
     def fill_band(self, modem):
-        if (not modem or modem.get('control') not in (None, 'mbim')
-                or not for_modem(modem).get("PROFILE_MBIM_NAS")
-                or modem.get("mode") != "4G" or modem.get("state") != "connected"):
+        if not proxy_lte(modem):
             self.band_sample = None
             return
         port = modem.get("primary_port") or ""
@@ -324,26 +356,27 @@ class ProfileProbes:
             modem["band"] = self.band_sample[2]
 
     def fill_temperature(self, modem):
+        on_chip = (modem and modem.get("transport") == "mm" and
+                   (key_for(modem) or "").startswith("soc/"))
         # The TS client uses the active driver's proxy on both QMI and MBIM.
         sensors = for_modem(modem).get("PROFILE_TS_SENSORS") if (
             modem and modem.get("state") == "connected" and
             modem.get("control") in (None, "mbim", "qmi")) else None
-        if not sensors:
+        if not sensors and not on_chip:
             self.temperature_sample = None
             return
         port = modem.get("primary_port") or ""
         key = (modem["id"], port, modem.get("control"), sensors)
         now = monotonic()
         if not self.temperature_sample or self.temperature_sample[0] != key or now >= self.temperature_sample[1]:
-            value = ts_temperature(port, sensors.split(","))
+            value = ts_temperature(port, sensors.split(",")) if sensors else soc_modem_temperature()
             self.temperature_sample = key, now + (30 if value is not None else 120), value
         if self.temperature_sample[2] is not None:
             modem["temp"] = self.temperature_sample[2]
 
     def fill_cells(self, modem):
         key = None
-        if (modem and modem.get('control') in (None, 'mbim') and for_modem(modem).get("PROFILE_MBIM_NAS")
-                and modem.get("state") == "connected" and modem.get("mode") == "4G"):
+        if proxy_lte(modem):
             key = (modem["id"], modem.get("primary_port") or "", modem.get("serving_cell", {}).get("id"))
         now = monotonic()
         if self.cell_probe and self.cell_probe[1].done():

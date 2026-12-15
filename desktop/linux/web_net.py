@@ -53,7 +53,8 @@ def auto_panel():
                 client.sock = usb_socket(name, str(peer), 2)
                 client.request("GET", "/")
                 reply = client.getresponse()
-                if reply.status == 200 and b"AI OpenStick" in reply.read(16384):
+                if reply.status == 200 and (reply.getheader("X-5gmodem-API") == "openstick"
+                                            or b"AI OpenStick" in reply.read(16384)):
                     return str(peer), name
             except (HTTPException, OSError):
                 pass

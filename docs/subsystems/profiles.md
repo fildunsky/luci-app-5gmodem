@@ -63,6 +63,7 @@ the installed copies when the catalog changes.
 | `usbmode_fix`, `fcc`, `carrier_note` | Select existing USB corrections, ModemManager initialization and diagnostic hints. Installation reads only unconditional USB IDs. |
 | `slots`, `esim`, `esim_reset`, `sms_if`, `cnmi`, `ussd`, `gps` | Describe SIM and radio quirks. Native Linux operations also require a working provider for the requested function. |
 | `mm_gsv` | Enable the QMI LOC workaround for missing satellite reports on a tested ModemManager profile. |
+| `mm_wwan_nas` | Read LTE band and cell data through the active QMI proxy on a ModemManager WWAN port. |
 | `web`, `web_debug`, `web_radio`, `usb_at`, `usb_mode`, `usb_bands`, `usb_sms` | Select USB Ethernet and panel behavior, including hybrid sticks and optional product guards. Live driver, API and port checks still apply. |
 | `driver`, `newid`, `data`, `adb`, `coldplug`, `debug_ports`, `PROFILE_USB_*`, `PROFILE_QMI_AT_CONFIG` | Describe driver binding and [physical USB layouts](device-detection.md#shared-usb-layouts). |
 | `PROFILE_MBIM_NAS`, `PROFILE_TS_SENSORS`, `PROFILE_IDLE_MBIM_RESET` | Enable specific measurements or recovery paths after runtime checks. |

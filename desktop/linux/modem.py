@@ -288,6 +288,8 @@ class ModemManager:
                         pass
                 item["euicc"] = sim.get("SimType") == 2 or bool(sim.get("Eid"))
                 item["home_plmn"] = sim.get("OperatorIdentifier")
+                if sim.get("OperatorName"):
+                    item["home_operator"] = sim["OperatorName"]
                 item["operator_code"] = interfaces.get(THREE_GPP, {}).get("OperatorCode")
                 code, brand = sim_brand(sim.get("Imsi"), item["home_plmn"])
                 if brand:
@@ -341,6 +343,9 @@ class ModemManager:
                             continue
                         if network:
                             network["bearer"] = path_bearer
+                            apn = (bearer.get("Properties") or {}).get("apn")
+                            if isinstance(apn, str) and apn:
+                                network["apn"] = apn
                             seconds = bearer_seconds(bearer.get("Stats", {}))
                             if seconds is not None:
                                 network["seconds"] = seconds

@@ -1,0 +1,384 @@
+"""Loopback HTTP and real OpenWrt decoders, with a synthetic ModemManager bus."""
+from http.client import HTTPConnection
+from http.cookies import SimpleCookie
+from ipaddress import IPv4Interface
+import json
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import monotonic
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from features import Features, GPS_NMEA, GPS_RAW
+from luci_adapter import LuCIAdapter
+from modem import BUS_NAME, LOCATION, MESSAGING, MODEM, SMS, ModemManager
+from openstick import OpenStick, Panel
+from openstick_api import modes
+from profile_probes import proxy_lte, proxy_transport, soc_modem_temperature
+from radio_common import RES
+from web import Website, WebServer
+from web_net import auto_panel
+
+
+PATH = "/org/freedesktop/ModemManager1/Modem/0"
+CARD = "/org/freedesktop/ModemManager1/SIM/0"
+INBOX = "/org/freedesktop/ModemManager1/SMS/0"
+SENT = "/org/freedesktop/ModemManager1/SMS/1"
+BANDS = ["egsm", "utran-1", "utran-8", "eutran-1", "eutran-3", "ngran-78"]
+RADIO = dict(available=BANDS, selected=["any"], current="4g:none",
+             modes=["2g|3g:none", "2g|3g|4g:4g", "3g:none", "4g:none"])
+
+
+class Bus(ModemManager):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.location = dict(Capabilities=7, Enabled=1, SignalsLocation=True)
+        self.items = {
+            PATH: {MODEM: dict(DeviceIdentifier="fixture", Sim=CARD), LOCATION: self.location,
+                   MESSAGING: {"Messages": [INBOX, SENT]}},
+            CARD: {BUS_NAME + ".Sim": dict(SimIdentifier="000000000000000")},
+            INBOX: {SMS: dict(Number="000", Text="Fixture A", State=3, Timestamp="2026-01-01T10:00:00Z")},
+            SENT: {SMS: dict(Number="000", Text="Fixture B", State=5)}}
+
+    def objects(self):
+        return self.items
+
+    def call(self, path, interface, method, args=None, **kw):
+        self.calls.append(method)
+        if method == "Setup":
+            self.location["Enabled"], signals = args.unpack()
+            assert signals
+        if method == "GetLocation":
+            return {GPS_NMEA: "$GNGGA,120000,,,,,0,00,,,,,,,*00\r\n$GPGSV,1,1,03",
+                    GPS_RAW: dict(latitude=1.5, longitude=2.5, altitude=10)},
+        if method == "Delete":
+            self.items[PATH][MESSAGING]["Messages"].remove(args.unpack()[0])
+        if method == "Create":
+            return (SENT,)
+        if method in ("Initiate", "Respond"):
+            return ("Fixture",)
+        if method == "Get":
+            return (3,)
+        if method not in ("Setup", "SetGpsRefreshRate", "Delete", "Send", "Cancel"):
+            raise AssertionError(method)
+        return ()
+
+
+class BridgeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bus = Bus()
+        features = Features(SimpleNamespace(modemmanager=self.bus), tmp.name)
+        self.adapter = LuCIAdapter(features)
+        self.addCleanup(self.adapter.close)
+        self.modem = dict(id="mm:" + PATH, statistics_id="mm:fixture", name="Example", transport="mm",
+                          details=dict(identity=dict(iccid="000000000000000")), sim_state="ready",
+                          operator="Example", operator_code="00101", mode="4G", state="connected",
+                          signal=0, metrics={"values": dict(rsrp=-93, rssi=-74, sinr=0)},
+                          serving_cell=dict(id=256, pci=0, earfcn=1200, tac=1),
+                          neighbors=[dict(pci=12, earfcn=1200, band="B3", rsrp=-84)],
+                          band="B3", temp=42, connection=dict(seconds=1, rx_bytes=0, tx_bytes=7),
+                          capabilities=["sms_read", "sms_write", "ussd", "gps"])
+        self.adapter.snapshots = ([self.modem], monotonic())
+        desktop = SimpleNamespace(features=features, adapter=self.adapter)
+        with patch("web.russian_catalog", return_value={}):
+            self.site = Website(Path(tmp.name), "127.0.0.1", desktop=desktop, openstick_api=True)
+        server = WebServer(self.site, 0)
+        self.addCleanup(server.server_close)
+        self.port = server.server_port
+        worker = Thread(target=server.serve_forever, args=(0.03,), daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.shutdown)
+        self.headers = {"Origin": self.site.origin, "Content-Type": "application/json"}
+        self.credentials = {"login": "root", "password": "fixture-only"}
+
+    def request(self, name, data=None, code=200, **extra):
+        client = HTTPConnection(self.site.address, self.port, timeout=5)
+        try:
+            client.request("GET" if data is None else "POST", "/api/" + name,
+                           None if data is None else json.dumps(data), {**self.headers, **extra})
+            reply = client.getresponse()
+            body = reply.read()
+            self.assertEqual(reply.status, code, name)
+            if reply.getheader("Set-Cookie"):
+                cookie = SimpleCookie(reply.getheader("Set-Cookie"))
+                self.headers["Cookie"] = "openstick_session=" + cookie["openstick_session"].value
+            return json.loads(body) if body else {}
+        finally:
+            client.close()
+
+    def login(self):
+        self.site.access.save(self.credentials["password"])
+        result = self.request("login", self.credentials)
+        self.headers["X-CSRF-Token"] = result["csrf"]
+
+    def linux_peer(self):
+        # Substitute the physical USB link only. Exercise the panel client,
+        # HTTP server, cookies and command handlers on a real loopback socket.
+        self.site.access.save(self.credentials["password"])
+        def usb(name, address, timeout):
+            return socket.create_connection((self.site.address, self.port), timeout)
+        for stub in (patch("openstick.usb_socket", usb), patch.object(Panel, "peer_id", return_value="1")):
+            stub.start()
+            self.addCleanup(stub.stop)
+        panel = Panel(self.site.origin.removeprefix("http://"), "usb0")
+        panel.request("login", self.credentials)
+        return OpenStick(panel)
+
+    def test_auto_discovery_requires_api_advertisement(self):
+        local = IPv4Interface("192.0.2.2/24")
+        self.site.origin = "http://192.0.2.1"  # HTTP Host of the synthetic gateway.
+        with patch("web_net.usb_sticks", return_value=[("usb0", local)]), \
+                patch("web_net.usb_socket", side_effect=lambda *a: socket.create_connection(
+                    (self.site.address, self.port), timeout=2)):
+            self.assertEqual(auto_panel(), ("192.0.2.1", "usb0"))
+            self.site.bridge = None
+            self.assertIsNone(auto_panel())
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_linux_peer_radio_traffic_and_disconnect(self, _):
+        peer = self.linux_peer()
+        self.modem["connection"].update(ipv4="192.0.2.3", ipv6="2001:db8::3", apn="example")
+        row = peer.snapshot()
+        self.assertEqual((row["mode"], row["signal"], row["pci"], row["sinr"]), ("LTE | B3", "0", "0", "0"))
+        self.assertEqual((row["cid_hex"], row["tac_dec"], row["enbid"], row["csq"]), ("100", "1", "1", "19"))
+        self.assertEqual((row["ipaddr"], row["ipaddr6"], row["iface_apn"]), ("192.0.2.3", "2001:db8::3", "example"))
+        self.assertEqual((row["conn_time_sec"], row["rx"], row["tx"]), (1, "0 B", "7 B"))
+        self.assertEqual(row["neighbors"][0]["pci"], "12")
+        self.assertEqual(peer.modems()[0]["model"], "Example")
+        self.modem["state"] = "registered"
+        peer.status(True)
+        row = peer.snapshot()
+        self.assertEqual(row["ipaddr"], "-")
+        self.assertFalse({"conn_time_sec", "rx", "tx", "ipaddr6", "iface_apn"} & row.keys())
+        self.adapter.snapshots = ([], monotonic())
+        peer.status(True)
+        self.assertEqual(peer.snapshot()["error"], "no_modem")
+        self.assertFalse(peer.radio)
+
+    @patch("openstick.sleep")
+    @patch("profile_bands.mmcli")
+    @patch("profile_bands.read_radio")
+    @patch("openstick_api.read_radio")
+    def test_linux_peer_preserves_other_rats_and_checks_readback(self, status, read, cli, _):
+        peer = self.linux_peer()
+        current = dict(RADIO)
+        read.return_value = status.return_value = current
+        view = peer.bands("json", [])
+        self.assertEqual((view["enabled"], view["enabled3g"]), ([1, 3], [1, 8]))
+        self.assertNotIn("supported5gnsa", view)
+        self.assertTrue(peer.bands("setall", ["lte=77"])["failed"])
+        self.assertTrue(peer.bands("setall", ["2g=900"])["failed"])
+        cli.assert_not_called()
+        selected = sorted(set(BANDS) - {"eutran-1"})
+        cli.side_effect = lambda *a: current.update(selected=selected)
+        self.assertEqual(peer.bands("setall", ["lte=3", "for=openstick"])["failed"], [])
+        cli.assert_called_once_with(PATH, "--set-current-bands=" + "|".join(selected))
+        self.assertEqual(peer.bands("json", [])["enabled3g"], [1, 8])
+        cli.reset_mock()
+        self.assertEqual(peer.bands("setall", ["lte=3"])["failed"], [])
+        cli.assert_not_called()
+        # Simulate the bridge reporting success with a stale mask on the next two reads.
+        with patch("openstick_api.band_call", return_value={}) as write:
+            self.assertTrue(peer.bands("setall", ["lte=default"])["failed"])
+            write.assert_called_once()
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_linux_peer_receiver_and_sms(self, _):
+        peer = self.linux_peer()
+        command = "/usr/share/5gmodem/gps.sh"
+        self.assertEqual(peer.exec(command, ["caps"]), {"supported": 1})
+        self.assertEqual(peer.exec(command, ["on"])["state"], "on")
+        # A GGA reporting no fix takes precedence over stale raw coordinates.
+        sample = peer.exec(command, ["status"])
+        self.assertEqual(sample["fix"], 0)
+        self.assertNotIn("lat", sample)
+        with patch.object(self.adapter.features, "mm_locations", return_value={
+                GPS_RAW: dict(latitude=1.5, longitude=2.5, altitude=10)}):
+            sample = peer.exec(command, ["status"])
+            self.assertEqual((sample["fix"], sample["lat"], sample["lon"]), (3, 1.5, 2.5))
+        with patch.object(self.adapter.features, "mm_locations", return_value={
+                GPS_NMEA: "$GNRMC,120000,A,0130.000,N,00230.000,E,0,45,010126,,,A\r\n"
+                          "$GNGGA,120000,0130.000,N,00230.000,E,1,07,0.8,12.0,M,0,M,,\r\n"
+                          "$GPGSV,1,1,09,01,15,096,25"}):
+            sample = peer.exec(command, ["status"])
+            self.assertEqual((sample["sats"], sample["inview"], sample["course"]), (7, 9, 45))
+            self.assertEqual(sample["utc"], "2026-01-01T12:00:00+00:00")
+        self.assertEqual(peer.exec(command, ["off"])["state"], "off")
+        self.assertEqual(self.bus.location["Enabled"], 1)
+        self.assertEqual(peer.sms("recv", [])["msg"][0]["content"], "Fixture A")
+        previous = peer.ids.copy()
+        self.assertEqual(peer.sms("sent", [])["msg"][0]["content"], "Fixture B")
+        self.assertEqual(peer.ids, previous)
+        self.assertEqual(peer.sms("newcount", []), "0")
+        peer.logout()
+
+    def test_explicit_access_and_session_lifecycle(self):
+        self.request("login", self.credentials, 403)
+        self.assertEqual(self.site.access.state(), "setup")
+        self.site.access.save("")
+        self.request("login", self.credentials, 403)
+        self.login()
+        self.request("login", dict(self.credentials, password="wrong"), 401)
+        self.assertTrue(self.request("session")["authenticated"])
+        self.request("status", None, 401, Cookie="")
+        self.request("gps", {"action": "off"}, 403, Origin="http://example.invalid")
+        self.request("gps", {"action": "off"}, 403, **{"X-CSRF-Token": ""})
+        self.request("network-mode", {"mode": "bridge"}, 404)
+        self.assertEqual(self.bus.calls, [])
+        self.request("logout", {})
+        self.request("status", None, 401)
+        self.site.bridge = None
+        self.request("login", self.credentials, 404)
+        self.request("status", None, 404)
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_status_and_device_selection(self, _):
+        self.login()
+        self.adapter.snapshots = ([], monotonic())
+        self.assertFalse(self.request("status")["modem"]["present"])
+        self.adapter.snapshots = ([self.modem] * 2, monotonic())
+        self.request("gps", {"action": "on"}, 409)
+        self.adapter.snapshots = ([self.modem], monotonic() - 31)
+        self.request("status", None, 503)
+        self.adapter.snapshots = ([self.modem], monotonic())
+        data = self.request("status")
+        self.assertEqual(data["qmi"]["pci"], 0)
+        self.assertEqual(data["qmi"]["enbid"], 1)
+        self.assertEqual(data["modem"]["signal"], 0)
+        self.assertEqual(data["bearer"]["rx_bytes"], 0)
+        self.modem["statistics_id"] = "mm:other"
+        self.request("radio", dict(mode="4g"), 409)
+        self.assertFalse(self.bus.calls)
+
+    @unittest.skipUnless(shutil.which("ucode"), "requires ucode")
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_openwrt_decodes_wire_responses(self, _):
+        def decode(data, *args):
+            raw = subprocess.check_output(["ucode", str(RES / "openstick-api.uc"), *args],
+                                          input=json.dumps(data), text=True, timeout=5)
+            return json.loads(raw)
+        self.login()
+        payload = self.request("status")
+        row = decode(payload, "snapshot", "", "1-1", "modem", "usb0", "192.0.2.1", "192.0.2.2")
+        self.assertEqual((row["mode"], row["rsrp"], row["sinr"], row["mtemp"]), ("LTE | B3", "-93", "0", "42 &deg;C"))
+        self.assertEqual(row["neighbors"][0]["pci"], "12")
+        self.assertEqual(decode(payload, "bands")["enabled3g"], [1, 8])
+        self.assertEqual(decode(payload, "band-mask", "3"), {"lte": "3", "3g": "1 8"})
+        ids = str(self.adapter.features.directory / "ids")
+        self.assertEqual(decode(self.request("sms"), "sms", "in", ids)["msg"][0]["content"], "Fixture A")
+
+    def test_sms_ussd_and_changed_message(self):
+        self.login()
+        incoming, = self.request("sms")
+        sent, = self.request("sms/outgoing")
+        self.assertEqual((incoming["text"], sent["text"]), ("Fixture A", "Fixture B"))
+        self.bus.items[INBOX][SMS]["Text"] = "Replaced"
+        self.request("sms/delete", {"id": incoming["id"]}, 400)
+        self.assertNotIn("Delete", self.bus.calls)
+        self.request("sms/delete", {"id": sent["id"]})
+        self.assertEqual(self.bus.items[PATH][MESSAGING]["Messages"], [INBOX])
+        self.request("sms/send", {"number": "000", "text": "Test"})
+        self.assertEqual(self.bus.calls.count("Send"), 1)
+        result = self.request("ussd", {"action": "initiate", "code": "*000#"})
+        self.assertEqual(result, {"reply": "Fixture", "actionRequired": True})
+        self.request("ussd", {"action": "respond", "code": "1"})
+        self.request("ussd", {"action": "cancel"})
+        self.assertEqual(self.bus.calls.count("Initiate"), 1)
+
+    @patch("profile_bands.mmcli")
+    @patch("profile_bands.read_radio")
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_modes_and_verified_band_changes(self, _, read, cli):
+        self.login()
+        self.assertEqual(modes(RADIO)["auto"], "2g|3g|4g:4g")
+        read.return_value = RADIO
+        self.request("radio", {"mode": "2g"}, 400)
+        self.request("bands", {"lte": "77"}, 400)
+        cli.assert_not_called()
+        self.request("radio", {"mode": "auto"})
+        cli.assert_called_once_with(PATH, "--set-allowed-modes=2g|3g|4g", "--set-preferred-mode=4g")
+        expected = sorted(set(BANDS) - {"eutran-1"})
+        read.side_effect = [RADIO, dict(RADIO, selected=expected)]
+        self.request("bands", {"lte": "3"})
+        cli.assert_called_with(PATH, "--set-current-bands=" + "|".join(expected))
+        read.side_effect = [RADIO, RADIO]
+        self.request("bands", {"3g": "1"}, 400)
+
+    def test_gps_read_and_power_preserve_non_gps_sources(self):
+        self.login()
+        self.assertFalse(self.request("gps")["enabled"])
+        self.assertFalse(self.bus.calls)
+        self.request("gps", {"action": "on"})
+        self.assertEqual(self.bus.location["Enabled"], 7)
+        response = self.request("gps")
+        gps = response["location"]["modem"]["location"]["gps"]
+        self.assertEqual(gps["latitude"], "1.500000")
+        self.assertEqual(len(gps["nmea"]), 2)
+        self.assertEqual(self.bus.calls.count("SetGpsRefreshRate"), 1)
+        self.request("gps", {"action": "off"})
+        self.assertEqual(self.bus.location["Enabled"], 1)
+        self.assertFalse(self.request("gps")["enabled"])
+
+    @patch("features.proxy_nas", return_value="OK")
+    def test_soc_needs_profile_and_own_proxy_port_for_gsv(self, query):
+        self.login()
+        self.request("gps", {"action": "on"})
+        self.modem.update(control="qmi", primary_port="wwan0qmi0", ports=["wwan0qmi0"])
+        self.modem["details"]["profile"] = "usb/05c68916"
+        features = self.adapter.features
+        receiver = SimpleNamespace(call=lambda *args: ({GPS_NMEA: "$GNGGA,120000,,,,,0,00"},))
+        features.mm_locations(receiver, PATH, self.modem)
+        self.assertFalse(proxy_lte(self.modem))
+        self.modem["details"]["profile"] = "soc/05c68916"
+        self.assertTrue(proxy_lte(self.modem))
+        self.request("gps")  # already includes GSV
+        query.assert_not_called()
+        for _ in range(3):
+            features.mm_locations(receiver, PATH, self.modem)
+        query.assert_called_once_with("wwan0qmi0", "--loc-set-nmea-types=gga|rmc|gsa|gsv|vtg", require="qmi")
+        self.modem["ports"] = ["wwan1qmi0"]
+        self.assertFalse(proxy_lte(self.modem))
+
+    def test_wwan_requires_live_matching_proxy(self):
+        listener = "00000000: 00000002 00000000 00010000 0001 01 123 @qmi-proxy\n"
+        with patch("profile_probes.Path.exists", return_value=True) as present, \
+                patch("profile_probes.Path.read_text", return_value=listener) as sockets:
+            self.assertEqual(proxy_transport("wwan1qmi0"), "qmi")
+            self.assertIsNone(proxy_transport("wwan1at0"))
+            sockets.return_value = listener.replace("qmi-proxy", "mbim-proxy")
+            self.assertIsNone(proxy_transport("wwan1qmi0"))
+            sockets.return_value = listener
+            present.return_value = False
+            self.assertIsNone(proxy_transport("wwan1qmi0"))
+
+    def test_soc_temperature_ignores_cpu_and_invalid_samples(self):
+        root = self.adapter.features.directory
+        zone = root / "thermal_zone0"
+        zone.mkdir()
+        (zone / "temp").write_text("42500\n")
+        (zone / "type").write_text("cpu-thermal\n")
+        self.assertIsNone(soc_modem_temperature(root))
+        (zone / "type").write_text("modem-thermal\n")
+        self.assertEqual(soc_modem_temperature(root), 42.5)
+        (zone / "temp").write_text("999999\n")
+        self.assertIsNone(soc_modem_temperature(root))
+
+    def test_unconfirmed_sms_is_not_queued_and_sim_change_stops_send(self):
+        self.login()
+        message = {"number": "000", "text": "Test"}
+        with patch("openstick_api.submit", return_value=False) as send:
+            self.request("sms/send", message, 400)
+            send.assert_called_once()
+            self.bus.items[CARD][BUS_NAME + ".Sim"]["SimIdentifier"] = "123456789012345"
+            self.request("sms/send", message, 400)
+            send.assert_called_once()
+        self.assertFalse(self.adapter.features.outbox.due())

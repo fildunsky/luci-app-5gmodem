@@ -108,6 +108,10 @@ OpenWrt 上的 4G/5G 调制解调器 LuCI 管理应用。它把 [`3ginfo-lite`](
 ## 按钮
 <img width="1960" height="1474" alt="截图" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
+## 适用于 Debian 的 OpenStick API
+
+[将 OpenWrt 路由器连接到 Debian 上网棒](desktop/linux/README.md#serve-an-openwrt-router-from-debian)。上网棒需运行 5gmodem Web，并由 ModemManager 管理一个调制解调器。Linux 预览版以源代码形式提供。
+
 ## 5gtop
 
 终端仪表盘，适合 SSH 而非浏览器的场景。数据与网页相同、后端相同——不会额外轮询调制解调器。

@@ -311,5 +311,5 @@ pci/1eac100d	-	metrics=pci/1eac100d bands=1eac100d
 pci/1eac2001	-	metrics=pci/1eac2001
 
 # SOC
-soc/05c68916	-	metrics=soc/05c68916 bands=05c68916 band_via=mmcli slots=none mm_gsv=1
+soc/05c68916	-	metrics=soc/05c68916 bands=05c68916 band_via=mmcli slots=none mm_gsv=1 mm_wwan_nas=1
 soc/0e8d6735	-	metrics=soc/0e8d6735

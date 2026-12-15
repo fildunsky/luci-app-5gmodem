@@ -1,0 +1,238 @@
+"""Optional OpenStick HTTP contract for the existing Linux ModemManager provider."""
+from hmac import compare_digest
+from http.cookies import CookieError, SimpleCookie
+import re
+from secrets import token_urlsafe
+from subprocess import SubprocessError
+from time import monotonic
+
+from features import GPS_NMEA, GPS_RAW, valid_fix
+from luci_adapter import metrics
+from mm_outbox import live_owner, snapshot_owner, submit
+from modem import LOCATION, MESSAGING, MODEM
+from profile_bands import band_call, read_radio
+from sms_common import fingerprint, owner_key
+from telemetry import number
+
+
+COOKIE = "openstick_session"
+COOKIE_ATTRS = "; Path=/api/; HttpOnly; SameSite=Strict"
+READ = {"status", "gps", "sms", "sms/outgoing"}
+WRITE = {"radio", "bands", "gps", "sms/send", "sms/delete", "ussd"}
+
+
+def mode_name(mode):
+    allowed = mode.partition(":")[0]
+    if allowed == "any" or "|" in allowed:
+        return "auto"
+    return allowed if allowed in ("2g", "3g", "4g") else ""
+
+
+def modes(radio):
+    # Auto must not silently narrow a modem to the first two-RAT combination.
+    choices = {}
+    for mode in radio["modes"]:
+        name = mode_name(mode)
+        if name:
+            choices.setdefault(name, []).append(mode)
+
+    def preference(mode):
+        rats, _, pref = mode.partition(":")
+        return (rats == "any", rats.count("|"), pref == "none", pref)
+
+    return {name: max(options, key=preference) for name, options in choices.items()}
+
+
+def status(modem, radio):
+    """Project the same measurements as the Linux Network page. Do not expose raw objects."""
+    row = metrics(modem, 0)
+    connected = modem["state"] == "connected"
+    technology = {"4G": "lte", "4G+": "lte", "3G": "umts", "2G": "gsm"}.get(modem.get("mode"))
+    info = dict(present=True, connected=connected, state=modem["state"], model=row["modem"],
+                gps_supported="gps" in modem.get("capabilities", []),
+                registration={"1": "home", "5": "roaming"}.get(row["registration"], "unknown"),
+                technology=technology or modem.get("mode") or "", signal=number(row.get("signal")),
+                operator=modem.get("operator"), operator_code=modem.get("operator_code"),
+                home_operator=modem.get("home_operator"),
+                home_code=modem.get("home_plmn"), mode=mode_name(radio["current"]),
+                available=list(modes(radio)), supported_bands=radio["available"], current_bands=radio["selected"])
+    for key in ("imei", "imsi", "iccid", "phone", "firmware", "sim_state"):
+        if row.get(key) and row[key] != "-":
+            info[key] = row[key]
+    qmi = {}
+    for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "earfcn", "pci", "cid", "enbid", "tac", "bs_distance"):
+        value = number(row.get(key + "_dec" if key in ("cid", "tac") else key))
+        if value is not None:
+            qmi[key] = value
+    if row.get("pband") and row["pband"] != "-":
+        qmi["band"] = row["pband"]
+    if row.get("neighbors"):
+        qmi["neighbors"] = [{key: cell[key] for key in ("band", "pci", "earfcn", "rsrp", "rsrq", "rssi", "serving")
+                             if key in cell} for cell in row["neighbors"] if isinstance(cell, dict)]
+    connection = modem.get("connection", {}) if connected else {}
+    bearer = dict(connected=connected)
+    for key in ("seconds", "rx_bytes", "tx_bytes", "apn", "ip_type", "ipv4", "ipv6"):
+        if connection.get(key) is not None:
+            bearer["duration" if key == "seconds" else key] = connection[key]
+    if "ip_type" not in bearer and connection:
+        bearer["ip_type"] = {(True, False): "ipv4", (False, True): "ipv6", (True, True): "ipv4v6"}.get(
+            (bool(connection.get("ipv4")), bool(connection.get("ipv6"))), "")
+    temp = number(str(row.get("mtemp") or "").partition(" ")[0])
+    sensors = [] if temp is None else [dict(name="Modem", celsius=temp)]
+    return dict(modem=info, qmi=qmi, bearer=bearer, temperatures=sensors)
+
+
+def gps_status(features, modem, manager, path, item):
+    props = item.get(LOCATION, {})
+    sources = [name for flag, name in ((GPS_NMEA, "gps-nmea"), (GPS_RAW, "gps-raw"))
+               if props.get("Capabilities", 0) & flag]
+    enabled = props.get("Enabled", 0) & (GPS_NMEA | GPS_RAW)
+    result = dict(supported=bool(sources), enabled=bool(enabled), sources=sources, location={})
+    if not sources or not enabled:
+        return result
+    locations = features.mm_locations(manager, path, modem)
+    nmea = (locations.get(GPS_NMEA) or "") if enabled & GPS_NMEA else ""
+    gps = {"nmea": nmea.splitlines()}
+    fix = valid_fix(locations.get(GPS_RAW) or {}) if enabled & GPS_RAW else {}
+    for key, name in (("lat", "latitude"), ("lon", "longitude"), ("alt", "altitude")):
+        if key in fix:
+            gps[name] = f"{fix[key]:.6f}"
+    result["location"] = {"modem": {"location": {"gps": gps}}}
+    return result
+
+
+def sms_id(modem, row):
+    # Revalidate against live message content before deletion. MM can reuse object paths.
+    return fingerprint(owner_key(modem), row["id"], row["number"], row["time"], row["outgoing"], row["text"])
+
+
+class OpenStickAPI:
+    """The USB client has no device selector. Never follow a browser's active tab."""
+    def __init__(self, host):
+        self.host = host
+        self.sessions = {}
+
+    def request(self, endpoint, data, headers):
+        write = data is not None
+        with self.host.lock:
+            if self.host.access.state() != "password":
+                return 403, {"error": "Set a Web password first"}, None
+            now = monotonic()
+            self.sessions = {key: s for key, s in self.sessions.items() if now - s["last"] < 1800}
+            if write and endpoint == "login":
+                if len(self.sessions) >= 24 or not self.host.allow_attempt():
+                    return 429, {}, None
+                if data.get("login", data.get("username")) != "root" or not self.host.access.verify(data.get("password")):
+                    return 401, {"authenticated": False}, None
+                self.host.attempts.clear()
+                token, csrf = token_urlsafe(32), token_urlsafe(24)
+                self.sessions[token] = dict(csrf=csrf, last=now)
+                return (200, dict(authenticated=True, username="root", csrf=csrf),
+                        f"{COOKIE}={token}{COOKIE_ATTRS}")
+            try:
+                entry = SimpleCookie(headers.get("Cookie", "")).get(COOKIE)
+            except CookieError:
+                entry = None
+            session = self.sessions.get(entry.value) if entry else None
+            if not write and endpoint == "session":
+                result = dict(authenticated=False)
+                if session:
+                    result.update(authenticated=True, username="root", csrf=session["csrf"])
+                return 200, result, None
+            if not session:
+                return 401, {"authenticated": False}, None
+            if write and not compare_digest(session["csrf"], headers.get("X-CSRF-Token", "")):
+                return 403, {}, None
+            if write and endpoint == "logout":
+                del self.sessions[entry.value]
+                return 200, {"ok": True}, f"{COOKIE}=; Max-Age=0{COOKIE_ATTRS}"
+            if endpoint not in (WRITE if write else READ):
+                return 404, {}, None
+            self.host.activity = session["last"] = now
+
+        adapter = self.host.desktop.adapter
+        with adapter.device_lock:
+            devices, stamp = adapter.snapshots
+            modems = [m for m in devices if m["transport"] == "mm"]
+            if monotonic() - stamp > 30:
+                return 503, {}, None
+            if not modems and endpoint == "status":
+                return 200, {"modem": {"present": False}}, None
+            if len(modems) != 1:
+                return 409, {"error": "One ModemManager device required"}, None
+            modem = modems[0]
+            key = (modem["id"], owner_key(modem))
+            if session.get("device", key) != key:
+                if write:
+                    return 409, {"error": "Refresh the modem status"}, None
+                if endpoint != "status":
+                    return 401, {}, None
+            session["device"] = key
+            result = self.dispatch(adapter, modem, endpoint, data)
+        if endpoint in ("sms/send", "sms/delete"):
+            adapter.invalidate_sms(modem["id"])
+        return 200, result, None
+
+    @staticmethod
+    def dispatch(adapter, modem, endpoint, data):
+        features = adapter.features
+        path = modem["id"].removeprefix("mm:")
+        if endpoint == "status":
+            try:
+                radio = read_radio(path)
+            except (OSError, SubprocessError):
+                radio = dict(current="", modes=[], available=[], selected=[])
+            return status(modem, radio)
+
+        manager, path, item, objects = features.managed(modem["id"])
+        device = item[MODEM].get("DeviceIdentifier")
+        if device and modem["statistics_id"] != "mm:" + device:
+            raise ValueError("Modem changed")
+        owner = snapshot_owner(modem)
+        if owner and live_owner(manager, objects, item[MODEM]) != owner:
+            raise ValueError("SIM changed")
+        if endpoint == "gps":
+            if data is None:
+                return gps_status(features, modem, manager, path, item)
+            action = data.get("action")
+            if action not in ("on", "off"):
+                raise ValueError("Invalid GPS action")
+            features.mm_gps_setup(manager, path, item, action)
+            return dict(ok=True, enabled=action == "on")
+        if endpoint == "bands":
+            if not data or data.keys() - {"lte", "3g"} or any(not isinstance(v, str) for v in data.values()):
+                raise ValueError("Invalid band selection")
+            band_call(modem, "setall", [k + "=" + v for k, v in data.items()])
+            return {"ok": True}
+        if endpoint == "radio":
+            target = modes(read_radio(path)).get(data.get("mode"))
+            if not target:
+                raise ValueError("Unsupported mode")
+            band_call(modem, "setmode", [target])
+            return {"ok": True}
+        if endpoint == "ussd":
+            action = {"initiate": "ussd.start", "respond": "ussd.reply", "cancel": "ussd.cancel"}[data["action"]]
+            code = data.get("code", "")
+            if action != "ussd.cancel" and not re.fullmatch(r"[0-9*#+]{1,64}", code):
+                raise ValueError("Invalid USSD code")
+            args = dict(code=code, via_3g=adapter.ussd_3g(modem))
+            response = features.dispatch(action, args, modem)
+            return dict(reply=response["text"], actionRequired=response["reply"])
+        if endpoint == "sms/send":
+            # The USB client treats any 2xx as sent. Never queue a retry behind its back.
+            if ("sms_write" not in modem["capabilities"] or
+                    not all(isinstance(data.get(k), str) for k in ("number", "text"))):
+                raise ValueError("Invalid SMS")
+            row = {"to": data["number"], "text": data["text"]}
+            if not submit(manager, path, row, item[MESSAGING].get("Messages", [])):
+                raise ValueError("SMS not sent")
+            return {"success": True}
+        rows = features.dispatch("sms.list", {}, modem)
+        if endpoint == "sms/delete":
+            matches = [r for r in rows if sms_id(modem, r) == data.get("id")]
+            if len(matches) != 1:
+                raise ValueError("SMS no longer present")
+            features.dispatch("sms.delete", {"id": matches[0]["id"]}, modem)
+            return {"success": True}
+        return [dict(id=sms_id(modem, r), number=r["number"], text=r["text"], time=r["time"])
+                for r in rows if r["outgoing"] == (endpoint == "sms/outgoing")]

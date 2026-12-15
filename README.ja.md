@@ -105,6 +105,10 @@ ZTE ベースのスティック（Tenda MF6 など）は事情が異なります
 ## ボタン
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
+## Debian 向け OpenStick API
+
+[OpenWrt ルーターを Debian スティックに接続する方法](desktop/linux/README.md#serve-an-openwrt-router-from-debian)を紹介します。スティックでは 5gmodem Web を実行し、ModemManager でモデムを 1 台管理します。Linux プレビュー版はソースコードで提供しています。
+
 ## 5gtop
 
 ブラウザではなく SSH で作業しているとき向けのターミナルダッシュボードです。Web ページと同じデータ、同じバックエンドを使うので、モデムへのポーリングが増えることはありません。

@@ -201,9 +201,13 @@ LuCI. The link needs the serving network and cell ID. ModemManager handles
 radio disable/enable and full reset requests. Actual reset support depends
 on the modem plugin. Power cycling a USB slot is specific to the platform.
 
-When the stick runs 5gmodem Web, the launcher uses its authenticated API.
-Otherwise it uses the built-in panel API for basic status, network mode,
-SMS and USSD. Only a browser opened through the computer's launcher can
+The launcher can use the on-stick Web service or the compatible OpenStick
+API on the USB gateway. A stock panel provides basic status, network mode,
+SMS and USSD. With the optional Debian API, the same desktop tab also shows
+the reported radio and cell measurements, connection counters and mobile
+addresses. GPS and LTE/3G band controls depend on modem capabilities.
+After a band change, the client reads the selection back and checks the
+unchanged radio technologies. Only a browser opened through the computer's launcher can
 also access local modem tabs and NetworkManager priorities. The selected
 modem determines which device receives a command. An address on the USB
 subnet never stands in for a missing mobile address.
@@ -371,6 +375,69 @@ encrypt traffic. Do not forward the port.
 When the LCD watchdog is active, Web uses its fresh measurements for the
 matching modem and connection. It keeps control of the bearer with the
 existing watchdog and avoids a second set of MBIM probes.
+
+### Serve an OpenWrt router from Debian
+
+Use this setup when the stick runs Debian and owns the cellular modem.
+The OpenWrt router can then read measurements and control that modem over
+USB Ethernet. One 5gmodem Web process serves both the Web UI and the optional
+API. Leave the API disabled on a normal desktop.
+
+**Prepare the stick.** The OpenWrt detector expects a USB network gadget
+with ID `18d1:d001`, product `HandsomeMod Device`, an RNDIS, CDC Ethernet
+or CDC NCM interface and no exposed serial or WDM ports. Set up addressing
+and DHCP so the router learns the stick's IPv4 address as the gateway on
+this link. The API leaves USB modes, IP passthrough, NAT, routes and
+forwarding unchanged. It has no command to force a SIM refresh.
+
+**Prepare the Linux files.** Use the 5gmodem source tree and a
+[LuCI checkout](#native-controls-and-shared-views) on the build machine.
+Install gettext for the translations. From the 5gmodem project root, stage
+the Web files in a new directory and copy its contents to the stick.
+
+```sh
+python3 desktop/linux/web-stage.py --linux --luci-source /path/to/luci /tmp/5gmodem-web
+```
+
+**Start the service on Debian.** Use the distro Python with `python3-gi`
+and Gio, ModemManager and `iproute2`. Check that `mmcli -L` lists exactly
+one modem and that the USB interface has a private IPv4 address. Run from
+the copied directory, replacing `usb0` with that interface. The service
+account needs permission to bind to the interface and port and perform
+the requested ModemManager operations.
+
+```sh
+mmcli -L
+ip -4 addr show dev usb0
+/usr/bin/python3 desktop/linux/web.py --lan usb0 --port 80 --openstick-api
+```
+
+**Connect the router.** Keep this listener on a dedicated USB link because
+the router uses plain HTTP on port 80. Open `http://<USB-gateway>/` on
+that link and set a nonempty 5gmodem Web password. If you skipped password
+setup, set one in **Settings**. On OpenWrt, check that `curl`, `flock`
+and `ucode` with the `fs` module are available. In **Modem**, enter the
+API username `root` and the 5gmodem Web password. The username is a protocol
+convention. The service never reads the system account password.
+
+**Check the link.** From the router, request `http://<USB-gateway>/api/session`
+with `curl -i`. A request without cookies should return HTTP 200 with
+`{"authenticated":false}`. HTTP 403 means Web still needs a password.
+HTTP 404 from 5gmodem Web means the API is disabled. Start with the signal
+and operator on the **Network** page before trying any changes.
+
+The Linux launcher recognizes the `X-5gmodem-API: openstick` response header
+on the gateway's home page. A normal Web instance omits this header. For
+manual selection, use `--openstick <USB-panel-IP>` on the computer and enter
+the same credentials under **Modem**. Device selection is local to the
+browser session.
+
+The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
+`/api/radio`, `/api/bands`, `/api/gps`, `/api/sms`, `/api/sms/outgoing`,
+`/api/sms/send`, `/api/sms/delete` and `/api/ussd`. Availability depends on
+the selected hardware and ModemManager capabilities. Multiple local MM
+modems prevent automatic selection. The API uses separate cookies and CSRF
+tokens. A Web password change closes both kinds of session.
 
 ### Run directly on Debian AI OpenStick
 

@@ -184,6 +184,18 @@ class Parsers(unittest.TestCase):
         self.assertEqual(d.get('fix'), '0')
         self.assertNotIn('lat', d)
 
+    def test_fm350_empty_sky_is_different_from_missing_data(self):
+        empty = '+ELCSSAT: 0\n'
+        nofix = '$GNGGA,120000,,,,,0,00,,,M,,M,,*00\n'
+        d, _ = parse('parse-nmea', empty + nofix)
+        self.assertEqual((d['fix'], d['sats'], d['inview']), ('0', '0', '0'))
+        for sample in (empty, nofix, '+ELCSSAT: 0,1\n' + nofix,
+                       empty + '$GPGGA,120000,3351.000,S,15112.000,W,1,05,1.2,10,M,,M,,*00'):
+            d, _ = parse('parse-nmea', sample)
+            self.assertNotIn('inview', d)
+        d, _ = parse('parse-nmea', empty + nofix + '$GPGSV,1,1,03')
+        self.assertEqual(d['inview'], '3')
+
     def test_nmea_no_fix_and_southwest(self):
         d, _ = parse('parse-nmea', '$GPGGA,,,,,,0,00,99.99,,,,,,*48\n$GPRMC,,V,,,,,,,,,,N*53')
         self.assertEqual(d.get('fix'), '0')

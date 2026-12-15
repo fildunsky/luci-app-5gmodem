@@ -124,6 +124,10 @@ trả về gì cả.
 ## Nút bấm
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
+## API OpenStick cho Debian
+
+[Kết nối bộ định tuyến OpenWrt với USB chạy Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) có 5gmodem Web và một modem do ModemManager quản lý. Bản xem trước cho Linux được cung cấp dưới dạng mã nguồn.
+
 ## 5gtop
 
 Bảng điều khiển trong terminal, dành cho khi bạn đang ở SSH chứ không phải trong trình duyệt. Cùng
