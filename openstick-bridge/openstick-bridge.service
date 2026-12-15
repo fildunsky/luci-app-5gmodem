@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenStick Bridge and Unified API Panel
+After=ModemManager.service NetworkManager.service usb-gadget.service
+Wants=ModemManager.service NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /opt/openstick-bridge/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

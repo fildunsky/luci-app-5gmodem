@@ -1,0 +1,8 @@
+#!/bin/sh
+IFACE="$1"
+ACTION="$2"
+case "$IFACE:$ACTION" in
+    wwan0:up|wwan0:dhcp4-change|wwan0:dhcp6-change|wwan0qmi0:up|usb0:up)
+        /usr/bin/python3 /opt/openstick-bridge/net_mode.py apply >/dev/null 2>&1 || true
+        ;;
+esac
