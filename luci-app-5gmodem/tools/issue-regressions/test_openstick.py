@@ -216,3 +216,66 @@ bridge() {
                 self.assertEqual(report['state'], 'done')
                 self.assertCountEqual(report['applied'], ['mode'] if reject == '1' else ['mode', 'lte', '3g'])
                 self.assertCountEqual([e['what'] for e in report['failed']], ['lte', '3g'] if reject == '1' else [])
+
+
+class OpenStickGnss(unittest.TestCase):
+    def test_caps_status_and_power_via_bridge(self):
+        from test_gps import GPS, NMEA_FIX, mm_location_get, stub_bin
+        from test_runtime_audit import shell
+
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            (t / 'res').mkdir(); (t / 'tmp').mkdir(); (t / 'bin').mkdir()
+            dev = t / 'sys/bus/usb/devices/1-1'
+            (dev / '1-1:1.0/net/usb0').mkdir(parents=True)
+            (dev / 'idVendor').write_text('18d1\n')
+            (dev / 'idProduct').write_text('d001\n')
+            (dev / 'product').write_text('HandsomeMod Device\n')
+            (t / 'res/lib.sh').write_text(
+                'secname() { echo m_1_1; }\n'
+                'is_devpath() { return 0; }\n'
+                'openstick_netdev() { [ -d "$1/1-1:1.0/net/usb0" ] && echo usb0; }\n'
+            )
+            (t / 'res/openstick.sh').write_text(f'''#!/bin/sh
+T={t}
+echo "$*" >> "$T/os_calls"
+case "$2" in
+	gps-status)
+		if [ -f "$T/os_on" ]; then
+			cat "$T/os_status_on"
+		else
+			echo '{{"supported":true,"enabled":false,"location":{{}}}}'
+		fi ;;
+	gps-on) touch "$T/os_on"; echo '{{"ok":true}}' ;;
+	gps-off) rm -f "$T/os_on"; echo '{{"ok":true}}' ;;
+esac
+''')
+            (t / 'res/openstick.sh').chmod(0o755)
+            (t / 'os_status_on').write_text(json.dumps({
+                'supported': True, 'enabled': True,
+                'location': json.loads(mm_location_get(NMEA_FIX, '55.752220', '37.615560', '152.400000', '093357.00')),
+            }))
+            (t / 'bin/ubus').write_text('#!/bin/sh\nexit 1\n'); (t / 'bin/ubus').chmod(0o755)
+            (t / 'bin/uci').write_text(f'''#!/bin/sh
+T={t}
+case "$*" in
+	*active_modem) echo 1-1 ;;
+	*m_1_1.kind) echo tether ;;
+	*m_1_1.vidpid) echo 18d1:d001 ;;
+	"-q set"*gps_on=1) touch "$T/want" ;;
+	"-q delete"*gps_on) rm -f "$T/want" ;;
+	*gps_on) [ -f "$T/want" ] && echo 1 ;;
+esac
+''')
+            (t / 'bin/uci').chmod(0o755)
+            env = dict(stub_bin(t), GPS_RES=str(t / 'res'), GPS_TMP=str(t / 'tmp'), GPS_SYS=str(t / 'sys'))
+            caps = json.loads(shell(f'sh {GPS} caps', env=env).stdout)
+            self.assertEqual((caps['supported'], caps['family'], caps['source']), (1, 'openstick', 'openstick'))
+            st_off = json.loads(shell(f'sh {GPS} status', env=env).stdout)
+            self.assertEqual((st_off['state'], st_off['source'], st_off['fix']), ('off', 'mm', None))
+            self.assertEqual(json.loads(shell(f'sh {GPS} on', env=env).stdout)['ok'], 1)
+            st_on = json.loads(shell(f'sh {GPS} status', env=env).stdout)
+            self.assertEqual((st_on['state'], st_on['fix'], st_on['lat'], st_on['lon'], st_on['sats']),
+                             ('on', 3, 55.75222, 37.61556, 9))
+            self.assertEqual(json.loads(shell(f'sh {GPS} off', env=env).stdout)['ok'], 1)
+            self.assertFalse((t / 'os_on').exists())

@@ -575,6 +575,7 @@ _usbgps() {
 # (docs/modems/android-phones.md#gnss). On/off is our own choice in gps_on: the phone's
 # location switch is not touched.
 _android() { [ "$_kind" = tether ] && command -v android_tether_path >/dev/null 2>&1 && android_tether_path "$_TGT"; }
+_openstick() { [ "$_kind" = tether ] && command -v openstick_netdev >/dev/null 2>&1 && openstick_netdev "$SYS/bus/usb/devices/$_TGT" >/dev/null; }
 _android_fix() {
 	command -v android_cells_ready >/dev/null 2>&1 || . "$RES/android.sh"
 	_as=$(android_cells_ready "$_TGT") || return 1
@@ -644,6 +645,41 @@ _caps() {
 	if [ "$_kind" = hilink ]; then printf '%s\n' "sup=0" "fam=" "loc=" "modes=" "reboot=0" "hw=" "lock=" "outport="; return; fi
 	if _android; then
 		printf '%s\n' "sup=1" "fam=android" "loc=android" "modes=cold" "reboot=0" "hw=" "lock=" "outport="
+		return
+	fi
+	if _openstick; then
+		_og=$("$RES/openstick.sh" "$_TGT" gps-status 2>/dev/null)
+		if [ -n "$_og" ] && [ "$(jsonfilter -s "$_og" -e '@.supported' 2>/dev/null)" = true ]; then
+			_c="sup=1
+fam=openstick
+loc=openstick
+modes=
+reboot=0
+hw=
+lock=
+outport=
+vp=$_vp"
+			printf '%s\n' "$_c" > "$CAPS"; rm -f "$CAPS.neg"
+			printf '%s\n' "$_c"
+			return
+		fi
+		_c="sup=0
+fam=openstick
+loc=
+modes=
+reboot=0
+hw=
+lock=
+outport=
+vp=$_vp"
+		if [ -n "$_og" ] && [ "$(jsonfilter -s "$_og" -e '@.supported' 2>/dev/null)" = false ]; then
+			printf '%s\n' "$_c" 'confirmed=1' > "$CAPS"; rm -f "$CAPS.neg"
+		else
+			printf '%s\n' "$_c" > "$CAPS.neg"
+			_c="$_c
+pending=1"
+		fi
+		printf '%s\n' "$_c"
 		return
 	fi
 	_fam=$(_family_hint)
@@ -830,6 +866,24 @@ _status() {
 			[ -n "$_um" ] && _d="$_d
 utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 		fi
+	elif [ "$(_kv "$_c" loc)" = openstick ]; then
+		_src=mm; _st=off
+		_og=$("$RES/openstick.sh" "$_TGT" gps-status 2>/dev/null)
+		if [ -n "$_og" ]; then
+			[ "$(jsonfilter -s "$_og" -e '@.enabled' 2>/dev/null)" = true ] && _st=on
+			if [ "$_st" = off ] && _qwant; then
+				"$RES/openstick.sh" "$_TGT" gps-on >/dev/null 2>&1 && {
+					_st=on
+					_og=$("$RES/openstick.sh" "$_TGT" gps-status 2>/dev/null)
+				}
+			fi
+			if [ "$_st" = on ]; then
+				_ol=$(printf '%s' "$_og" | jsonfilter -e '@.location' 2>/dev/null)
+				[ -n "$_ol" ] && _d=$(printf '%s' "$_ol" | gnss_parse_mm)
+			fi
+		else
+			rm -f "$CAPS"
+		fi
 	elif [ "$(_kv "$_c" loc)" = mm ]; then
 		_src=mm
 		if _ms=$(_mm_status); then
@@ -966,6 +1020,12 @@ _power() {
 		rm -f "$TD/gnss_awl_$_K"
 		if [ "$_v" = 1 ]; then _android_wl add; else _android_wl del; fi
 		_reply 1 "$1"; return
+	fi
+	if [ "$(_kv "$_c" loc)" = openstick ]; then
+		if [ "$1" = on ]; then _qwant_set 1; else _qwant_set 0; fi
+		rm -f "$CAPS"
+		"$RES/openstick.sh" "$_TGT" "gps-$1" >/dev/null 2>&1 && _reply 1 "$1" || _reply 0 "modem refused"
+		return
 	fi
 	if [ "$(_kv "$_c" loc)" = mm ]; then
 		# the choice is kept like the QMI session: the next poll after a restart enables it again
