@@ -67,7 +67,7 @@ fi
 
 class Catalog(unittest.TestCase):
     def test_all_handlers_registered_and_every_reference_exists(self):
-        names = set('''metrics bands variants base_variant gps web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
+        names = set('''metrics bands variants base_variant gps mm_gsv web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
             esim_reset prefer probe recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
             usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports
             PROFILE_USB_CONFIG_COUNT PROFILE_USB_BOOT_CONFIG PROFILE_USB_MBIM_CONFIG PROFILE_QMI_AT_CONFIG
@@ -128,6 +128,8 @@ class Catalog(unittest.TestCase):
         self.assertEqual(resolve('usb/0489e0b4')['mm_at'], 'dedicated')
         self.assertEqual(resolve('usb/0e8d7127')['sms_if'], '06')
         self.assertEqual(resolve('usb/0e8d7127')['ussd'], 'off')
+        self.assertEqual(resolve("soc/05c68916")["mm_gsv"], "1")
+        self.assertNotIn("mm_gsv", resolve("usb/05c68916"))
         self.assertNotIn('sms_if', resolve('usb/0e8d7126'))
         self.assertEqual(resolve('usb/2c7c0800')['gps'], 'quectel')
         self.assertEqual(resolve('usb/2c7c0800')['esim'], '1')

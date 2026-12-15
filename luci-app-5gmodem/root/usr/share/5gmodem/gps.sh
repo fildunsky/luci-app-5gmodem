@@ -254,6 +254,7 @@ gnss_parse_mm_status() {
 		printf '%s\n' "$_pms_c" | grep -qx "$_pms_x" && _pms_s="$_pms_s $_pms_x"
 	done
 	echo "mmsrc=${_pms_s# }"
+	if printf '%s\n' "$_pms_e" | grep -qx gps-nmea; then echo "mmnmea=1"; fi
 	if printf '%s\n' "$_pms_e" | grep -qxE 'gps-(nmea|raw)'; then echo "state=on"; else echo "state=off"; fi
 }
 
@@ -277,7 +278,15 @@ gnss_parse_mm() {
 		la = r["lat"] + 0; lo = r["lon"] + 0; al = r["alt"] + 0
 		rok = num(r["lat"]) && num(r["lon"]) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180
 		ra = num(r["alt"]) && al > -2000 && al < 100000
-		if (n["fix"] == "0" || (n["lat"] == "" && !rok)) { print "fix=0"; exit }
+		if (n["fix"] == "0" || (n["lat"] == "" && !rok)) {
+			print "fix=0"
+			# GSA can predate the no-fix GGA/RMC retained by MM.
+			if (n["inview"] != "" || n["sats"] != "") print "sats=0"
+			if (n["inview"] != "") print "inview=" n["inview"]
+			if (n["hdop"] != "") print "hdop=" n["hdop"]
+			if (n["utc"] != "") print "utc=" n["utc"]
+			exit
+		}
 		if (n["lat"] == "") {
 			print "fix=" (ra ? 3 : 2)
 			printf "lat=%.6f\nlon=%.6f\n", la, lo
@@ -528,7 +537,7 @@ _mm_status() {
 			echo "mmidx=$_ms_i"
 			return 0
 		fi
-		rm -f "$TD/gnss_mmidx_$_K"
+		rm -f "$TD/gnss_mmidx_$_K" "$TD/gnss_mmgsv_$_K"
 	done
 	return 1
 }
@@ -541,7 +550,38 @@ _mm_setup() {
 		[ "$1" = on ] && _mu_a="$_mu_a --location-enable-$_mu_x" || _mu_a="$_mu_a --location-disable-$_mu_x"
 	done
 	[ -n "$_mu_a" ] || return 1
-	_mm -m "$_mu_i" $_mu_a | grep -q 'successfully setup'
+	rm -f "$TD/gnss_mmgsv_$_K"
+	_mm -m "$_mu_i" $_mu_a | grep -q 'successfully setup' || return 1
+	[ "$1" = on ] && _mm -m "$_mu_i" --location-set-gps-refresh-rate=2 >/dev/null 2>&1
+	return 0
+}
+
+# Only opt-in LOC profiles may change the NMEA mask. Raw-only receivers
+# and transient empty reads do not need a QMI write.
+_mm_enable_gsv() {
+	local _catalog_dir="$RES/modem" marker="$TD/gnss_mmgsv_$_K" idx="$1" prev stamp now
+	case "$_TGT" in *.remoteproc) ;; *) return 1 ;; esac
+	[ "$(_kv "$_ms" mmnmea)" = 1 ] || return 1
+	if [ -s "$marker" ]; then
+		read -r prev stamp < "$marker"
+		if [ "$prev" = "$idx" ]; then
+			case "$stamp" in done) return 1 ;; ''|*[!0-9]*) ;; *)
+				now=$(date +%s)
+				[ "$now" -lt "$stamp" ] || [ "$((now - stamp))" -ge 60 ] || return 1 ;;
+			esac
+		fi
+	fi
+	[ -r "$_catalog_dir/catalog.sh" ] || return 1
+	. "$_catalog_dir/catalog.sh"
+	[ "$(profile_get "$_vp" mm_gsv)" = 1 ] || return 1
+	printf '%s' "$_mm_o" | jsonfilter -e '@.modem.location.gps.nmea[*]' 2>/dev/null |
+		grep -q '^\$G[A-Z][A-Z][A-Z][A-Z],' || return 1
+	if _q --loc-set-nmea-types="gga|rmc|gsa|gsv|vtg" >/dev/null 2>&1; then
+		echo "$idx done" > "$marker"
+		return 0
+	fi
+	echo "$idx $(date +%s)" > "$marker"
+	return 1
 }
 
 # USB GNSS receiver that is not a modem -> "port family how" (how: explicit|auto).
@@ -836,7 +876,16 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 			_st=$(_kv "$_ms" state)
 			# MM forgets the setup on its own restart and on a modem restart: the stored choice brings it back
 			[ "$_st" = off ] && _qwant && _mm_setup on && _st=on
-			[ "$_st" = on ] && _d=$(_mm -m "$(_kv "$_ms" mmidx)" -J --location-get | gnss_parse_mm)
+			if [ "$_st" = on ]; then
+				_mi=$(_kv "$_ms" mmidx)
+				_mm_o=$(_mm -m "$_mi" -J --location-get)
+				if ! printf '%s' "$_mm_o" | grep -q 'GSV' && _mm_enable_gsv "$_mi"; then
+					sleep 2
+					_mm_next=$(_mm -m "$_mi" -J --location-get)
+					[ -z "$_mm_next" ] || _mm_o=$_mm_next
+				fi
+				_d=$(printf '%s' "$_mm_o" | gnss_parse_mm)
+			fi
 		else
 			# MM let the modem go (other protocol, modem gone): probe again next time
 			rm -f "$CAPS"
