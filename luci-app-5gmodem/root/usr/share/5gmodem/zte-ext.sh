@@ -186,8 +186,9 @@ zte_getmode() {
 
 zte_setmode() {
 	_a=$(_addr_for "$2") || { echo '{"error":"no address"}'; return 1; }
-	_zsr=$(_zte_get_auth "$_a" "net_select,net_priority" "$2" net_select)
+	_zsr=$(_zte_get_auth "$_a" "net_select,net_priority,ppp_status" "$2" net_select)
 	_zsp=$(_zj "$_zsr" net_priority)
+	_zpps=$(_zj "$_zsr" ppp_status)
 	if [ -n "$_zsp" ]; then
 		case "$1" in
 			1) _zsm=NETWORK_auto ;;
@@ -207,14 +208,31 @@ zte_setmode() {
 		esac
 		_zsb="goformId=SET_BEARER_PREFERENCE&BearerPreference=$_zsm"
 	fi
+	_zsm_ok=0
 	if _zte_post_auth "$_a" "$_zsb" "$2" >/dev/null; then
-		echo '{"success":true}'
-	elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ]; then
-		if _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
-			echo '{"success":true}'
-		else
-			echo '{"success":false}'; return 1
+		_zsm_ok=1
+	elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ] && \
+	     _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
+		_zsm_ok=1
+	elif [ "$_zpps" = ppp_connected ] || [ "$_zpps" = ppp_connecting ]; then
+		_zte_post_auth "$_a" "goformId=DISCONNECT_NETWORK&notCallback=true" "$2" >/dev/null 2>&1
+		_zwi=0
+		while [ "$_zwi" -lt 5 ]; do
+			case "$(_zj "$(_zte_get_auth "$_a" ppp_status "$2" ppp_status)" ppp_status)" in
+				ppp_disconnected|'') break ;;
+			esac
+			sleep 1; _zwi=$((_zwi + 1))
+		done
+		if _zte_post_auth "$_a" "$_zsb" "$2" >/dev/null; then
+			_zsm_ok=1
+		elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ] && \
+		     _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
+			_zsm_ok=1
 		fi
+		_zte_post_auth "$_a" "goformId=CONNECT_NETWORK&notCallback=true" "$2" >/dev/null 2>&1
+	fi
+	if [ "$_zsm_ok" = 1 ]; then
+		echo '{"success":true}'
 	else
 		echo '{"success":false}'; return 1
 	fi

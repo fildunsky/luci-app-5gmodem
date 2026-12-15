@@ -354,6 +354,81 @@ zx_wan_stats 1-1
         mode_posts = [r['data'].get('BearerPreference', [''])[0] for r in requests if 'BearerPreference' in r['data']]
         self.assertEqual(mode_posts, ['WCDMA_AND_LTE', 'WCDMA_AND_LTE', 'NETWORK_auto'])
 
+    def test_olax_f90_metrics_and_disconnect_mode_retry(self):
+        hilink = (SHARE / 'hilink.sh').read_text()
+        ext = (SHARE / 'zte-ext.sh').read_text()
+        m_end = hilink.index('\n}\n', hilink.index('zte_metrics_json() {')) + 3
+        metrics_fn = hilink[hilink.index('zte_metrics_json() {'):m_end]
+        helpers = (
+            "_hl_path() { echo 1-2; }\n"
+            "_hl_ctx() { _HC_A=192.0.2.1; _HC_D=''; _HC_S=''; }\n"
+            "_addr_for() { echo 192.0.2.1; }\n"
+            "_web_identity() { :; }\n"
+            "_vidpid_for() { echo 19d2:0536; }\n"
+            "olax_mt60_usb() { return 1; }\n"
+            "zx_debug_usable() { return 1; }\n"
+            "zx_battery() { :; }\n"
+            "usb_web_profile() { USB_WEB_MODE=''; }\n"
+            "sig_percent() { echo 80; }\n"
+            "secname() { echo m_1_2; }\n"
+            "uci() { echo ''; }\n"
+            "_human() { printf '%s' \"$1\"; }\n"
+            "_zte_urlenc() { printf '%s' \"$1\"; }\n"
+            "jsafe() { printf '%s' \"$1\"; }\n"
+        )
+        m_setup = helpers + ext + "\n" + metrics_fn + "\nzte_metrics_json 1-2\n"
+        m_res, _, _ = self.run_action(m_setup, [{
+            'body': {
+                'modem_main_state': 'modem_init_complete',
+                'ppp_status': 'ppp_connected',
+                'network_type': 'LTE',
+                'network_provider_fullname': 'TestNet',
+                'lte_rsrp': '-85',
+                'rssi': '-60',
+                'wa_inner_version': 'OLAX_F90_P42U17_06',
+                'ziccid': '8900000000000000001',
+                'wan_ipaddr': '198.51.100.10',
+                'ipv6_wan_ipaddr': '2001:db8::10',
+                'imei': '123456789012345',
+                'sim_imsi': '001010123456789',
+            }
+        }])
+        self.assertEqual(m_res.returncode, 0, m_res.stderr)
+        metrics = json.loads(m_res.stdout.strip())
+        self.assertEqual(metrics['modem'], 'Olax F90')
+        self.assertEqual(metrics['iccid'], '8900000000000000001')
+        self.assertEqual(metrics['ipaddr'], '198.51.100.10')
+        self.assertEqual(metrics['ipaddr6'], '2001:db8::10')
+
+        rd = {'RD': 'R1', 'wa_inner_version': 'W', 'cr_version': 'C'}
+        s_setup = helpers + ext + "\nzte_setmode 2 1-2\n"
+        s_res, s_reqs, _ = self.run_action(s_setup, [
+            {'body': {'net_select': 'Only_LTE', 'net_priority': 'LTE_preferred', 'ppp_status': 'ppp_connected'}},
+            {'body': {'result': 'failure'}},
+            self.challenge(),
+            self.success(),
+            {'body': rd},
+            {'body': {'result': 'failure'}},
+            {'body': rd},
+            {'body': {'result': 'success'}},
+            {'body': {'ppp_status': 'ppp_disconnected'}},
+            {'body': rd},
+            {'body': {'result': 'success'}},
+            {'body': rd},
+            {'body': {'result': 'success'}},
+        ])
+        self.assertEqual(s_res.returncode, 0, s_res.stderr)
+        self.assertEqual(json.loads(s_res.stdout.strip()), {'success': True})
+        goforms = [r['data'].get('goformId', [''])[0] for r in s_reqs if 'goformId' in r['data']]
+        self.assertEqual(goforms, [
+            'SET_BEARER_PREFERENCE',
+            'LOGIN',
+            'SET_BEARER_PREFERENCE',
+            'DISCONNECT_NETWORK',
+            'SET_BEARER_PREFERENCE',
+            'CONNECT_NETWORK',
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()
