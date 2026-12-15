@@ -190,9 +190,22 @@ zte_getmode() {
 	esac
 }
 
+_zte_apply_mode() {
+	local reply
+	reply=$(_zte_post_auth "$1" "$2" "$3") && return 0
+	[ "$(_zj "$reply" result)" = failure ] || return 1
+	if [ "$4" = WCDMA_AND_LTE ]; then
+		reply=$(_zte_post_auth "$1" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$3") && return 0
+		[ "$(_zj "$reply" result)" = failure ] || return 1
+	fi
+	# Only an explicit rejection is eligible for an offline retry.
+	return 2
+}
+
 zte_setmode() {
+	local _a _zsr _zsp _zpps _zsm _zsb _zfw _zwi _zsm_ok=0
 	_a=$(_addr_for "$2") || { echo '{"error":"no address"}'; return 1; }
-	_zsr=$(_zte_get_auth "$_a" "net_select,net_priority,ppp_status" "$2" net_select)
+	_zsr=$(_zte_get_auth "$_a" "net_select,net_priority,ppp_status,wa_inner_version,cr_version" "$2" net_select)
 	_zsp=$(_zj "$_zsr" net_priority)
 	_zpps=$(_zj "$_zsr" ppp_status)
 	if [ -n "$_zsp" ]; then
@@ -214,28 +227,27 @@ zte_setmode() {
 		esac
 		_zsb="goformId=SET_BEARER_PREFERENCE&BearerPreference=$_zsm"
 	fi
-	_zsm_ok=0
-	if _zte_post_auth "$_a" "$_zsb" "$2" >/dev/null; then
+	_zfw=$(_zj "$_zsr" wa_inner_version)
+	[ -n "$_zfw" ] || _zfw=$(_zj "$_zsr" cr_version)
+	if _zte_apply_mode "$_a" "$_zsb" "$2" "$_zsm"; then
 		_zsm_ok=1
-	elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ] && \
-	     _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
-		_zsm_ok=1
-	elif [ "$_zpps" = ppp_connected ] || [ "$_zpps" = ppp_connecting ]; then
-		_zte_post_auth "$_a" "goformId=DISCONNECT_NETWORK&notCallback=true" "$2" >/dev/null 2>&1
-		_zwi=0
-		while [ "$_zwi" -lt 5 ]; do
-			case "$(_zj "$(_zte_get_auth "$_a" ppp_status "$2" ppp_status)" ppp_status)" in
-				ppp_disconnected|'') break ;;
-			esac
-			sleep 1; _zwi=$((_zwi + 1))
-		done
-		if _zte_post_auth "$_a" "$_zsb" "$2" >/dev/null; then
-			_zsm_ok=1
-		elif [ "$1" = 1 ] && [ "$_zsm" = WCDMA_AND_LTE ] && \
-		     _zte_post_auth "$_a" "goformId=SET_BEARER_PREFERENCE&BearerPreference=NETWORK_auto" "$2" >/dev/null; then
-			_zsm_ok=1
-		fi
-		_zte_post_auth "$_a" "goformId=CONNECT_NETWORK&notCallback=true" "$2" >/dev/null 2>&1
+	elif [ "$?" = 2 ] && [ "$_zpps" = ppp_connected ]; then
+		case "$_zfw" in
+			OLAX_F90_*)
+				if _zte_post_auth "$_a" "goformId=DISCONNECT_NETWORK&notCallback=true" "$2" >/dev/null; then
+					for _zwi in 1 2 3 4 5; do
+						if [ "$(_zj "$(_zte_get_auth "$_a" ppp_status "$2" ppp_status)" ppp_status)" = ppp_disconnected ]; then
+							_zte_apply_mode "$_a" "$_zsb" "$2" "$_zsm" && _zsm_ok=1
+							break
+						fi
+						sleep 1
+					done
+					# Restore the original session even on timeout or a failed second write.
+					_zte_post_auth "$_a" "goformId=CONNECT_NETWORK&notCallback=true" "$2" >/dev/null || {
+						echo '{"success":false,"code":"reconnect"}'; return 1
+					}
+				fi ;;
+		esac
 	fi
 	if [ "$_zsm_ok" = 1 ]; then
 		echo '{"success":true}'

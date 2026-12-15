@@ -1282,11 +1282,13 @@ ZX_EOF
 	esac
 	_wanip6=""
 	if [ "$_pps" = ppp_connected ]; then
-		[ -n "$_HC_D" ] && _wanip6=$(ip -6 addr show dev "$_HC_D" scope global 2>/dev/null \
-			| sed -n 's|.*inet6 \([0-9a-fA-F:]*\)/.*|\1|p' | grep -vi '^fe80:' | head -1)
+		[ ! -r "$RES/extip-common.sh" ] || . "$RES/extip-common.sh"
+		[ -z "$_HC_D" ] || _wanip6=$(_global6_for "$_HC_D")
 		if [ -z "$_wanip6" ]; then
 			_zw6=$(_zj "$_r" ipv6_wan_ipaddr)
-			case "$_zw6" in ''|::|fe80:*|FE80:*) ;; *:*) _wanip6="$_zw6" ;; esac
+			case "$_zw6" in
+				[23]???:*) [ "$(_parse6 "$_zw6")" = "$_zw6" ] && _wanip6="$_zw6" ;;
+			esac
 		fi
 	fi
 	_reg=0
@@ -1977,26 +1979,33 @@ zte_sms_send() {
 	_zd_p=$(_hl_path "$3")
 	_zd_a=$(_addr_for "$_zd_p") || { echo '{"success":false}'; return 1; }
 	_zte_login "$_zd_a" "$_zd_p" >/dev/null 2>&1
-	_zd_n=$(printf '%s' "$1" | sed 's/+/%2B/g')
+	_zd_n=$(_zte_urlenc "$1")
 	_zd_b=$(_zte_ucs2hex "$2")
 	_zd_t=$(_zte_urlenc "$(_zte_smstime)")
 	_zd_r=$(_zte_post_auth "$_zd_a" \
 		"goformId=SEND_SMS&notCallback=true&Number=$_zd_n&sms_time=$_zd_t&MessageBody=$_zd_b&ID=-1&encode_type=UNICODE" "$_zd_p")
-	case "$_zd_r" in
-		*success*) ;;
-		*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_zd_r" result)"; return 1 ;;
-	esac
+	if [ "$?" != 0 ] || [ "$(_zj "$_zd_r" result)" != success ]; then
+		printf '{"success":false,"code":"%s"}\n' "$(jsafe "$(_zj "$_zd_r" result)")"
+		return 1
+	fi
 	_zd_i=0
 	while [ "$_zd_i" -lt 20 ]; do
 		sleep 1
-		case "$(_zj "$(_zte_get "$_zd_a" "sms_cmd_status_info&sms_cmd=4&nomd" "$_zd_p")" sms_cmd_status_result)" in
+		_zd_status=$(_zte_get "$_zd_a" "sms_cmd_status_info&sms_cmd=4&nomd" "$_zd_p")
+		case "$(_zj "$_zd_status" sms_cmd_status_result)" in
 			3) echo '{"success":true}'; return 0 ;;
 			2) echo '{"success":false,"code":"cmd"}'; return 1 ;;
-			'') break ;;
+			'')
+				# Older firmware only acknowledges the POST. Never turn
+				# a lost reply after a pending status into success.
+				if [ "$_zd_i" = 0 ] && [ "$(printf '%s' "$_zd_status" | tr -d '[:space:]')" = '{}' ]; then
+					echo '{"success":true}'; return 0
+				fi ;;
 		esac
 		_zd_i=$((_zd_i + 1))
 	done
-	echo '{"success":true}'
+	echo '{"success":false,"code":"unconfirmed"}'
+	return 1
 }
 
 zte_sms_delete() {

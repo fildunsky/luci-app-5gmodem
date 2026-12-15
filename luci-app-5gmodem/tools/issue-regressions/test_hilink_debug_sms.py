@@ -51,7 +51,7 @@ hl_sms_web m_1_1 "$SMSPORT"
         branch = source[start:stop]
         with tempfile.TemporaryDirectory() as temp:
             worker = Path(temp) / 'hilink.sh'
-            worker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$WORKDIR/call"\nprintf "%s\\n" "${HILINK_OUT:-ok}"\nexit "${HILINK_RC:-0}"\n')
+            worker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$WORKDIR/call"\nprintf "%s\\n" "${HILINK_OUT:-}"\nexit "${HILINK_RC:-0}"\n')
             worker.chmod(0o755)
             call_file = Path(temp) / 'call'
             for action, expected in [('recv', 'smsread in 1-1'), ('sent', 'smsread out 1-1'),
@@ -61,9 +61,10 @@ hl_sms_web m_1_1 "$SMSPORT"
 RES="$WORKDIR"; _TGT_SEC=m_1_1; _TGT_PATH=1-1
 PORT=""; SND_TO=123; SND_TXT=hello; DEL=7
 hl_web_metrics() { return 1; }
+jsonfilter() { grep -q '"success":true' && echo true; }
 _kb_out() { printf '%s\n' "$1"; }
 ''' + branch + '\necho wrong-at-transport\n'
-                result = shell(program, dict(os.environ, WORKDIR=temp, BOX=action, SMSPORT='/dev/null', HILINK_OUT=''))
+                result = shell(program, dict(os.environ, WORKDIR=temp, BOX=action, SMSPORT='/dev/null', HILINK_OUT='{"success":true}'))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(call_file.read_text().strip(), expected)
                 if action == 'send':
@@ -73,6 +74,7 @@ _kb_out() { printf '%s\n' "$1"; }
 RES="$WORKDIR"; _TGT_SEC=m_1_1; _TGT_PATH=1-1
 PORT=""; SND_TO=123; SND_TXT=hello; DEL=7
 hl_web_metrics() { return 1; }
+jsonfilter() { grep -q '"success":true' && echo true; }
 _kb_out() { printf '%s\n' "$1"; }
 jsonfilter() { echo "modem busy"; }
 ''' + branch + '\necho wrong-at-transport\n'
@@ -80,39 +82,61 @@ jsonfilter() { echo "modem busy"; }
             self.assertEqual(fail_res.returncode, 1)
             self.assertEqual(fail_res.stdout.strip(), 'modem busy')
 
-            disabled = shell(
-                PREFIX + function('hl_web_sms_disabled', 'lib.sh') + '\n' + function('hl_sms_web', 'lib.sh') + '\n' + '''
-SEC="m_olax_$$"
-PATH="$WORKDIR/bin:$PATH"
-mkdir -p "$WORKDIR/bin" /tmp/5gmodem
-printf '%s\n' '#!/bin/sh' 'printf "{}\\n"' > "$WORKDIR/bin/curl"
-chmod +x "$WORKDIR/bin/curl"
-cat > "/tmp/5gmodem/metrics_test_olax_$$.json" <<'EOF'
-{"firmware":"OLAX_F90_P42U17_06","cport":"192.0.2.1"}
-EOF
-trap 'rm -f "/tmp/5gmodem/metrics_test_olax_$$.json" "/tmp/5gmodem/hl_nosms_${SEC}"' EXIT
+            for reply in ('', 'invalid', '{}', '{"success":false}'):
+                result = shell(program, dict(os.environ, WORKDIR=temp, BOX='send', HILINK_OUT=reply))
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn('sms sent', result.stdout)
+
+    def test_only_f90_on_its_own_tty_uses_at_for_sms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / 'metrics_1-1.json').write_text('{}')
+            script = (PREFIX + function('hl_web_sms_disabled', 'lib.sh').replace('/tmp/5gmodem', temp)
+                      + '\n' + function('hl_sms_web', 'lib.sh') + '\n' + '''
+_catalog_dir="$CAT"
+. "$CAT/catalog.sh"
 uci() {
     case "$*" in
         *".kind") echo hilink ;;
-        *".vidpid") echo 19d2:0536 ;;
+        *".vidpid") echo "$VID" ;;
         *".at_port") echo /dev/null ;;
-        *".path") echo "test_olax_$$" ;;
+        *".path") echo 1-1 ;;
     esac
 }
-snap_key() { printf '%s' "$1"; }
-jsonfilter() {
-    case "$*" in
-        *'@.firmware'*) echo OLAX_F90_P42U17_06 ;;
-        *'@.cport'*) echo 192.0.2.1 ;;
-    esac
-}
+tty_usbpath() { echo "$OWNER"; }
+snap_key() { echo "$1"; }
+jsonfilter() { echo "$FW"; }
 hl_web_metrics() { return 0; }
-hl_sms_web "$SEC" /dev/null || echo web-disabled
-''',
-                dict(os.environ, WORKDIR=temp),
-            )
-            self.assertEqual(disabled.returncode, 0, disabled.stderr)
-            self.assertEqual(disabled.stdout.strip(), 'web-disabled')
+hl_sms_web m_1_1 hilink && echo web || echo "$HL_SMS_AT"
+''')
+            for vid, fw, owner, expected in [
+                    ('19d2:0536', 'OLAX_F90_TEST', '1-1', '/dev/null'),
+                    ('19d2:0536', 'OLAX_F90_TEST', '1-2', 'web'),
+                    ('19d2:0536', 'OTHER', '1-1', 'web'),
+                    ('19d2:0581', 'OLAX_F90_TEST', '1-1', 'web')]:
+                result = shell(script, dict(os.environ, CAT=str(SHARE / 'modem'), FW=fw, VID=vid, OWNER=owner))
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
+    def test_only_direct_delivery_on_the_selected_f90_changes_cnmi(self):
+        for selected, cnmi, expected in [
+                ('/dev/null', '3,2,0,1,0', 'AT+CNMI=3,1,0,1,0'),
+                ('/dev/null', '3,1,2,1,0', ''), ('', '3,2,0,1,0', ''),
+                ('', '0,0,0,0,0', 'AT+CNMI=2,1,0,0,0')]:
+            with tempfile.TemporaryDirectory() as temp:
+                script = function('_cnmi_fix', 'smsbridge.sh').replace('/tmp/5gmodem', temp) + '''
+PORT=/dev/null
+_via_mm() { return 1; }
+profile_get() { echo 1; }
+at_long_busy() { return 1; }
+uci() { :; }
+logger() { :; }
+sms_tool() {
+    if [ "$4" = 'AT+CNMI?' ]; then echo "+CNMI: $REPLY"; else echo "$4" >> "$OUT"; fi
+}
+_cnmi_fix
+'''
+                out = Path(temp) / 'commands'
+                result = shell(script, dict(os.environ, HL_SMS_AT=selected, REPLY=cnmi, OUT=str(out)))
+                self.assertEqual(out.read_text().strip() if out.exists() else '', expected, result.stderr)
 
     def test_ussd_override_is_independent_and_bound_to_its_modem(self):
         source = PREFIX + function('_port', 'ussd.sh') + r'''

@@ -28,7 +28,7 @@ _devof() {
 _rkey() {
 	if [ -n "$DEV" ]; then
 		_a4=$(ip -4 -o addr show dev "$DEV" 2>/dev/null | awk 'NR==1{print $4}')
-		_a6=$(ip -6 -o addr show dev "$DEV" scope global 2>/dev/null | awk 'NR==1{print $4}')
+		_a6=$(_global6_for "$DEV")
 		printf '%s@%s@%s|%s' "$DEV" "$_a4" "$_a6" "$(_defdev)"
 		return 0
 	fi
@@ -48,47 +48,25 @@ _setscope() {
 }
 
 _has_v6() {
-	[ -n "$(ip -6 route show default 2>/dev/null | head -1)" ] || return 1
-	[ -z "$DEV" ] && return 0
-	[ -n "$(ip -6 -o addr show dev "$DEV" scope global 2>/dev/null | head -1)" ]
-}
-
-_parse6() {
-	# Check the entire token. Matching just a prefix loses the suffix after ::.
-	printf '%s\n' "$1" | awk '
-	function groups(part,    n,i,a) {
-		if (part == "") return 0
-		if (part ~ /^:|:$/) return -1
-		n=split(part,a,":")
-		for (i=1;i<=n;i++)
-			if (length(a[i])>4 || a[i] !~ /^[0-9a-fA-F]+$/) return -1
-		return n
-	}
-	function valid(ip,    pos,left,right) {
-		pos=index(ip,"::")
-		if (!pos) return groups(ip)==8
-		left=groups(substr(ip,1,pos-1))
-		right=groups(substr(ip,pos+2))
-		return left>=0 && right>=0 && left+right<8
-	}
-	{
-		n=split($0,fields,/[^[:alnum:]:.]+/)
-		for (i=1;i<=n;i++)
-			if (fields[i] ~ /:/ && valid(fields[i])) { print fields[i]; exit }
-	}'
+	if [ -n "$DEV" ]; then
+		[ -n "$(_global6_for "$DEV")" ]
+	else
+		[ -n "$(ip -6 route show default 2>/dev/null | head -1)" ]
+	fi
 }
 
 _fetch() {
+	local _fu _ff _fa _fd _fsrc6
 	_fu="$1"; _ff="$2"; _fa="$3"
 	[ $# -ge 4 ] && _fd="$4" || _fd="$DEV"
 	case "$_fu" in http://*|https://*) ;; *) return 1 ;; esac
 	if command -v curl >/dev/null 2>&1; then
-		set -- -"$_ff" -fsL --max-time "$TMO"
+		set -- -fsL --max-time "$TMO"
+		[ -z "$_ff" ] || set -- -"$_ff" "$@"
 		case "$_fu" in https://*) set -- "$@" --proto-redir '=https' ;; esac
 		if [ -n "$_fd" ]; then
 			if [ "$_ff" = "6" ]; then
-				_fsrc6=$(ip -6 -o addr show dev "$_fd" scope global 2>/dev/null \
-					| awk '{for(i=1;i<=NF;i++) if($i=="inet6"){sub(/\/.*/,"",$(i+1)); if($(i+1) !~ /^fe80:/){print $(i+1); exit}}}')
+				_fsrc6=$(_global6_for "$_fd")
 				[ -n "$_fsrc6" ] && set -- "$@" --interface "$_fsrc6" || set -- "$@" --interface "$_fd"
 			else
 				set -- "$@" --interface "$_fd"
@@ -99,11 +77,10 @@ _fetch() {
 		curl "$@" "$_fu" 2>/dev/null
 	else
 		[ -n "$_fd" ] && return 0
-		if [ -n "$_fa" ]; then
-			wget -"$_ff" -q -O - -T "$TMO" -U "$_fa" "$_fu" 2>/dev/null
-		else
-			wget -"$_ff" -q -O - -T "$TMO" "$_fu" 2>/dev/null
-		fi
+		set -- -q -O - -T "$TMO"
+		[ -z "$_ff" ] || set -- -"$_ff" "$@"
+		[ -z "$_fa" ] || set -- "$@" -U "$_fa"
+		wget "$@" "$_fu" 2>/dev/null
 	fi
 }
 
@@ -133,12 +110,19 @@ _refresh() {
 	fi
 	if [ -z "$CC" ] && [ -n "${IP4:-$IP6}" ]; then
 		_cu=$(_ccurl)
-		if [ -n "$_cu" ]; then
-			_ccip="${IP4:-$IP6}"
-			CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$_ccip|g")" 4 "$UA" "")")
-			[ -n "$CC" ] || [ -z "$IP4" ] || [ -z "$IP6" ] || \
-				CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$IP6|g")" 4 "$UA" "")")
-		fi
+		case "$_cu" in
+			*'{ip}'*)
+				# The templated URL already identifies the measured IP.
+				# Use either family on the normal route for this metadata.
+				for _ccip in "$IP4" "$IP6"; do
+					[ -n "$_ccip" ] || continue
+					CC=$(_parsecc "$(_fetch "$(printf '%s' "$_cu" | sed "s|{ip}|$_ccip|g")" "" "$UA" "")")
+					[ -z "$CC" ] || break
+				done ;;
+			?*)
+				_ccfamily=4; [ -n "$IP4" ] || _ccfamily=6
+				CC=$(_parsecc "$(_fetch "$_cu" "$_ccfamily" "$UA")") ;;
+		esac
 	fi
 
 	_write "$(printf '{"enabled":1,"dev":"%s","ip":"%s","ip6":"%s","cc":"%s","src":"%s","src6":"%s","ts":%s,"rk":"%s"}' \
@@ -196,7 +180,7 @@ probe)
 	_pc=$(_parsecc "$_po")
 	if [ -z "$_pc" ] && [ -n "$_pi" ] && [ "$_pf" = 4 ]; then
 		_pcu="$5"; [ -n "$_pcu" ] || _pcu=$(_ccurl)
-		[ -n "$_pcu" ] && _pc=$(_parsecc "$(_fetch "$(printf '%s' "$_pcu" | sed "s|{ip}|$_pi|g")" 4 "$_pa")")
+		[ -n "$_pcu" ] && _pc=$(_parsecc "$(_fetch "$(printf '%s' "$_pcu" | sed "s|{ip}|$_pi|g")" "" "$_pa")")
 	fi
 	if [ -n "$_pi" ]; then
 		printf '{"ok":1,"ip":"%s","cc":"%s","src":"%s"}\n' \

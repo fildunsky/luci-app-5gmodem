@@ -109,7 +109,8 @@ usb/15a9003a	-	web=net,yota
 usb/16907588	-	metrics=usb/16907588
 usb/19d20167	-	metrics=usb/19d20167
 usb/19d20189	-	metrics=usb/19d20189
-usb/19d20536	-	bands=19d20536 web=hybrid,zte web_debug=ready driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1 cnmi=1
+usb/19d20536	-	bands=19d20536 web=hybrid,zte web_debug=ready driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1
+usb/19d20536	firmware=OLAX_F90_	cnmi=store
 usb/19d20558	-	web_debug=enable
 usb/19d20565	-	web=net,yota-zte
 usb/19d20581	-	bands=19d20581 web=hybrid,zte web_debug=ready driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1 usb_at=04 usb_bands=ZLTEBAND usb_mode=SYSCONFIG usb_sms=PDU

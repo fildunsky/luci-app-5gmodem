@@ -989,7 +989,7 @@ _send_pdu() {
 			fi
 			continue
 		fi
-		stty -F "$_sp_port" raw -echo 2>/dev/null || stty -F "$_sp_port" 115200 raw -echo 2>/dev/null
+		stty -F "$_sp_port" raw -echo 2>/dev/null || stty -F "$_sp_port" -echo 2>/dev/null
 		_sp_ans=""
 		if command exec 3<>"$_sp_port" 2>/dev/null; then
 			printf 'AT+CMGF=0\r' >&3
@@ -1239,7 +1239,7 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 		send)
 			_ss_out=$("$RES/hilink.sh" smssend "$SND_TO" "$SND_TXT" "$_TGT_PATH" 2>&1)
 			_ss_rc=$?
-			if [ "$_ss_rc" = 0 ] && ! printf '%s' "$_ss_out" | grep -qE '"success"[[:space:]]*:[[:space:]]*false|"error"[[:space:]]*:'; then
+			if [ "$_ss_rc" = 0 ] && [ "$(printf '%s' "$_ss_out" | jsonfilter -e '@.success' 2>/dev/null)" = true ]; then
 				echo 'sms sent sucessfully'
 			else
 				_ss_err=$(printf '%s' "$_ss_out" | jsonfilter -e '@.error' -e '@.code' 2>/dev/null | head -1)
@@ -1254,6 +1254,9 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 	esac
 	exit 0
 fi
+
+# Override a stale global port only for a verified hybrid AT transport.
+[ -z "$HL_SMS_AT" ] || PORT="$HL_SMS_AT"
 
 # Portless MM modems must never inherit a different modem's auto-detected TTY.
 _MM_PORT=""
@@ -1953,7 +1956,7 @@ _store_pick() {
 _cnmi_fix() {
 	_via_mm && return 0
 	[ -c "$PORT" ] || return 0
-	[ "$(profile_get "$(uci -q get "$CFG.$_TGT_SEC.vidpid")" cnmi)" = 1 ] || return 0
+	[ "$HL_SMS_AT" = "$PORT" ] || [ "$(profile_get "$(uci -q get "$CFG.$_TGT_SEC.vidpid")" cnmi)" = 1 ] || return 0
 	_cf_mk="/tmp/5gmodem/cnmi_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')"
 	[ -f "$_cf_mk" ] && [ -z "$(find "$_cf_mk" -mmin +1 2>/dev/null)" ] && return 0
 	at_long_busy "$PORT" && return 0
@@ -1962,9 +1965,9 @@ _cnmi_fix() {
 		*"+CNMI:0,0"*)
 			sms_tool -d "$PORT" at "AT+CNMI=2,1,0,0,0" >/dev/null 2>&1
 			logger -t 5gmodem "sms: $PORT had CNMI 0,0 (reset by the modem), set 2,1,0,0,0 so incoming SMS are stored" ;;
-		*"+CNMI:"*,2,*)
-			sms_tool -d "$PORT" at "AT+CNMI=3,1,0,1,0" >/dev/null 2>&1
-			sms_tool -d "$PORT" at "AT+CSAS" >/dev/null 2>&1
+		*"+CNMI:"[0-3],2,*)
+			[ "$HL_SMS_AT" = "$PORT" ] || return 0
+			sms_tool -d "$PORT" at "AT+CNMI=3,1,0,1,0" >/dev/null 2>&1 || return 1
 			logger -t 5gmodem "sms: $PORT had CNMI mt=2, set 3,1,0,1,0 so incoming SMS are stored" ;;
 	esac
 }

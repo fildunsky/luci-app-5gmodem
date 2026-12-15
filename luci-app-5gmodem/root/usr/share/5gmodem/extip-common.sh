@@ -22,3 +22,38 @@ _parsecc() {
 		| grep -oE '[A-Za-z][A-Za-z]"$' | tr -d '"' | head -1)
 	printf '%s' "$_c" | tr 'a-z' 'A-Z'
 }
+
+_parse6() {
+	# Check the entire token. Matching just a prefix loses the suffix after ::.
+	printf '%s\n' "$1" | awk '
+	function groups(part,    n,i,a) {
+		if (part == "") return 0
+		if (part ~ /^:|:$/) return -1
+		n=split(part,a,":")
+		for (i=1;i<=n;i++)
+			if (length(a[i])>4 || a[i] !~ /^[0-9a-fA-F]+$/) return -1
+		return n
+	}
+	function valid(ip,    pos,left,right) {
+		pos=index(ip,"::")
+		if (!pos) return groups(ip)==8
+		left=groups(substr(ip,1,pos-1))
+		right=groups(substr(ip,pos+2))
+		return left>=0 && right>=0 && left+right<8
+	}
+	{
+		n=split($0,fields,/[^[:alnum:]:.]+/)
+		for (i=1;i<=n;i++)
+			if (fields[i] ~ /:/ && valid(fields[i])) { print fields[i]; exit }
+	}'
+}
+
+# Exclude private and unfinished addresses from both WebUI metrics and curl.
+_global6_for() {
+	[ -n "$1" ] || return 1
+	ip -6 -o addr show dev "$1" scope global 2>/dev/null | awk '
+		/(^|[[:space:]])(tentative|deprecated|dadfailed)([[:space:]]|$)/ { next }
+		{ for (i=1;i<NF;i++) if ($i=="inet6" && $(i+1) ~ /^[23][[:xdigit:]][[:xdigit:]][[:xdigit:]]:/) {
+			sub(/\/.*/, "", $(i+1)); print $(i+1); exit
+		} }'
+}

@@ -179,8 +179,13 @@ uci() {
 ip() {
     case "$*" in
         "-4 route show default") echo "default dev eth0" ;;
-        "-6 route show default") echo "default via fe80::1 dev test1" ;;
-        "-6 -o addr show dev test1 scope global") echo "2: test1 inet6 2001:db8::99/64 scope global" ;;
+        "-6 route show default") : ;;  # Source-specific routing table only.
+        "-6 -o addr show dev test1 scope global")
+            echo "2: test1 inet6 fd00::1/64 scope global"
+            echo "2: test1 inet6 2001:db8::2/64 scope global tentative"
+            echo "2: test1 inet6 2001:db8::3/64 scope global deprecated"
+            echo "2: test1 inet6 2001:db8::4/64 scope global dadfailed"
+            echo "2: test1 inet6 2001:db8::99/64 scope global" ;;
         "-4 -o addr show dev test1") echo "2: test1 inet 192.0.2.2/24" ;;
     esac
 }
@@ -208,3 +213,5 @@ curl() { _fetch_fake "$@"; }
         self.assertIn('--interface test1', v4_call)
         self.assertIn('--interface 2001:db8::99', v6_call)
         self.assertNotIn('--interface', cc_call)
+        self.assertNotIn('-4', cc_call.split())
+        self.assertNotIn('-6', cc_call.split())
