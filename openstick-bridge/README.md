@@ -1,6 +1,17 @@
 # OpenStick Debian Bridge (`openstick-bridge`)
 
-HTTP/JSON API + Web UI + IPv4/IPv6 IP Passthrough (Bridge) daemon for Qualcomm MSM8916 USB sticks running Debian (`ModemManager` + `NetworkManager` + `qmicli`), compatible with `luci-app-5gmodem`.
+Open-source HTTP/JSON API, Web UI, and IPv4/IPv6 IP Passthrough (Bridge) daemon for Qualcomm MSM8916 USB sticks running Debian (`ModemManager` + `NetworkManager` + `qmicli`).
+
+## Purpose and Source
+
+This daemon replaces the closed-source server bundled in the AI OpenStick distribution ([aistick.ru](https://aistick.ru/), `OpenStickSetup.exe`, `openstick-webui-rust` frontend) on sticks running standard Debian, so `luci-app-5gmodem` (`openstick.sh`, `openstick-api.uc`, `gps.sh`) can manage the stick over USB RNDIS (`192.168.5.1`).
+
+In addition to keeping compatibility with the base AI OpenStick endpoints (`/api/login`, `/api/status`, `/api/radio`, `/api/sms*`, `/api/ussd`, `/api/network-mode`, `/api/usb-mode`), `openstick-bridge` implements:
+- **IPv4 + IPv6 IP Passthrough (Bridge) mode** (`net_mode.py`) while keeping stick management reachable at `192.168.5.1` and preserving internet access on the stick itself, plus automatic route re-apply after `usb0` link bounces;
+- **Extended QMI/SIM radio telemetry & band control** (`modem_ctrl.py`, `/api/bands`) for LTE/3G band selection, neighbor cells, TA distance, `IMSI`/`ICCID`, and SoC thermal zones;
+- **QMI Voice USSD fallback** alongside GSM `AT+CUSD` over `/dev/wwan0at0`;
+- **GNSS control API** (`/api/gps`) enabling `gps-nmea`/`gps-raw`, `refresh-rate=2`, and `GSV` NMEA sentences;
+- **SIM hot-insert / hot-swap detection** (`sim_hotplug_loop` + `POST /api/sim/refresh`).
 
 ## Included files
 - `modem_ctrl.py` — ModemManager + QMI telemetry (RSRP/RSRQ/SINR/RSSI, EARFCN, PCI, CID, eNB ID, TAC, neighbors, TA distance), SIM info (`IMSI`, `ICCID`), LTE/3G band selection, radio mode switch, SMS, QMI Voice / GSM AT+CUSD USSD, GNSS control (`get_gps`/`set_gps` with refresh-rate=2 and GSV NMEA types), and SIM hot-insert/hot-swap detection (`sim_hotplug_loop` / `refresh_sim`).
