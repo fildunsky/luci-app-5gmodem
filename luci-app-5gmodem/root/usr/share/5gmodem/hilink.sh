@@ -1989,9 +1989,11 @@ zte_sms_send() {
 		return 1
 	fi
 	_zd_i=0
-	while [ "$_zd_i" -lt 20 ]; do
+	_zd_start=$(uptime_s)
+	while [ "$_zd_i" -lt 20 ] && [ "$(( $(uptime_s) - _zd_start ))" -lt 20 ]; do
 		sleep 1
-		_zd_status=$(_zte_get "$_zd_a" "sms_cmd_status_info&sms_cmd=4&nomd" "$_zd_p")
+		_zd_status=$(_zte_get "$_zd_a" "sms_cmd_status_info&sms_cmd=4&nomd" "$_zd_p") || break
+		[ -n "$_zd_status" ] || break
 		case "$(_zj "$_zd_status" sms_cmd_status_result)" in
 			3) echo '{"success":true}'; return 0 ;;
 			2) echo '{"success":false,"code":"cmd"}'; return 1 ;;

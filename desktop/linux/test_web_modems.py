@@ -130,6 +130,23 @@ class USBTest(unittest.TestCase):
         device.dispatch('sms.delete',{'id':message['id']})
         self.assertTrue((Path(device.work.name)/'deleted').exists())
 
+    def test_staged_f90_metrics_use_the_shared_ipv6_parser(self):
+        from profile_catalog import stage_profiles
+        staged = self.root / 'profiles'
+        stage_profiles(staged)
+        device = self.device('19d2:0536')
+        with (Path(device.work.name) / 'shared.sh').open('a') as f:
+            f.write("""
+ip() { :; }
+_zte_get() {
+    echo '{"modem_main_state":"modem_init_complete","network_type":"LTE","ppp_status":"ppp_connected","wa_inner_version":"OLAX_F90_TEST","ipv6_wan_ipaddr":"2001:db8::1","lte_rsrp":"-95"}'
+}
+""")
+        with patch.object(usb_at, 'sample', return_value={}), patch.object(web_modems, 'RES', staged):
+            modem = device.read()
+        self.assertEqual(modem['name'], 'Olax F90')
+        self.assertEqual(modem['connection']['ipv6'], '2001:db8::1')
+
     def test_zte_measurements(self):
         device = self.device('19d2:1405')
         self.assertEqual(device.read()['luci']['rsrp'],'-95')

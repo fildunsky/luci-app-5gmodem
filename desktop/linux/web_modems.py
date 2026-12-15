@@ -180,7 +180,10 @@ class WebModem:
                             text=True, errors='replace', stdin=PIPE, stdout=PIPE, stderr=DEVNULL,
                             start_new_session=True)
             try:
-                output, _ = process.communicate(login, timeout=44 if action == 'ussd' else 16)
+                # The shared ZTE handler can wait for an SMS acknowledgement
+                # or restore the original data connection after a mode write.
+                timeout = 44 if action == 'ussd' or (self.zte and action in ('smssend', 'setmode')) else 16
+                output, _ = process.communicate(login, timeout=timeout)
             except TimeoutExpired:
                 try:
                     os.killpg(process.pid, SIGKILL)
@@ -274,6 +277,8 @@ class WebModem:
                    hl_modes='1' if controls else '0', can_debug=False)
         signal = row.get('signal')
         link = dict(interface=p.interface, ipv4=row.get('ipaddr'))
+        if row.get('ipaddr6') and row['ipaddr6'] != '-':
+            link['ipv6'] = row['ipaddr6']
         for field in ('rx_bytes', 'tx_bytes', 'conn_time_sec'):
             value = str(row.get(field, ''))
             if re.fullmatch(r'[0-9]{1,20}', value):

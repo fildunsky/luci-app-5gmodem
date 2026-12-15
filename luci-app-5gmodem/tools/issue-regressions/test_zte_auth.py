@@ -221,6 +221,7 @@ _zte_urlenc() { echo "$1" | sed 's/;/%3B/g; s/+/%2B/g'; }
 _zte_post_auth() { case "$2" in *'sms_time=00%3B%2B00&'*) echo success ;; *) return 1 ;; esac; }
 _zte_get() { echo "$STATUS"; }
 _zj() { [ "$1" = '{}' ] || echo "$1"; }
+uptime_s() { echo 1; }
 sleep() { :; }
 zte_sms_send '+000' test 1-2
 '''
