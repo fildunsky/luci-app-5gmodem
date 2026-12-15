@@ -4,7 +4,7 @@ Open-source HTTP/JSON API, Web UI, and IPv4/IPv6 IP Passthrough (Bridge) daemon 
 
 ## Purpose and Source
 
-This daemon replaces the closed-source server bundled in the AI OpenStick distribution ([aistick.ru](https://aistick.ru/), `OpenStickSetup.exe`, [openstick-webui-rust](https://github.com/crxssrazr93/openstick-webui-rust) frontend) on sticks running standard Debian, so `luci-app-5gmodem` (`openstick.sh`, `openstick-api.uc`, `gps.sh`) can manage the stick over USB RNDIS (`192.168.5.1`).
+This daemon replaces the closed-source server bundled in the AI OpenStick firmware distribution ([ai-openstick-firmware](https://github.com/rodyukov89/ai-openstick-firmware/releases), [aistick.ru](https://aistick.ru/), [`OpenStickSetup.exe`](https://firmware.aistick.ru/OpenStickSetup.exe)) on sticks running standard Debian, so `luci-app-5gmodem` (`openstick.sh`, `openstick-api.uc`, `gps.sh`) can manage the stick over USB RNDIS (`192.168.5.1`).
 
 In addition to keeping compatibility with the base AI OpenStick endpoints (`/api/login`, `/api/status`, `/api/radio`, `/api/sms*`, `/api/ussd`, `/api/network-mode`, `/api/usb-mode`), `openstick-bridge` implements:
 - **IPv4 + IPv6 IP Passthrough (Bridge) mode** (`net_mode.py`) while keeping stick management reachable at `192.168.5.1` and preserving internet access on the stick itself, plus automatic route re-apply after `usb0` link bounces;
