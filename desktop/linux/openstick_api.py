@@ -11,6 +11,7 @@ from luci_adapter import metrics
 from mm_outbox import live_owner, snapshot_owner, submit
 from modem import LOCATION, MESSAGING, MODEM
 from profile_bands import band_call, read_radio
+from radio_common import SENSOR_NAMES, lte_details
 from sms_common import fingerprint, owner_key
 from telemetry import number
 
@@ -59,7 +60,7 @@ def status(modem, radio):
     for key in ("imei", "imsi", "iccid", "phone", "firmware", "sim_state"):
         if row.get(key) and row[key] != "-":
             info[key] = row[key]
-    qmi = {}
+    qmi = lte_details(modem.get("lte"))
     for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "earfcn", "pci", "cid", "enbid", "tac", "bs_distance"):
         value = number(row.get(key + "_dec" if key in ("cid", "tac") else key))
         if value is not None:
@@ -77,8 +78,21 @@ def status(modem, radio):
     if "ip_type" not in bearer and connection:
         bearer["ip_type"] = {(True, False): "ipv4", (False, True): "ipv6", (True, True): "ipv4v6"}.get(
             (bool(connection.get("ipv4")), bool(connection.get("ipv6"))), "")
+    readings = {}
+    for pair in str(row.get("temps") or "").split():
+        key, _, raw = pair.partition("=")
+        if key in SENSOR_NAMES:
+            try:
+                value = float(raw)
+            except ValueError:
+                continue
+            if -50 <= value <= 150:
+                readings[key] = value
     temp = number(str(row.get("mtemp") or "").partition(" ")[0])
-    sensors = [] if temp is None else [dict(name="Modem", celsius=temp)]
+    if temp is not None and -50 <= temp <= 150:
+        readings.setdefault("modem", temp)
+    sensors = [dict(name=name, celsius=readings[key]) for key, name in SENSOR_NAMES.items()
+               if key in readings]
     return dict(modem=info, qmi=qmi, bearer=bearer, temperatures=sensors)
 
 

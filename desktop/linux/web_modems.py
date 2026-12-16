@@ -284,7 +284,7 @@ class WebModem:
             if re.fullmatch(r'[0-9]{1,20}', value):
                 link['seconds' if field == 'conn_time_sec' else field] = int(value)
         values = {k: row[k] for k in ('csq','rssi','rsrp','rsrq','sinr') if row.get(k)}
-        connected = row.get('registration') in ('1','5')
+        connected = row.get('data_connected', row.get('registration') in ('1','5'))
         return dict(id=p.key, transport='hilink', name=name, bus_path=p.bus, connection=link,
                     statistics_id='web:' + p.bus + ':' + p.vidpid, details=dict(usb_id=p.vidpid),
                     mode=row.get('mode'), operator=row.get('operator_name'),

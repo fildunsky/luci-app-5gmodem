@@ -10,6 +10,8 @@
 
 Hãy thêm kho theo [hướng dẫn cài đặt từ kho đã ký](README.md#installation), rồi cài hoặc nâng cấp bằng trình quản lý gói. Người dùng hiện tại chỉ cần thêm kho một lần và giữ nguyên tên gói Full hoặc Lite. Gói tiếng Việt là `luci-i18n-5gmodem-vi`.
 
+[Cài đặt bằng một lệnh qua SSH](README.md#one-command-installation-over-ssh) · [Gỡ và cài đặt lại](README.md#removal-and-reinstallation)
+
 > **Muốn lấy dữ liệu từ ứng dụng cho dịch vụ của riêng bạn?** Nhà thông minh,
 > màn hình ngoài, bảng điều khiển của người khác, một script tự viết — tất cả
 > đều ở một chỗ: [Telemetry: cách lấy các thông số](docs/telemetry.md).

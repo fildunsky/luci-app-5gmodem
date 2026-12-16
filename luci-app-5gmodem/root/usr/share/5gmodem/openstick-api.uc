@@ -10,22 +10,41 @@ function output(value) { printf('%J\n', value); }
 
 function addTemperatures(info, sensors) {
 	if (type(sensors) != 'array') return;
-	// AI OpenStick labels the two CPU clusters separately. The card has one CPU reading.
+	let names = { 'Modem': 'modem', 'Модем': 'modem', 'Графика': 'gpu', 'GPU': 'gpu',
+		'CPU cores 0-1': 'cpu0_1', 'CPU cores 2-3': 'cpu2_3', 'CPU': 'cpu',
+		'Camera': 'camera', 'PA': 'pa', 'PMIC': 'pmic', 'Battery': 'bat',
+		'Charger': 'charger', 'Board': 'board' };
 	let values = {};
 	for (let s in sensors) {
 		if (type(s) != 'object' || type(s.name) != 'string') continue;
 		let t = s.celsius;
 		if ((type(t) != 'int' && type(t) != 'double') || t < -50 || t > 150) continue;
-		let key;
-		if (s.name == 'Модем' || s.name == 'Modem') key = 'modem';
-		else if (s.name == 'Графика' || s.name == 'GPU') key = 'gpu';
-		else if (match(s.name, /^(Ядра|CPU cores) (0(-|–)1|2(-|–)3)$/)) key = 'cpu';
-		else continue;
+		let key = names[s.name];
+		if (!key && match(s.name, /^(Ядра|CPU cores) (0(-|–)1|2(-|–)3)$/)) key = 'cpu';
+		if (type(key) != 'string') continue;
 		if (values[key] == null || t > values[key]) values[key] = t;
 	}
 	if (values.modem == null) return;
 	info.mtemp = values.modem + ' &deg;C';
 	info.temps = join(' ', map(keys(values), key => key + '=' + values[key]));
+}
+
+function addRadioDetails(info, q) {
+	function valid(n, low, high) {
+		return (type(n) == 'int' || type(n) == 'double') && n >= low && n <= high;
+	}
+	if (valid(q.txpower, -60, 40)) info.txpower = sprintf('%g dBm', q.txpower);
+	if (valid(q.bandwidth, 1.4, 20) && index([1.4, 3, 5, 10, 15, 20], q.bandwidth) >= 0)
+		info.bandwidth = sprintf('%g MHz', q.bandwidth);
+	if (type(q.rx_chains) != 'array') return;
+	let ports = {};
+	for (let c in slice(q.rx_chains, 0, 4)) {
+		if (type(c) != 'object' || type(c.port) != 'int' || c.port < 1 || c.port > 4 ||
+		    ports[c.port] || !valid(c.rsrp, -156, -20)) continue;
+		let rssi = valid(c.rssi, -150, 0) && c.rssi < 0 ? sprintf('%g', c.rssi) : '';
+		ports[c.port] = sprintf('%d:%g::%s', c.port, c.rsrp, rssi);
+	}
+	if (length(ports)) info.antports = join(' ', map(sort(keys(ports)), k => ports[k]));
 }
 
 function bandNums(arr, prefix) {
@@ -146,6 +165,7 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 		let q = input?.qmi;
 		if (type(q) == 'object' && length(keys(q))) {
 			info.radio_metrics = true;
+			addRadioDetails(info, q);
 			if (q.rsrp != null) info.rsrp = '' + q.rsrp;
 			if (q.rsrq != null) info.rsrq = '' + q.rsrq;
 			if (q.sinr != null) info.sinr = '' + q.sinr;

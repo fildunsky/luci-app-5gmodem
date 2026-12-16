@@ -15,7 +15,7 @@ from threading import RLock
 from time import monotonic, sleep, time
 
 from web_net import ipv4, usb_socket
-from radio_common import csq_from_rssi, sim_fields
+from radio_common import SENSOR_NAMES, csq_from_rssi, lte_fields, sim_fields
 from uplink_health import uplinks
 import openstick_radio
 
@@ -98,9 +98,14 @@ class Panel:
 
 def thermal(rows):
     sensors = {}
+    names = {name: key for key, name in SENSOR_NAMES.items()}
+    names.update({"Модем": "modem", "Графика": "gpu"})
     for item in rows:
-        key = {"Модем": "modem", "Modem": "modem", "Графика": "gpu", "GPU": "gpu"}.get(item.get("name"))
-        if re.fullmatch(r"(Ядра|CPU cores) (0[-–]1|2[-–]3)", str(item.get("name"))):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name"))
+        key = names.get(name)
+        if not key and re.fullmatch(r"(Ядра|CPU cores) (0[-–]1|2[-–]3)", name):
             key = "cpu"
         t = item.get("celsius")
         if key and type(t) in (float, int) and -50 <= t <= 150:
@@ -143,6 +148,7 @@ def peer_radio(data):
     q = data.get("qmi")
     row = {}
     if isinstance(q, dict) and q:
+        row.update(lte_fields(q))
         row["radio_metrics"] = True
         for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "pci", "earfcn", "enbid", "bs_distance"):
             if type(q.get(key)) in (int, float) and -10000 <= q[key] <= 2**36:
@@ -292,8 +298,8 @@ class OpenStick:
             for key in ("rx", "tx"):
                 result[key] = f"{self.link[key]} B" if key in self.link else "-"
         if "modem" in self.sensors:
-            result["mtemp"] = str(self.sensors["modem"]) + " &deg;C"
-            result["temps"] = " ".join(f"{key}={value}" for key, value in self.sensors.items())
+            result["mtemp"] = f"{self.sensors['modem']:g} &deg;C"
+            result["temps"] = " ".join(f"{key}={value:g}" for key, value in self.sensors.items())
         if not self.panel.interface:
             result.update(protocol="qmi", iface_proto="qmi", iface="wwan0")
         metrics = self.radio.get('metrics', {})

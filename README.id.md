@@ -10,6 +10,8 @@ Aplikasi LuCI untuk modem 4G/5G di OpenWrt. Aplikasi ini menggabungkan [`3ginfo-
 
 Tambahkan repositori sesuai [petunjuk instalasi dari repositori bertanda tangan](README.md#installation), lalu pasang atau perbarui melalui pengelola paket. Pengguna lama cukup menambahkan repositori sekali dan tetap memakai nama paket Full atau Lite yang terpasang. Paket bahasa Indonesia adalah `luci-i18n-5gmodem-id`.
 
+[Instalasi dengan satu perintah melalui SSH](README.md#one-command-installation-over-ssh) · [Penghapusan dan instalasi ulang](README.md#removal-and-reinstallation)
+
 > **Ingin menarik data dari aplikasi ini ke layanan Anda sendiri?** Rumah pintar,
 > layar eksternal, dasbor milik orang lain, skrip buatan sendiri - semuanya ada
 > di satu tempat: [Telemetri: cara mengambil metrik](docs/telemetry.md).

@@ -10,6 +10,8 @@ OpenWrt 上的 4G/5G 调制解调器 LuCI 管理应用。它把 [`3ginfo-lite`](
 
 请按[签名软件源安装说明](README.md#installation)添加软件源，再使用软件包管理器安装或升级。已有用户只需添加一次软件源，并继续使用已安装的完整版或 Lite 包名。简体中文语言包为 `luci-i18n-5gmodem-zh-cn`。
 
+[通过 SSH 一键安装](README.md#one-command-installation-over-ssh) · [卸载与重新安装](README.md#removal-and-reinstallation)
+
 > **要用自己的服务从本应用取数据？** 智能家居、外接显示屏、第三方仪表盘、自写脚本，
 > 全部集中在一处说明：[遥测：如何获取指标](docs/telemetry.md)。
 > 其中有字段格式、使用方须遵守的规则，以及四种取数方式——文件、SSH、MQTT、HTTP。

@@ -319,6 +319,8 @@ function SIMdata(data) {
 	rows.push(_('SIM IMSI'), sdata.imsi || '-');
 	rows.push(_('SIM ICCID'), sdata.iccid || '-');
 	rows.push(_('Modem IMEI'), sdata.imei || '-');
+	if (sdata.phone && /^\+?\d{4,15}$/.test(sdata.phone))
+		rows.push('MSISDN', mutil.formatPhone(sdata.phone));
 	return ui.itemlist(E('span'), rows);
 }
 
@@ -1417,7 +1419,8 @@ function rebootModemPower() {
 		var d = {}; try { d = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
 		if (d.success === false) {
 			clearModemBusy(true);
-			ui.addNotification(null, E('p', _('No modem power GPIO on this board')), 'error');
+			ui.addNotification(null, E('p', d.error === 'USB power cycle failed'
+				? _('Failed to power-cycle the modem') : _('No modem power GPIO on this board')), 'error');
 			return;
 		}
 		if (ui.addTimeLimitedNotification)
@@ -1438,7 +1441,7 @@ function initPowerBtn() {
 		if (g) { _powerRebootMode = 'power'; b.style.display = ''; return; }
 		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out2) {
 			var m = ''; try { m = (JSON.parse(out2 || '{}').method) || ''; } catch (e) {}
-			if (m) { _powerRebootMode = 'usbpower'; b.style.display = ''; }
+			if (m) { _powerRebootMode = m === 'xhci-mtk' ? 'usbvbus' : 'usbpower'; b.style.display = ''; }
 		});
 	});
 }
@@ -1894,6 +1897,7 @@ function updateSimpleLine(json) {
 	var hasIp = !!(json.ipaddr && json.ipaddr !== '-');
 	var st, txt;
 	if (simProblem(reg))  { st = 'off';     txt = simProblem(reg); }
+	else if (regOk && json.data_connected === true) { st = 'on'; txt = _('Online'); }
 	else if (regOk && hasIp) { st = 'on';  txt = _('Internet is working'); }
 	else if (regOk)       { st = 'unknown'; txt = _('Registered on the network, connecting…'); }
 	else if (reg === '7') { st = 'unknown'; txt = _('SMS only — no data connection'); }
@@ -1938,7 +1942,7 @@ function doctorOk() {
 	var reg = String(j.registration || '');
 	var hasIp = !!(j.ipaddr && j.ipaddr !== '-');
 	if (j.no_at == '1' && (reg === '' || reg === '-')) { return hasIp; }
-	return (reg === '1' || reg === '5') && hasIp;
+	return (reg === '1' || reg === '5') && (hasIp || j.data_connected === true);
 }
 function doctorWait(secs) {
 	return new Promise(function(res) {
@@ -2119,7 +2123,11 @@ function applyMetrics(json) {
 						if (_ctExp === null || Math.abs(_ctCand - _ctExp) > 3) {
 							_connBase = { sec: _ctCand, at: Date.now() };
 						}
-						if (json.conn_time == '' || json.conn_time == '-' ||
+						if (json.data_connected === true && json.conn_time_sec == null) {
+							_connBase = null;
+							networkcard.paintConnection(E, view, '-', mutil.localizeBytes(json.rx), mutil.localizeBytes(json.tx));
+						}
+						else if (json.conn_time == '' || json.conn_time == '-' ||
 							(json.conn_time == null && json.conn_time_sec == null && !json.rx && !json.tx)) {
 							_connBase = null;
 						var _msg = connStageText(json);
@@ -2162,7 +2170,7 @@ function applyMetrics(json) {
 						updateSimIcon(_iconName, _simProb ? '' : _iconPlmn);
 						var _st = document.getElementById('simtip');
 						if (_st && !sameRender(_st, [ json.simslot, json.imsi,
-						                             json.iccid, json.imei ].join('|'))) {
+						                             json.iccid, json.imei, json.phone ].join('|'))) {
 							_st.innerHTML = '';
 							_st.appendChild(SIMdata(json));
 						}
@@ -2730,7 +2738,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40205, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40206, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

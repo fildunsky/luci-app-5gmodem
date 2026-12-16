@@ -346,7 +346,14 @@ class ModemManager:
                             apn = (bearer.get("Properties") or {}).get("apn")
                             if isinstance(apn, str) and apn:
                                 network["apn"] = apn
-                            seconds = bearer_seconds(bearer.get("Stats", {}))
+                            stats = bearer.get("Stats", {})
+                            # Some BAM-DMUX drivers keep both netdev counters at zero.
+                            # Use only the active bearer and never mix accounting periods.
+                            if not network.get("rx_bytes") and not network.get("tx_bytes"):
+                                rx, tx = stats.get("rx-bytes"), stats.get("tx-bytes")
+                                if type(rx) is int and type(tx) is int and min(rx, tx) >= 0:
+                                    network.update(rx_bytes=rx, tx_bytes=tx)
+                            seconds = bearer_seconds(stats)
                             if seconds is not None:
                                 network["seconds"] = seconds
                             item["connection"] = network

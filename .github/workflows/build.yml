@@ -136,6 +136,13 @@ jobs:
           tar -xzf packages/luci-app-5gmodem-24.10-opkg/usign-host.tar.gz -C host-usign
           export PATH="$PWD/host-apk/bin:$PWD/host-usign/bin:$PATH"
           .github/scripts/sign-feed.sh packages/luci-app-5gmodem-25.12-apk packages/luci-app-5gmodem-24.10-opkg signed
+      - name: Build installer and verify README checksums
+        run: |
+          set -eu
+          python3 .github/scripts/build-installer.py > signed/release/install.sh
+          sh -n signed/release/install.sh
+          (cd signed/release && sha256sum install.sh > install.sh.sha256)
+          cp signed/release/install.sh signed/release/install.sh.sha256 signed/feed/
       - name: Check signed artifact set
         run: |
           set -e
@@ -144,7 +151,7 @@ jobs:
           R=$(sed -n 's/^PKG_RELEASE:=//p' luci-app-5gmodem/Makefile)
           [ -n "$R" ] || { echo "::error::PKG_RELEASE not found in $TAG"; exit 1; }
           MISSING=0
-          for WANT in ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
+          for WANT in install.sh install.sh.sha256 ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
                       "luci-app-5gmodem_$V-r${R}_all.ipk" "luci-app-5gmodem-lite_$V-r${R}_all.ipk" \
                       "luci-i18n-5gmodem-zh-cn.apk" "luci-i18n-5gmodem-zh-cn.ipk" \
                       "luci-i18n-5gmodem-vi.apk" "luci-i18n-5gmodem-vi.ipk" \
@@ -245,7 +252,7 @@ jobs:
           [ -n "$R" ] || { echo "::error::PKG_RELEASE not found in $TAG"; exit 1; }
           NAMES=$(gh release view "$TAG" --json assets -q '.assets[].name')
           MISSING=0
-          for WANT in ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
+          for WANT in install.sh install.sh.sha256 ipk-sha256sums ipk-sha256sums.sig "luci-app-5gmodem-$V-r$R.apk" "luci-app-5gmodem-lite-$V-r$R.apk" \
                       "luci-app-5gmodem_$V-r${R}_all.ipk" "luci-app-5gmodem-lite_$V-r${R}_all.ipk" \
                       "luci-i18n-5gmodem-zh-cn.apk" "luci-i18n-5gmodem-zh-cn.ipk" \
                       "luci-i18n-5gmodem-vi.apk" "luci-i18n-5gmodem-vi.ipk" \

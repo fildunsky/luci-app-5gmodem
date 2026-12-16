@@ -169,10 +169,17 @@ setup_one_modem() {
 	if [ -n "$_ex" ]; then
 		uci -q set "$CFG.$SEC.network=$_ex"
 		[ "$(active_path)" = "$P" ] && uci -q set "$CFG.@5gmodem[0].network=$_ex"
-		_fp_was="$(uci -q get "network.$_ex.proto")|$(uci -q get "network.$_ex.device")|$(uci -q get "network.$_ex.devpath")"
+		local rebound=0 oldproto
+		oldproto=$(uci -q get "network.$_ex.proto")
+		if [ "$oldproto" = fibocom ] && iface_user_off "$_ex"; then
+			uci -q commit "$CFG"
+			return 0
+		fi
+		fibocom_needs_rebind "$_ex" "$P" "$oldproto" && rebound=1
+		_fp_was="$oldproto|$(uci -q get "network.$_ex.device")|$(uci -q get "network.$_ex.devpath")"
 		uci -q delete "network.$_ex.auto" 2>/dev/null
 		uci -q delete "network.$_ex.modem_swapped" 2>/dev/null
-		stamp_iface_owner "$_ex" "$P"
+		stamp_iface_owner "$_ex" "$P" || return 1
 		follow_iface_device "$_ex" "$P"
 		fix_iface_proto "$_ex"
 		_pr=$(uci -q get "network.$_ex.proto")
@@ -191,11 +198,15 @@ setup_one_modem() {
 		uci -q commit "$CFG"
 		"$RES/ensureports.sh" >/dev/null 2>&1
 		_fp_now="$(uci -q get "network.$_ex.proto")|$(uci -q get "network.$_ex.device")|$(uci -q get "network.$_ex.devpath")"
-		if [ "$_fp_was" != "$_fp_now" ] \
-		   || ! ubus -S call "network.interface.$_ex" status >/dev/null 2>&1; then
-			ubus call network reload >/dev/null 2>&1
+		if [ "$rebound" = 1 ]; then
+			fibocom_apply_rebind "$_ex" || return 1
+		else
+			if [ "$_fp_was" != "$_fp_now" ] \
+			   || ! ubus -S call "network.interface.$_ex" status >/dev/null 2>&1; then
+				ubus call network reload >/dev/null 2>&1
+			fi
+			iface_up_or_dialing "$_ex" || ifup "$_ex" >/dev/null 2>&1
 		fi
-		iface_up_or_dialing "$_ex" || ifup "$_ex" >/dev/null 2>&1
 		logger -t 5gmodem "autosetup: $P -> adopted existing $_ex"
 		( "$RES/modemswitch.sh" autoapn "$_ex" ) >/dev/null 2>&1 </dev/null 8>&- 9>&- &
 		return 0

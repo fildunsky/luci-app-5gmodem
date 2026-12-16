@@ -16,6 +16,24 @@ Older in-app updaters can find the new packages under their usual names. The old
 
 Installation and upgrades add the bundled public key and register the signed 5gmodem feed with the system package manager. On opkg, automatic feed registration requires signature checking to be enabled. Existing repository entries are preserved.
 
+### One-command installation over SSH
+
+On standard OpenWrt 25.12 (APK) or 24.10 (OPKG), run **one** line as root. For stock PhotonicatWrt, use the [Photonicat 2 instructions](#photonicat-2--photonicatwrt-26100-apk). The commands check the installer’s SHA-256 before running it.
+
+**Full**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" full)
+```
+
+**Lite**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" lite)
+```
+
+The installer uses the signed package feed. It refuses to switch editions. Without the final `full` or `lite` argument it keeps the installed edition and defaults to Full on a new router. If OPKG signature checking is off, the installer enables it only for this operation. If the checksum fails, get a fresh command from this README or use the manual instructions below.
+
 ### APK · OpenWrt 25.12
 
 On a Photonicat 2 running stock PhotonicatWrt 26.10.0 with APK, use the [Photonicat 2 installer](#photonicat-2--photonicatwrt-26100-apk) below.
@@ -101,6 +119,37 @@ If opkg signature verification is disabled, the installer verifies signatures us
 Once the feed is connected, use the in-app updater or your package manager. The feed also supplies the available `luci-i18n-5gmodem-*` translation packages. For offline installation, use a local copy of the signed feed and import the same verified public key. The release also includes a signed `ipk-sha256sums` manifest for verifying individual IPK files before installation.
 
 Full includes ModemManager and the QMI/MBIM packages. Lite is for devices with limited storage and uses the modem’s AT port for metrics, SMS and band control. Keep Full on routers that depend on its connection packages.
+
+### Removal and reinstallation
+
+For a routine update, run the installation command for the same edition. **Before removal, test an independent way back in**, such as a wired LAN connection. Both editions supply the `fibocom`, `qmiraw` and `mbimp` netifd handlers. A modem using one of these may fail to reconnect after removal, even with its network configuration intact.
+
+1. Back up `/etc/config/5gmodem`, `/etc/config/network`, `/etc/config/firewall` and the existing directories `/etc/5gmodem/` and `/etc/5gmodem-private/` off the router. Include any custom data paths. Keep the backup private and check that you can read it.
+2. Preview the transaction with `apk del --simulate luci-app-5gmodem` or `opkg --noaction remove luci-app-5gmodem`. For Lite, use `luci-app-5gmodem-lite`. Stop if the plan includes packages required for connectivity. Avoid forced removal or dependency cleanup.
+3. Run only the matching command below.
+
+| OpenWrt | Full | Lite |
+|---|---|---|
+| 25.12 | `apk del luci-app-5gmodem` | `apk del luci-app-5gmodem-lite` |
+| 24.10 | `opkg remove luci-app-5gmodem` | `opkg remove luci-app-5gmodem-lite` |
+
+The package manager can leave network interfaces, firewall zone memberships, keys and feed entries in place. These read-only commands show what remains.
+
+```sh
+uci -q show network | grep -E '\.(proto|modem_path)='
+uci -q show firewall | grep -E '\.(name|network)='
+if command -v apk >/dev/null; then
+  grep -hF 'fildunsky.github.io/luci-app-5gmodem/apk' /etc/apk/repositories /etc/apk/repositories.d/*.list 2>/dev/null
+  sha256sum /etc/apk/keys/5gmodem.pem
+else
+  grep -hF 'fildunsky.github.io/luci-app-5gmodem/opkg' /etc/opkg.conf /etc/opkg/*.conf 2>/dev/null
+  sha256sum "/etc/opkg/keys/$(usign -F -p /etc/5gmodem/feed-usign.pub)"
+fi
+```
+
+Match interface names to the firewall zones and compare the key digest with `key_sha256` in the matching manual instructions. A temporary OPKG feed leaves no new entry.
+
+To reinstall, run the installation command for the same edition. Check the saved settings and restore only missing changes from your backup. Check modem connectivity before disconnecting LAN.
 
 > **Pulling data out of the app from your own service?** Smart home, an
 > external display, someone else's dashboard, a hand-written script - it is all

@@ -914,8 +914,18 @@ if [ "$1" = "jsonrefresh" ]; then
 	if [ -n "$_BJ_INNER" ]; then _BJ_REFRESH=1; else _BJ_FORCE=1; fi
 	set -- json
 fi
-if [ "$1" = "json" ] && [ -z "$_BJ_REFRESH" ]; then
+if [ "$1" = "json" ]; then
 	_BJAM=$(active_modem)
+	# The bridge already caches status per USB device, gateway and login.
+	# A missing lease, a busy request or a login in progress says nothing
+	# about band support. Never reuse the five-minute AT cache here.
+	if [ -d "/sys/bus/usb/devices/$_BJAM" ] &&
+	   ( . /usr/share/5gmodem/lib.sh; openstick_netdev "/sys/bus/usb/devices/$_BJAM" >/dev/null ); then
+		/usr/share/5gmodem/openstick.sh "$_BJAM" bands || echo '{"pending":1}'
+		exit 0
+	fi
+fi
+if [ "$1" = "json" ] && [ -z "$_BJ_REFRESH" ]; then
 	_BJF="/tmp/5gmodem/bands_$_BJAM"
 	_BJT=$(cat "$_BJF.t" 2>/dev/null)
 	case "$_BJT" in ''|*[!0-9]*) _BJT="" ;; esac
@@ -1052,8 +1062,6 @@ if [ -n "$_bs_am" ] &&
    ( . /usr/share/5gmodem/lib.sh; openstick_netdev "/sys/bus/usb/devices/$_bs_am" >/dev/null ); then
 	_bs_openstick=/usr/share/5gmodem/openstick.sh
 	case "$1" in
-		json|jsonrefresh)
-			"$_bs_openstick" "$_bs_am" bands || echo '{"modes":[],"supported":[],"enabled":[],"nobandctl":1}' ;;
 		getmode)
 			"$_bs_openstick" "$_bs_am" bands | jsonfilter -e '@.currentmode' ;;
 		getsupportedmodes)

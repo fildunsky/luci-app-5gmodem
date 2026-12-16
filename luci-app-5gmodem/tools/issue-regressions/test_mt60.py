@@ -25,7 +25,11 @@ class Mt60(unittest.TestCase):
             source = (SHARE / 'hilink.sh').read_text().replace('RES=/usr/share/5gmodem', f'RES={base}', 1)
             source = source.replace('case "$1" in\n\tmsmweb)', 'metrics_json() { echo generic; }\n\n'
                                     'case "$1" in\n\tmsmweb)', 1)
-            env = dict(os.environ, PATH=f'{base}:{os.environ["PATH"]}')
+            # The full set of web handlers can exceed the kernel limit for
+            # a single argument to ash -c. Load the fixture from disk.
+            script = base / 'hilink.sh'
+            script.write_text(source)
+            env = dict(os.environ, PATH=f'{base}:{os.environ["PATH"]}', SCRIPT=str(script))
             for path, native, available, output, status in (
                 ('mt60', '1', '1', '{"modem":"OLAX MT60","mode":"LTE-A B3"}', 0),
                 ('mt60', '1', '0', '', 1),
@@ -33,7 +37,7 @@ class Mt60(unittest.TestCase):
                 ('1-2', '1', '1', 'generic', 0),
             ):
                 with self.subTest(path=path, native=native, available=available):
-                    result = shell(f'set -- json {path}\n' + source,
+                    result = shell(f'set -- json {path}\n. "$SCRIPT"',
                                    dict(env, NATIVE=native, AVAILABLE=available))
                     self.assertEqual(result.returncode, status, result.stderr)
                     self.assertEqual(result.stdout.strip(), output)

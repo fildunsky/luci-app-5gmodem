@@ -406,6 +406,13 @@ the copied directory, replacing `usb0` with that interface. The service
 account needs permission to bind to the interface and port and perform
 the requested ModemManager operations.
 
+On an image with its own modem service and Web panel, check which processes
+own the radio and TCP port 80 before starting the bridge. Only one dialer
+should manage the modem. Verify that the cellular connection works through
+ModemManager first. If NetworkManager manages the link, enable autoconnect
+on its cellular profile so it can reconnect after a mode or band change.
+Check the USB link and DHCP again after a reboot.
+
 ```sh
 mmcli -L
 ip -4 addr show dev usb0
@@ -438,6 +445,18 @@ The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
 the selected hardware and ModemManager capabilities. Multiple local MM
 modems prevent automatic selection. The API uses separate cookies and CSRF
 tokens. A Web password change closes both kinds of session.
+
+On supported LTE devices, `/api/status` includes `qmi.rx_chains` with
+one-based receiver numbers, RSRP and optional RSSI in dBm. The API reports
+`qmi.txpower` in dBm during transmission and `qmi.bandwidth` in MHz when the
+modem provides those measurements. The `temperatures` list names each sensor
+and gives its reading in degrees Celsius. An integrated modem can report
+the board's thermal zones separately from its own sensor.
+
+The router reads supported and active bands from the same status response.
+When changing LTE or 3G bands, it preserves the other selection and reads
+the result back. If the bridge is busy or is still signing in, the next
+page poll retries the read.
 
 ### Run directly on Debian AI OpenStick
 

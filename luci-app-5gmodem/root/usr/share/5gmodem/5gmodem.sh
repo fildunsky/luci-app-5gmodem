@@ -2529,7 +2529,12 @@ if [ "$(uci -q get "5gmodem.$_hl_sec.kind")" = "hilink" ] && [ -n "$DEVICE" ]; t
 fi
 
 IFPROTO=$(uci -q get "network.$SEC.proto")
-[ -n "$IFPROTO" ] && PROTO="$IFPROTO"
+if [ -n "$IFPROTO" ]; then
+	PROTO="$IFPROTO"
+elif [ -n "$_POLL_AM" ] && [ -d "/sys/bus/usb/devices/$_POLL_AM" ]; then
+	_usb_proto=$(usb_data_proto "$_POLL_AM")
+	[ -z "$_usb_proto" ] || PROTO="$_usb_proto"
+fi
 
 VISITED_COPS="$COPS"
 HOME_MCC=""; HOME_MNC=""; HOME_OP=""

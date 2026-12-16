@@ -54,7 +54,7 @@ function withFlag(ip, cc) {
 }
 
 return baseclass.extend({
-	API: 40205,
+	API: 40206,
 	init: function() {
 		if (_inited) { return _inited; }
 		_inited = L.resolveDefault(uci.load('5gmodem')).then(function() {

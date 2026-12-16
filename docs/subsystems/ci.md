@@ -113,6 +113,20 @@ Until publication, `releases/latest` still identifies the previous release.
 
 When the build fails, the job prints the compile log of the first failing package: the top-level `Error 2` says nothing.
 
+## SSH installer
+
+The release job publishes the same `install.sh` and `install.sh.sha256` on Pages and
+in the release. The BusyBox script embeds the package's public keys and
+`feed-key.sh`. The two SSH commands in each of the English and Russian READMEs
+pin the SHA-256 of the entire script before execution.
+
+After changing a key, the feed helper, the generator or `install.sh.in`, run
+`python3 .github/scripts/build-installer.py --update-readmes` and review the
+digest changes. Run `python3 .github/scripts/build-installer.py > /tmp/install.sh`
+to reproduce the asset. A stale README pin stops the build. While Pages still
+serves an older installer, use the manual instructions or the commands from the
+last published tag.
+
 ## Cached SDK experiment (`build-cached.yml`)
 
 The manual build unpacks the verified SDK on the runner. It caches

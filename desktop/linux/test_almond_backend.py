@@ -119,6 +119,32 @@ LTE Info Neighboring GERAN:
         self.assertEqual(connection["ipv4"], "192.0.2.1")
         self.assertEqual(connection["seconds"], 120)
 
+    def test_active_bearer_bytes_only_when_both_driver_counters_are_empty(self):
+        manager = ModemManager()
+        active = "/org/freedesktop/ModemManager1/Bearer/1"
+        stale = "/org/freedesktop/ModemManager1/Bearer/0"
+        objects = {
+            MODEM_PATH: {MODEM: {"State": 11, "Bearers": [stale, active]}},
+            stale: {BEARER: {"Connected": False, "Interface": "wwan0",
+                             "Stats": {"rx-bytes": 999, "tx-bytes": 999}}},
+            active: {BEARER: {"Connected": True, "Interface": "wwan0"}},
+        }
+        cases = [
+            ((0, 0), (120, 45), (120, 45)),
+            ((10, 0), (120, 45), (10, 0)),
+            ((0, 9), (120, 45), (0, 9)),
+            ((0, 0), (120, None), (0, 0)),
+            ((0, 0), (-1, 45), (0, 0)),
+        ]
+        for driver, stats, expected in cases:
+            objects[active][BEARER]["Stats"] = {"rx-bytes": stats[0], "tx-bytes": stats[1],
+                                                "total-rx-bytes": 9999, "total-tx-bytes": 9999}
+            network = dict(interface="wwan0", rx_bytes=driver[0], tx_bytes=driver[1])
+            with self.subTest(driver=driver, stats=stats), patch.object(manager, "objects", return_value=objects), \
+                    patch("modem.usb_device", return_value=True), patch("modem.interface_network", return_value=network):
+                link = manager.read()[0]["connection"]
+                self.assertEqual((link["rx_bytes"], link["tx_bytes"]), expected)
+
     @patch('modem.time', return_value=1000)
     def test_mm_time_between_samples_and_after_reconnect(self, now):
         from modem import bearer_seconds

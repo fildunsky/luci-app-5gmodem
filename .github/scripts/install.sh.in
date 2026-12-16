@@ -1,0 +1,115 @@
+#!/bin/sh
+# Generated from the package's public keys and feed-key.sh.
+set -eu
+
+fail() { echo "5gmodem: $*" >&2; exit 1; }
+
+[ "$#" -le 1 ] || fail 'Usage: sh install.sh [full|lite]'
+case "${1-}" in
+	'') requested='' ;;
+	full) requested=luci-app-5gmodem ;;
+	lite) requested=luci-app-5gmodem-lite ;;
+	*) fail 'Usage: sh install.sh [full|lite]' ;;
+esac
+[ "$(id -u)" = 0 ] || fail 'Run as root'
+[ -r /etc/openwrt_release ] || fail 'OpenWrt release information missing'
+. /etc/openwrt_release
+case "${DISTRIB_ID-}:${DISTRIB_RELEASE-}" in
+	OpenWrt:25.12|OpenWrt:25.12.*) pm=apk ;;
+	OpenWrt:24.10|OpenWrt:24.10.*) pm=opkg ;;
+	*) fail 'Use the firmware-specific instructions in the README' ;;
+esac
+command -v "$pm" >/dev/null || fail "Missing $pm"
+if [ "$pm" = opkg ]; then
+	command -v apk >/dev/null && fail 'Ambiguous package managers'
+	for tool in usign opkg-key; do
+		command -v "$tool" >/dev/null || fail "Missing $tool"
+	done
+	[ -r /etc/opkg.conf ] || fail 'Missing /etc/opkg.conf'
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+if [ "$pm" = apk ]; then
+	apk info --no-network > "$work/installed"
+else
+	opkg list-installed > "$work/installed"
+fi
+pkg=
+for name in luci-app-5gmodem luci-app-5gmodem-lite; do
+	if grep -Eq "^$name([[:space:]]|$)" "$work/installed"; then
+		[ -z "$pkg" ] || fail 'Both editions are installed. Check the package database.'
+		pkg=$name
+	fi
+done
+if [ -n "$pkg" ] && [ -n "$requested" ] && [ "$requested" != "$pkg" ]; then
+	fail "$pkg is installed. Back up your settings and follow the README to switch editions."
+fi
+[ -n "$pkg" ] || pkg=${requested:-luci-app-5gmodem}
+echo "Installing $pkg via $pm"
+
+feed=@FEED@
+mkdir "$work/keys"
+@KEYS@
+(
+@FEED_KEY@
+) || fail 'Cannot register the signed feed. Check the existing key and repository files.'
+
+# feed-key.sh preserves custom configurations. Refuse a conflicting name or
+# a tagged-only APK repository instead of silently using an unrelated source.
+if [ "$pm" = apk ]; then
+	for file in /etc/apk/repositories /etc/apk/repositories.d/*.list; do
+		[ -f "$file" ] || continue
+		if awk -v url="$feed/apk" '
+			{ sub(/\/$/, "", $1) }
+			$1 == url || $1 == url "/packages.adb" { found=1 }
+			END { exit !found }
+		' "$file"; then
+			apk update
+			# "add --upgrade" can report success for an installed package
+			# even when APK skipped a broken index.
+			apk policy "$pkg" | awk -v url="$feed/apk" '
+				$1 == url || $1 == url "/packages.adb" { found=1 }
+				END { exit !found }
+			' || fail "No $pkg in the signed APK index"
+			apk add --upgrade "$pkg"
+			exit 0
+		fi
+	done
+	fail 'No active 5gmodem APK feed. Check the repository files.'
+fi
+
+config=/etc/opkg.conf
+set -- "$config"
+for file in /etc/opkg/*.conf; do
+	[ ! -f "$file" ] || set -- "$@" "$file"
+done
+source_name=$(awk -v url="$feed/opkg" '
+	$1 == "src" || $1 == "src/gz" {
+		sub(/\/$/, "", $3)
+		if ($2 == "5gmodem" && $3 != url) exit 1
+		if ($3 == url) print $2
+	}
+' "$@") || fail 'Conflicting opkg feed named 5gmodem'
+case "$source_name" in *[!A-Za-z0-9._-]*|.|..) fail 'Check the opkg feed names' ;; esac
+# opkg also loads /etc/opkg/*.conf with -f. Change only a temporary copy
+# of the main file if signature verification or the source is missing.
+if [ -z "$source_name" ] || ! grep -Eq '^[[:space:]]*option[[:space:]]+check_signature([[:space:]]*(#.*)?)?$' "$config"; then
+	config="$work/opkg.conf"
+	awk '$1 != "option" || $2 != "check_signature"' /etc/opkg.conf > "$config"
+	printf '\noption check_signature\n' >> "$config"
+	if [ -z "$source_name" ]; then
+		source_name=5gmodem
+		printf 'src/gz 5gmodem %s/opkg\n' "$feed" >> "$config"
+	fi
+fi
+opkg -f "$config" update
+# On 24.10 a bad signature can discard the list but still return success.
+lists=$(awk '$1 == "lists_dir" { dir=$3 } END { print dir ? dir : "/usr/lib/opkg/lists" }' "$@")
+index="$lists/$source_name"
+[ -s "$index" ] && [ -s "$index.sig" ] || fail 'Missing signed 5gmodem index'
+zcat "$index" > "$work/Packages" 2>/dev/null || cp "$index" "$work/Packages"
+usign -V -p "$work/keys/5gmodem.pub" -m "$work/Packages" -x "$index.sig"
+grep -Fxq "Package: $pkg" "$work/Packages" || fail "No $pkg in the signed opkg index"
+opkg -f "$config" install "$pkg"

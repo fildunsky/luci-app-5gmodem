@@ -189,6 +189,42 @@ set_bands "$1" "$2"
 
 
 class OpenStickApplyResult(unittest.TestCase):
+    def test_login_or_busy_bridge_does_not_cache_missing_controls(self):
+        source = (SHARE / 'bands.sh').read_text()
+        block = source[source.index('if [ "$1" = "mgmtjson" ];'):source.index('_sa_resfile() {')]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / '1-1.2').mkdir()
+            (root / 'lib.sh').write_text('openstick_netdev() { test "$1" = "$PWD/1-1.2"; }\n')
+            bridge = root / 'openstick.sh'
+            bridge.write_text("""#!/bin/sh
+test "$1/$2" = "1-1.2/bands" && test -f ready || exit 1
+echo '{"currentmode":"1","enabled":[3,7],"enabled3g":[1,8]}'
+""")
+            bridge.chmod(0o755)
+            bands = root / 'bands.sh'
+            bands.write_text("""#!/bin/sh
+active_modem() { echo 1-1.2; }
+uci() { :; }
+""" + block.replace('/usr/share/5gmodem', d).replace('/sys/bus/usb/devices', d)
+                         .replace('/tmp/5gmodem', d))
+            bands.chmod(0o755)
+
+            def read(action):
+                return json.loads(subprocess.check_output([str(bands), action], cwd=d, timeout=5))
+
+            self.assertEqual(read('mgmtjson')['bands'], {'pending': 1})
+            self.assertFalse((root / 'bands_1-1.2').exists())
+            # A pre-upgrade negative entry must not mask a newly authenticated bridge.
+            for suffix, value in [('', '{"nobandctl":1}'), ('.t', Path('/proc/uptime').read_text().split('.')[0]),
+                                  ('.m', ''), ('.p', '')]:
+                (root / ('bands_1-1.2' + suffix)).write_text(value)
+            (root / 'ready').touch()
+            self.assertEqual(read('mgmtjson')['bands']['enabled'], [3, 7])
+            self.assertEqual(read('jsonrefresh')['enabled3g'], [1, 8])
+            (root / 'ready').unlink()
+            self.assertEqual(read('json'), {'pending': 1})
+
     def test_combined_mode_and_bands_report(self):
         source = (SHARE / 'bands.sh').read_text()
         block = source[source.index('_sa_resfile() {'):source.index('if [ "$_bs_am" = mt60 ]')]

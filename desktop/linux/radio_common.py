@@ -6,6 +6,56 @@ from pathlib import Path
 RES = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
 BANDS = [tuple(map(int, row.split())) for row in (RES / "lte-earfcn.tsv").read_text().splitlines()]
 
+SENSOR_NAMES = {
+    'modem': 'Modem', 'cpu0_1': 'CPU cores 0-1', 'cpu2_3': 'CPU cores 2-3',
+    'cpu': 'CPU', 'gpu': 'GPU', 'camera': 'Camera', 'pa': 'PA', 'pmic': 'PMIC',
+    'bat': 'Battery', 'charger': 'Charger', 'board': 'Board',
+}
+
+
+def lte_details(source):
+    """Only numeric optional LTE measurements may cross the USB bridge."""
+    out = {}
+    if not isinstance(source, dict):
+        return out
+    power = source.get('txpower')
+    if type(power) in (float, int) and -60 <= power <= 40:
+        out['txpower'] = power
+    width = source.get('bandwidth')
+    if type(width) in (float, int) and width in (1.4, 3, 5, 10, 15, 20):
+        out['bandwidth'] = width
+    ports = {}
+    chains = source.get('rx_chains')
+    for chain in chains[:4] if isinstance(chains, list) else ():
+        if not isinstance(chain, dict):
+            continue
+        port, level = chain.get('port'), chain.get('rsrp')
+        if (type(port) != int or not 1 <= port <= 4 or port in ports or
+                type(level) not in (int, float) or not -156 <= level <= -20):
+            continue
+        ports[port] = dict(port=port, rsrp=level)
+        rssi = chain.get('rssi')
+        if type(rssi) in (int, float) and -150 <= rssi < 0:
+            ports[port]['rssi'] = rssi
+    if ports:
+        out['rx_chains'] = [ports[k] for k in sorted(ports)]
+    return out
+
+
+def lte_fields(source):
+    """Convert per-receiver readings into the existing LuCI column format."""
+    data = lte_details(source)
+    row = {}
+    if 'bandwidth' in data:
+        row['bandwidth'] = f"{data['bandwidth']:g} MHz"
+    if 'txpower' in data:
+        row['txpower'] = f"{data['txpower']:g} dBm"
+    if 'rx_chains' in data:
+        row['antports'] = ' '.join(f"{r['port']}:{r['rsrp']:g}::" +
+                                   (f"{r['rssi']:g}" if 'rssi' in r else '') for r in data['rx_chains'])
+    return row
+
+
 def band(channel):
     return next((f"B{index}" for low, high, index in BANDS
                  if channel is not None and low <= channel <= high), None)

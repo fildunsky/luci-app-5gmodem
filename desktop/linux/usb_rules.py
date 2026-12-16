@@ -1,4 +1,6 @@
 """Generate optional udev rules from literal, per-device USB layouts."""
+from __future__ import annotations
+
 from argparse import ArgumentParser
 from dataclasses import dataclass
 from pathlib import Path

@@ -482,46 +482,6 @@ if [ -n "$NR_D" ]; then
 	NR_ICCID="$NR_D"
 fi
 
-PV=$(cat /sys/kernel/debug/usb/devices 2>/dev/null)
-PVCAX=$(echo $PV | awk -F"Vendor=8087 ProdID=07f9" '{print $2}')
-PVCA=$(echo "$PVCAX" | cut -c-2453)
-PVCBX=$(echo $PV | awk -F"Vendor=8087 ProdID=095a" '{print $2}')
-PVCB=$(echo "$PVCBX" | cut -c-2453)
-
-if [ -n "$PVCA" ]; then
-	case $PVCA in
-	*"Driver=qmi_wwan"*)
-		PROTO="qmi"
-    	;;
-	*"Driver=cdc_ncm"*)
-		PROTO="ncm"
-	;;
-	*"Driver=cdc_mbim"*)
-		PROTO="mbim"
-	;;
-	*"Driver=cdc_ether"*)
-		PROTO="ecm"
-	;;
-	esac
-fi
-
-if [ -n "$PVCB" ]; then
-	case $PVCB in
-	*"Driver=qmi_wwan"*)
-		PROTO="qmi"
-	;;
-	*"Driver=cdc_ncm"*)
-		PROTO="ncm"
-	;;
-	*"Driver=cdc_mbim"*)
-		PROTO="mbim"
-	;;
-	*"Driver=cdc_ether"*)
-		PROTO="ecm"
-	;;
-	esac
-fi
-
 _XN=$(printf '%s' "$_XMCI_RAW" | tr -d '\r' | awk -F, '
 	function hex2dec(h,   i, c, n) {
 		gsub(/^0[xX]/, "", h); h = toupper(h); n = 0

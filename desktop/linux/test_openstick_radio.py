@@ -9,11 +9,75 @@ from qmi_bands import manage, selection, tlv, decode
 from openstick_loc import position, Receiver
 from openstick_radio import command
 from openstick import OpenStick, PATH
+from profile_probes import ProfileProbes, proxy_band, proxy_receivers
 from web_peer import Combined, BIN
 from test_web import FakePanel
 
 
 class RadioTests(unittest.TestCase):
+    @patch('profile_probes.proxy_nas')
+    def test_proxy_reads_only_tuned_chains_and_active_tx(self, nas):
+        nas.return_value = """RX Chain 0:
+    Radio tuned: 'yes'
+    Power: '-63.5 dBm'
+    ECIO: '9.0 dB'
+    RSRP: '91.4 dBm'
+RX Chain 1:
+    Radio tuned: 'no'
+    RSRP: '-86.0 dBm'
+RX Chain 2:
+    Radio tuned: 'yes'
+    RSRP: '-102.0 dBm'
+RX Chain 3:
+    Radio tuned: 'yes'
+    RSRP: '-214748364.8 dBm'
+TX:
+    In traffic: 'yes'
+    Power: '0.0 dBm'
+"""
+        result = proxy_receivers('wwan0qmi0')
+        nas.assert_called_once_with('wwan0qmi0', '--nas-get-tx-rx-info=lte')
+        self.assertEqual(result, dict(txpower=0, rx_chains=[dict(port=1, rsrp=-91.4, rssi=-63.5),
+                                                         dict(port=3, rsrp=-102)]))
+        nas.return_value = "TX:\n    In traffic: 'no'\n    Power: '14.2 dBm'"
+        self.assertEqual(proxy_receivers('wwan0qmi0'), {})
+        nas.return_value = None
+        self.assertEqual(proxy_receivers('wwan0qmi0'), {})
+
+    @patch('profile_probes.proxy_nas')
+    def test_bandwidth_from_same_lte_report(self, nas):
+        nas.return_value = ("Active Band Class: 'eutran-1'\nBandwidth:\n"
+                            " Radio Interface: 'umts'\n Bandwidth: 'wcdma-5'\n"
+                            " Radio Interface: 'lte'\n Bandwidth: '1-4'\n")
+        extra = {}
+        self.assertEqual(proxy_band('wwan0qmi0', extra), 'B1')
+        self.assertEqual(extra, {'bandwidth': 1.4})
+        nas.return_value += " Radio Interface: 'lte'\n Bandwidth: '15'\n"
+        extra.clear()
+        proxy_band('wwan0qmi0', extra)
+        self.assertEqual(extra, {})
+
+    @patch('profile_probes.proxy_receivers', return_value={'txpower': 12})
+    def test_proxy_results_stay_with_their_own_cell(self, query):
+        probes = ProfileProbes()
+        self.addCleanup(probes.close)
+        item = dict(id='mm:test', details=dict(profile='soc/05c68916'), state='connected',
+                    transport='mm', mode='4G', control='qmi', primary_port='wwan0qmi0',
+                    ports=['wwan0qmi0'], serving_cell={'id': 100})
+        probes.fill_receivers(dict(item, ports=[]))
+        self.assertIsNone(probes.rx_job)
+        probes.fill_receivers(item)
+        probes.rx_job[2].result(timeout=2)
+        item['serving_cell']['id'] = 101
+        probes.fill_receivers(item)
+        self.assertNotIn('lte', item)
+        probes.rx_job[2].result(timeout=2)
+        probes.fill_receivers(item)
+        self.assertEqual(item['lte'], {'txpower': 12})
+        probes.fill_receivers(None)
+        self.assertIsNone(probes.rx_sample)
+        self.assertEqual(query.call_count, 2)
+
     def test_sim_brand_uses_home_prefix_only(self):
         self.assertEqual(sim_brand('25062' + '0' * 10, '25020'), ('25062', 'T-Mobile'))
         self.assertEqual(sim_brand(None, '25062'), ('25062', 'T-Mobile'))

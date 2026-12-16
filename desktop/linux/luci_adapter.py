@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from features import (DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url,
                       uplink_label, uplink_visible, ussd_3g_default)
-from radio_common import RES, sim_fields
+from radio_common import RES, lte_fields, sim_fields
 from profile_bands import band_call, shared_view
 from profile_catalog import capabilities as profile_capabilities, key_for, usb_layout
 from diagnostics import diagnostic
@@ -88,6 +88,7 @@ def metrics(modem, at):
     conn = modem.get("connection", {})
     android = modem.get("transport") == "adb"
     row = dict(modem.get("luci", {}))
+    row.update(lte_fields(modem.get("lte")))
     row.update({k: str(v) for k, v in modem["metrics"]["values"].items() if v is not None})
     row.update(path=path, modem=modem["name"], backend="android" if android else protocol(modem),
                protocol=protocol(modem), iface_proto="ADB" if android else protocol(modem),

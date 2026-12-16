@@ -30,6 +30,18 @@ def model_alias(name, key=None):
     """Use exactly the same normalisation as listmodems and 5gmodem.sh."""
     if not name and not key:
         return None
+    # Some built-in QMI modems report the literal model "0". As on OpenWrt,
+    # the board identifies the integrated modem, never a USB or PCI device.
+    if key and key.startswith('soc/') and (not name or name.strip() == '0'):
+        for source in ('/proc/device-tree/model', '/sys/firmware/devicetree/base/model',
+                       '/sys/devices/soc0/machine'):
+            try:
+                board = Path(source).read_text().partition('\0')[0].strip()
+            except (OSError, UnicodeError):
+                continue
+            if board and board != '0' and board.isprintable():
+                name = board
+                break
     try:
         # USB product strings are data, never part of the shell program.
         reply = run(['/bin/sh', '-c', _model_rules() + '\n_catalog_dir=$3\nmodel_alias "$1" "$2"',

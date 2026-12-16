@@ -76,15 +76,35 @@ class USBTest(unittest.TestCase):
     def test_yota_status_with_signal_before_registration(self):
         device = self.device('15a9:002d')
         status = Path(device.work.name) / 'yota_status'
-        for state, expected in [('Scanning', 'searching'), ('Connecting', 'searching'), ('Connected', 'connected')]:
+        for state, expected in [('Scanning', 'searching'), ('Connecting', 'searching'), ('Connected', 'connected'),
+                                ('Disconnected', 'searching'), ('Unknown', 'searching')]:
             with self.subTest(state=state):
-                status.write_text(f'InterfaceType=lte\r\nState={state}\r\n3GPP.RSRP=-90\r\n3GPP.SINR=12\r\n')
+                status.write_text(f'InterfaceType=lte\r\nState={state}\r\n3GPP.RSRP=-90\r\n3GPP.SINR=12\r\n'
+                                  'IP=192.0.2.9\r\nConnectedTime=629\r\n3GPP.CenterFreq=3300000\r\n'
+                                  '3GPP.IMEI=123456789012345\r\n3GPP.IMSI=000000000000001\r\n'
+                                  '3GPP.UICC-ID=00000000000000000001\r\n3GPP.RSSI=-69\r\n'
+                                  'ReceivedBytes=2048\r\nSentBytes=1024\r\n')
                 modem = device.read()
                 self.assertEqual(modem['state'], expected)
-                self.assertEqual(modem['mode'], 'LTE')
+                active = state == 'Connected'
+                self.assertEqual(modem['connection'].get('seconds'), 629 if active else None)
+                self.assertEqual(modem['connection'].get('ipv4'), '192.0.2.9' if active else None)
+                self.assertIs(modem['luci']['data_connected'], active)
+                self.assertEqual(modem['mode'], 'LTE B7' if active else 'LTE')
+                row = metrics(modem, 0)
+                self.assertEqual((row['imei'], row['imsi'], row['iccid']),
+                                 ('123456789012345', '000000000000001', '00000000000000000001'))
+                self.assertEqual(row['rssi'], '-69')
+                self.assertEqual(row.get('pband'), 'B7' if active else None)
+                self.assertEqual(modem['connection'].get('rx_bytes'), 2048 if active else None)
                 self.assertEqual(modem['luci']['rsrp'], '-90')
                 self.assertEqual(modem['luci']['sinr'], '12')
                 self.assertEqual(modem['luci']['no_at'], '1')
+        status.write_text(status.read_text().replace('State=Unknown', 'State=No SIM'))
+        row = metrics(device.read(), 0)
+        self.assertEqual(row['sim_state'], 'absent')
+        self.assertEqual(row['imei'], '123456789012345')
+        self.assertFalse(any(row.get(key) for key in ('imsi', 'iccid', 'phone')))
 
     def test_hilink_network(self):
         device = self.device()

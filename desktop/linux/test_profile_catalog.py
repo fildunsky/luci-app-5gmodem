@@ -47,6 +47,7 @@ _APROD=$PRODUCT
 case "$PORT" in busy) _PORT_OK=0 ;; unlocked) _AT_LOCK_HELD=other ;; esac
 jsonfilter() { echo qmi; }
 tty_no_at() { [ "$PORT" = denied ]; }
+at_query() { return 1; }
 sms_tool() {
     echo "$4" >> "$TRACE"
     case "$4" in AT+CGMM) echo "$MODEL" ;; AT+CGMR) echo "$REV" ;; esac
@@ -163,8 +164,34 @@ class Catalog(unittest.TestCase):
 
 @unittest.skipUnless(which('busybox'), 'OpenWrt shell required')
 class SharedCases(unittest.TestCase):
+    def test_every_regional_sibling_uses_its_own_handler(self):
+        for line in (CAT / 'catalog.tsv').read_text().splitlines():
+            if 'variants=' not in line or line.startswith('#'):
+                continue
+            key = line.split()[0]
+            row = resolve(key)
+            models = row['variants'].split(',')
+            if row.get('base_variant'):
+                models.append(row['base_variant'])
+            for model in models:
+                short = model.rsplit('-', 1)[0]
+                firmware = model.replace('-', '') + 'AA'
+                expected = key[4:] + ('' if model == row.get('base_variant') else model)
+                for reported, rev, product in ((model, '', 'USB'), (short, firmware, 'USB'),
+                                               ('', '', model)):
+                    with self.subTest(key=key, model=reported, rev=rev, product=product):
+                        policy = resolve(key, reported, rev, product=product)
+                        self.assertEqual(handler(key, policy, True), expected)
+                        name, calls = select(key, reported, rev, product)
+                        self.assertEqual(name, expected)
+                        if product == model:
+                            self.assertEqual(calls, [])
+
     def test_regional_profiles_match_on_real_shell_and_linux(self):
         for code, model, rev, expected in (
+                ('0512', 'EM12-G', 'EM12GMSFTAA', 'EM12-G'),
+                ('0512', 'EM12G', 'EM12GMSFTAA', 'EM12G-MSFT'),
+                ('0512', 'EM12G', 'EM12GPAR', 'EM12-G'),
                 ('0900', 'RG500U-EB', '', 'RG500U-EB'),
                 ('0900', 'RM500U-CNV', '', ''),
                 ('0900', 'RM500U', '+CGMR: RM500UCNVAA', ''),
@@ -192,6 +219,10 @@ class SharedCases(unittest.TestCase):
                 self.assertTrue(calls in (['AT+CGMM'], ['AT+CGMM', 'AT+CGMR']), calls)
 
     def test_no_probing_blocked_ports_or_guessing_on_failure(self):
+        self.assertEqual(select('usb/2c7c0512', 'EM12G', 'EM12GMSFTAA', product='EM12G'),
+                         ('2c7c0512EM12G-MSFT', ['AT+CGMM', 'AT+CGMR']))
+        self.assertEqual(select('usb/2c7c0512', product='EM12-G'), ('2c7c0512EM12-G', []))
+        self.assertEqual(select('usb/2c7c0512', product='EM12G', port='busy'), (None, []))
         for state in ('busy', 'denied', 'unlocked'):
             self.assertEqual(select('usb/2c7c0900', 'RG500U-EB', port=state), (None, []))
         self.assertEqual(select('usb/2c7c0900', product='RG500U-EB'), ('2c7c0900RG500U-EB', []))

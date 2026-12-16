@@ -100,6 +100,28 @@ usb_path_present() {
 	[ -e "/sys/bus/usb/devices/$1" ] || [ -e "/sys/bus/pci/devices/${1##*/}" ] || soc_modem_node "$1" >/dev/null
 }
 
+# The same VID:PID may be present on several ports with different drivers.
+# Only consider network endpoints of the selected physical device.
+usb_data_proto() {
+	local net driver proto found=""
+	[ -n "$1" ] || return 1
+	for net in "/sys/bus/usb/devices/$1":*/net/*; do
+		[ -e "$net" ] || continue
+		driver=$(readlink "${net%/net/*}/driver" 2>/dev/null)
+		case "${driver##*/}" in
+			qmi_wwan|qmi_wwan_[qfs]) proto=qmi ;;
+			cdc_mbim) proto=mbim ;;
+			cdc_ncm|huawei_cdc_ncm) proto=ncm ;;
+			cdc_ether) proto=ecm ;;
+			rndis_host) proto=rndis ;;
+			*) continue ;;
+		esac
+		[ -z "$found" ] || [ "$found" = "$proto" ] || return 1
+		found=$proto
+	done
+	[ -n "$found" ] && printf '%s\n' "$found"
+}
+
 # PCIe modems on the kernel's generic MHI driver. One controller can carry two data paths:
 # mhi_net (channel IP_HW0, raw IP, driven over QMI) or mhi_wwan_mbim (IP_HW0_MBIM, driven over
 # MBIM). The protocol follows the data endpoint that is really bound, not the order of the control
@@ -797,37 +819,36 @@ iface_for_imei() {
 
 iface_owned_by() {
 	[ -n "$1" ] || return 1
-	_ow_i=$(uci -q get "network.$1.modem_imei")
-	if [ -n "$_ow_i" ]; then
-		if [ -n "$3" ] && [ "$_ow_i" = "$3" ]; then
-			:
-		else
-			_ow_m=$(uci -q get "network.$1.modem_mac")
-			case "$_ow_m" in
-				''|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) return 1 ;;
-			esac
-			_ow_cm=$(iface_hw_mac "$2")
-			[ -n "$_ow_cm" ] && [ "$_ow_m" = "$_ow_cm" ] || return 1
-			[ -n "$3" ] && uci -q set "network.$1.modem_imei=$3" && uci -q commit network
-			logger -t 5gmodem "iface $1: IMEI changed ($_ow_i -> $3) but the network card is the same ($_ow_m) - keeping the interface"
-		fi
-		_ow_p=$(uci -q get "network.$1.modem_path")
-		if [ -n "$_ow_p" ] && [ "$_ow_p" != "$2" ] && [ -e "/sys/bus/usb/devices/$_ow_p" ]; then
-			return 1
-		fi
-		return 0
-	fi
+	local _ow_p _ow_i _ow_m _ow_cm
 	_ow_p=$(uci -q get "network.$1.modem_path")
-	[ -n "$_ow_p" ] || return 0
-	[ "$_ow_p" = "$2" ]
+	[ -n "$_ow_p" ] || _ow_p=$(uci -q get "network.$1.usbpath")
+	# Different modems can advertise the same factory MAC. This check is
+	# also used to look for candidates. Only stamp an owner after adoption.
+	if [ -n "$_ow_p" ] && [ "$_ow_p" != "$2" ] && usb_path_present "$_ow_p"; then
+		return 1
+	fi
+	_ow_i=$(uci -q get "network.$1.modem_imei")
+	if [ -z "$_ow_i" ]; then
+		[ -z "$_ow_p" ] || [ "$_ow_p" = "$2" ]
+		return $?
+	fi
+	[ "$_ow_i" = "$3" ] && return 0
+	_ow_m=$(uci -q get "network.$1.modem_mac")
+	case "$_ow_m" in
+		''|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) return 1 ;;
+	esac
+	_ow_cm=$(iface_hw_mac "$2")
+	[ "$_ow_m" = "$_ow_cm" ]
 }
 
 stamp_iface_owner() {
 	[ -n "$1" ] && [ -n "$2" ] || return 0
 	note_foreign_uci network "stamp_iface_owner"
-	uci -q set "network.$1.modem_path=$2"
+	uci -q set "network.$1.modem_path=$2" || return 1
 	_si_u=$(uci -q get "network.$1.usbpath")
-	[ -n "$_si_u" ] && [ "$_si_u" != "$2" ] && uci -q set "network.$1.usbpath=$2"
+	if [ -n "$_si_u" ] && [ "$_si_u" != "$2" ]; then
+		uci -q set "network.$1.usbpath=$2" || return 1
+	fi
 	_si_i="$3"
 	[ -n "$_si_i" ] || _si_i=$(imei_for_path "$2")
 	[ -n "$_si_i" ] && uci -q set "network.$1.modem_imei=$_si_i"

@@ -1375,35 +1375,94 @@ _yota_get() {
 	curl -s --max-time 6 ${_yg_src:+--interface "$_yg_src"} -A "$UA" "http://$1/status" 2>/dev/null | tr -d '\r'
 }
 
-_yv() { printf '%s\n' "$1" | sed -n "s|^$2[[:space:]]*=[[:space:]]*||p" | head -1; }
+# /status is a flat list of literal keys. Read it once, keeping identifiers
+# as strings (including leading zeroes) and rejecting masked values.
+_yota_fields() {
+	awk '
+	function digits(v) { return v ~ /^[0-9]+$/ ? v : "" }
+	function hexid(v, n) {
+		sub(/^0[xX]/, "", v)
+		while (length(v) > n && substr(v,1,1) == "0") v = substr(v,2)
+		return v ~ /^[[:xdigit:]]+$/ && length(v) <= n ? v : ""
+	}
+	function ipv4(ip, a, i) {
+		if (split(ip, a, "[.]") != 4 || a[1]+0 <= 0 || a[1]+0 >= 224 || a[1]+0 == 127) return ""
+		for (i = 1; i <= 4; i++)
+			if (a[i] !~ /^[0-9]+$/ || length(a[i]) > 3 || a[i]+0 > 255) return ""
+		return ip
+	}
+	function bytes(v) {
+		if (v !~ /^[0-9]+$/) return ""
+		sub(/^0+/, "", v)
+		if (!length(v)) return "0"
+		return length(v) <= 18 ? v : ""
+	}
+	function level(v) {
+		sub(/[[:space:]]*dB[m]?$/, "", v)
+		return v ~ /^-?[0-9]+([.][0-9]+)?$/ ? v : ""
+	}
+	/^[^=]+=/ {
+		k = $0; sub(/[[:space:]]*=.*/, "", k)
+		sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*$/, "")
+		gsub(/[|[:cntrl:]]/, " ")
+		if (k ~ /^3GPP[.]/) sub(/^3GPP[.]/, "", k)
+		else if (k !~ /^(DeviceName|FirmwareVersion|State|InterfaceType|SentBytes|ReceivedBytes|ConnectedTime|IP)$/) next
+		if (!(k in v)) v[k] = $0
+	}
+	END {
+		if (!("InterfaceType" in v)) exit 1
+		iccid = v["UICC-ID"]; sub(/[Ff]$/, "", iccid)
+		if (!length(digits(iccid))) iccid = v["ICCID"]
+		sub(/[Ff]$/, "", iccid)
+		# Gemtek encodes the LTE channel in thousands, e.g. 3300000 = EARFCN 3300.
+		ear = digits(v["EARFCN"])
+		if (!length(ear) && v["CenterFreq"] ~ /^[1-9][0-9]*000$/)
+			ear = substr(v["CenterFreq"], 1, length(v["CenterFreq"])-3)
+		pwr = level(v["TxPWR"])
+		if (pwr+0 < -50 || pwr+0 > 23) pwr = ""
+		rssi = level(v["RSSI"])
+		if (rssi+0 < 0) {
+			csq = int((int(rssi)+113)/2)
+			if (csq < 0) csq = 0
+			if (csq > 31) csq = 31
+		}
+		t = digits(v["ConnectedTime"])
+		if (length(t) && t+0 <= 2147483647) {
+			t = sprintf("%.0f", t)
+			duration = sprintf("%dd, %02d:%02d:%02d", t/86400, t/3600%24, t/60%60, t%60)
+		}
+		OFS = "|"
+		print v["DeviceName"], v["FirmwareVersion"], v["State"], v["InterfaceType"], \
+			digits(v["IMEI"]), digits(v["IMSI"]), digits(iccid), v["MSISDN"], \
+			level(v["RSRP"]), level(v["RSRQ"]), level(v["SINR"]), rssi, csq, \
+			digits(v["MCC"]), digits(v["MNC"]), hexid(v["CI"],7), hexid(v["LAC"],4), \
+			v["RoamingStatus"], v["SPN"], hexid(v["eNBID"],5), ear, pwr, \
+			bytes(v["ReceivedBytes"]), bytes(v["SentBytes"]), ipv4(v["IP"]), t, duration
+	}'
+}
 
 yota_metrics_json() {
 	_HLP=$(_hl_path "$1")
 	_hl_ctx "$_HLP" || return 1
 	_a="$_HC_A"
 	_r=$(_yota_get "$_a" "$_HLP")
-	case "$_r" in *InterfaceType*=*) ;; *) return 1 ;; esac
-	_model=$(_yv "$_r" DeviceName)
-	_fw=$(_yv "$_r" FirmwareVersion)
-	_state=$(_yv "$_r" State)
-	_itype=$(_yv "$_r" InterfaceType)
-	_imei=$(_yv "$_r" 3GPP.IMEI | tr -cd '0-9')
-	_imsi=$(_yv "$_r" 3GPP.IMSI | tr -cd '0-9')
-	_phone=$(_yv "$_r" 3GPP.MSISDN)
-	_rsrp=$(_yv "$_r" 3GPP.RSRP | tr -cd '0-9.-')
-	_rsrq=$(_yv "$_r" 3GPP.RSRQ | tr -cd '0-9.-')
-	_sinr=$(_yv "$_r" 3GPP.SINR | tr -cd '0-9.-')
-	_rssi=$(_yv "$_r" 3GPP.RSSI | tr -cd '0-9.-')
-	_mcc=$(_yv "$_r" 3GPP.MCC | tr -cd '0-9')
-	_mnc=$(_yv "$_r" 3GPP.MNC | tr -cd '0-9')
-	_cid_hex=$(_yv "$_r" 3GPP.CI | tr -cd '0-9A-Fa-f')
-	_lac=$(_yv "$_r" 3GPP.LAC | tr -cd '0-9A-Fa-f')
-	_roam=$(_yv "$_r" 3GPP.RoamingStatus)
-	_op=$(_yv "$_r" 3GPP.SPN)
+	local fields iccid enb_hex ear band="" power rx tx ip seconds duration
+	fields=$(printf '%s\n' "$_r" | _yota_fields) || return 1
+	IFS='|' read -r _model _fw _state _itype _imei _imsi iccid _phone \
+		_rsrp _rsrq _sinr _rssi _csq _mcc _mnc _cid_hex _lac _roam _op \
+		enb_hex ear power rx tx ip seconds duration <<EOF
+$fields
+EOF
+	if [ "$_state" = "No SIM" ]; then
+		_imsi=""; iccid=""; _phone=""; _op=""; _mcc=""; _mnc=""
+		_cid_hex=""; _lac=""; enb_hex=""
+	fi
 	_cid=""; _enb=""
 	if [ -n "$_cid_hex" ]; then
 		_cid=$(printf '%d' "0x$_cid_hex" 2>/dev/null)
 		[ -n "$_cid" ] && _enb=$(( _cid >> 8 ))
+	elif [ -n "$enb_hex" ]; then
+		_enb=$(printf '%d' "0x$enb_hex")
 	fi
 	_num="$_mcc$_mnc"
 	if [ ${#_num} -ge 5 ]; then
@@ -1416,23 +1475,20 @@ yota_metrics_json() {
 	case "$_itype" in lte|LTE) _mode="LTE" ;; esac
 	_pct=$(sig_percent "$_mode" "$_rsrp" "$_rsrq" "$_sinr" "" "" "$_rssi")
 	_reg=0
+	local _y_connected=false
 	case "$_state" in
-		Connected|"Подключено"*) _reg=1 ;;
+		Connected|"Подключено"*) _reg=1; _y_connected=true ;;
 		# Yota reports RSRP while still trying to register.
 		Scanning|Connecting) _reg=2 ;;
-		Disconnected*|"Отключено"*|"No SIM"|"") ;;
+		"No SIM") _reg="SIM not inserted" ;;
+		Disconnected*|"Отключено"*|"") ;;
 		*) [ -n "$_rsrp" ] && _reg=1 ;;
 	esac
 	[ "$_reg" = 1 ] && [ "$_roam" = "1" ] && _reg=5
-	_csq=""
-	case "$_rssi" in
-		-[0-9]*)
-			_ri=${_rssi%%.*}
-			_csq=$(( ( _ri + 113 ) / 2 ))
-			[ "$_csq" -lt 0 ] && _csq=0
-			[ "$_csq" -gt 31 ] && _csq=31
-			;;
-	esac
+	if [ "$_mode" = LTE ] && [ "$_y_connected" = true ] && [ -n "$ear" ]; then
+		band=$(awk -v ch="$ear" 'ch+0 >= $1 && ch+0 <= $2 { print $3; exit }' "$RES/lte-earfcn.tsv")
+		[ -z "$band" ] || _mode="LTE B$band"
+	fi
 	case "$_model" in *[Yy][Oo][Tt][Aa]*|"") ;; *) _model="Yota $_model" ;; esac
 	[ -n "$_model" ] || _model="Yota"
 	printf '{'
@@ -1440,11 +1496,12 @@ yota_metrics_json() {
 	printf '"cport":"%s",' "$_a"
 	_web_identity "$_HLP"
 	printf '"modem":"%s",' "$(jsafe "$_model")"
-	printf '"imei":"%s","imsi":"%s","iccid":"",' "$_imei" "$_imsi"
+	printf '"imei":"%s","imsi":"%s","iccid":"%s",' "$_imei" "$_imsi" "$iccid"
 	printf '"firmware":"%s","phone":"%s",' "$(jsafe "$_fw")" "$(jsafe "$_phone")"
 	printf '"operator_name":"%s",' "$(jsafe "$_op")"
 	printf '"operator_mcc":"%s","operator_mnc":"%s",' "$_mcc" "$_mnc"
 	printf '"registration":"%s",' "$_reg"
+	[ "$_state" != "No SIM" ] || printf '"sim_state":"absent",'
 	printf '"mode":"%s",' "$_mode"
 	printf '"signal":"%s",' "$_pct"
 	printf '"rsrp":"%s","rsrq":"%s","sinr":"%s","rssi":"%s",' \
@@ -1452,6 +1509,20 @@ yota_metrics_json() {
 	printf '"cid_dec":"%s","cid_hex":"%s","lac_hex":"%s",' "$_cid" "$_cid_hex" "$_lac"
 	printf '"enbid":"%s",' "$_enb"
 	printf '"csq":"%s",' "$_csq"
+	[ -z "$band" ] || printf '"pband":"B%s","earfcn":"%s",' "$band" "$ear"
+	# Only use the active LTE session. USB counters can outlive it.
+	printf '"data_connected":%s,' "$_y_connected"
+	if [ "$_y_connected" = true ]; then
+		[ -z "$power" ] || printf '"txpower":"%s dBm",' "$power"
+		if [ -n "$rx" ] && [ -n "$tx" ]; then
+			printf '"rx":"%s","tx":"%s","rx_bytes":"%s","tx_bytes":"%s",' "$(_human "$rx")" "$(_human "$tx")" "$rx" "$tx"
+		fi
+		[ -z "$ip" ] || printf '"ipaddr":"%s",' "$ip"
+		[ -z "$duration" ] || printf '"conn_time_sec":"%s",' "$seconds"
+	else
+		duration=""
+	fi
+	printf '"conn_time":"%s",' "${duration:--}"
 	printf '"conn_status":"%s"' "$(jsafe "$_state")"
 	printf '}\n'
 }

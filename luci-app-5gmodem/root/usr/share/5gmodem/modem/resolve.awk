@@ -25,17 +25,25 @@ function applies(rule,    i,j,n,m,terms,pair,opt,ok) {
     }
     return 1
 }
-function choose(s,    i,n,v,tag,base,score,best,rank,ties) {
+function choose(s,    i,n,v,tag,base,score,best,rank,ties,shorts,bases) {
     n = split(s, v, ",")
     for (i = 1; i <= n; i++) {
-        tag = clean(v[i])
         base = v[i]
         sub(/-[^-]+$/, "", base)
-        base = clean(base)
+        bases[i] = clean(base)
+        if (bases[i] != clean(v[i])) shorts[bases[i]] = 1
+    }
+    for (i = 1; i <= n; i++) {
+        tag = clean(v[i])
+        base = bases[i]
         score = 0
-        if (suffix(model,tag)) score = 400
-        else if (suffix(product,tag)) score = 300
+        # A normalized full name can also be another model's short name
+        # (EM12-G and EM12G-MSFT). Keep the literal spelling decisive,
+        # but let an ambiguous EM12G descriptor fall through to CGMM/CGMR.
+        if (suffix(model,tag) && (!(tag in shorts) || index(toupper(ENVIRON["CAT_MODEL"]),toupper(v[i])))) score = 400
+        else if (suffix(product,tag) && (!(tag in shorts) || index(toupper(ENVIRON["CAT_PRODUCT"]),toupper(v[i])))) score = 300
         else if (index(firmware,tag) == 1 && (suffix(model,base) || suffix(product,base))) score = 200
+        else if (suffix(model,tag)) score = 100
         # Short CGMM replies are usable only if the base has one known
         # regional profile and there is no generic handler or conflicting revision.
         else if (!("bands" in fields) && suffix(model,base) && !firmware) score = 100

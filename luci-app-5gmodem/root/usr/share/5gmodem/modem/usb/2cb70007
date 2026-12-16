@@ -207,27 +207,6 @@ if [ -n "$NR_D" ]; then
 	NR_ICCID="$NR_D"
 fi
 
-PV=$(cat /sys/kernel/debug/usb/devices 2>/dev/null)
-PVCAX=$(echo $PV | awk -F"Vendor=2cb7 ProdID=0007" '{print $2}')
-PVCA=$(echo "$PVCAX" | cut -c-2453)
-
-if [ -n "$PVCA" ]; then
-	case $PVCA in
-	*"Driver=qmi_wwan"*)
-		PROTO="qmi"
-    	;;
-	*"Driver=cdc_ncm"*)
-		PROTO="ncm"
-	;;
-	*"Driver=cdc_mbim"*)
-		PROTO="mbim"
-	;;
-	*"Driver=cdc_ether"*)
-		PROTO="ecm"
-	;;
-	esac
-fi
-
 _XN=$(printf '%s' "$_XMCI_RAW" | tr -d '\r' | awk -F, '
 	function e2b(e) {
 		if (e <= 599) return 1;   if (e <= 1199) return 2

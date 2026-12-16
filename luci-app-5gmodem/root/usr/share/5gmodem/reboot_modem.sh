@@ -24,7 +24,7 @@ _sel_modem() {
 MODE="$1"
 PORT="$2"
 case "$MODE" in
-	soft|hard|power|haspower|usbpower|hasusbpower) ;;
+	soft|hard|power|haspower|usbpower|hasusbpower|usbvbus) ;;
 	/dev/*)    PORT="$MODE"; MODE="soft" ;;
 	*)         MODE="soft" ;;
 esac
@@ -72,18 +72,87 @@ usb_power_method() {
 	return 1
 }
 
+# The regulator for this board belongs to the platform controller, not the hub.
+# Keep controller-wide cycling exclusive to the manual button on a dedicated bus.
+XHCI=/sys/bus/platform/drivers/xhci-mtk
+XHCI_ID=11200000.usb
+_cudy_vbus() {
+	local ctrl bus dev entry vp
+	case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+		cudy,wbr3000uax-v1|cudy,wbr3000uax-v1-ubootmod) ;;
+		*) return 1 ;;
+	esac
+	case "$1" in ''|*[!0-9-]*|*-*-*|-*|*-) return 1 ;; *-*) ;; *) return 1 ;; esac
+	ctrl=$(readlink -f "$XHCI/$XHCI_ID") || return 1
+	[ -e "$ctrl/of_node/vbus-supply" ] && [ -w "$XHCI/unbind" ] && [ -w "$XHCI/bind" ] || return 1
+	bus=${1%%-*}
+	dev="$ctrl/usb$bus/$1"
+	[ "$(readlink -f "/sys/bus/usb/devices/$1")" = "$dev" ] || return 1
+	[ -r "$dev/idVendor" ] && [ -r "$dev/idProduct" ] && [ -r "$dev/bDeviceClass" ] || return 1
+	vp="$(cat "$dev/idVendor"):$(cat "$dev/idProduct")"
+	[ "$(uci -q get "5gmodem.m_${bus}_${1#*-}.vidpid")" = "$vp" ] || return 1
+	# Both USB 2 and SuperSpeed roots lose power together. Exclude hubs, disks
+	# (including a modem's card reader) and any other device on either root.
+	for entry in "$ctrl"/usb*/[0-9]*-*/idVendor; do
+		[ "$entry" = "$dev/idVendor" ] || return 1
+	done
+	case "$(cat "$dev/bDeviceClass")" in 08|09|'') return 1 ;; esac
+	for entry in "$dev"/"$1":*/bInterfaceClass; do
+		[ -r "$entry" ] || return 1
+		case "$(cat "$entry")" in 08|09|'') return 1 ;; esac
+	done
+	return 0
+}
+
+_cudy_bind() {
+	local attempt
+	for attempt in 1 2 3; do
+		[ -e "$XHCI/$XHCI_ID" ] && return 0
+		echo "$XHCI_ID" > "$XHCI/bind" && [ -e "$XHCI/$XHCI_ID" ] && return 0
+		sleep 1
+	done
+	logger -p daemon.err -t 5gmodem "usbvbus: failed to restore $XHCI_ID"
+	return 1
+}
+
+_cudy_cycle() (
+	mkdir /tmp/5gmodem-vbus.lock 2>/dev/null || exit 1
+	_restore=0
+	trap '[ "$_restore" = 0 ] || _cudy_bind; rmdir /tmp/5gmodem-vbus.lock' EXIT
+	trap 'exit 1' HUP INT TERM
+	_cudy_vbus "$1" || exit 1
+	_restore=1
+	echo "$XHCI_ID" > "$XHCI/unbind" || exit 1
+	sleep 2
+	[ ! -e "$XHCI/$XHCI_ID" ] || exit 1
+	_cudy_bind || exit 1
+	_restore=0
+)
+
 if [ "$MODE" = hasusbpower ]; then
 	_p="$PORT"
 	[ -n "$_p" ] || _p=$(_sel_modem)
-	echo "{\"path\":\"$_p\",\"method\":\"$(usb_power_method "$_p" 2>/dev/null)\"}"
+	_m=$(usb_power_method "$_p" 2>/dev/null)
+	_cudy_vbus "$_p" 2>/dev/null && _m=xhci-mtk
+	echo "{\"path\":\"$_p\",\"method\":\"$_m\"}"
 	exit 0
 fi
 
-if [ "$MODE" = usbpower ]; then
+if [ "$MODE" = usbpower ] || [ "$MODE" = usbvbus ]; then
 	_p="$PORT"
 	[ -n "$_p" ] || _p=$(_sel_modem)
 	[ -n "$_p" ] || { echo '{"success":false,"error":"no modem path"}'; exit 0; }
-	_m=$(usb_power_method "$_p") || { echo '{"success":false,"error":"no usb power control"}'; exit 0; }
+	if [ "$MODE" = usbvbus ]; then
+		if ! _cudy_cycle "$_p" 2>/dev/null; then
+			logger -p daemon.err -t 5gmodem "usbvbus: controller cycle failed or refused for $_p"
+			echo '{"success":false,"error":"USB power cycle failed"}'
+			exit 0
+		fi
+		_m=xhci-mtk
+		rm -f /tmp/5gmodem/airplane.applied 2>/dev/null
+	else
+		_m=$(usb_power_method "$_p") || { echo '{"success":false,"error":"no usb power control"}'; exit 0; }
+	fi
 	_pd=$(_usb_port_dir "$_p")
 	(
 		case "$_m" in

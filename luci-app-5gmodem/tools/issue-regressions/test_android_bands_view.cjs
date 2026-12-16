@@ -46,6 +46,35 @@ assert.equal(calls, 1);
 cold.pollTick(true);
 assert.equal(calls, 1);
 const stick = { backend: 'router', openstick: true, hl_modes: '1' };
+// A busy bridge must not show an unsupported warning or discard an edit.
+{
+  const rows = new Map(['bandnote', 'bands-3g', 'bands-lte', 'modesw-btns'].map(id => [id, {
+    style: { display: 'none' }, children: [], appendChild(button) { this.children.push(button); }
+  }]));
+  const view = {
+    document: { getElementById: id => rows.get(id) }, ctx: { sameRender: () => false },
+    mutil: { sortNetModes: modes => modes, bandTitle: () => '' }, _: s => s,
+    E: (tag, attrs, label) => ({ attrs, label }), bandsStaticNote: false
+  };
+  for (const fn of ['renderFg360Power', 'render5gMode', 'renderCaEnabled', 'renderCellLock',
+    'renderCellLock5g', 'render256qam', 'renderUlca', 'renderSplitNr', 'applyBandsReadOnly',
+    'bandFilterAll', '_bandsRemember']) view[fn] = () => {};
+  vm.runInNewContext(bands.slice(bands.indexOf('function buildBandButtonsNum('), bands.indexOf('function renderCaEnabled('))
+    + bands.slice(bands.indexOf('function applyVendorJson(j)'), bands.indexOf('function switchToModemManager(')), view);
+  view.applyVendorJson({ pending: 1 });
+  assert.equal(rows.get('bandnote').style.display, 'none');
+  view.applyVendorJson({ modes: [{ id: '1', label: 'Auto' }], currentmode: '1',
+    supported: [{ band: 3 }], enabled: [3], supported3g: [{ band: 8 }], enabled3g: [8] });
+  assert.equal(rows.get('bands-lte').children[0].label, 'B3');
+  assert.equal(rows.get('bands-3g').children[0].label, 'B8');
+  assert.match(rows.get('modesw-btns').children[0].attrs.class, /tg-current/);
+  const chosen = rows.get('bands-lte').children[0];
+  chosen.attrs.class = 'btn';
+  view.applyVendorJson({ pending: 1 });
+  assert.equal(rows.get('bands-lte').children[0], chosen);
+  assert.equal(chosen.attrs.class, 'btn');
+  assert.equal(rows.get('bandnote').style.display, 'none');
+}
 const hilink = { backend: 'hilink', vidpid: '0000:0000' };
 assert.equal(freq.showFrequencyBlock(hilink), false);
 assert.equal(freq.showFrequencyBlock({ ...hilink, hl_modes: '1' }), true);

@@ -43,6 +43,36 @@ follow_iface_device() {
 	return 0
 }
 
+# The fibocom proto receives both paths from netifd. Its network device
+# can keep the same name when a different USB port becomes active.
+fibocom_needs_rebind() {
+	local path
+	[ "$3" = fibocom ] || return 1
+	[ ! -f "/tmp/5gmodem/fibo_reload_$1" ] || return 0
+	[ "$(uci -q get "network.$1.modem_path")" = "$2" ] || return 0
+	path=$(uci -q get "network.$1.usbpath")
+	[ -n "$path" ] && [ "$path" != "$2" ]
+}
+
+fibocom_apply_rebind() {
+	local flags retry="/tmp/5gmodem/fibo_reload_$1"
+	ubus call network reload >/dev/null 2>&1 || {
+		# UCI already contains the new path. Retry on the next resolve
+		# even though the path comparison will then report no change.
+		touch "$retry" 2>/dev/null
+		logger -t 5gmodem "iface $1: failed to reload the USB binding"
+		return 1
+	}
+	[ ! -f "$retry" ] || rm -f "$retry"
+	# ifup reloads again and can interrupt a pending connection. Start
+	# only an explicitly idle interface that netifd will not autostart.
+	flags=$(ubus call "network.interface.$1" status 2>/dev/null |
+		jsonfilter -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)
+	[ "$flags" = "$(printf 'false\nfalse\nfalse')" ] || return 0
+	iface_user_off "$1" && return 0
+	ubus call "network.interface.$1" up >/dev/null 2>&1
+}
+
 ensure_iface() {
 	local P="$1" SEC="$2" IF PROTO CUR NEW CHG MET t tt OWNER _dp _dpo _ifst
 	fg360_native "$P" && return 0
@@ -50,12 +80,13 @@ ensure_iface() {
 	[ -n "$IF" ] || return 0
 	uci -q get "network.$IF" >/dev/null 2>&1 || return 0
 
-	if ! iface_owned_by "$IF" "$P" "$(imei_for_path "$P")"; then
+	local _ei_imei _ei_saved rebound=0
+	_ei_imei=$(imei_for_path "$P")
+	if ! iface_owned_by "$IF" "$P" "$_ei_imei"; then
 		OWNER=$(uci -q get "network.$IF.modem_imei")
 		[ -n "$OWNER" ] || OWNER=$(uci -q get "network.$IF.modem_path")
 		logger -t 5gmodem-resolve "iface $IF belongs to modem $OWNER, not $P - not touching it"
 		_ei_mine=""
-		_ei_imei=$(imei_for_path "$P")
 		for _ei_c in $(uci -q show network 2>/dev/null \
 				| sed -n "s/^network\.\([^.]*\)\.modem_path=.*/\1/p"); do
 			[ "$_ei_c" = "$IF" ] && continue
@@ -74,11 +105,17 @@ ensure_iface() {
 		fi
 	fi
 
-	if [ -z "$(uci -q get "network.$IF.modem_imei")" ]; then
-		stamp_iface_owner "$IF" "$P"
-	fi
-
 	PROTO=$(uci -q get "network.$IF.proto")
+	if [ "$PROTO" = fibocom ]; then
+		usb_path_present "$P" || return 0
+		iface_user_off "$IF" && return 0
+		fibocom_needs_rebind "$IF" "$P" "$PROTO" && rebound=1
+	fi
+	_ei_saved=$(uci -q get "network.$IF.modem_imei")
+	if [ "$rebound" = 1 ] || [ -z "$_ei_saved" ] ||
+	   { [ -n "$_ei_imei" ] && [ "$_ei_saved" != "$_ei_imei" ]; }; then
+		stamp_iface_owner "$IF" "$P" "$_ei_imei" || return 1
+	fi
 	CUR=$(uci -q get "network.$IF.device")
 	NEW=""
 	_ei_pc="$PROTO"
@@ -163,6 +200,10 @@ ensure_iface() {
 		if [ -n "$_dp" ] && [ -d "$_dp/usbmisc" ] && [ "$_dp" != "$_dpo" ]; then
 			uci -q set "network.$IF.devpath=$_dp"; uci -q commit network; CHG=1
 		fi
+	fi
+	if [ "$rebound" = 1 ]; then
+		fibocom_apply_rebind "$IF"
+		return $?
 	fi
 	_ifst=$(ifstatus "$IF" 2>/dev/null)
 	if [ "$CHG" = 1 ] || ! printf '%s\n' "$_ifst" | grep -q '"up": true'; then

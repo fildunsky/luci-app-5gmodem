@@ -11,7 +11,7 @@ from time import monotonic
 
 from profile_catalog import for_modem, handler, key_for, reported_model
 from profile_runtime import run_profile
-from radio_common import RES, radio_signal_percent
+from radio_common import RES, lte_details, radio_signal_percent
 from connection import NetworkError
 from serial_at import exchange, exclusive_port, reserved_port
 
@@ -67,8 +67,33 @@ def proxy_lte(modem):
     return bool(mm_wwan_qmi(modem, "mm_wwan_nas"))
 
 
-def proxy_band(port):
-    return parse_rf_band(proxy_nas(port, "--nas-get-rf-band-info") or "")
+def proxy_band(port, details=None):
+    report = proxy_nas(port, "--nas-get-rf-band-info") or ""
+    band = parse_rf_band(report)
+    if band and details is not None:
+        # A multi-RAT report may contain another technology's bandwidth first.
+        widths = re.findall(r"Radio Interface:\s*'lte'\s+Bandwidth:\s*'([0-9._-]+)'", report, re.I)
+        if len(widths) == 1 and re.fullmatch(r'1[._-]4|3|5|10|15|20', widths[0]):
+            details['bandwidth'] = 1.4 if widths[0].startswith(('1.', '1-', '1_')) else int(widths[0])
+    return band
+
+
+def proxy_receivers(port):
+    report = proxy_nas(port, "--nas-get-tx-rx-info=lte") or ""
+    fields = {'rx_chains': []}
+    for block in re.split(r"(?m)(?=^(?:RX Chain [0-3]|TX):)", report):
+        power = re.search(r"Power:\s*'(-?[0-9]+(?:\.[0-9]+)?) dBm'", block)
+        if block.startswith('TX:'):
+            if power and re.search(r"In traffic:\s*'yes'", block):
+                fields['txpower'] = float(power[1])
+            continue
+        chain = re.match(r'^RX Chain ([0-3]):', block)
+        level = re.search(r"RSRP:\s*'(-?[0-9]+(?:\.[0-9]+)?) dBm'", block)
+        if chain and level and re.search(r"Radio tuned:\s*'yes'", block):
+            # Some MSM8916 firmware reports the magnitude. ECIO is not LTE RSRQ.
+            fields['rx_chains'].append(dict(port=int(chain[1]) + 1, rsrp=-abs(float(level[1])),
+                                            rssi=float(power[1]) if power else None))
+    return lte_details(fields)
 
 
 def parse_rf_band(report):
@@ -122,18 +147,30 @@ def apply_lte_measurements(modem, serving):
         modem['signal'] = radio_signal_percent('lte', **{k: values.get(k) for k in ('rsrp','rsrq','sinr','rssi')})
 
 
-def soc_modem_temperature(root=Path("/sys/class/thermal")):
-    """Only a dedicated modem sensor belongs in the modem temperature field."""
+def soc_temperatures(root=Path("/sys/class/thermal")):
+    zones = {'modem': 'modem', 'cpu0-1': 'cpu0_1', 'cpu2-3': 'cpu2_3', 'gpu': 'gpu',
+             'camera': 'camera', 'pa': 'pa', 'pm8916': 'pmic', 'xo': 'board',
+             'battery': 'bat', 'charger': 'charger'}
+    readings = {}
     for zone in root.glob("thermal_zone*"):
         try:
-            if (zone / "type").read_text().strip() != "modem-thermal":
+            name = (zone / "type").read_text().strip()
+            if not name.endswith('-thermal'):
+                continue
+            name = name[:-8]
+            key = zones.get(name) or ('cpu' if re.fullmatch(r'cpu[0-9-]*', name) else None)
+            if not key:
                 continue
             value = int((zone / "temp").read_text())
             if 0 < value <= 125000:
-                return round(value / 1000, 1)
+                readings[key] = max(readings.get(key, 0), round(value / 1000, 1))
         except (OSError, ValueError):
             continue
-    return None
+    return readings
+
+
+def soc_modem_temperature(root=Path("/sys/class/thermal")):
+    return soc_temperatures(root).get('modem')
 
 
 def ts_temperature(port, sensors):
@@ -300,6 +337,7 @@ class ProfileProbes:
         self.vendor_job = self.vendor_sample = self.vendor_denied = None
         self.vendor_bands = None
         self.band_sample = None
+        self.rx_job = self.rx_sample = None
         self.temperature_sample = None
         self.cell_sample = None
         self.native_job = self.native_sample = None
@@ -314,9 +352,39 @@ class ProfileProbes:
 
     def collect_proxy(self, modem):
         """Only probes explicitly enabled by the shared hardware profile."""
+        if modem:
+            modem.pop('lte', None)
         self.fill_band(modem)
         self.fill_temperature(modem)
         self.fill_cells(modem)
+        self.fill_receivers(modem)
+
+    def fill_receivers(self, modem):
+        # Reuse the owner's proxy and serial NAS worker. Never open a second port.
+        if not proxy_lte(modem):
+            self.rx_sample = None
+            if self.rx_job:
+                self.rx_job[2].cancel()
+                self.rx_job = None
+            return
+        cell = modem.get('serving_cell') or {}
+        key = (modem['id'], modem.get('primary_port'), modem.get('operator_code'),
+               cell.get('id'), cell.get('earfcn'), modem.get('band'))
+        now = monotonic()
+        if self.rx_job and self.rx_job[2].done():
+            previous, started, job = self.rx_job
+            self.rx_job = None
+            if previous == key:
+                result = job.result()
+                self.rx_sample = key, started, result
+        if self.rx_sample and self.rx_sample[0] == key:
+            _, stamp, data = self.rx_sample
+            if data and now - stamp < 12:
+                modem.setdefault('lte', {}).update(data)
+            if now - stamp < (6 if data else 60):
+                return
+        if self.rx_job is None:
+            self.rx_job = key, now, self.cell_executor.submit(proxy_receivers, key[1])
 
     def fill_native(self, modem, manager):
         # No direct tty access, WDM opens or separate poller when MM owns the device.
@@ -347,13 +415,16 @@ class ProfileProbes:
             self.band_sample = None
             return
         port = modem.get("primary_port") or ""
-        key = (modem["id"], port, modem["state"])
+        key = (modem["id"], port, modem["state"], (modem.get('serving_cell') or {}).get('id'))
         now = monotonic()
         if not self.band_sample or self.band_sample[0] != key or now >= self.band_sample[1]:
-            band = proxy_band(port)
-            self.band_sample = key, now + (15 if band else 60), band
+            details = {}
+            band = proxy_band(port, details)
+            self.band_sample = key, now + (15 if band else 60), band, details
         if self.band_sample[2]:
             modem["band"] = self.band_sample[2]
+            if self.band_sample[3]:
+                modem.setdefault('lte', {}).update(self.band_sample[3])
 
     def fill_temperature(self, modem):
         on_chip = (modem and modem.get("transport") == "mm" and
@@ -369,10 +440,14 @@ class ProfileProbes:
         key = (modem["id"], port, modem.get("control"), sensors)
         now = monotonic()
         if not self.temperature_sample or self.temperature_sample[0] != key or now >= self.temperature_sample[1]:
-            value = ts_temperature(port, sensors.split(",")) if sensors else soc_modem_temperature()
-            self.temperature_sample = key, now + (30 if value is not None else 120), value
+            zones = soc_temperatures() if on_chip else {}
+            value = ts_temperature(port, sensors.split(",")) if sensors else zones.get('modem')
+            self.temperature_sample = key, now + (30 if value is not None else 120), value, zones
         if self.temperature_sample[2] is not None:
             modem["temp"] = self.temperature_sample[2]
+        if self.temperature_sample[3]:
+            modem.setdefault('luci', {})['temps'] = ' '.join(
+                f'{name}={value:g}' for name, value in self.temperature_sample[3].items())
 
     def fill_cells(self, modem):
         key = None
@@ -460,7 +535,7 @@ def _snapshot(path):
     return {}
 
 
-_RADIO_FIELDS = ('signal', 'band', 'temp', 'serving_cell', 'neighbors', 'profile_bands')
+_RADIO_FIELDS = ('signal', 'band', 'temp', 'serving_cell', 'neighbors', 'profile_bands', 'lte')
 
 
 def radio_snapshot(modem, seconds):

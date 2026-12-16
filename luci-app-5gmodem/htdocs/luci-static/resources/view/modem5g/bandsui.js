@@ -833,6 +833,7 @@ function hideBandSwitches() {
 }
 
 function applyVendorJson(j) {
+		if (j.pending) { return; }
 		var note = document.getElementById('bandnote');
 		renderFg360Power(j.fg360 && !j.readonly);
 		render5gMode(j.mode5g);
@@ -1412,7 +1413,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40205,
+	API: 40206,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

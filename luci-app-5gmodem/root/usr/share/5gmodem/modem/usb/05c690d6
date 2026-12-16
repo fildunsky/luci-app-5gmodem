@@ -15,7 +15,7 @@ _MM_OK=0
 if command -v mmcli >/dev/null 2>&1; then
 	_MM_K=$(mmcli -m "$_MMIDX" -K 2>/dev/null)
 	case "$_MM_K" in
-		*RXMG1*|*SG500M2-X*)
+		*RXMG1*|*RXM-G1*|*SG500M2-X*)
 			_IS_COMPAL=1
 			_MM_OK=1
 			;;
@@ -554,18 +554,5 @@ NR_C=$(echo "$O" | sed s/"AT+CIMI "//)
 O=$(sms_tool -d $DEVICE at "AT+ICCID")
 NR_D=$(echo "$O" | awk -F [:] '/^\ICCID:/{print $2}' | xargs)
 [ -n "$NR_D" ] && NR_ICCID="$NR_D"
-
-_PV_V=$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null)
-_PV_P=$(cat "/sys/bus/usb/devices/$_POLL_AM/idProduct" 2>/dev/null)
-_PV_ID="Vendor=${_PV_V:-05c6} ProdID=${_PV_P:-90d5}"
-PV=$(cat /sys/kernel/debug/usb/devices 2>/dev/null)
-PVCUT=$(echo $PV | awk -F "$_PV_ID" '{print $2}' | cut -c-1290)
-if echo "$PVCUT" | grep -q "Driver=qmi_wwan"; then
-    PROTO="qmi"
-elif echo "$PVCUT" | grep -q "Driver=cdc_mbim"; then
-    PROTO="mbim"
-elif echo "$PVCUT" | grep -q "Driver=cdc_ether"; then
-    PROTO="ecm"
-fi
 
 fi

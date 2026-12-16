@@ -31,7 +31,7 @@ is_compal() {
 	if [ -c "$_ic_wdm" ] && command -v qmicli >/dev/null 2>&1; then
 		_ic_model=$(qmicli_p "$_ic_wdm" --dms-get-model 2>/dev/null \
 			| sed -n "s/.*Model: '\{0,1\}\([^']*\)'\{0,1\}.*/\1/p" | head -1)
-		case "$_ic_model" in *SG500M2-X*) return 0 ;; esac
+		case "$_ic_model" in *SG500M2*|*RXM-G1*|*RXMG1*|*VOS_5G*) return 0 ;; esac
 		[ -n "$_ic_wdm_explicit" ] && [ -n "$_ic_model" ] && return 1
 	fi
 

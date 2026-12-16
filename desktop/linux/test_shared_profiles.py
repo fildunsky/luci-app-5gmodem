@@ -69,6 +69,12 @@ class SharedProfiles(unittest.TestCase):
         self.assertEqual(reported_model(dict(name='Example', details=dict(reported_model='Example-X'))),
                          'Example-X')
 
+    def test_only_placeholder_soc_model_uses_board_name(self):
+        with patch.object(Path, 'read_text', return_value='Example board\0'):
+            self.assertEqual(model_alias('0', 'soc/05c68916'), 'Example board')
+            self.assertEqual(model_alias('Real model', 'soc/05c68916'), 'Real model')
+            self.assertEqual(model_alias('0', 'usb/00000000'), '0')
+
     @patch('profile_probes._snapshot')
     def test_older_lcd_name_keeps_temperature_and_cells(self, snapshot):
         raw = 'HP lt4120 Snapdragon X5 LTE'

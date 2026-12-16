@@ -15,11 +15,11 @@ import unittest
 from unittest.mock import patch
 
 from features import Features, GPS_NMEA, GPS_RAW
-from luci_adapter import LuCIAdapter
+from luci_adapter import LuCIAdapter, metrics
 from modem import BUS_NAME, LOCATION, MESSAGING, MODEM, SMS, ModemManager
 from openstick import OpenStick, Panel
 from openstick_api import modes
-from profile_probes import proxy_lte, proxy_transport, soc_modem_temperature
+from profile_probes import ProfileProbes, proxy_lte, proxy_transport, soc_modem_temperature, soc_temperatures
 from radio_common import RES
 from web import Website, WebServer
 from web_net import auto_panel
@@ -267,10 +267,27 @@ class BridgeTest(unittest.TestCase):
                                           input=json.dumps(data), text=True, timeout=5)
             return json.loads(raw)
         self.login()
+        self.modem['lte'] = dict(bandwidth=20, txpower=0, rx_chains=[
+            dict(port=2, rsrp=-92.4, rssi=-72.1), dict(port=1, rsrp=-91)])
+        self.modem['luci'] = {'temps': 'modem=42 cpu0_1=45 cpu2_3=43.5 gpu=44 camera=41 unknown=88'}
         payload = self.request("status")
         row = decode(payload, "snapshot", "", "1-1", "modem", "usb0", "192.0.2.1", "192.0.2.2")
         self.assertEqual((row["mode"], row["rsrp"], row["sinr"], row["mtemp"]), ("LTE | B3", "-93", "0", "42 &deg;C"))
         self.assertEqual(row["neighbors"][0]["pci"], "12")
+        self.assertEqual(row['antports'], '1:-91:: 2:-92.4::-72.1')
+        self.assertEqual(row['txpower'], '0 dBm')
+        self.assertEqual(row['bandwidth'], '20 MHz')
+        self.assertCountEqual(row['temps'].split(), 'modem=42 cpu0_1=45 cpu2_3=43.5 gpu=44 camera=41'.split())
+        peer = self.linux_peer().snapshot()
+        local = metrics(self.modem, 0)
+        for field in ('antports', 'txpower', 'bandwidth'):
+            self.assertEqual(row[field], peer[field])
+            self.assertEqual(row[field], local[field])
+        self.assertCountEqual(peer['temps'].split(), row['temps'].split())
+        payload['qmi'].update(txpower=999, bandwidth=40, rx_chains=[
+            dict(port=1, rsrp=88), dict(port=5, rsrp=-99), None, dict(port=1, rsrp='-99')])
+        invalid = decode(payload, 'snapshot')
+        self.assertFalse(set(invalid) & {'antports', 'txpower', 'bandwidth'})
         self.assertEqual(decode(payload, "bands")["enabled3g"], [1, 8])
         self.assertEqual(decode(payload, "band-mask", "3"), {"lte": "3", "3g": "1 8"})
         ids = str(self.adapter.features.directory / "ids")
@@ -371,6 +388,27 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(soc_modem_temperature(root), 42.5)
         (zone / "temp").write_text("999999\n")
         self.assertIsNone(soc_modem_temperature(root))
+
+    def test_soc_zones_are_independent_and_only_used_on_the_soc(self):
+        root = self.adapter.features.directory
+        for i, name in enumerate(('modem', 'cpu0-1', 'cpu2-3', 'camera', 'gpu', 'unrelated')):
+            node = root / ('thermal_zone%d' % i)
+            node.mkdir()
+            (node / 'type').write_text(name + '-thermal\n')
+            (node / 'temp').write_text(str(41000 + i * 500))
+        temps = soc_temperatures(root)
+        self.assertEqual(temps, dict(modem=41, cpu0_1=41.5, cpu2_3=42, camera=42.5, gpu=43))
+        probes = ProfileProbes()
+        self.addCleanup(probes.close)
+        with patch('profile_probes.soc_temperatures', return_value=temps) as read:
+            self.modem['details']['profile'] = 'usb/05c68916'
+            probes.fill_temperature(self.modem)
+            read.assert_not_called()
+            self.modem['details']['profile'] = 'soc/05c68916'
+            probes.fill_temperature(self.modem)
+            self.assertEqual(self.modem['temp'], 41)
+            self.assertIn('cpu0_1=41.5', self.modem['luci']['temps'])
+            read.assert_called_once()
 
     def test_unconfirmed_sms_is_not_queued_and_sim_change_stops_send(self):
         self.login()

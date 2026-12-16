@@ -313,6 +313,14 @@ Board GPIO for modem power or reset (`modem_power` on Huasifei WH3000, `4g`/`5g1
 
 ### Power: USB port (`usb_power_method`, `_usb_port_dir`)
 
+On Cudy WBR3000UAX v1 with either flash layout, the manual power button
+can cycle the platform controller that supplies USB power (`usbvbus`).
+The script checks for a VBUS supply, a matching device profile and a
+single directly attached modem across both USB roots. A hub, mass storage
+interface or second USB device rules out this method. After unbinding,
+the script waits two seconds and checks that the controller binds again.
+Automatic recovery continues to use the port-specific methods below.
+
 This is the last resort when nothing over AT helps. FM350 after `CFUN=1,1` hung during USB reconnect: CSQ 99,99, no registration, the port answering only sometimes. `CFUN=4/1`, `COPS=0` and another `CFUN=1,1` did not help: the AT channel was alive but the radio was dead. GPIO power does not help on boards where it only powers the M.2 slot.
 
 Methods, strongest first:

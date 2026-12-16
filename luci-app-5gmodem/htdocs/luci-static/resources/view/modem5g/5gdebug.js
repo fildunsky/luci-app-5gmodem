@@ -99,6 +99,24 @@ function maskImei(v) {
 	return v.length > 6 ? '••••' + v.slice(-4) : v;
 }
 
+// USB routers can report an IMEI in the live snapshot without storing it in UCI.
+function profileImei(p, snapshot) {
+	var node = E('div');
+	function show(value) {
+		node.title = value ? 'IMEI ' + value : '';
+		node.textContent = value ? 'IMEI ' + maskImei(value) : _('IMEI unknown');
+	}
+	if (p.imei || p.active != 1 || p.present != 1 || !p.path || !p.vidpid) {
+		show(p.imei);
+	} else {
+		node.textContent = _('Loading…');
+		snapshot.then(function(s) {
+			show(s && s.path === p.path && s.vidpid === p.vidpid ? s.imei : '');
+		}, function() { show(''); });
+	}
+	return node;
+}
+
 // collapsibleSection() of 5gdetail.js (same storage keys) with a summary on the right.
 function collapsible(key, titleText, content, defOpen, attrs) {
 	var open = defOpen, stored = null;
@@ -248,7 +266,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40205, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40206, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -301,6 +319,7 @@ return view.extend({
 
 	loadProfiles: function() {
 		var self = this;
+		var snapshot = this.fillModemInfo();
 		return Promise.all([
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'profiles' ]), '[]'),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/powercheck.sh'), '{}'),
@@ -310,11 +329,11 @@ return view.extend({
 			try { list = JSON.parse(res[0]) || []; } catch (e) {}
 			try { pw = JSON.parse(res[1]) || {}; } catch (e) {}
 			try { mm = JSON.parse(res[2]) || {}; } catch (e) {}
-			self.fillProfiles(list, pw, mm);
+			self.fillProfiles(list, pw, mm, snapshot);
 		});
 	},
 
-	fillProfiles: function(list, pw, mm) {
+	fillProfiles: function(list, pw, mm, snapshot) {
 		var mmrow = document.getElementById('mprof-mm');
 		if (mmrow) {
 			var run = mm && mm.running == 1;
@@ -482,7 +501,7 @@ return view.extend({
 
 			card.appendChild(E('div', { 'class': 'tg-modem-pfoot' }, [
 				E('div', { 'class': 'pf' }, [
-					E('div', { 'title': p.imei ? 'IMEI ' + p.imei : '' }, [ p.imei ? ('IMEI ' + maskImei(p.imei)) : _('IMEI unknown') ]),
+					profileImei(p, snapshot),
 					E('div', {}, [ 'USB ' + p.path ])
 				]),
 				E('button', {
@@ -808,7 +827,7 @@ return view.extend({
 			.then(function(r) {
 				var j = {};
 				try { j = JSON.parse((r && r.stdout) || '{}'); } catch (e) { return; }
-				if (!_hd) { return; }
+				if (!_hd || !j) { return; }
 				if (j.error && j.error !== 'busy' && !j.modem) {
 					// a HiLink modem has no AT snapshot: fillProfiles() fills the header from its profile
 					if (_hd.hilink) { return; }
@@ -855,6 +874,9 @@ return view.extend({
 				_hd.temp.textContent = isNaN(tn) ? '' : Math.round(tn) + '°C';
 				_hd.temp.className = [ 'ok', 'warn', 'bad' ][lvl] || '';
 				_hd.temp.title = isNaN(tn) ? '' : _('Temperature');
+				if (!j.error && j.onbus != 0 && Number(j.age || 0) <= 20 && /^[0-9]{14,16}$/.test(j.imei)) {
+					return { path: j.path, vidpid: j.vidpid, imei: j.imei };
+				}
 			});
 	},
 
@@ -2278,7 +2300,6 @@ return view.extend({
 			]));
 		}).then(function(node) {
 			window.setTimeout(function() {
-				self.fillModemInfo();
 				self.fillPortLabels();
 				self.fillAntenna();
 			}, 0);
