@@ -66,6 +66,10 @@ The tests for the AT bridge require local Unix sockets and a PTY.
 
 Bump `PKG_VERSION` in `luci-app-5gmodem/Makefile` and keep `PKG_RELEASE=1` for a new version. Update the shared LuCI module `API` values and `fresh.check()` version together so cached pages reload their dependencies. Run the relevant behavior checks, JavaScript/shell syntax checks, translation checks and embedded icon validation before committing.
 
+Describe user-visible changes in the English release body and all translations. Mention which platforms receive packages only when availability changes. A Linux preview change alone does not require an OpenWrt-only disclaimer.
+
+In `notes-ru.txt`, use short passive participles that agree with the noun, as in «Исправлено отображение сигнала», «Добавлена поддержка модема» and «Обновлены профили». Avoid «Исправили», «Добавили» and similar first-person forms.
+
 Use an English release body and attach separate UTF-8 translations named `notes-ru.txt`, `notes-id.txt`, `notes-ja.txt`, `notes-vi.txt`, `notes-zh_Hans.txt` and `notes-zh_Hant.txt` to the draft. These names match `update.sh check <language>`; each translated file must fit its 8192-byte limit. Create the draft with notes and translations before pushing the `v<version>` tag. The publication job runs `.github/scripts/check-release-notes.py` and refuses to publish unless the English body is nonempty and every translated asset is uploaded, nonempty and at most 8192 bytes. The workflow reuses that draft and publishes it only after both package formats are ready. Do not update README install links before the packages have been published.
 
 After pushing the release tag, report that the release has been handed off to CI and finish the task. Do not wait for builds, poll their status, or monitor publication unless the user explicitly asks. CI builds the packages, deploys the signed package feeds and publishes the release.

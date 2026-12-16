@@ -24,3 +24,8 @@ history. Follow these rules strictly.
 ## Public text
 - Issue and PR comments and release notes are public too: agree on the text with the
   maintainer before posting.
+- In Russian release notes, describe the result using forms such as «Исправлено»,
+  «Добавлена» or «Обновлены», matching the noun in gender and number. Avoid
+  first-person wording such as «Исправили» and «Добавили».
+- In all languages, omit routine reminders that packages are only built for
+  OpenWrt. Mention platform availability when it changes.

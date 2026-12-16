@@ -34,9 +34,29 @@ On standard OpenWrt 25.12 (APK) or 24.10 (OPKG), run **one** line as root. For s
 
 The installer uses the signed package feed. It refuses to switch editions. Without the final `full` or `lite` argument it keeps the installed edition and defaults to Full on a new router. If OPKG signature checking is off, the installer enables it only for this operation. If the checksum fails, get a fresh command from this README or use the manual instructions below.
 
-### APK · OpenWrt 25.12
+### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
 
-On a Photonicat 2 running stock PhotonicatWrt 26.10.0 with APK, use the [Photonicat 2 installer](#photonicat-2--photonicatwrt-26100-apk) below.
+On stock PhotonicatWrt, run only this line as root over SSH to install or update **Full**. For **Lite**, change the last argument to `luci-app-5gmodem-lite`. The command verifies the [installer](install-photonicat2.sh) against its SHA-256 checksum. The installer then verifies the repository key.
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh && echo "c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c  $f" | sha256sum -c - && sh "$f" luci-app-5gmodem)
+```
+
+<details>
+<summary>How the installer handles PhotonicatWrt dependencies</summary>
+
+The installer skips the unavailable `telephony` index for this operation. If Full needs `adb`, `luci-proto-mbim` or `mbim-utils`, it uses tagged OpenWrt 25.12.6 feeds for those packages. Keep those feed entries for future APK updates. Lite uses the native dependencies.
+
+The installer checks the transaction first and stops on removals, kernel module changes or unrelated upgrades. It leaves `lpac`, eSIM settings and the factory feed list alone. System-wide `apk update` and `apk upgrade` may still fail while the `telephony` index is unavailable. Run the command above again to update 5gmodem.
+
+</details>
+
+<details>
+<summary>Manual installation on standard OpenWrt 25.12 (APK) and 24.10 (OPKG)</summary>
+
+Choose the block for your OpenWrt version. For Lite, change the package name in the last command to `luci-app-5gmodem-lite`.
+
+### APK · OpenWrt 25.12
 
 ```sh
 (
@@ -57,25 +77,6 @@ On a Photonicat 2 running stock PhotonicatWrt 26.10.0 with APK, use the [Photoni
   apk add --upgrade luci-app-5gmodem
 )
 ```
-
-### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
-
-Use this block once on the router over SSH. It checks the [installer](install-photonicat2.sh) and the 5gmodem key before installation. For Lite, change the last argument to `luci-app-5gmodem-lite`.
-
-```sh
-(
-  set -eu
-  script=$(mktemp)
-  trap 'rm -f "$script"' EXIT
-  wget -O "$script" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh
-  printf '%s  %s\n' c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c "$script" | sha256sum -c -
-  sh "$script" luci-app-5gmodem
-)
-```
-
-The installer skips the unavailable `telephony` index for this operation. If Full needs `adb`, `luci-proto-mbim` or `mbim-utils`, it uses tagged OpenWrt 25.12.6 feeds for those packages. Keep those feed entries for future APK updates. Lite uses the native dependencies.
-
-The installer checks the transaction first and stops on removals, kernel module changes or unrelated upgrades. It leaves `lpac`, eSIM settings and the factory feed list alone. System-wide `apk update` and `apk upgrade` may still fail while the `telephony` index is unavailable. Run the block above again to update 5gmodem.
 
 ### OPKG · OpenWrt 24.10
 
@@ -115,6 +116,8 @@ If opkg signature verification is disabled, the installer verifies signatures us
   opkg -f "$config" install luci-app-5gmodem
 )
 ```
+
+</details>
 
 Once the feed is connected, use the in-app updater or your package manager. The feed also supplies the available `luci-i18n-5gmodem-*` translation packages. For offline installation, use a local copy of the signed feed and import the same verified public key. The release also includes a signed `ipk-sha256sums` manifest for verifying individual IPK files before installation.
 
