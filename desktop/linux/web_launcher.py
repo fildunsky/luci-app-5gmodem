@@ -130,9 +130,18 @@ class Launcher(Application):
             decision.download()
             return True
         decision.ignore()
-        if action.is_user_gesture() and urlsplit(uri).scheme in ('https', 'http'):
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+        self.new_window(_view, action)
         return True
+
+    def new_window(self, _view, action):
+        # WebKit sends window.open(..., 'noopener') directly to create.
+        # Return no child view so the dashboard stays in the application.
+        if not action.is_user_gesture():
+            return None
+        uri = action.get_request().get_uri()
+        if uri and urlsplit(uri).scheme in ('https', 'http'):
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        return None
 
     def close_window(self, window, _event):
         if self.tray:
@@ -155,6 +164,7 @@ class Launcher(Application):
             webkit_icon_style(WebKit, self.view.get_user_content_manager())
             webkit_reports(self.view, self.server.host.origin)
             self.view.connect('decide-policy', self.navigation)
+            self.view.connect('create', self.new_window)
             self.window.add(self.view)
             self.view.show()
             page = page or 'detail'
