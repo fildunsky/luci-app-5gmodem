@@ -20,6 +20,10 @@ function pingInfo(host) {
 }
 
 var DANGEROUS_AT = [
+	/\+CFUN\s*=\s*[0-9]/i,
+	/\+(?:EUSB|EGMR|EPON|EPOF|ESIMS|QPOWD|QRESET|RESET|FACTORY)(?:\s*=|\s*;|\s*$)/i,
+	/\^SETPORT\s*=/i,
+	/^AT\s*(&F|Z)\d*\s*(;|$)/i,
 	/\+QPCIE\s*=\s*"adb"/i,
 	/\+QCFG\s*=\s*"usbcfg"\s*,/i,
 	/\+QCFG\s*=\s*"data_interface"\s*,/i,

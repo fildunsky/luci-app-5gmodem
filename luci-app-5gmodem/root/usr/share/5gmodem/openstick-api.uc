@@ -1,5 +1,6 @@
 'use strict';
 
+import { measurements } from './usb-fields.uc';
 import { stdin, writefile } from 'fs';
 
 const modes = { auto: ['1', 'Auto'], '2g': ['8', '2G'], '3g': ['2', '3G'], '4g': ['4', '4G'] };
@@ -153,7 +154,8 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 			operator_name: type(modem.operator) == 'string' ? modem.operator : '',
 			signal: (type(signal) == 'int' || type(signal) == 'double') && signal >= 0 && signal <= 100 ? '' + int(signal) : '-',
 			mode: baseMode, registration: modem.registration == 'roaming' ? '5' : registered ? '1' : '0',
-			hl_modes: length(available) || state ? '1' : '0' };
+			hl_modes: length(available) || state || (paired && modem.native_controls === true) ? '1' : '0' };
+		if (paired && modem.at_supported === true) info.usb_at = true;
 		if (type(modem.imei) == 'string' && length(modem.imei)) info.imei = modem.imei;
 		if (type(modem.phone) == 'string' && length(modem.phone)) info.phone = modem.phone;
 		if (type(modem.firmware) == 'string' && length(modem.firmware)) info.firmware = modem.firmware;
@@ -231,6 +233,9 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 			if (type(b.tx_bytes) == 'int') info.tx = b.tx_bytes + ' B';
 		}
 		addTemperatures(info, input.temperatures);
+		if (paired && type(input.measurements) == 'object') {
+			for (let k, v in measurements(input.measurements)) info[k] = v;
+		}
 		output(info);
 	}
 } else if (action == 'sms' || action == 'count') {
@@ -256,7 +261,8 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 		let offset = iso && iso[4] != 'Z' ? (int(iso[6]) * 60 + int(iso[7])) * (iso[5] == '-' ? -1 : 1) : 0;
 		push(messages, { index, sender: type(msg.number) == 'string' ? msg.number : '',
 			timestamp: iso ? iso[1] + ' ' + iso[2] : time, tz: iso ? sprintf('%+d', offset) : '',
-			content: type(msg.text) == 'string' ? msg.text : '', reference: 0, part: 1, total: 1 });
+			content: type(msg.text) == 'string' ? msg.text : '', reference: int(msg.reference) || 0,
+			part: int(msg.part) || 1, total: int(msg.total) || 1 });
 	}
 	if (!writefile(path, sprintf('%J', ids))) exit(1);
 	output({ msg: messages });

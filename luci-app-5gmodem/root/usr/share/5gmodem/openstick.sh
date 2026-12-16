@@ -137,6 +137,20 @@ set_bands() {
 }
 
 case "$action" in
+	at)
+		[ -n "$paired" ] && modem_status || exit 1
+		[ "$(jsonfilter -i "$base/status" -e '@.modem.at_supported')" = true ] || exit 1
+		json_init
+		json_add_string command "$3"
+		request POST at "$(json_dump)" 30 || exit 1
+		jsonfilter -i "$work/body" -e '@.reply' ;;
+	native)
+		[ -n "$paired" ] && modem_status || exit 1
+		ucode "$helper" native "$3" < "$base/status" || exit $?
+		shift 2
+		payload=$(ucode "$helper" encode "$@" </dev/null) || exit 1
+		request POST native-bands "$payload" 35 || exit 1
+		ucode "$helper" value < "$work/body" || exit 1 ;;
 	snapshot|bands)
 		ipaddr6=""
 		if [ "$action" = snapshot ]; then

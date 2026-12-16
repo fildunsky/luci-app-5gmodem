@@ -1,6 +1,6 @@
 # profile-smoke: modem profiles without hardware
 
-Runs every `modem/{usb,pci}/*` metric profile and every `modemband/*` profile under the host `busybox sh` with a fake `sms_tool`; nothing reaches a real port. Not packaged (luci.mk installs only `root/` and `htdocs/`).
+Runs every `modem/{usb,pci,soc}/*` metric profile and every `modemband/*` profile under the host `busybox sh` with a fake `sms_tool`. The built-in modem profiles use a synthetic board and isolated sensor paths. Nothing reaches a real port. Not packaged (luci.mk installs only `root/` and `htdocs/`).
 
 - Run: `tools/profile-smoke/run.sh` (all, ~2 min) or `run.sh [-v] [-k] [-m "ok err"] [-t modem|band] 0e8d7127 413c81d7`. Exit code is non-zero on any FAIL; `-k` keeps the work dir with stdout/stderr/vars/command log of every run.
 - Modes: `ok` (fixtures or a bare OK), `err` (ERROR), `cme` (+CME ERROR), `empty`, `hollow` (`+PFX: ,,,,`), `junk` and `alpha` (synthetic garbage fields).

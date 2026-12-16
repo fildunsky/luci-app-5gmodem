@@ -11,7 +11,12 @@ sms_tool() {
 }
 DEVICE="$SMOKE_DEV"
 _POLL_AM="9-9"
-MODEM_PATH="9-9"
+case "$PROFILE" in
+	*/soc/*)
+		soc_modem_model() { echo 'Test SoC'; }
+		case "${PROFILE##*/}" in 0e8d*) _POLL_AM=ccci ;; *) _POLL_AM=test.remoteproc ;; esac ;;
+esac
+MODEM_PATH="$_POLL_AM"
 STATIC_CACHE="$SMOKE_WORK/tmp/5gmodem/static_smoke"
 REGOK=1
 REG=1

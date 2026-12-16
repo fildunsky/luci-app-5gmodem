@@ -1,4 +1,4 @@
-"""Optional OpenStick HTTP contract for the existing Linux ModemManager provider."""
+"""Optional OpenStick HTTP contract for the Linux modem providers."""
 from base64 import b64encode
 from hmac import compare_digest
 from http.cookies import CookieError, SimpleCookie
@@ -8,7 +8,8 @@ from subprocess import SubprocessError
 from time import monotonic
 
 from features import GPS_NMEA, GPS_RAW, valid_fix
-from luci_adapter import metrics
+from luci_adapter import metrics, modem_path
+from openstick import measurements
 from mm_outbox import live_owner, snapshot_owner, submit
 from modem import LOCATION, MESSAGING, MODEM
 from profile_bands import band_call, read_radio
@@ -106,7 +107,7 @@ def status(modem, radio):
         readings.setdefault("modem", temp)
     sensors = [dict(name=name, celsius=readings[key]) for key, name in SENSOR_NAMES.items()
                if key in readings]
-    return dict(modem=info, qmi=qmi, bearer=bearer, temperatures=sensors)
+    return dict(modem=info, qmi=qmi, bearer=bearer, temperatures=sensors, measurements=measurements(row))
 
 
 def gps_status(features, modem, manager, path, item):
@@ -185,22 +186,23 @@ class OpenStickAPI:
             if write and endpoint == "logout":
                 del self.sessions[entry.value]
                 return 200, {"ok": True}, f"{COOKIE}=; Max-Age=0{COOKIE_ATTRS}"
-            if self.pairing and write and endpoint not in ("bands", "radio", "at"):
+            if self.pairing and write and endpoint not in ("bands", "radio", "at", "native-bands"):
                 return 404, {}, None
-            if endpoint not in (WRITE if write else READ):
+            if not (self.pairing and write and endpoint == "native-bands") and endpoint not in (WRITE if write else READ):
                 return 404, {}, None
             self.host.activity = session["last"] = now
 
         adapter = self.host.desktop.adapter
         with adapter.device_lock:
             devices, stamp = adapter.snapshots
-            modems = [m for m in devices if m["transport"] == "mm"]
+            transports = ("mm", "direct", "hilink", "adb") if self.pairing else ("mm",)
+            modems = [m for m in devices if m["transport"] in transports]
             if monotonic() - stamp > 30:
                 return 503, {}, None
             if not modems and endpoint == "status":
                 return 200, {"modem": {"present": False}}, None
             if len(modems) != 1:
-                return 409, {"error": "One ModemManager device required"}, None
+                return 409, {"error": "One local modem required"}, None
             modem = modems[0]
             key = (modem["id"], owner_key(modem))
             if session.get("device", key) != key:
@@ -209,13 +211,18 @@ class OpenStickAPI:
                 if endpoint != "status":
                     return 401, {}, None
             session["device"] = key
-            result = self.dispatch(adapter, modem, endpoint, data)
+            if modem["transport"] != "mm":
+                result = native_request(adapter, modem, endpoint, data)
+            elif endpoint == "native-bands":
+                return 409, {}, None
+            else:
+                result = self.dispatch(adapter, modem, endpoint, data, paired=self.pairing is not None)
         if endpoint in ("sms/send", "sms/delete"):
             adapter.invalidate_sms(modem["id"])
         return 200, result, None
 
     @staticmethod
-    def dispatch(adapter, modem, endpoint, data):
+    def dispatch(adapter, modem, endpoint, data, *, paired=False):
         features = adapter.features
         path = modem["id"].removeprefix("mm:")
         if endpoint == "status":
@@ -234,7 +241,8 @@ class OpenStickAPI:
             raise ValueError("SIM changed")
         if endpoint == "at":
             if (not managed_at(modem) or set(data) != {"command"} or not isinstance(data["command"], str)
-                    or data["command"] not in AT_QUERIES):
+                    or not re.fullmatch(r"AT[ -~]{0,510}", data["command"], re.IGNORECASE)
+                    or (not paired and data["command"] not in AT_QUERIES)):
                 raise ValueError("AT query unavailable")
             return {"reply": features.dispatch("at.send", data, modem)["text"]}
         if endpoint == "gps":
@@ -282,3 +290,35 @@ class OpenStickAPI:
             return {"success": True}
         return [dict(id=sms_id(modem, r), number=r["number"], text=r["text"], time=r["time"])
                 for r in rows if r["outgoing"] == (endpoint == "sms/outgoing")]
+
+
+def native_request(adapter, modem, endpoint, data):
+    """Reuse the local adapter, without accepting a device or command from the peer."""
+    controls = modem["transport"] == "hilink" or bool(modem.get("direct_bands"))
+    if endpoint == "status":
+        result = status(modem, dict(current="", modes=[], available=[], selected=[]))
+        result["modem"].update(native_controls=controls, native_sms=True, sms_write=False, at_supported=False)
+        return result
+    if endpoint == "native-bands" and controls:
+        action, args = data.get("action"), data.get("args")
+        if not isinstance(args, list) or set(data) != {"action", "args"}:
+            raise ValueError("Invalid band request")
+        if action == "setall":
+            if not (0 < len(args) <= 5 and all(isinstance(a, str) and re.fullmatch(
+                    r"(lte|3g|2g|sa|nsa)=(default|[1-9][0-9]{0,3}( [1-9][0-9]{0,3})*)", a) for a in args)
+                    and len({a.partition("=")[0] for a in args}) == len(args)):
+                raise ValueError("Invalid bands")
+        elif action == "setmode":
+            if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch("[0-9]{1,6}", args[0]):
+                raise ValueError("Invalid mode")
+        elif args or action not in ("mgmtjson", "json", "jsonrefresh", "applyresult", "getmode"):
+            raise ValueError("Invalid operation")
+        return {"value": adapter.exec("/usr/share/5gmodem/bands.sh", [action, *args, "for=" + modem_path(modem)])}
+    if endpoint in ("sms", "sms/outgoing") and "sms_read" in modem["capabilities"]:
+        box = adapter.sms_call("recv" if endpoint == "sms" else "sent", [], modem)
+        if "msg" not in box:
+            raise ValueError("SMS unavailable")
+        return [dict(id=str(i), number=m["sender"], time=m["timestamp"], text=m["content"],
+                     reference=m.get("reference"), part=m.get("part"), total=m.get("total"))
+                for i, m in enumerate(box["msg"])]
+    raise ValueError("Unavailable on this modem")

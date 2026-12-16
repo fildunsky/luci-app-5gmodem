@@ -106,6 +106,24 @@ active_modem() {
 	uci -q get 5gmodem.@5gmodem[0].active_modem
 }
 
+# Forward LuCI's exact operation only to an enrolled host advertising native
+# controls. A failed write must never fall through to a second driver.
+case "$1" in
+	mgmtjson|json|jsonrefresh|getmode|applyresult|setmode|setall)
+		_usb_target=$(active_modem)
+		case "$_usb_target" in
+			''|*[!0-9.-]*) ;;
+			*) if [ -s "/etc/5gmodem-private/usb/m_$(printf '%s' "$_usb_target" | tr '.-' '__').json" ]; then
+				_usb_native() {
+					case "$1" in setmode|setall) ;; *) set -- "$1" ;; esac
+					/usr/share/5gmodem/openstick.sh "$_usb_target" native "$@"
+				}
+				_usb_native "$@" && exit 0
+				[ "$?" = 3 ] || exit 1
+			fi ;;
+		esac ;;
+esac
+
 if [ "$(active_modem)" = ccci ] && ( . /usr/share/5gmodem/lib.sh; fg360_native ccci ); then
 	case "$1" in
 		json|jsonrefresh|mgmtinfo|mgmtjson|applyresult|getbands|getsupportedbands|\

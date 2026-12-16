@@ -8,6 +8,14 @@ TMO="${3:-10}"
 
 command -v is_devpath >/dev/null 2>&1 || { echo "lib unavailable" >&2; exit 1; }
 
+case "$PORT" in
+	usb-api:*)
+		target=${PORT#usb-api:}
+		case "$target" in ''|*[!0-9.-]*) exit 1 ;; esac
+		[ -s "/etc/5gmodem-private/usb/$(secname "$target").json" ] || exit 1
+		exec "$RES/openstick.sh" "$target" at "$CMD" ;;
+esac
+
 if [ "$PORT" = ccci ] && fg360_native "$PORT"; then
 	if ! is_atcmd "$CMD" || [ "${#CMD}" -gt 256 ]; then echo 'bad command' >&2; exit 2; fi
 	canonical=$(printf '%s' "$CMD" | tr -d '[:blank:]' | tr '[:lower:]' '[:upper:]')
@@ -45,6 +53,8 @@ fi
 
 at_query "$PORT" "$CMD" "$TMO" 8
 _rc=$?
+# A remote request must not bypass the port queue or retry a timed-out write.
+[ "${AT_REQUIRE_LOCK:-}" != 1 ] || exit "$_rc"
 if [ "$_rc" = 2 ]; then
 	logger -t 5gmodem "atcmd: queue for $PORT busy for over 8s - running the user command without it"
 	_ac_o=$(mktemp /tmp/5gmodem/atcmd.XXXXXX 2>/dev/null) || _ac_o="/tmp/5gmodem/atcmd.$$"

@@ -375,9 +375,13 @@ if [ "$1" = "hist" ]; then
 fi
 
 if [ "$1" = "peek" ]; then
+	if [ -n "$_openstick_net" ]; then
+		_peer_node=/sys/bus/usb/devices/$_POLL_AM
+		_peer_vp="$(cat "$_peer_node/idVendor"):$(cat "$_peer_node/idProduct")"
+	fi
 	if [ -n "$_openstick_net" ] && {
 		[ "$(jsonfilter -i "$CACHE" -e '@.backend' 2>/dev/null)" != router ] ||
-		[ "$(jsonfilter -i "$CACHE" -e '@.vidpid' 2>/dev/null)" != 18d1:d001 ];
+		[ "$(jsonfilter -i "$CACHE" -e '@.vidpid' 2>/dev/null)" != "$_peer_vp" ];
 	}; then
 		echo '{}'
 		exit 0
@@ -460,7 +464,7 @@ if [ -n "$_POLL_AM" ] \
 	_tj_sm=$(uci -q get "5gmodem.$_hl_sec.model")
 	[ -n "$_tj_sm" ] && [ "$(uci -q get "5gmodem.$_hl_sec.model_vp" | cut -d: -f1)" = "$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null)" ] \
 		&& _tj_nm=$(printf '%s' "$_tj_sm" | tr -d '"\\')
-	[ -z "$_openstick_net" ] || _tj_nm="AI OpenStick"
+	[ -z "$_openstick_net" ] || [ -s "/etc/5gmodem-private/usb/$_hl_sec.json" ] || _tj_nm="AI OpenStick"
 	if [ "$_tj_os" = android ] && [ -f "$RES/android.sh" ]; then
 		if [ "$1" = cached ] && _tj_age=$(_snapshot_age) && [ "$_tj_age" -lt 5 ] \
 			&& [ "$(jsonfilter -i "$CACHE" -e '@.backend' 2>/dev/null)" = android ]; then

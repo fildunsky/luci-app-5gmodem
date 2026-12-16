@@ -34,14 +34,21 @@ def upstream(panel, port, timeout):
 
 def dashboard(panel):
     """Recognize the login page even with public telemetry and pairing disabled."""
-    for port, path in [(80, '/cgi-bin/luci/'), (8088, '/')]:
+    # Some OpenWrt builds replace the LuCI login page with their own UI.
+    # Check a small, public 5gmodem module on the same USB peer. Never follow
+    # a redirect supplied by an unidentified Ethernet gadget.
+    module = '/luci-static/resources/view/modem5g/fresh.js'
+    for port, path in [(80, '/cgi-bin/luci/'), (8088, '/'), (80, module)]:
         client = None
         try:
             client = upstream(panel, port, 2)
             client.request('GET', path)
             with client.getresponse() as r:
-                body = r.read(16384)
-                if port == 80 and b'luci-static/' in body and (b'luci_password' in body or b'/cgi-bin/luci' in body):
+                body = r.read(4096 if path == module else 16384)
+                if path == module:
+                    if r.status == 200 and b'5gm_fresh_' in body and b'baseclass.extend(' in body:
+                        return port, '/'
+                elif port == 80 and b'luci-static/' in body and (b'luci_password' in body or b'/cgi-bin/luci' in body):
                     return port, LUCI
                 if port == 8088 and b'<title>5gmodem Web</title>' in body and b'data-mode="linux"' in body:
                     return port, '/settings#tele'

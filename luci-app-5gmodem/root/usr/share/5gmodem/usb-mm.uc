@@ -1,5 +1,6 @@
 'use strict';
 // ModemManager alone owns the radio. Never open AT or QMI ports here.
+import { measurements } from './usb-fields.uc';
 import * as fs from 'fs';
 const sha256 = require('digest').sha256;
 
@@ -104,7 +105,7 @@ function sample(g) {
 	return row;
 }
 
-function radio(result, row) {
+export function radio(result, row) {
 	function num(v) {
 		let m = match('' + v, /^(-?[0-9]{1,12}(\.[0-9]+)?)( MHz| dBm| &deg;C)?$/);
 		return m ? +m[1] : null;
@@ -146,6 +147,7 @@ function radio(result, row) {
 		}
 	}
 	result.qmi = q;
+	result.measurements = measurements(row);
 	let names = { modem: 'Modem', pmic: 'PMIC', pa: 'PA', cpu: 'CPU', gpu: 'GPU',
 		cpu0_1: 'CPU cores 0-1', cpu2_3: 'CPU cores 2-3', board: 'Board', bat: 'Battery',
 		charger: 'Charger', camera: 'Camera' };
@@ -162,7 +164,7 @@ function radio(result, row) {
 		let duration = num(row.conn_time_sec);
 		if (duration != null && duration >= 0) result.bearer = { connected: true, duration };
 	}
-}
+};
 
 function status(s) {
 	let g = s.g, info = s.network, current = mode(g['current-modes']);
@@ -243,6 +245,19 @@ function settle(link, owner) {
 	die('Link not restored');
 }
 
+// Pass exactly one printable AT line as a single shell argument, including
+// quoted APNs and apostrophes. The driver validates its own command syntax.
+export function atArgument(data) {
+	let cmd = data.command;
+	check(length(keys(data)) == 1 && type(cmd) == 'string' && length(cmd) <= 512 &&
+	      match(cmd, /^[Aa][Tt]/));
+	for (let i = 2; i < length(cmd); i++) {
+		let byte = ord(substr(cmd, i, 1));
+		check(byte >= 32 && byte <= 126);
+	}
+	return "'" + join("'\\''", split(cmd, "'")) + "'";
+};
+
 export function run(action, data, owner, allow_at) {
 	let s = read();
 	if (action == 'owner') return s.owner;
@@ -258,10 +273,8 @@ export function run(action, data, owner, allow_at) {
 		return result;
 	}
 	if (action == 'at') {
-		let cmd = data.command;
-		check(at && length(keys(data)) == 1 && type(cmd) == 'string' &&
-		      index(['AT', 'ATI', 'AT+CSQ', 'AT+COPS?', 'AT+CREG?', 'AT+CEREG?', 'AT+CGMR'], cmd) >= 0);
-		return { reply: trim(mm(s.args + " --command='" + cmd + "'", true)) };
+		check(at);
+		return { reply: trim(mm(s.args + ' --command=' + atArgument(data), true)) };
 	}
 	if (action == 'sms' || action == 'sms/outgoing') return messages(s, action == 'sms/outgoing');
 	if (action == 'bands') {

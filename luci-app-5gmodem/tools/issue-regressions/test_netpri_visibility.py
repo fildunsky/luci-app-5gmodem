@@ -8,6 +8,42 @@ from test_runtime_audit import SHARE, function, shell
 
 
 class NetpriVisibility(unittest.TestCase):
+    def test_extra_uplinks_follow_netifd_route_ownership(self):
+        source = function('extra_uplink_nets', 'lib.sh') + r'''
+ip() { echo 'default via 192.0.2.1 dev br-test metric 1000'; }
+ubus() { echo dump; }
+jsonfilter() {
+    read -r dump
+    test "$dump" = dump || exit 1
+    case "$2" in
+        '@.interface[@.l3_device="br-test"].interface') printf '%s\n' $CANDIDATES ;;
+        '@.interface[@.interface="'*'"].route[@.mask=0].target')
+            name=$(echo "$2" | cut -d'"' -f2)
+            case " $OWNERS " in *" $name "*) echo 0.0.0.0 ;; *) echo :: ;; esac ;;
+    esac
+}
+ucinet_get() {
+    [ "$2" = defaultroute ] || exit 1
+    [ "$1" != auxiliary ] || echo 0
+}
+extra_uplink_nets 'wan wan6'
+'''
+        for candidates, owners, expected in (
+            ('lan auxiliary', 'auxiliary', ''),
+            ('auxiliary lan', 'auxiliary', ''),
+            ('auxiliary', 'auxiliary', ''),
+            ('lan', '', ''),
+            ('lan', 'lan', 'lan'),
+            ('lan wired', 'wired', 'wired'),
+            ('wired lan', 'wired', 'wired'),
+            ('lan wan', 'wan', ''),
+            ('wired wan', 'wired wan', ''),
+        ):
+            with self.subTest(candidates=candidates, owners=owners):
+                result = shell(source, dict(os.environ, CANDIDATES=candidates, OWNERS=owners))
+                self.assertEqual(result.stderr, '')
+                self.assertEqual(result.stdout.strip(), expected)
+
     def run_command(self, source, command, hidden='wg0 awg0'):
         guard = function('uplink_is_hidden', 'lib.sh')
         script = '''

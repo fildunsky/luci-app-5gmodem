@@ -101,6 +101,7 @@ class RouterCGITest(unittest.TestCase):
         (self.folder / 'usb-pair.uc').write_text(pair)
         (self.folder / 'control.uc').write_text(source('usb-control.uc'))
         (self.folder / 'cert.der').write_bytes(b'fixture certificate')
+        (self.folder / 'usb-fields.uc').write_text(source('usb-fields.uc'))
         mm = source('usb-mm.uc')
         mm = mm[:mm.index('function mm(')] + r"""
 function mm(args, raw) {
@@ -117,6 +118,7 @@ function mm(args, raw) {
         mm = mm.replace('/tmp/5gmodem/metrics_', './metrics_').replace('/proc/uptime', './uptime')
         mm = mm.replace('SW_BG=1 /usr/share/5gmodem/5gmodem.sh', 'true')
         (self.folder / 'usb-mm.uc').write_text(mm)
+        (self.folder / 'usb-native.uc').write_text(source('usb-native.uc').replace('/usr/share/5gmodem/', './'))
         self.password = 'x' * 32
         (self.folder / 'peer.json').write_text(json.dumps({'address': '192.0.2.1', 'usb': 'usb0',
             'digest': self.password.encode().hex()}))
@@ -225,6 +227,73 @@ function mm(args, raw) {
         snapshot.write_text(json.dumps(row))
         (self.folder/'uptime').write_text('200.1 600.0')
         self.assertNotIn('qmi', self.request('status'))
+
+    def test_local_profiles_use_targeted_luci_operations(self):
+        def script(name, body):
+            path = self.folder / (name + '.sh')
+            path.write_text('#!/bin/sh\n' + body + '\n')
+            path.chmod(0o700)
+
+        script('listmodems', 'cat devices')
+        script('5gmodem', 'test "$3" = for=1-1 && cat snapshot')
+        script('bands', 'echo "$@" > call; cat reply')
+        (self.folder/'reply').write_text('{"id":"1"}')
+        script('smsbridge', 'test "$SMS_MODEM" = 1-1 && cat messages')
+        (self.folder/'devices').write_text('[{"path":"1-1"}]')
+        (self.folder/'messages').write_text(json.dumps({'msg': [
+            dict(sender='000', content='Fixture', reference=5, part=2, total=2)]}))
+        for proto in ('ccmni', 'qmi', 'qmiraw', 'mbim', 'mbimp', 'atc', 'xmm', 'fibocom', 'dhcp'):
+            row = dict(path='1-1', age=2, iface_proto=proto, rsrp='-94', battery='70',
+                       imei='000000000000000', s1band='B3', apn='private')
+            (self.folder/'snapshot').write_text(json.dumps(row))
+            csrf = self.request('login', {'login':'root','password':self.password})['csrf']
+            status = self.request('status')
+            self.assertEqual(status['measurements'], dict(rsrp='-94', battery='70', s1band='B3'))
+            self.assertTrue(status['modem']['native_controls'])
+            self.assertEqual(self.request('sms')[0]['part'], 2)
+            payload = dict(_csrf=csrf, action='setall', args=['lte=1 3'])
+            self.request('native-bands', payload)
+            self.assertEqual((self.folder/'call').read_text().strip(), 'setall for=1-1 lte=1 3')
+            for invalid in [['for=2-1'], ['lte=1','lte=3'], ['lte=1;'], []]:
+                self.request('native-bands', dict(payload, args=invalid), 409)
+            (self.folder/'snapshot').write_text(json.dumps(dict(row, age=100)))
+            self.request('native-bands', payload, 409)
+            self.request('logout', dict(_csrf=csrf))
+        (self.folder/'devices').write_text('[{"path":"1-1"},{"path":"2-1"}]')
+        self.request('login', {'login':'root','password':self.password}, 409)
+
+    def test_paired_cmux_uses_local_queue_and_one_literal_command(self):
+        module = self.folder / 'usb-native.uc'
+        module.write_text(module.read_text().replace('fs.readlink(port)', 'fs.readlink("port")'))
+        port = self.folder/'port'
+        port.symlink_to('/dev/gsmtty1')
+        for script, text in [('listmodems', '[{"path":"ccci","tty":["/dev/ttyMTK0"]}]'),
+                             ('5gmodem', '{"path":"ccci","iface_proto":"ccmni","age":1,"mm_running":"0","cport":"/dev/ttyMTK0"}')]:
+            file = self.folder/(script+'.sh')
+            file.write_text("#!/bin/sh\necho '" + text + "'\n")
+            file.chmod(0o700)
+        handler = self.folder/'atcmd.sh'
+        handler.write_text("""#!/bin/sh
+test "$AT_REQUIRE_LOCK" = 1 && test "$1" = /dev/ttyMTK0 && test "$#" = 3 || exit 1
+printf '%s\\n' "$2" >> called
+echo OK
+""")
+        handler.chmod(0o700)
+        code = self.admin('issue')['code']
+        pair = self.request('pair', dict(code=code[-8:], name='Linux'))
+        csrf = self.request('login', dict(pair,login='root'))['csrf']
+        self.assertTrue(self.request('status')['modem']['at_supported'])
+        def query(cmd, code):
+            return self.request('at', dict(_csrf=csrf, command=cmd), code)
+        commands = ['AT+CSQ', 'AT+CFUN?', 'AT+CFUN=0', "AT+TEST=\"example's $value\""]
+        for cmd in commands:
+            self.assertEqual(query(cmd, 200)['reply'], 'OK')
+        for cmd in ('AT\rAT', 'AT\n', 'AT\x00', 'AT'+'A'*511, '', 'not AT'):
+            query(cmd, 409)
+        port.unlink()
+        self.assertFalse(self.request('status')['modem']['at_supported'])
+        query('AT+CSQ', 409)
+        self.assertEqual((self.folder/'called').read_text().splitlines(), commands)
 
     def test_mask_preservation_and_readback(self):
         csrf = self.request('login', {'login':'root','password':self.password})['csrf']

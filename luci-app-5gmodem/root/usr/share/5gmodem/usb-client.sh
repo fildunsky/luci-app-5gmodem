@@ -46,7 +46,7 @@ if [ "$action" = join ]; then
 	exit 0
 fi
 if [ -s "$binding" ]; then
-	case "$action" in snapshot|bands|setbands|setmode|smsread|smscount) ;; *) exit 1 ;; esac
+	case "$action" in snapshot|bands|native|at|setbands|setmode|smsread|smscount) ;; *) exit 1 ;; esac
 	ucode "$helper" load "$gateway" "$work/leaf" "$vp" <"$binding" >"$work/login" || exit 1
 	origin="https://$gateway:9443"
 	paired=1

@@ -26,6 +26,16 @@ class Modem(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests.append((self.path, self.headers, self.rfile.read(int(self.headers.get('Content-Length', 0)))))
+        if hasattr(self.server, 'module'):
+            if self.path == '/luci-static/resources/view/modem5g/fresh.js':
+                status, body = self.server.module
+                self.send_response(status)
+            else:
+                self.send_response(403)
+                body = b'<meta http-equiv="refresh" content="0;url=/panel/">'
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.send_response(302 if self.path == '/login' else 200)
         if self.path == '/login':
             self.send_header('Set-Cookie', 'sid=fixture; Path=/; HttpOnly')
@@ -135,6 +145,18 @@ class WindowTest(unittest.TestCase):
                 'usb_window.usb_socket', side_effect=lambda *args: socket.create_connection(self.up.server_address)) as usb:
             self.assertEqual(dashboard(panel), (8088, '/settings#tele'))
             self.assertEqual([call.args[-1] for call in usb.call_args_list], [80, 8088])
+
+    def test_custom_login_needs_a_real_public_5gmodem_module(self):
+        panel = USBPanel('1-1', '1', '0525:a4a2', 'usb0', '192.0.2.1')
+        module = (RES.parents[3] / 'htdocs/luci-static/resources/view/modem5g/fresh.js').read_bytes()
+        with patch('web_modems.panels', return_value=[panel]), patch(
+                'usb_window.usb_socket', side_effect=lambda *args: socket.create_connection(self.up.server_address)):
+            for status, body in [(404, module), (200, b'<html>Access denied</html>'), (200, b'5gm_fresh_')]:
+                self.up.module = status, body
+                self.assertIsNone(dashboard(panel))
+            self.up.module = 200, module
+            self.assertEqual(dashboard(panel), (80, '/'))
+            self.assertFalse(any(path == '/panel/' for path, *_ in self.up.requests))
 
     def openwrt(self, router):
         for tool in ('uhttpd', 'ucode', 'busybox', 'ip'):

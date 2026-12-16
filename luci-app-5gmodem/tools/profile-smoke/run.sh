@@ -49,6 +49,11 @@ find "$SHARE" -type f | while read -r f; do
 		-e "s,/var/lock,$WORK/tmp,g" "$f"
 done
 
+for f in "$SHARE"/modem/soc/*; do
+	[ -f "$f" ] || continue
+	sed -i -e "s,/sys/,$WORK/sys/,g" -e "s,/system/,$WORK/system/,g" -e "s,/dev/ttyC0,$WORK/dev/ttyC0,g" "$f"
+done
+
 for a in $("$BB" --list); do
 	ln -s "$BB" "$BIN/$a" 2>/dev/null
 done
@@ -195,7 +200,7 @@ echo
 
 for k in $KIND; do
 	if [ "$k" = modem ]; then
-		for prof in "$SHARE"/modem/usb/* "$SHARE"/modem/pci/* "$SHARE"/modem/_*; do
+		for prof in "$SHARE"/modem/usb/* "$SHARE"/modem/pci/* "$SHARE"/modem/soc/* "$SHARE"/modem/_*; do
 			[ -f "$prof" ] || continue
 			name=${prof##*/}
 			want "$name" || continue

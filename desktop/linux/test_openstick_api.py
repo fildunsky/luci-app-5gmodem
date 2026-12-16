@@ -157,6 +157,25 @@ class BridgeTest(unittest.TestCase):
         return USBPanel('1-1', '1', '0525:a4a1', 'lo', '127.0.0.1', 'cdc_ncm')
 
     @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+    def test_paired_native_adapter(self):
+        from web_peer import RouterSession
+        panel = self.tls_gadget()
+        self.modem.update(transport='direct', control='mbim', direct_bands=True, id='direct:fixture')
+        record = self.site.controllers.enroll(panel, self.site.usb.manage('issue')['code'])
+        session = RouterSession(self.adapter, panel, record=record)
+        self.assertTrue(session.remote.data['modem']['native_controls'])
+        with patch.object(self.adapter, 'exec', return_value={'id':'1'}) as execute:
+            api = session.remote.panel
+            api.request('native-bands', dict(action='setall', args=['lte=1 3']))
+            execute.assert_called_once_with('/usr/share/5gmodem/bands.sh', ['setall','lte=1 3','for=direct_fixture'])
+            with self.assertRaises(ValueError):
+                api.request('native-bands', dict(action='setall', args=['for=other']))
+        inbox = dict(msg=[dict(sender='000', content='Fixture', timestamp='', reference=7, part=2, total=2)])
+        with patch.object(self.adapter, 'sms_call', return_value=inbox):
+            row = session.remote.messages()[0]
+            self.assertEqual((row['reference'], row['part'], row['total']), (7, 2, 2))
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
     @patch('openstick_api.read_radio', return_value=RADIO)
     def test_persistent_tls_pair(self, _):
         from usb_pair import Controllers, USBService, certificate, discover
@@ -317,7 +336,7 @@ uci() { :; }
             self.assertIsNone(auto_panel())
 
     @patch("openstick_api.read_radio", return_value=RADIO)
-    def test_api_at_is_reserved_and_diagnostic_only(self, _):
+    def test_legacy_at_is_reserved_and_diagnostic_only(self, _):
         self.login()
         self.modem['capabilities'].append('at')
         self.assertFalse(self.request('status')['modem']['at_supported'])
@@ -332,6 +351,21 @@ uci() { :; }
             send.assert_not_called()
             self.assertEqual(self.request('at', {'command': 'AT+CSQ'}), {'reply': 'OK'})
             send.assert_called_once_with('at.send', {'command': 'AT+CSQ'}, self.modem)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_paired_at_reserved_port(self, _):
+        from web_peer import RouterSession
+        panel = self.tls_gadget()
+        self.modem['capabilities'].append('at')
+        self.modem.update(reserved_at=True, bus_path='1-1')
+        record = self.site.controllers.enroll(panel, self.site.usb.manage('issue')['code'])
+        api = RouterSession(self.adapter, panel, record=record).remote.panel
+        with patch.object(self.adapter.features, 'dispatch', return_value={'text': 'OK'}) as send:
+            self.assertEqual(api.request('at', dict(command='AT+CFUN?')), {'reply':'OK'})
+            with self.assertRaises(ValueError):
+                api.request('at', dict(command='AT\nAT'))
+            send.assert_called_once_with('at.send', {'command': 'AT+CFUN?'}, self.modem)
 
     @patch("openstick_api.read_radio", return_value=RADIO)
     def test_api_at_linux_client(self, _):

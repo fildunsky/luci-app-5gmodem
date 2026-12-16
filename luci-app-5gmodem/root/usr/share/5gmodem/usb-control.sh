@@ -30,7 +30,7 @@ if [ "$action" = disable ]; then
 	exit
 fi
 if [ -z "$usb" ] && [ "$action" != revoke ]; then echo '{}'; exit; fi
-if ! command -v mmcli >/dev/null || ! ucode -e 'require("digest");require("fs")' 2>/dev/null; then
+if ! ucode -e 'require("digest");require("fs")' 2>/dev/null; then
 	echo '{"error":"modules"}'; exit
 fi
 if [ "$action" = enable ]; then

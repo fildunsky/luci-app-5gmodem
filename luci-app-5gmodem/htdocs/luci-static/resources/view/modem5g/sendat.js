@@ -65,7 +65,7 @@ function hms() {
 
 function atPort() {
 	if (L.env && L.env.atConsole) { return window._sendatLmPort || ''; }
-	if (window._sendatLmPort === 'ccci') { return window._sendatLmPort; }
+	if (window._sendatLmPort === 'ccci' || (window._sendatLmPort || '').indexOf('usb-api:') === 0) { return window._sendatLmPort; }
 	var port = uci.get('5gmodem', 'sms', 'atport');
 	if (!port) {
 		var ap = String(uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '').replace(/[^A-Za-z0-9]/g, '_');
@@ -187,6 +187,7 @@ return view.extend({
 			ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info');
 			return false;
 		}
+		if (confirmed && (confirmed.command !== atcmd || confirmed.port !== port)) { return false; }
 		if (!confirmed && workbench.isDangerousAt(atcmd)) {
 			var self = this;
 			var m = ui.showModal(_('Dangerous AT command'), [
@@ -198,7 +199,7 @@ return view.extend({
 					' ',
 					E('button', { 'class': 'cbi-button cbi-button-negative', 'click': function() {
 						ui.hideModal();
-						self.handleGo(ev, true);
+						self.handleGo(ev, { command: atcmd, port: port });
 					} }, [ _('Send anyway') ])
 				])
 			]);
@@ -353,6 +354,13 @@ return view.extend({
 							window._sendatLmModel = String(m.model || '');
 						}
 					});
+					if (!L.env.atConsole && uci.get('5gmodem', 'm_' + act.replace(/[^A-Za-z0-9]/g, '_'), 'usb_paired') === '1') {
+						return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'cached', '5', 'for=' + act ]), '{}').then(function(raw) {
+							var row = JSON.parse(raw);
+							if (row.path === act && row.usb_at === true) { window._sendatLmPort = 'usb-api:' + act; }
+							return res;
+						}).catch(function() { return res; });
+					}
 				} catch (e) {}
 				return res;
 			});
@@ -362,6 +370,9 @@ return view.extend({
 	renderHead: function() {
 		var port = atPort();
 		var info = L.env && L.env.atConsole && L.env.atConsole(this._consoleModem, port);
+		if (port.indexOf('usb-api:') === 0) {
+			info = { label: '5gmodem API', note: _('Commands go through atcmd.sh: the port and the command form are checked on the router. The reply is awaited up to %d seconds.').format(AT_TIMEOUT) };
+		}
 		var model = String(window._sendatLmModel || '');
 		var ico = E('div', { 'class': 'tginfo-signal tg-at-ico' + (port ? '' : ' bad') });
 		ico.innerHTML = svg('term', 36);

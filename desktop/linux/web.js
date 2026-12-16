@@ -636,7 +636,7 @@
             const qmi = /^mbim-qmi-([0-9]+)$/.exec(route);
             if (route === 'api' && port) return {
                 label: '5gmodem API',
-                note: 'Доступны диагностические запросы AT, ATI, AT+CSQ, AT+COPS?, AT+CREG?, AT+CEREG? и AT+CGMR.'
+                note: 'Команда отправляется на модем через USB API. Изменение настроек может прервать связь.'
             };
             if (port) return {
                 label: route === 'manager' ? 'ModemManager' : 'USB',
@@ -644,7 +644,7 @@
                     'Команды отправляются через USB выбранному модему.'
             };
             const note = !modem ? 'Модем пока не обнаружен.' :
-                route === 'api-unavailable' ? 'На стике нет безопасного канала AT. Модемом управляет ModemManager.' :
+                route === 'api-unavailable' ? 'Подключённое устройство не предоставило канал AT через USB API.' :
                 qmi ? 'В режиме MBIM модем не предоставляет AT-порт. Последовательные порты есть в USB-конфигурации ' + qmi[1] + ' (QMI). Смена конфигурации прервёт соединение.' :
                 route === 'mbim' ? 'В текущей конфигурации MBIM нет доступного канала AT.' :
                 route === 'qmi' ? 'Для этого подключения QMI программа не нашла отдельный AT-порт.' :

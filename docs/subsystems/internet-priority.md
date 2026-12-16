@@ -68,6 +68,7 @@ netifd applies the interface metric to subnet routes as well (`10.31.67.0/24 dev
 
 ## What `list` shows and hides
 
+- A default route on a bridge does not make every network on that bridge an uplink. Outside the firewall `wan` zone, `extra_uplink_nets` skips interfaces with `defaultroute=0`. For LAN, bridges and shared devices it also checks which logical interface reports the IPv4 default route in netifd. This keeps management networks out of the cards and watchdog while allowing a LAN that receives its own default route by DHCP.
 - Sorted by name with natural order, like LuCI's Interfaces page; `uniq` because the firewall zone can accumulate duplicates (see `mkiface.sh`).
 - IPv6 siblings are hidden. A sibling is identified by protocol (`dhcpv6`, `6in4`, `6to4`, `6rd`) or a device reference to the parent (`@wan`), not by a trailing `6`: our sixth modem interface is `modem6` and vanished from the list when `modem` also existed (seen with a Quectel EC21 replacing a Telit). Our dynamic children are named `<name>_6`.
 - Absent modems are hidden: the interface stays in config and zone (the modem may return) but cannot carry traffic. A modem interface is hidden only if none of its modem sections is present; a stale section from a previous modem on the same port must not hide the live one. A section without a path is a parked profile (`modemswitch.sh: park_profile`) and counts as absent (modem4 of a Compal kept showing after an E3372 came back). Legacy single-modem config without a path: shown as before.

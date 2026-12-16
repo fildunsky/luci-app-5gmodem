@@ -2272,12 +2272,23 @@ extra_uplink_nets() {
 		case "$_eu_dev" in
 			tun*|tap*|wg*|zt*|vti*|xfrm*|gre*|tailscale*) continue ;;
 		esac
-		_eu_if=$(printf '%s' "$_eu_dump" \
-			| jsonfilter -e "@.interface[@.l3_device=\"$_eu_dev\"].interface" 2>/dev/null | head -1)
-		[ -n "$_eu_if" ] || continue
-		case "$_eu_if" in loopback) continue ;; esac
-		case "$_eu_wan" in *" $_eu_if "*) continue ;; esac
-		printf '%s\n' "$_eu_if"
+		_eu_ifs=$(printf '%s' "$_eu_dump" \
+			| jsonfilter -e "@.interface[@.l3_device=\"$_eu_dev\"].interface" 2>/dev/null)
+		_eu_owner=""
+		for _eu_if in $_eu_ifs; do
+			case "$_eu_if" in loopback|*[!A-Za-z0-9._-]*) continue ;; esac
+			# A management bridge and an uplink can share one kernel device.
+			# Only netifd knows which logical network owns the default.
+			if [ "$_eu_ifs" != "$_eu_if" ] || [ "$_eu_if" = lan ] || [ -d "/sys/class/net/$_eu_dev/bridge" ]; then
+				printf '%s' "$_eu_dump" | jsonfilter -e \
+					"@.interface[@.interface=\"$_eu_if\"].route[@.mask=0].target" 2>/dev/null \
+					| grep -qx '0\.0\.0\.0' || continue
+			fi
+			case "$_eu_wan" in *" $_eu_if "*) _eu_owner=""; break ;; esac
+			case "$(ucinet_get "$_eu_if" defaultroute)" in 0|off|false|no) continue ;; esac
+			[ -n "$_eu_owner" ] || _eu_owner="$_eu_if"
+		done
+		[ -z "$_eu_owner" ] || printf '%s\n' "$_eu_owner"
 	done
 }
 

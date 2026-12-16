@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 const sha256 = require('digest').sha256;
 import { nonce, pairing } from './usb-pair.uc';
-import { run } from './usb-mm.uc';
+import { run } from './usb-native.uc';
 
 const folder = '/var/run/5gmodem-api/';
 const config = json(fs.readfile('/etc/5gmodem/usb-api/peer.json'));
@@ -96,9 +96,11 @@ function main() {
 		fs.unlink(file);
 		respond(200, { ok: true });
 	}
-	let paths = write ? ['/api/bands','/api/radio','/api/at'] : ['/api/status','/api/sms','/api/sms/outgoing'];
+	let paths = write ? ['/api/native-bands','/api/bands','/api/radio','/api/at'] : ['/api/status','/api/sms','/api/sms/outgoing'];
 	if (index(paths, route) < 0) respond(404, {});
-	let output = run(substr(route, 5), data, s.owner, config.allow_at === true);
+	// Legacy password-only sessions have no per-controller pairing.
+	let allowAt = s.id == null ? false : config.allow_at;
+	let output = run(substr(route, 5), data, s.owner, allowAt);
 	if (!fs.writefile(file, record)) respond(503, {});
 	respond(200, output);
 }

@@ -44,6 +44,21 @@ class Expired(Exception):
     """The panel requires a new interactive login."""
 
 
+DISPLAY_FIELDS = frozenset("""
+signal csq rssi rsrp rsrq sinr rscp ecio pci earfcn pband pmimo pmod bandwidth ulcc rxdiv
+antports mtherm mtemp temps battery battery_charging txpower pathloss bs_distance cqi ri uecat
+maxdl maxul ambrdl ambrul qci volte enbid cid_dec cid_hex tac_dec tac_hex tac_h tac_d lac_dec
+lac_hex conn_time conn_time_sec registration registration_cs state simslot roaming mode
+operator_mcc operator_mnc home_mcc home_mnc firmware conn_time_since tx_idle gps_radio_limit
+sim_state waiting_sim
+""".split())
+
+
+def measurements(row):
+    return {k: v for k, v in row.items() if isinstance(v, (str, int, float))
+            and (k in DISPLAY_FIELDS or re.fullmatch(r"s[1-8](band|pci|earfcn|mimo|mod|state|rsrp|rsrq|sinr|rssi|bw)", k))}
+
+
 class Panel:
     def __init__(self, address, interface=None, *, certificate=None):
         self.address, self.interface = address, interface
@@ -259,6 +274,7 @@ def peer_link(bearer):
 class OpenStick:
     def __init__(self, panel, local_radio=False):
         self.panel = panel
+        self.data = {}
         self.local_radio = local_radio
         self.lock = RLock()
         self.status_at = self.messages_at = None
@@ -475,6 +491,8 @@ class OpenStick:
             # for the actual deletion, after matching the fresh list by content.
             stores.add(msg.get('storage'))
             fields = [msg.get(k) for k in ("storage", "number", "time", "text")]
+            if self.data.get("modem", {}).get("native_sms"):
+                fields.extend(msg.get(k) for k in ("reference", "part", "total"))
             if outgoing:
                 fields.append("out")
             fingerprint = sha256(json.dumps(fields).encode()).hexdigest()
@@ -496,6 +514,9 @@ class OpenStick:
                 pass
             rows.append(dict(index=index, key=key, sender=msg.get("number") or "", timestamp=stamp, tz=tz,
                              content=msg.get("text") or "", reference=0, part=1, total=1))
+            if self.data.get("modem", {}).get("native_sms"):
+                rows[-1].update(reference=msg.get("reference") or 0, part=msg.get("part") or 1,
+                                total=msg.get("total") or 1, tz=msg.get("tz") or tz)
         if outgoing:
             # A sent-folder refresh must not replace the inbox deletion map.
             return rows

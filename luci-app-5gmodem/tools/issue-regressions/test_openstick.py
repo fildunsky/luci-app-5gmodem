@@ -45,6 +45,60 @@ class OpenStickResponses(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_paired_snapshot_and_multipart_sms(self):
+        data = dict(modem=dict(present=True, native_controls=True, at_supported=True),
+                    measurements=dict(s1band='B3', battery='70', pmimo='2', iface='other', ipaddr='other'))
+        args = ('snapshot', '', '1-1', 'modem', 'usb0', '192.0.2.1', '192.0.2.2', '')
+        row = self.parse(data, *args, '0525:a4a2')
+        self.assertEqual((row['s1band'], row['battery'], row['pmimo']), ('B3','70','2'))
+        self.assertEqual((row['iface'], row['ipaddr']), ('modem', '192.0.2.2'))
+        self.assertEqual((row['hl_modes'], row['usb_at']), ('1', True))
+        self.assertNotIn('battery', self.parse(data, *args))
+        with tempfile.TemporaryDirectory() as d:
+            inbox = [dict(id='0', text='Fixture', reference=5, part=2, total=2)]
+            msg, = self.parse(inbox, 'sms', 'in', str(Path(d)/'ids'))['msg']
+            self.assertEqual((msg['reference'], msg['part'], msg['total']), (5, 2, 2))
+
+    def test_native_bands_use_exact_luci_arguments_and_no_write_retry(self):
+        bands = (SHARE/'bands.sh').read_text()
+        bands = bands[bands.index('# Forward LuCI'):bands.index('if [ "$(active_modem)" = ccci ]')]
+        client = (SHARE/'openstick.sh').read_text()
+        native = client[client.index('case "$action" in'):client.index('\n\tsnapshot|bands)')]+ '\nesac\n'
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'m_1_1.json').write_text('{}')
+            (root/'bridge').write_text("""#!/bin/sh
+paired=1
+helper="$RES/usb-client.uc"
+base=$PWD
+work=$PWD
+action=$2
+modem_status() { return 0; }
+request() {
+    echo "$3" >> requests
+    test "$reject" != 1 || return 1
+    echo '{"value":{"state":"done","id":"123"}}' > body
+}
+""" + native)
+            (root/'bridge').chmod(0o700)
+            shell = 'active_modem() { echo 1-1; }\n' + bands.replace('/etc/5gmodem-private/usb', d).replace(
+                '/usr/share/5gmodem/openstick.sh', './bridge') + '\necho legacy'
+            for enabled, reject, expected in [(False, False, 0), (True, False, 0), (True, True, 1)]:
+                (root/'status').write_text(json.dumps(dict(modem=dict(present=True, native_controls=enabled))))
+                result = subprocess.run(['busybox','ash','-c', shell, 'test','setall','lte=1 3','2g=900'],
+                                        cwd=d, capture_output=True, text=True, timeout=5,
+                                        env=dict(os.environ, RES=str(SHARE), reject=str(int(reject))))
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if not enabled:
+                    self.assertEqual(result.stdout.strip(), 'legacy')
+                    self.assertFalse((root/'requests').exists())
+                else:
+                    if not reject:
+                        self.assertEqual(json.loads(result.stdout)['state'], 'done')
+                    self.assertEqual(json.loads((root/'requests').read_text()),
+                                     dict(action='setall', args=['lte=1 3','2g=900']))
+                    (root/'requests').unlink()
+
     def test_status_and_network_modes(self):
         data = {'modem': {'present': True, 'connected': True, 'technology': 'lte',
                           'operator': 'Demo', 'signal': 75, 'mode': '4g',

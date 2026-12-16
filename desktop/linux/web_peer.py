@@ -7,7 +7,7 @@ from threading import RLock
 from time import monotonic
 
 from luci_host import target_options
-from openstick import Expired, OpenStick, Panel, PATH
+from openstick import measurements, Expired, OpenStick, Panel, PATH
 from web_net import usb_socket
 
 BIN = "/usr/share/5gmodem/"
@@ -117,12 +117,22 @@ class RouterSession:
                         if row.get('pband') and '|' not in (row.get('mode') or ''):
                             row['mode'] = snapshot['mode']
                     state = self.remote.data['modem']
-                    supported = self.remote.radio.get('bands') or state.get('available')
+                    self.at = state.get('at_supported') is True
+                    if not row.get('waiting_sim'):
+                        row.update(measurements(self.remote.data.get('measurements', {})))
+                    supported = state.get('native_controls') or self.remote.radio.get('bands') or state.get('available')
                     row.update(openstick=True, hl_modes='1' if supported else '0',
                                no_at='0' if self.at else '1')
                 return row
             if command == BIN + 'bands.sh':
-                return self.remote.bands(verb, [arg for arg in args[1:] if arg != 'for=' + self.path])
+                extra = [arg for arg in args[1:] if arg != 'for=' + self.path]
+                if self.remote.data['modem'].get('native_controls') is True:
+                    if verb not in ('json', 'jsonrefresh', 'mgmtjson', 'getmode', 'applyresult', 'setall', 'setmode'):
+                        return {}
+                    if verb in ('setall', 'setmode') and target != self.path:
+                        raise ValueError('Select the USB modem before changing bands')
+                    return self.remote.panel.request('native-bands', dict(action=verb, args=extra))['value']
+                return self.remote.bands(verb, extra)
             if command == BIN + 'atcmd.sh':
                 if not self.at or len(args) != 3 or args[0] != self.port:
                     raise ValueError('AT unavailable on this modem')

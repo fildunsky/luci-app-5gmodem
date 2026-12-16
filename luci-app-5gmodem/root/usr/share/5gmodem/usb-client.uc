@@ -2,7 +2,22 @@
 // Never send a code until the public certificate matches the out-of-band pin.
 import * as fs from 'fs';
 const action = ARGV[0];
+if (action == 'encode') {
+	printf('%J', { action: ARGV[1], args: slice(ARGV, 2) });
+	exit(0);
+}
 let data = json(fs.stdin);
+if (action == 'native') {
+	if (data.modem?.present !== true) exit(1);
+	if (data.modem.native_controls !== true) exit(3);
+	exit(0);
+}
+if (action == 'value') {
+	if (type(data.value) == 'string') print(data.value);
+	else if (type(data.value) == 'object') printf('%J\n', data.value);
+	else exit(1);
+	exit(0);
+}
 if (action == 'cert') {
 	if (type(data.cert) != 'string' || length(data.cert) > 16384 ||
 	    !match(data.cert, /^[A-Za-z0-9+\/]+=*$/) || !fs.writefile(ARGV[1], b64dec(data.cert))) exit(1);

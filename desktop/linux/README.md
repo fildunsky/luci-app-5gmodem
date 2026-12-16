@@ -194,12 +194,18 @@ supports a different set of actions depending on firmware. Yota status
 is read-only. Devices with a ModemManager control interface are excluded
 from HTTP polling.
 
-For a USB router such as a UFI003 running OpenWrt, enable HTTP telemetry
-in 5gmodem on the stick. Linux checks `/cgi-bin/5gmodem-tele` through the USB
-interface and shows a modem card when a valid snapshot arrives. Signal,
+For a USB router such as a UFI003 running OpenWrt, Linux can show a basic
+device card even when a custom admin page replaces the LuCI login screen.
+It checks for a public 5gmodem module on the USB gateway without following
+the login page's redirects. To show measurements, enable HTTP telemetry
+in 5gmodem on the stick. Anyone with access to that LAN can then read
+`/cgi-bin/5gmodem-tele` without a password. Signal,
 operator, bands and temperature come from the stick. Traffic counters and
-connection time describe the USB link. The endpoint is read-only. For bands
-and SMS, [pair the USB router](#control-an-openwrt-usb-router-from-linux).
+connection time describe the USB link. The endpoint is read-only and
+reports an SMS count without message contents. If ModemManager manages
+the modem on the router, [pair the USB router](#control-an-openwrt-usb-router-from-linux)
+for band controls and SMS. For built-in MediaTek modems using native
+`ccmni`, use the router's own 5gmodem page for these functions.
 
 With `adb` installed, Linux requests USB debug mode for the GW510-U and
 compatible ZTE sticks marked `web_debug=enable` in the shared catalog.
@@ -491,10 +497,16 @@ page poll retries the read.
 ### Control an OpenWrt USB router from Linux
 
 Both OpenWrt and Linux can act as the modem host or the controller. Use
-5gmodem on both devices. The host needs one local ModemManager modem,
+5gmodem on both devices. The host needs one local modem,
 a USB gadget interface with a stable private IPv4 gateway, and a working
 clock. The controller needs an address on that link. A normal USB Ethernet
 adapter alone does not provide a modem.
+
+A paired Linux controller reads the host’s existing measurements and inbox.
+On OpenWrt, non-ModemManager connections use the same local band and SMS
+handlers as LuCI, including built-in modems. Linux hosts can also serve
+direct QMI/MBIM and HiLink devices. Available controls depend on the
+local driver. The USB API never changes the connection manager.
 
 You can open the modem's own dashboard before pairing. Select the USB
 device on the controller, go to **Modem → Modem access** (under **Ports
@@ -513,7 +525,7 @@ on port 8088. HTTPS-only dashboards need a direct connection.
    **Settings → Telemetry**, enable **Allow modem control over USB**.
    A first-time OpenWrt host needs
    `openssl-util` for certificate creation, `uhttpd` with TLS, `mmcli`
-   with JSON output, `jsonfilter`, and the `fs` and `digest` ucode modules.
+   with JSON output for ModemManager only, `jsonfilter`, and the `fs` and `digest` ucode modules.
    The Linux host uses the native Web backend, OpenSSL and an unbridged
    USB gadget. Use a trusted local connection for both dashboards.
 2. Select **Pair device**. Copy the full one-time code to **Modem →
@@ -538,13 +550,19 @@ The dedicated HTTPS API uses TCP 9443 and checks the USB link. The
 OpenWrt listener also checks the physical bridge port when USB shares a
 bridge with Wi-Fi. Public HTTP telemetry is optional. Only the authenticated
 connection grants access to the inbox and network mode or band controls.
-SMS sending and deletion are disabled on this listener. Diagnostic AT
-queries require a verified command channel. Linux uses a reserved port.
-OpenWrt requires explicit `allow_at` and ModemManager command support.
+SMS sending and deletion are disabled on this listener.
+
+The paired AT console accepts one printable AT command per request on a
+verified channel. Both dashboards ask for confirmation before known risky
+commands. API clients must provide their own confirmation before sending.
+Linux uses a reserved port. OpenWrt uses the local queue on a verified
+CCMNI CMUX channel. Setting `allow_at` to false disables that channel.
+ModemManager requires explicit `allow_at` and command support.
 Integrated remoteproc modems such as MSM8916 stay excluded.
 
 Existing manual enrollments from `pair-router.py` continue to work under
-**Manual API login**. Treat private pairing files and device backups like
+**Manual API login**. Use code pairing for the USB AT console.
+Treat private pairing files and device backups like
 passwords. The optional HTTP OpenStick compatibility service described
 above is independent of USB pairing.
 
