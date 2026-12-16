@@ -1191,7 +1191,11 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 			[ -n "$_m" ] || _m=100
 			# web-API sticks keep SMS in their own memory (ZTE falls back to the SIM when that is
 			# empty); "web: 1" tells the page that the SIM/modem storage choice does not apply
-			echo "Storage type: ${_st:-ME}, used: $_u, total: $_m, web: 1"
+			_ro=""
+			if [ -n "$_openstick_sms" ] && [ -s "/etc/5gmodem-private/usb/$_TGT_SEC.json" ]; then
+				_ro=", read-only: 1, usb-paired: 1"
+			fi
+			echo "Storage type: ${_st:-ME}, used: $_u, total: $_m, web: 1$_ro"
 			;;
 		delete)
 			if [ "$DEL" = all ]; then

@@ -5,6 +5,7 @@ import { stdin, writefile } from 'fs';
 const modes = { auto: ['1', 'Auto'], '2g': ['8', '2G'], '3g': ['2', '3G'], '4g': ['4', '4G'] };
 let action = ARGV[0], arg = ARGV[1], path = ARGV[2], iface = ARGV[3];
 let netdev = ARGV[4], gateway = ARGV[5], ipaddr = ARGV[6], ipaddr6 = ARGV[7];
+let paired = match(ARGV[8] || '', /^[0-9a-f]{4}:[0-9a-f]{4}$/);
 let input = json(stdin);
 function output(value) { printf('%J\n', value); }
 
@@ -36,13 +37,17 @@ function addRadioDetails(info, q) {
 	if (valid(q.txpower, -60, 40)) info.txpower = sprintf('%g dBm', q.txpower);
 	if (valid(q.bandwidth, 1.4, 20) && index([1.4, 3, 5, 10, 15, 20], q.bandwidth) >= 0)
 		info.bandwidth = sprintf('%g MHz', q.bandwidth);
+	if (index(['off','2rx','4rx','noant'], q.rxdiv) >= 0) info.rxdiv = q.rxdiv;
+	for (let k in ['maxdl','maxul','cqi','ri'])
+		if (valid(q[k], 0, 99999)) info[k] = '' + q[k];
 	if (type(q.rx_chains) != 'array') return;
 	let ports = {};
 	for (let c in slice(q.rx_chains, 0, 4)) {
 		if (type(c) != 'object' || type(c.port) != 'int' || c.port < 1 || c.port > 4 ||
 		    ports[c.port] || !valid(c.rsrp, -156, -20)) continue;
 		let rssi = valid(c.rssi, -150, 0) && c.rssi < 0 ? sprintf('%g', c.rssi) : '';
-		ports[c.port] = sprintf('%d:%g::%s', c.port, c.rsrp, rssi);
+		let rsrq = valid(c.rsrq, -50, 20) ? sprintf('%g', c.rsrq) : '';
+		ports[c.port] = sprintf('%d:%g:%s:%s', c.port, c.rsrp, rsrq, rssi);
 	}
 	if (length(ports)) info.antports = join(' ', map(sort(keys(ports)), k => ports[k]));
 }
@@ -134,13 +139,15 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 	} else {
 		let technology = lc(modem.technology ?? '');
 		let mode = { gsm: 'GSM', gprs: 'GPRS', edge: 'EDGE', umts: 'WCDMA',
-			hspa: 'HSPA', lte: 'LTE', '2g': 'GSM', '3g': 'WCDMA', '4g': 'LTE' }[technology];
+			hspa: 'HSPA', lte: 'LTE', '2g': 'GSM', '3g': 'WCDMA', '4g': 'LTE',
+			'5g | 4g': '5G NSA' }[technology];
 		let registered = modem.connected === true || modem.state == 'connected' ||
 			modem.state == 'registered' || modem.registration == 'home' || modem.registration == 'roaming';
 		let signal = modem.signal;
 		let baseMode = mode ?? modem.technology ?? '-';
 		let info = { backend: 'router', openstick: true, tether: 'router', tether_state: 'ready',
-			modem: 'AI OpenStick', vidpid: '18d1:d001', protocol: 'rndis', iface_proto: 'dhcp', onbus: '1',
+			modem: paired ? (modem.model || '5gmodem USB') : 'AI OpenStick',
+			vidpid: paired ? ARGV[8] : '18d1:d001', protocol: 'rndis', iface_proto: 'dhcp', onbus: '1',
 			path, iface, netdev, gateway, ipaddr,
 			ipaddr6: (type(ipaddr6) == 'string' && length(ipaddr6)) ? ipaddr6 : '-',
 			operator_name: type(modem.operator) == 'string' ? modem.operator : '',
@@ -176,6 +183,7 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 			} else if ((type(signal) == 'int' || type(signal) == 'double') && signal >= 0 && signal <= 100) {
 				info.csq = '' + int((signal * 31 + 50) / 100);
 			}
+			if (type(q.csq) == 'int' && q.csq >= 0 && q.csq <= 31) info.csq = '' + q.csq;
 			if (q.rscp != null) info.rscp = '' + q.rscp;
 			if (q.ecio != null) info.ecio = '' + q.ecio;
 			if (type(q.band) == 'string' && length(q.band)) {
@@ -189,6 +197,10 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 				info.cid_hex = sprintf('%X', q.cid);
 			}
 			if (q.enbid != null) info.enbid = '' + q.enbid;
+			if (type(q.lac) == 'int' && q.lac >= 0) {
+				info.lac_dec = '' + q.lac;
+				info.lac_hex = sprintf('%X', q.lac);
+			}
 			if (q.tac != null) {
 				info.tac_dec = '' + q.tac;
 				info.tac_hex = sprintf('%X', q.tac);

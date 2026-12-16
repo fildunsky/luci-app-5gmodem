@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require view.modem5g.usbpairs as usbpairs';
 'require view.modem5g.modemtabs as modemtabs';
 'require view.modem5g.healthform as healthform';
 'require view.modem5g.extip as extip';
@@ -1074,7 +1075,7 @@ if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') 
 			return L.env.renderWebSettings({
 				options: widgetOptions, preview: previewBox, rank: previewRank,
 				animate: widgetAnimator, dark: uiIsDark, pingIcon: pingIcon,
-				serviceIcon: svcIconEl, removeButton: wlRemoveBtn
+				serviceIcon: svcIconEl, removeButton: wlRemoveBtn, usb: usbpairs
 			});
 		},
 		render: function(page) { return page; },
@@ -1087,7 +1088,7 @@ if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') 
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40206, [ extip, healthform, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40207, [ extip, healthform, modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1552,6 +1553,14 @@ return view.extend({
 		var tel = m.section(form.NamedSection, 'tele', 'tele', _('Telemetry'),
 			_('A small JSON file with the modem signal, operator, band and traffic for a smart home, an external display or another router. It never contains IMEI, IMSI, ICCID or cell IDs, and the phone number only if you turn it on below.'));
 		tel.addremove = false;
+		if (!m.readonly) {
+			o = tel.option(form.DummyValue, '_usb_pairing');
+			o.render = function() {
+				return usbpairs.server().then(function(node) {
+					return node ? E('div', { 'class': 'cbi-value' }, [node]) : E('span', {hidden: 'hidden'});
+				});
+			};
+		}
 
 		o = tel.option(form.Flag, 'enabled', _('Export telemetry'),
 			_('Keep /tmp/5gmodem/tele.json up to date. It is written from the metrics the app already collects and sends no extra requests to the modem.'));

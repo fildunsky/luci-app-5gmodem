@@ -69,24 +69,20 @@ earfcn2band() {
 	fi
 }
 
-O=$(sms_tool -d $DEVICE at "AT+GTCCINFO?;+GTCAINFO?;+CESQ;+GTRXPATHEN?")
-
+O=$(sms_tool -d "$DEVICE" at "AT+GTCCINFO?;+GTCAINFO?;+CESQ;+GTRXPATHEN?" |
+  sed 's/[[:space:]]//g')
 case "$MODE_NUM" in
-  7*) 
-       if echo "$O" | grep -q -E '^SCC'; then
-         MODE="LTE-A |"
-       fi
-       ;;
-  11*) 
-       MODE="5G SA |"
-       ;;
-  13*) NSA_CLAIM=1
-       ;;
+  11*) MODE="5G SA |" ;;
 esac
 
-T_MODE=""
-
-T1=$(echo "$O" | grep -E "^1,[49]," | head -1)
+# EN-DC can report the NR row first. The LTE cell remains the anchor.
+T1=$(echo "$O" | grep '^1,4,' | head -1)
+_NR_SERVICE=$(echo "$O" | awk -F, '
+  $1 == 1 && $2 == 9 && $7 ~ /^[0-9]+$/ && $7 > 0 && $7 < 3279166 &&
+  $8 ~ /^[0-9]+$/ && $8 <= 1007 && $9 ~ /^50[1-9][0-9]*$/ { print; exit }')
+_LTE_SERVICE=$T1
+# Never put NR measurements on the LTE anchor when GTCCINFO omits its row.
+if [ -z "$T1" ] && ! echo "$O" | grep -q '^PCC:1[0-9][0-9],'; then T1=$_NR_SERVICE; fi
 if [ -n "$T1" ]; then
   _oIFS=$IFS; IFS=','; set -- $T1; IFS=$_oIFS
   _F2=$2; _F5=$5; _F7=$7; _F8=$8; _F9=$9; _F11=${11}; _F13=${13}; _F14=${14}
@@ -109,21 +105,17 @@ if [ -n "$T1" ]; then
     case $T_RAT in
       4)
         T=$((T - 100))
-        T_MODE="$(band4g $T)"
         PBAND="$(band4g $T)"
         ;;
       9)
         T=$(echo "$T" | sed 's/^50//')
-        T_MODE="$(band5g $T)"
         PBAND="$(band5g $T)"
         ;;
     esac
   elif [ "$T_RAT" = "4" ] && [ -n "$EARFCN" ]; then
     T=$(earfcn2band "$EARFCN")
     if [ -n "$T" ]; then
-      T_MODE="$(band4g $T)"
       PBAND="$(band4g $T)"
-      MODE="$MODE $(band4g $T)"
     fi
   fi
   T=$_F11
@@ -281,9 +273,7 @@ esac
 
 IFS="
 "
-IDX=1
 LINES=$(echo "$O" | grep -E '^PCC:')
-[ -n "$LINES" ] && T_MODE=""
 
 T_4G_MODE=""
 T_4G_PBAND=""
@@ -291,11 +281,16 @@ T_4G_NRB=""
 T_4G_PCI=""
 T_4G_EARFCN=""
 T_4G_PRSRP=""
+T_4G_MIMO=""
+T_4G_MOD=""
 
 T_5G_MODE=""
 T_5G_PBAND=""
 T_5G_PCI=""
 T_5G_EARFCN=""
+T_5G_PRSRP=""
+T_5G_MIMO=""
+T_5G_MOD=""
 
 for LINE in $LINES; do
   _oIFS=$IFS; IFS=':,'; set -- $LINE; IFS=$_oIFS
@@ -316,6 +311,13 @@ for LINE in $LINES; do
   esac
 
   if [ -n "$T_BAND" ]; then
+    case "$T_BAND" in
+      50[1-9]*)
+        [ "$T_PCI" -ge 0 ] && [ "$T_PCI" -le 1007 ] &&
+          [ "$T_EARFCN" -gt 0 ] && [ "$T_EARFCN" -le 3279165 ] || continue ;;
+      1[0-9][0-9]) ;;
+      *) continue ;;
+    esac
     DBW=""
     if [ -n "$T_DBW" -a "$T_DBW" -ne "0" ]; then
       DBW=" @$(convert_bw $T_DBW)"
@@ -330,7 +332,7 @@ for LINE in $LINES; do
       T_4G_EARFCN="$T_EARFCN"
       T_4G_MIMO="$T_MIMO"
       T_4G_MOD="$T_MOD"
-      eval T_4G_PRSRP=\${$#}
+      for T_4G_PRSRP do :; done
       T_4G_PRSRP=$(printf '%s' "$T_4G_PRSRP" | tr -cd '0-9-')
     elif [ "$T_BAND" -gt "500" ]; then
       T_BAND=$(echo "$T_BAND" | sed 's/^50//')
@@ -340,11 +342,26 @@ for LINE in $LINES; do
       T_5G_EARFCN="$T_EARFCN"
       T_5G_MIMO="$T_MIMO"
       T_5G_MOD="$T_MOD"
+      # Some revisions insert UL bandwidth, so RSRP is relative to the end.
+      for _last do :; done
+      if [ "$#" -ge 10 ] && [ "$_last" -ge -157 ] 2>/dev/null && [ "$_last" -le -31 ]; then
+        T_5G_PRSRP=$_last
+      fi
     fi
   fi
-
-  IDX=$((IDX + 1))
 done
+
+# GTCAINFO may be absent or only contain one side of EN-DC.
+if [ -n "$_LTE_SERVICE" ] && [ -z "$T_4G_PBAND" ]; then
+  T_4G_PBAND=$PBAND; T_4G_PCI=$PCI; T_4G_EARFCN=$EARFCN
+  [ -z "$PBAND" ] || T_4G_MODE="$PBAND + "
+fi
+if [ -n "$_NR_SERVICE" ] && [ -z "$T_5G_PBAND" ]; then
+  _oIFS=$IFS; IFS=','; set -- $_NR_SERVICE; IFS=$_oIFS
+  T_5G_PBAND=$(band5g "${9#50}")
+  T_5G_MODE="$T_5G_PBAND + "
+  T_5G_EARFCN=$7; T_5G_PCI=$8
+fi
 
 if [ -n "$T_4G_PBAND" ]; then
   PBAND="$T_4G_PBAND"
@@ -365,15 +382,35 @@ IFS="
 IDX=1
 # secondary carriers that also carry the upload (<ul_configured> of +GTCAINFO, AT manual 11.1.16)
 _ULSC=""
-LINES=$(echo "$O" | grep -E '^SCC\s?[0-9]:2,')
+LINES=$(echo "$O" | grep -E '^SCC[0-9]:2,')
 for LINE in $LINES; do
   _oIFS=$IFS; IFS=':,'; set -- $LINE; IFS=$_oIFS
-  _lidx="${1#SCC}"; _lidx="${_lidx# }"
-  if [ "$_lidx" = "$IDX" ]; then
-    _S3=$3; _S4=$4; _S5=$5; _S6=$6; _S7=$7; _S9=$9; _S11=${11}; _S13=${13}; [ "$#" -ge 15 ] && _S13=${15}
-  else
-    _S3=""; _S4=""; _S5=""; _S6=""; _S7=""; _S9=""; _S11=""; _S13=""
-  fi
+  # Firmware numbers LTE and NR SCCs independently and may skip inactive slots.
+  _S3=$3; _S4=$4; _S5=$5; _S6=$6; _S7=$7; _S9=$9; _S11=${11}; _S13=${13}; [ "$#" -ge 15 ] && _S13=${15}
+  case "$_S4" in
+    50[1-9]*)
+      [ "$_S5" -ge 0 ] && [ "$_S5" -le 1007 ] &&
+        [ "$_S6" -gt 0 ] && [ "$_S6" -le 3279165 ] || continue
+      if [ "$_S5:$_S6" = "$T_5G_PCI:$T_5G_EARFCN" ]; then
+        # Some firmware describes the NR serving cell as an active SCC.
+        if [ -z "$T_5G_MIMO" ]; then
+          case "$_S9" in 1|2|3|4) T_5G_MIMO=$_S9; T_5G_MOD=$(convert_mod "$_S11") ;; esac
+        fi
+        if [ -z "$T_5G_PRSRP" ] && [ "$_S13" -ge -157 ] 2>/dev/null && [ "$_S13" -le -31 ]; then
+          T_5G_PRSRP=$_S13
+        fi
+        case "$T_5G_PBAND" in
+          *@*) ;;
+          *) _bw=$(convert_bw "$_S7"); [ -z "$_bw" ] || T_5G_PBAND="$T_5G_PBAND @$_bw" ;;
+        esac
+        [ "$_S3" != 1 ] || _ULSC="$_ULSC+n${_S4#50}"
+        continue
+      fi ;;
+    1[0-9][0-9]) ;;
+    '') # SA firmware can omit the SCC band but still report its PCI and channel.
+      [ -n "$_S5" ] && [ -n "$_S6" ] || continue ;;
+    *) continue ;;
+  esac
   T=$_S4
   if [ -n "$T" ]; then
     T_DBW=$_S7
@@ -440,7 +477,7 @@ for LINE in $LINES; do
   T_SMIMO=$_S9
   case "$T_SMIMO" in
     1|2|3|4)
-      T_SMOD=$(convert_mod ""$_S11"")
+      T_SMOD=$(convert_mod "$_S11")
       case $IDX in
         "1") S1MIMO="$T_SMIMO"; S1MOD="$T_SMOD";;
         "2") S2MIMO="$T_SMIMO"; S2MOD="$T_SMOD";;
@@ -488,49 +525,51 @@ esac
 T_4G_MODE=$(echo "$T_4G_MODE" | sed 's/ [\/\+] $//')
 T_5G_MODE=$(echo "$T_5G_MODE" | sed 's/ [\/\+] $//')
 
-if [ -n "$T_4G_PBAND" -a -n "$T_5G_PBAND" ]; then
-  if [ -n "$T_5G_PBAND" ]; then
-    case $IDX in
-      "1") S1BAND="$T_5G_PBAND";;
-      "2") S2BAND="$T_5G_PBAND";;
-      "3") S3BAND="$T_5G_PBAND";;
-      "4") S4BAND="$T_5G_PBAND";;
-      *);;
+# GTCCINFO identifies the NR serving cell. CESQ fields 7..9 describe only
+# that cell, never an arbitrary NR neighbour or a different secondary carrier.
+if [ -n "$T_5G_PBAND" ]; then
+  _nr_band=${T_5G_PBAND%% *}
+  _nr=$(echo "$O" | awk -F, -v row="$_NR_SERVICE" -v chan="$T_5G_EARFCN" -v pci="$T_5G_PCI" -v band="50${_nr_band#n}" '
+    function valid(v, hi) { return v ~ /^[0-9]+$/ && v+0 <= hi }
+    /^\+CESQ:/ { cq=$7; cp=$8; cs=$9 }
+    END {
+      split(row, c, ",")
+      if (row && (c[7] != chan || c[8] != pci || c[9] != band)) exit
+      p=valid(c[13],126) ? c[13] : cp
+      q=valid(c[14],127) ? c[14] : cq
+      s=valid(c[11],127) ? c[11] : cs
+      if (valid(p,126)) printf "%d", p-157
+      printf ","
+      if (valid(q,127)) printf "%.1f", (q-87)/2
+      printf ","
+      if (valid(s,127)) printf "%.1f", (s-47)/2
+    }')
+  _oIFS=$IFS; IFS=','; set -- $_nr; IFS=$_oIFS
+  _nr_power=${1:-$T_5G_PRSRP}
+  if [ -n "$T_4G_PBAND" ]; then
+    # The NR PCC is represented as another carrier after the LTE SCCs.
+    case "$IDX" in
+      1|2|3|4)
+        eval "S${IDX}BAND=\$T_5G_PBAND S${IDX}PCI=\$T_5G_PCI S${IDX}EARFCN=\$T_5G_EARFCN"
+        eval "S${IDX}STATE=activated S${IDX}MIMO=\$T_5G_MIMO S${IDX}MOD=\$T_5G_MOD"
+        eval "S${IDX}RSRP=\$_nr_power S${IDX}RSRQ=\$2 S${IDX}SINR=\$3" ;;
     esac
-  fi
-
-  if [ -n "$T_5G_PCI" ]; then
-    case $IDX in
-      "1") S1PCI="$T_5G_PCI";;
-      "2") S2PCI="$T_5G_PCI";;
-      "3") S3PCI="$T_5G_PCI";;
-      "4") S4PCI="$T_5G_PCI";;
-      *);;
-    esac
-  fi
-
-  if [ -n "$T_5G_EARFCN" ]; then
-    case $IDX in
-      "1") S1EARFCN="$T_5G_EARFCN";;
-      "2") S2EARFCN="$T_5G_EARFCN";;
-      "3") S3EARFCN="$T_5G_EARFCN";;
-      "4") S4EARFCN="$T_5G_EARFCN";;
-      *);;
-    esac
-  fi
-fi
-
-if [ -n "$NSA_CLAIM" ]; then
-  if [ -n "$T_5G_MODE" ] || [ -n "$T_5G_PBAND" ]; then
-    MODE="5G NSA |"
-  elif echo "$O" | grep -q -E '^SCC'; then
-    MODE="LTE-A |"
   else
-    MODE="LTE |"
+    RSRP=$_nr_power; RSRQ=$2; SINR=$3
   fi
 fi
 
-if [ -z "$T_MODE" ]; then
+# COPS may stay at LTE (7) with an active NR leg, or advertise NSA (13)
+# before any NR carrier exists. Prefer measurements over either hint.
+if [ -n "$T_5G_MODE" ] && [ -n "$T_4G_PBAND" ]; then
+  MODE="5G NSA |"
+elif [ -n "$T_5G_PBAND" ]; then
+  MODE="5G SA |"
+elif [ -n "$T_4G_PBAND" ] || [ "$MODE_NUM" = 13 ]; then
+  if [ "$IDX" -gt 1 ]; then MODE="LTE-A |"; else MODE="LTE |"; fi
+fi
+
+if [ -n "$T_4G_MODE$T_5G_MODE" ]; then
   if [ -n "$T_4G_MODE" ]; then
     MODE="$MODE $T_4G_MODE"
   fi
@@ -541,7 +580,7 @@ if [ -z "$T_MODE" ]; then
   fi
 fi
 
-if [ -z "$RSRP" ]; then
+if [ -z "$RSRP" ] && { [ -z "$T_5G_PBAND" ] || [ -n "$T_4G_PBAND" ]; }; then
 	CE_RSRP=$(echo "$O" | tr -d '\r' | sed -n 's/.*+CESQ:[[:space:]]*//p' | head -1 | awk -F, '{print $6}')
 	case "$CE_RSRP" in
 		''|255|*[!0-9]*) : ;;

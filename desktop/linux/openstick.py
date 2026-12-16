@@ -11,21 +11,22 @@ from ipaddress import ip_address
 import json
 from pathlib import Path
 import re
+import ssl
 from threading import RLock
 from time import monotonic, sleep, time
 
-from web_net import ipv4, usb_socket
+from web_net import ipv4, usb_socket, PRODUCT, USB_ID
 from radio_common import SENSOR_NAMES, csq_from_rssi, lte_fields, sim_fields
 from uplink_health import uplinks
 import openstick_radio
 
 MODES = {"auto": ("1", "Auto"), "2g": ("8", "2G"), "3g": ("2", "3G"), "4g": ("4", "4G")}
 TECH = {"gsm": "GSM", "gprs": "GPRS", "edge": "EDGE", "umts": "WCDMA", "hspa": "HSPA",
-        "lte": "LTE", "2g": "GSM", "3g": "WCDMA", "4g": "LTE"}
+        "lte": "LTE", "2g": "GSM", "3g": "WCDMA", "4g": "LTE",
+        "5g": "5G", "5g | 4g": "5G NSA", "5g nsa": "5G NSA", "5g sa": "5G SA"}
 NAME = "AI OpenStick"
 PATH = "openstick"
-USB_ID = "18d1:d001"
-PRODUCT = "HandsomeMod Device"
+PEER_AT = "/dev/5gmodem/" + PATH
 MODEM = dict(path=PATH, model=NAME, backend="router", proto="dhcp", kind="tether",
              tether="router", product=PRODUCT, vidpid=USB_ID)
 CONFIG = {
@@ -44,8 +45,17 @@ class Expired(Exception):
 
 
 class Panel:
-    def __init__(self, address, interface=None):
+    def __init__(self, address, interface=None, *, certificate=None):
         self.address, self.interface = address, interface
+        self.tls = None
+        if certificate:
+            if not interface:
+                raise ValueError('USB interface required')
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            if isinstance(certificate, str) and certificate.startswith('-----BEGIN CERTIFICATE-----'):
+                self.tls.load_verify_locations(cadata=certificate)
+            else:
+                self.tls.load_verify_locations(cafile=str(certificate))
         self.cookie = self.csrf = ""
         self.device = self.peer_id()
 
@@ -65,12 +75,28 @@ class Panel:
                                 source_address=None if self.interface else (peer, 0))
         origin = "http://" + self.address
         headers = {"Host": self.address, "Accept": "application/json"}
+        if self.tls:
+            headers["Host"] += ":9443"
+            origin = "https://" + headers["Host"]
         if self.cookie:
             headers.update({"Cookie": self.cookie, "X-CSRF-Token": self.csrf})
+            if self.tls and data is not None:
+                # uhttpd does not forward custom headers to CGI.
+                data = dict(data, _csrf=self.csrf)
         if data is not None:
             headers.update({"Origin": origin, "Referer": origin + "/", "Content-Type": "application/json"})
         try:
-            if self.interface:
+            if self.tls:
+                # Connect only on the selected USB link, then authenticate the
+                # peer with the provisioned certificate before sending a login.
+                client.auto_open = False
+                raw = usb_socket(self.interface, peer, client.timeout, 9443)
+                try:
+                    client.sock = self.tls.wrap_socket(raw, server_hostname=peer)
+                except Exception:
+                    raw.close()
+                    raise
+            elif self.interface:
                 client.sock = usb_socket(self.interface, peer, client.timeout)
             client.request("GET" if data is None else "POST", "/api/" + endpoint,
                            None if data is None else json.dumps(data).encode(), headers)
@@ -153,9 +179,16 @@ def peer_radio(data):
         for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "pci", "earfcn", "enbid", "bs_distance"):
             if type(q.get(key)) in (int, float) and -10000 <= q[key] <= 2**36:
                 row[key] = str(q[key])
-        if "rssi" in row and -150 <= q["rssi"] < 0:
+        if type(q.get("csq")) is int and 0 <= q["csq"] <= 31:
+            row["csq"] = str(q["csq"])
+        elif "rssi" in row and -150 <= q["rssi"] < 0:
             row["csq"] = str(csq_from_rssi(q["rssi"]))
-        for key in ("cid", "tac"):
+        if q.get("rxdiv") in ("off", "2rx", "4rx", "noant"):
+            row["rxdiv"] = q["rxdiv"]
+        for key in ("maxdl", "maxul", "cqi", "ri"):
+            if type(q.get(key)) in (int, float) and 0 <= q[key] < 100000:
+                row[key] = str(q[key])
+        for key in ("cid", "tac", "lac"):
             if type(q.get(key)) is int and 0 <= q[key] < 2**36:
                 row[key + "_dec"] = str(q[key])
                 row[key + "_hex"] = format(q[key], "X")
@@ -335,7 +368,9 @@ class OpenStick:
             if numbers:
                 mask[key] = " ".join(map(str, numbers))
         self.status_at = None
-        self.panel.request("bands", mask)
+        # A paired 5gmodem server preserves the untouched RAT on the
+        # device under its own lock. Legacy panels require the full mask.
+        self.panel.request("bands", changes if self.data["modem"].get("partial_bands") is True else mask)
         for retry in (False, True):
             if retry:
                 sleep(1)
@@ -559,7 +594,9 @@ class OpenStick:
             m = self.status()
             metrics = self.radio.get("metrics", {})
             ports = [openstick_radio.AT_PORT] if self.radio.get('at') else []
-            return [{**MODEM, "model": metrics.get('modem', NAME), "tty": ports,
+            remote_at = self.panel.interface and m.get('at_supported') is True
+            return [{**MODEM, "model": metrics.get('modem', NAME), "tty": [PEER_AT] if remote_at else ports,
+                     **({'at_console': 'api'} if remote_at else {}),
                      "operator": metrics.get('operator_name') or m.get("operator")}] if m["present"] else []
 
     def logout(self):
@@ -626,6 +663,9 @@ class OpenStick:
                 return openstick_radio.request(gps=verb)
             if name == "atcmd.sh" and self.local_radio and self.radio.get('at') and verb == openstick_radio.AT_PORT:
                 return openstick_radio.request(at=args[1])['reply']
+            if (name == "atcmd.sh" and len(args) == 3 and verb == PEER_AT and self.panel.interface
+                    and self.status().get('at_supported') is True):
+                return self.panel.request('at', {'command': args[1]})['reply']
             if name == "netpri.sh" and verb in ("list", "visibility"):
                 sample = self.snapshot()
                 metric = None if self.panel.interface else mobile_route()

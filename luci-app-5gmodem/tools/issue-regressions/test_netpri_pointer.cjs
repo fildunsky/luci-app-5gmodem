@@ -5,6 +5,27 @@ const path = require('node:path');
 const source = fs.readFileSync(path.resolve(__dirname,
     '../../htdocs/luci-static/resources/view/modem5g/netpri.js'), 'utf8');
 
+for (const desktop of [false, true]) {
+    // Both interfaces can legitimately have the same external IP.
+    const addresses = {'': {ip:'192.0.2.1'}, usb0: {ip:'192.0.2.1',src:'example.invalid'}};
+    const extip = {state: key => addresses[key] || {}, flags: () => ({inNetpri:true}), withFlag: ip => ip};
+    const address = new Function('L', 'extip', '_',
+        source.slice(source.indexOf('function priorityAddress('), source.indexOf('function buildBar('))
+        + '\nreturn priorityAddress;')({env:{desktop}}, extip, () => ({format: (...args) => args}));
+    const usb = {iface:'usb0', ip:'192.0.2.2'};
+    assert.equal(address({iface:'wan'}, 'wan').text, '192.0.2.1');
+    assert.equal(address(usb, 'wan').text, '192.0.2.1');
+    assert.deepEqual(address(usb, 'wan').tip, ['example.invalid', usb.ip]);
+    addresses.wan = {ip:'192.0.2.1'};
+    assert.equal(address(usb, 'wan').text, '192.0.2.1');
+    delete addresses.usb0.ip;
+    assert.equal(address(usb, 'wan').text, usb.ip);
+    addresses.usb0.ip = '192.0.2.3';
+    assert.equal(address(usb, 'wan').text, '192.0.2.3');
+    extip.flags = () => ({inNetpri:false});
+    assert.equal(address(usb, 'wan').text, usb.ip);
+}
+
 // The router gets interface names and live labels in separate calls.
 // The desktop inventory already contains both, including offline cards.
 for (const desktop of [false, true]) {

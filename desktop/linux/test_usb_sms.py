@@ -55,6 +55,20 @@ class USBStore(unittest.TestCase):
         self.assertEqual(rows.unread, 0)
         self.assertEqual(self.calls.count('AT+CMGL=4'), 1)
 
+    def test_full_sim_loads_all_new_texts_and_excludes_sent_slots(self):
+        self.reply['AT+CPMS?'] = b'+CPMS: "SM",15,15,"SM",15,15,"SM",15,15\r\n'
+        pdu = frame('OK'.encode('utf-16-be'))
+        unread = b''.join(record(n, 0, pdu) for n in range(2, 13))
+        sent = b''.join(record(n, 3, pdu) for n in range(13, 16))
+        self.reply['AT+CMGL=3'] = sent
+        self.reply['AT+CMGL=4'] = self.ready + unread + sent
+        rows = sms.read(self.panel)
+        self.assertEqual((len(rows), rows.unread, rows.used, rows.capacity), (1, 11, 15, 15))
+        self.assertNotIn('AT+CMGL=4', self.calls)
+        rows = sms.read(self.panel, include_new=True)
+        self.assertEqual((len(rows), rows.unread, rows.used, rows.capacity), (12, 0, 15, 15))
+        self.assertEqual(self.calls.count('AT+CMGL=4'), 1)
+
     def test_multipart_and_septets(self):
         info = sms.deliver(frame('Б'.encode('utf-16-be'), header=bytes.fromhex('050003010202')))
         self.assertEqual((info['reference'], info['total'], info['part'], info['text']), (1, 2, 2, 'Б'))

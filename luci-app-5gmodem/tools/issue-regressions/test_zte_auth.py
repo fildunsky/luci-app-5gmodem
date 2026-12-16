@@ -64,9 +64,10 @@ _zte_getpath() { echo goform/goform_get_cmd_process; }
 _zte_setpath() { echo goform/goform_set_cmd_process; }
 logger() { :; }
 '''
-            names = ('_zte_b64', '_zte_login_secret', '_zte_login', '_zte_get',
+            names = ('_web_rejected', '_zte_b64', '_zte_login_secret', '_zte_login', '_zte_get',
                      '_zte_ad', '_zte_set', '_zte_login_jar', '_zte_post_auth')
-            source = prefix + '\n'.join([one_liner('_sk'), one_liner('_zj')] +
+            guard = (SHARE / 'hilink.sh').read_text().split('\n_web_login_once() (', 1)[1].split('\n)', 1)[0]
+            source = prefix + '\n_web_login_once() (' + guard + '\n)\n' + '\n'.join([one_liner('_sk'), one_liner('_zj')] +
                                        [function(name, 'hilink.sh') for name in names])
             if metrics:
                 source += r'''
@@ -136,6 +137,43 @@ zx_battery() { return 1; }
                 self.assertEqual(len(requests), 2)
                 self.assertTrue(any(name.endswith('.fail') for name in files))
                 self.assertFalse(any(name.endswith('.sha256') for name in files))
+
+    def test_rejected_default_stays_disabled_for_this_device(self):
+        result, requests, _ = self.run_action(r'''
+WEB_AUTH_DIR="$CACHE_DIR/profile"
+_zte_login 192.0.2.1 1-2 && exit 1
+test -f "$WEB_AUTH_DIR/m_1_2.rejected" || exit 2
+rm -f "$CACHE_DIR"/ztestok_*.fail
+_zte_login 192.0.2.1 1-2 && exit 3
+_zte_login_jar 192.0.2.1 1-2 1 && exit 4
+_zte_login 192.0.2.1 1-1 || exit 5
+rm "$WEB_AUTH_DIR/m_1_2.rejected"
+_zte_login 192.0.2.1 1-2
+''', [self.challenge(), {'body': {'result': '3'}},
+      self.challenge(), self.success(), self.challenge(), self.success()])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(requests), 6)
+
+    def test_individual_password_profile_waits_for_explicit_configuration(self):
+        result, requests, _ = self.run_action(r'''
+WEB_AUTH_DIR="$CACHE_DIR/profile"
+. "$_catalog_dir/catalog.sh"
+uci() {
+    case "$3" in
+        *.vidpid) echo 12d1:14dc ;;
+        *.model) echo E3372-325 ;;
+        *.web_pass) echo "${configured:-}" ;;
+        *) return 1 ;;
+    esac
+}
+submit() { echo called; }
+_web_login_once 1-2 submit && exit 1
+configured=synthetic
+_web_login_once 1-2 submit
+''', [])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), 'called')
+        self.assertEqual(requests, [])
 
     def test_malformed_challenge_never_sends_password(self):
         result, requests, _ = self.run_action('_zte_login 192.0.2.1 1-2', [self.challenge('bad nonce')])
@@ -289,10 +327,12 @@ zte_metrics_json 1-2
         result, _, _ = self.run_action(setup, [{'body': body}], metrics=True)
         row = json.loads(result.stdout)
         self.assertEqual((row['conn_time_sec'], row['rx_bytes'], row['tx_bytes']), ('9', '0', '2048'))
+        self.assertIs(row['data_connected'], True)
         result, _, _ = self.run_action(setup, [{'body': dict(body, ppp_status='ppp_disconnected')}], metrics=True)
         row = json.loads(result.stdout)
         self.assertNotIn('tx_bytes', row)
         self.assertNotIn('conn_time_sec', row)
+        self.assertIs(row['data_connected'], False)
 
     def test_zx_stats_keep_missing_fields_in_place_and_ignore_noise(self):
         source = function('zx_wan_stats', 'hilink.sh') + r"""
@@ -351,8 +391,6 @@ zx_wan_stats 1-1
             "_zte_post_auth 192.0.2.1 'goformId=DELETE_SMS&msg_id=1;' 1-2\n",
             [
                 {'body': public},
-                self.challenge(),
-                {'body': {'result': '3'}},
                 {'body': 'define({PASSWORD_ENCODE_NEW:!1})'},
                 self.success(),
                 {'body': private},
@@ -367,9 +405,10 @@ zx_wan_stats 1-1
         self.assertEqual(json.loads(lines[1])['result'], 'success')
         self.assertIn('ztestok_192_0_2_1_1_2.b64', files)
         self.assertNotIn('ztestok_192_0_2_1_1_2.fail', files)
-        self.assertEqual(requests[4]['data']['password'][0],
+        self.assertEqual(sum(r['data'].get('goformId') == ['LOGIN'] for r in requests), 1)
+        self.assertEqual(requests[2]['data']['password'][0],
                          base64.b64encode(b'synthetic password').decode())
-        delete_req = requests[7]
+        delete_req = requests[5]
         self.assertEqual(delete_req['data']['goformId'], ['DELETE_SMS'])
         ad_token = hashlib.md5(b'BD_TEST_V1').hexdigest()
         self.assertEqual(delete_req['data']['AD'], [

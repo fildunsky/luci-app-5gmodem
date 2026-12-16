@@ -1,0 +1,3 @@
+#!/bin/sh
+umask 077
+exec /usr/bin/ucode /usr/share/5gmodem/usb-api.uc

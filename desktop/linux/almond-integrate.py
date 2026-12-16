@@ -251,7 +251,15 @@ def patch(source):
     return patch_neighbors(wire_panel_features(patch_band_controls(patch_debian_sms(patch_priorities(patch_pages(source))))))
 
 
+def wire_modem_presence(source):
+    # The Debian collector only knows about ModemManager. A Web USB panel
+    # also supplies live modem widgets, even if the collector reported false.
+    return source.replace("if (modem_widgets) d.lte = modem_widgets;",
+                          "if (modem_widgets) { d.lte = modem_widgets; d.modem_present = true; }", 1)
+
+
 def wire_panel_features(source):
+    source = wire_modem_presence(source)
     if "let STATUS_ETH_SPANS = null;" in source:
         source = insert(source, "function native_modem_area() {",
                         "STATUS_ETH_SPANS = native_operator_icons.icons?.status_ethernet;\n\n"

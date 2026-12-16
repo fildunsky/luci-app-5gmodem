@@ -95,6 +95,7 @@
 		"write": {
 			"cgi-io": [ "upload" ],
 			"file": {
+				"/usr/share/5gmodem/usb-control.sh": [ "exec" ],
 				"/usr/share/5gmodem/ttl.sh": [ "exec" ],
 				"/usr/share/5gmodem/mkiface.sh": [ "exec" ],
 				"/usr/share/5gmodem/mmneed.sh": [ "exec" ],

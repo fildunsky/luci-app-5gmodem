@@ -117,11 +117,7 @@ function stCardInner() {
 			'class': 'netpri-ip',
 			'style': _st.ipLocal ? 'opacity:.55;font-style:italic' : null,
 			'data-tooltip': _st.ipLocal ? _('Modem address, not external') : null
-		}, [ (function() {
-			if (_st.ipLocal) { return _st.ip; }
-			var fl = mutil.flagEmoji(_st.cc);
-			return fl ? (fl + ' ' + _st.ip) : _st.ip;
-		})() ])
+		}, [ _st.ipLocal ? _st.ip : extip.withFlag(_st.ip, _st.cc) ])
 		       : E('span', { 'class': 'netpri-ip empty' }, '***.***.***.***')
 	];
 }
@@ -1292,6 +1288,14 @@ function healthModal(redraw) {
 	});
 }
 
+function priorityAddress(o, active) {
+	var ex = extip.state(o.iface);
+	if (!ex.ip && o.iface === active) { ex = extip.state(''); }
+	if (!extip.flags().inNetpri || !ex.ip) { return { text: o.ip }; }
+	return { text: extip.withFlag(ex.ip, ex.cc), tip: _('External address via %s. Interface address: %s')
+		.format(ex.src || '?', o.ip || '-') };
+}
+
 function buildBar(list, redraw) {
 	var active = list._hiddenActive ? null : activeIface(L.env.desktop ? list.filter(function(o) {
 		return o.has_route;
@@ -1404,15 +1408,10 @@ function buildBar(list, redraw) {
 				[ isOrphan ? _('not in wan zone — click to fix') : (o.sub || o.iface) ]),
 			nameEl(o),
 			(function() {
-				var ex = extip.state(o.iface);
-				if (!ex.ip && isA) { ex = extip.state(''); }
-				var extShown = !!(extip.flags().inNetpri && ex.ip);
+				var address = priorityAddress(o, active);
 				return E('span', {
-					'class': 'netpri-ip' + ((o.ip || extShown) ? '' : ' empty'),
-					'data-tooltip': extShown
-						? _('External address via %s. Interface address: %s')
-							.format(ex.src || '?', o.ip || '-')
-						: null
+					'class': 'netpri-ip' + (address.text ? '' : ' empty'),
+					'data-tooltip': address.tip || null
 				}, [
 					o.health ? E('span', {
 						'class': 'netpri-svcdot netpri-health ' +
@@ -1423,7 +1422,7 @@ function buildBar(list, redraw) {
 						       : _('Checking…')
 					}) : '',
 					L.env.desktop && !o.has_route ? _('No default route') :
-					extShown ? extip.withFlag(ex.ip, ex.cc) : (o.ip || '***.***.***.***')
+					address.text || '***.***.***.***'
 				]);
 			})()
 			];
@@ -1551,7 +1550,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40206,
+	API: 40207,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},

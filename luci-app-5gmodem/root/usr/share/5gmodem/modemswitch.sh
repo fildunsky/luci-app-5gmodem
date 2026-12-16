@@ -1174,6 +1174,7 @@ webpass)
 			fi
 			uci -q commit "$CFG" || exit 1
 			_wp_key=${_wp_sec#m_}
+			rm -f "/etc/5gmodem-private/panel/$_wp_sec.rejected"
 			for _wp_prefix in hilink tendaauth ztestok ztejar tendaapi asrsid; do
 				rm -f /tmp/5gmodem/"$_wp_prefix"_*_"$_wp_key" \
 					/tmp/5gmodem/"$_wp_prefix"_*_"$_wp_key".fail \
@@ -1194,7 +1195,15 @@ mmindex)
 
 uiprofile)
 	case "$2" in ????:????) ;; *) exit 1 ;; esac
-	profile_resolve "usb/${2%:*}${2#*:}" | grep -E '^(fibocom|web_debug)='
+	_ui_model=""
+	if [ -n "${3:-}" ]; then
+		_ui_sec="m_$(printf '%s' "$3" | tr -c 'a-zA-Z0-9' '_')"
+		if [ "$(uci -q get "$CFG.$_ui_sec.vidpid")" = "$2" ]; then
+			_ui_model=$(uci -q get "$CFG.$_ui_sec.model")
+			[ ! -f "/etc/5gmodem-private/panel/$_ui_sec.rejected" ] || echo web_rejected=1
+		fi
+	fi
+	profile_resolve "usb/${2%:*}${2#*:}" "$_ui_model" | grep -E '^(fibocom|web_debug|web_login)='
 	:
 	;;
 

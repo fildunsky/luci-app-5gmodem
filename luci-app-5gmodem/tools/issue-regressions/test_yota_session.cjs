@@ -45,6 +45,24 @@ assert.equal(el.conndur.textContent, '10:32');
 paint({ registration:'1', modem:'Other', signal:'50' });
 assert.equal(el['sc-text'].textContent, 'Registered on the network, connecting…');
 
+// ZTE can confirm a session via CGACT while its web panel omits all counters.
+const zte = { backend:'hilink', modem:'ZTE', registration:'1', ipaddr:'192.0.2.2',
+    conn_status:'ppp_connected', data_connected:true };
+paint(zte);
+assert.equal(el.connst.textContent, 'Online');
+assert.equal(el['sc-text'].textContent, 'Online');
+paint({...zte, data_connected:undefined, ipaddr:'-', ipaddr6:'2001:db8::1'});
+assert.equal(el.connst.textContent, 'Online');
+paint({...zte, data_connected:undefined, ipaddr:'0.0.0.0'});
+assert.match(el.connst.innerHTML, /Obtaining IP/);
+paint({...zte, data_connected:false, conn_status:'ppp_disconnected'});
+assert.doesNotMatch(el.connst.innerHTML, /Obtaining IP/);
+assert.match(el.connst.innerHTML, /Establishing connection/);
+paint({...zte, registration:'SIM PIN required'});
+assert.match(el.connst.innerHTML, /SIM PIN required/);
+paint({...zte, conn_time_sec:'120', rx:'10 MiB', tx:'2 MiB'});
+assert.deepEqual(el.connst.stats, [120, '10 MiB', '2 MiB']);
+
 const popup = new Function('ui', 'E', '_', 'mutil',
     code('function SIMdata(', 'var _GLOSS') + 'return SIMdata;')(
     {itemlist: (_, rows) => rows}, () => ({}), s => s, {formatPhone: s => s});

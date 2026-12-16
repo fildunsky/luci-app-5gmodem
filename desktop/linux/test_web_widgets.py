@@ -126,6 +126,19 @@ class WidgetTests(unittest.TestCase):
                        (200, 'BB'), (201, ''), (220, ''), ('2001:db8::1', 'CC')]:
             self.assertEqual(probes.local_country(ip, self.base), cc)
 
+    def test_country_follows_the_external_address_family_and_link(self):
+        cfg = dict(self.widgets.config, extip_cc_url='https://api.country.is/{ip}')
+        with patch('web_probes.public', side_effect=lambda ip: ip), \
+                patch('web_probes.ipv6_routes', return_value=()) as routes, \
+                patch('web_probes.fetch', side_effect=[b'{"ip":"192.0.2.1","country":"AA"}',
+                       b'{"ip":"192.0.2.1","country":"AA"}', b'2001:db8::1', b'{"country":"BB"}']) as request:
+            self.assertNotIn('ip6', probes.external(cfg, 'usb0'))
+            self.assertEqual(request.call_count, 1)
+            routes.return_value = ('usb0',)
+            result = probes.external(cfg, 'usb0')
+            self.assertEqual((result['cc'], result['cc6']), ('AA', 'BB'))
+            request.assert_called_with('https://api.country.is/2001:db8::1', bind='usb0')
+
     def test_no_private_targets_or_invented_flags(self):
         for addr in ('127.0.0.1', '::1', '0.0.0.0', '192.0.2.1', '224.0.0.1', '169.254.1.1'):
             with self.assertRaises(ValueError):

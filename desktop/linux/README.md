@@ -45,11 +45,12 @@ SIM identifiers, a phone number and connection addresses.
 ## Browser version
 
 Run `./desktop/linux/web.py --open` as your desktop user. The server listens on
-loopback by default. Open `http://127.0.0.1:8088/` in a browser. On first
-use choose a password or explicitly continue without one. Settings lets you
-change the password and expires existing sessions when you do. Access applies
-to the Web installation. The USB panel has a separate account. Stop the
-terminal command with Ctrl+C.
+loopback by default. Open `http://127.0.0.1:8088/` in a browser. A new
+installation opens without a password. Under **Settings → 5gmodem Web
+access**, you can set a password for the entire dashboard, including paired
+modems. To remove it, enter the current password and leave both new fields
+empty. Changing the password signs out other browsers. A modem's own
+admin account stays separate. Stop the terminal command with Ctrl+C.
 
 Bookmark the short Web paths such as `/detail`, `/sms`, `/diagnostics` and
 `/settings`. Older LuCI-style links redirect to the corresponding page and
@@ -175,15 +176,44 @@ device serial numbers, IP addresses, SMS contents, passwords or raw logs.
 The Linux Web backend uses the OpenWrt USB vendor list and the functions
 in `hilink.sh` for HiLink, ZTE and Yota network readings. It needs curl
 and a local IPv4 address on the USB network interface. Each device has its
-own temporary session and a device-bound HTTP client. A login requires an
-explicit user action. The Web backend keeps no copy of the password.
+own temporary session and a device-bound HTTP client. For a known factory
+profile, check the prefilled fields under **Modem**. For the GW510-U, use
+**Sign in and enable automatic sign-in** once. A successful sign-in
+enables the preference for all GW510-U sticks connected to this installation.
+You can turn it off on the same page. Other models sharing a USB ID keep
+their own settings.
+
+Automatic sign-in requires an exact model match and a stable device identity.
+The service makes one request per connection. A rejection or interruption
+leaves that stick in manual mode across service restarts. Other sticks of
+the same model keep working. Entering a custom password also switches the
+stick to manual mode. The service stores only the model preference and
+per-device exceptions. It does not save the passwords.
 HiLink exposes mode and band selection, SMS, USSD and restart. ZTE
 supports a different set of actions depending on firmware. Yota status
 is read-only. Devices with a ModemManager control interface are excluded
 from HTTP polling.
 
+For a USB router such as a UFI003 running OpenWrt, enable HTTP telemetry
+in 5gmodem on the stick. Linux checks `/cgi-bin/5gmodem-tele` through the USB
+interface and shows a modem card when a valid snapshot arrives. Signal,
+operator, bands and temperature come from the stick. Traffic counters and
+connection time describe the USB link. The endpoint is read-only. For bands
+and SMS, [pair the USB router](#control-an-openwrt-usb-router-from-linux).
+
+With `adb` installed, Linux requests USB debug mode for the GW510-U and
+compatible ZTE sticks marked `web_debug=enable` in the shared catalog.
+The switch requires a working USB web panel and briefly restarts the stick.
+The backend skips devices that already expose serial, vendor-specific or
+modem control interfaces. It also guards against a repeat restart if the
+stick comes back in normal mode. To keep the original USB layout, set
+`FIVEGMODEM_AUTO_DEBUG=0` in the service environment before connecting it.
+
 On the GW510-U in the USB configuration with AT and ADB, Linux uses the
-unbound AT function through libusb. The OpenWrt profile supplies network
+unbound AT function through libusb. On minimal ARM, x86 and riscv64 Linux
+systems without libusb, it uses the kernel's usbfs bulk transfers on the
+same profile-selected interface. Both paths leave bound drivers alone.
+The OpenWrt profile supplies network
 mode and LTE band operations. Changing bands briefly interrupts the mobile
 connection. Web checks the device and original mask again before writing,
 then verifies the radio state and the resulting mask. The shared ZTE
@@ -191,10 +221,11 @@ profile can read missing WAN duration and byte counts over authorized ADB.
 The AT console shares the verified USB function with telemetry and band
 controls. It becomes available after a successful AT probe.
 
-When the panel withholds its SMS list, this profile can preview existing
-read messages in PDU mode and show SIM storage usage. Polling excludes
-unread records. Loading new messages requires confirmation because the
-modem marks them read. Sending and deleting require a working panel login.
+When the panel withholds its SMS list, the visible inbox automatically
+loads new messages over USB. The modem marks them read during this operation.
+The envelope and hidden tabs leave unread messages untouched. The SIM usage
+counter includes all occupied slots, including multipart and outgoing SMS.
+Sending and deleting require a working panel login.
 
 The Network page uses the same serving-cell link and restart controls as
 LuCI. The link needs the serving network and cell ID. ModemManager handles
@@ -367,8 +398,7 @@ To serve the UI on a trusted private network use
 `/usr/bin/python3 -EsB /opt/5gmodem-web/desktop/linux/web.py --lan lan1`.
 The supplied SysV example `desktop/linux/5gmodem-web.init` uses that port
 on the Almond+ and stores configuration in `/var/lib/5gmodem-web`.
-Open port 8088 on the LAN address. The first client to complete setup sets
-the access policy. Without a password every client on that LAN can access
+Open port 8088 on the LAN address. Without a password every client on that LAN can access
 messages and modem controls. Use only a trusted local link. HTTP does not
 encrypt traffic. Do not forward the port.
 
@@ -421,8 +451,8 @@ ip -4 addr show dev usb0
 
 **Connect the router.** Keep this listener on a dedicated USB link because
 the router uses plain HTTP on port 80. Open `http://<USB-gateway>/` on
-that link and set a nonempty 5gmodem Web password. If you skipped password
-setup, set one in **Settings**. On OpenWrt, check that `curl`, `flock`
+that link and set a nonempty 5gmodem Web password in **Settings**.
+On OpenWrt, check that `curl`, `flock`
 and `ucode` with the `fs` module are available. In **Modem**, enter the
 API username `root` and the 5gmodem Web password. The username is a protocol
 convention. The service never reads the system account password.
@@ -457,6 +487,66 @@ The router reads supported and active bands from the same status response.
 When changing LTE or 3G bands, it preserves the other selection and reads
 the result back. If the bridge is busy or is still signing in, the next
 page poll retries the read.
+
+### Control an OpenWrt USB router from Linux
+
+Both OpenWrt and Linux can act as the modem host or the controller. Use
+5gmodem on both devices. The host needs one local ModemManager modem,
+a USB gadget interface with a stable private IPv4 gateway, and a working
+clock. The controller needs an address on that link. A normal USB Ethernet
+adapter alone does not provide a modem.
+
+You can open the modem's own dashboard before pairing. Select the USB
+device on the controller, go to **Modem → Modem access** (under **Ports
+and interface** in LuCI), then choose **Open modem web interface**.
+The new tab opens the stick's login page. Use the stick's own credentials.
+HiLink devices open their built-in dashboard and do not need a pairing code.
+
+The button serves the selected USB device over HTTP on a temporary local
+port for ten minutes. Use it only on a trusted LAN. The controller does
+not add routes or firewall rules. OpenWrt uses a separate instance of the stock
+LuCI web server (`uhttpd`) and BusyBox. The router needs a private IPv4
+address on `lan` and a browser on that subnet. Supported panels use HTTP on port 80 or 5gmodem Web
+on port 8088. HTTPS-only dashboards need a direct connection.
+
+1. On the modem host, sign in to LuCI or the Linux Web dashboard. Under
+   **Settings → Telemetry**, enable **Allow modem control over USB**.
+   A first-time OpenWrt host needs
+   `openssl-util` for certificate creation, `uhttpd` with TLS, `mmcli`
+   with JSON output, `jsonfilter`, and the `fs` and `digest` ucode modules.
+   The Linux host uses the native Web backend, OpenSSL and an unbridged
+   USB gadget. Use a trusted local connection for both dashboards.
+2. Select **Pair device**. Copy the full one-time code to **Modem →
+   Modem access** on the controller and select **Pair device** there.
+   On OpenWrt, look under the modem's port settings. The controller uses
+   curl with HTTPS support and ucode. Pairing requires only this code.
+   The host issues a separate credential for each controller.
+3. The code includes a certificate fingerprint. It expires after two
+   minutes or five incorrect attempts and can be used once. Both sides
+   retain the pairing across reboots. Linux reconnects when the saved
+   modem becomes available in a new Web session. After a manual disconnect
+   select **Connect** on the **Modem** page. OpenWrt reconnects on the next
+   modem poll. Neither needs another code.
+4. To remove an authorization, select **Revoke access** next to its
+   matching ID on the host. This invalidates existing API sessions. Use
+   **Forget device** on the controller to remove its local key. To replace
+   a device or change its USB gateway, revoke the old pairing first.
+
+On Linux, consider setting a Web password on both devices. Anyone with
+dashboard access can read SMS, control the modem and manage USB pairings.
+The dedicated HTTPS API uses TCP 9443 and checks the USB link. The
+OpenWrt listener also checks the physical bridge port when USB shares a
+bridge with Wi-Fi. Public HTTP telemetry is optional. Only the authenticated
+connection grants access to the inbox and network mode or band controls.
+SMS sending and deletion are disabled on this listener. Diagnostic AT
+queries require a verified command channel. Linux uses a reserved port.
+OpenWrt requires explicit `allow_at` and ModemManager command support.
+Integrated remoteproc modems such as MSM8916 stay excluded.
+
+Existing manual enrollments from `pair-router.py` continue to work under
+**Manual API login**. Treat private pairing files and device backups like
+passwords. The optional HTTP OpenStick compatibility service described
+above is independent of USB pairing.
 
 ### Run directly on Debian AI OpenStick
 
@@ -585,6 +675,12 @@ owner. Local clients running as the same user receive the owner’s current
 in-memory snapshots via a private read-only Unix socket. A stale snapshot
 or an empty list clears the UI. With older watchdogs the client can merge
 an atomic `radio.json` after checking freshness and modem identity.
+On Almond+ with Web running, the LCD can also display a HiLink, hybrid
+ZTE or USB router when there is no ModemManager device. Web owns the USB
+panel and passes only display fields to the LCD. The LCD checks the USB
+device number and discards readings after 25 seconds. Use Web for band
+selection and messaging on these devices. ModemManager dialling and SMS
+polling stay disabled for the USB panel.
 The web UI uses the LuCI command and configuration contracts. Public
 telemetry stays separate from authenticated operations and SIM identity.
 

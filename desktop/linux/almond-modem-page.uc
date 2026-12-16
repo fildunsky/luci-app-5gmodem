@@ -103,6 +103,11 @@ export function draw(area, data, tile, radio_card) {
 		radio_card(cell(area, [0, 2, 4, 1]), data.metrics ?? {});
 	else
 		connection_tiles(data, tile, (col, width) => cell(area, [col, 2, width, 1]), tele.temp);
+	if (modem.connection_owner == 'web') {
+		tile(cell(area, [0, 3, 2, 1]), {label: 'SMS и настройки', value: '5gmodem Web', tone: 1}, 'web');
+		tile(cell(area, [2, 3, 2, 1]), {label: 'Приоритеты', value: primary?.name ?? '—', tone: 1}, 'priorities');
+		return;
+	}
 	let models = {
 		apn: {label: 'APN', value: data.apn || 'Авто', tone: 1},
 		sms: {label: 'SMS', value: 'Входящие', tone: 1},
@@ -113,6 +118,10 @@ export function draw(area, data, tile, radio_card) {
 }
 
 export function action(area, x, y) {
+	if (state().modem?.connection_owner == 'web') {
+		let hit = cell(area, [2, 3, 2, 1]);
+		return x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h ? 'priorities' : null;
+	}
 	for (let item in ['apn', 'sms', 'priorities', 'toggle']) {
 		let hit = cell(area, cells[item]);
 		if (x >= hit.x && x < hit.x + hit.w && y >= hit.y && y < hit.y + hit.h) return item;
@@ -280,6 +289,12 @@ export function extra(area, data, tile, page, offset, selected, overview_has_rad
 		draw_neighbors(area, data, tile, page - 4);
 		return;
 	} else if (page == 2) {
+		if (data.modem?.connection_owner == 'web') {
+			let tele = widgets(data) ?? {};
+			tile(cell(area, [0,0,4,2]), {label:'Текущий диапазон', value:tele.ca || tele.band || '—', tone:1});
+			tile(cell(area, [0,2,4,1]), {label:'Выбор диапазонов', value:'5gmodem Web', tone:1});
+			return;
+		}
 		let rows = band_choices(data);
 		let current = selected ?? data.bands?.selected ?? [];
 		for (let i = 0; i < 12 && i + offset < length(rows); i++) {

@@ -92,8 +92,10 @@ echo "$(driver_for "$1" "$2"):$(data_iface_for "$1" "$2")"
         wire = runpy.run_path(str(Path(__file__).with_name('almond-integrate.py')))['wire_panel_features']
         draw = 'NativeModem.draw(native_modem_area(), native, native_modem_tile);'
         extra = 'NativeModem.extra(native_modem_page, native_modem_offset, native_modem_bands);'
-        source = '\n'.join(('function draw_radio_metrics_card() {}', draw, extra))
+        source = '\n'.join(('function draw_radio_metrics_card() {}', draw, extra,
+                            'if (modem_widgets) d.lte = modem_widgets;'))
         integrated = wire(source)
+        self.assertIn('if (modem_widgets) { d.lte = modem_widgets; d.modem_present = true; }', integrated)
         self.assertIn('native_modem_tile, draw_radio_metrics_card);', integrated)
         self.assertIn('native_modem_bands, true);', integrated)
         self.assertEqual(wire(integrated), integrated)

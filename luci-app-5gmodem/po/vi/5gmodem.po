@@ -7850,3 +7850,78 @@ msgstr "Tự động kết nối lại"
 
 msgid "Band selection is read-only."
 msgstr "Chỉ có thể xem các băng tần đã chọn."
+
+msgid "API password"
+msgstr "Mật khẩu API"
+
+msgid "Allow modem control over USB"
+msgstr "Cho phép điều khiển modem qua USB"
+
+msgid "Cancel pairing"
+msgstr "Hủy ghép đôi"
+
+msgid "Check the pairing code."
+msgstr "Kiểm tra mã ghép đôi."
+
+msgid "Could not update USB access. Check the USB interface and required packages."
+msgstr "Không cập nhật được quyền truy cập USB. Kiểm tra giao diện USB và các gói cần thiết."
+
+msgid "Disconnect session"
+msgstr "Kết thúc phiên"
+
+msgid "Enter this code on the other device within two minutes."
+msgstr "Nhập mã này trên thiết bị kia trong vòng hai phút."
+
+msgid "Forget device"
+msgstr "Quên thiết bị"
+
+msgid "Install openssl-util to generate a USB certificate."
+msgstr "Cài đặt openssl-util để tạo chứng chỉ USB."
+
+msgid "Manual API login"
+msgstr "Đăng nhập API thủ công"
+
+msgid "On the USB device, open Settings → Telemetry and select Pair device."
+msgstr "Trên thiết bị USB, mở Cài đặt → Đo từ xa và chọn Ghép đôi thiết bị."
+
+msgid "One-time code"
+msgstr "Mã dùng một lần"
+
+msgid "Pair device"
+msgstr "Ghép đôi thiết bị"
+
+msgid "Paired device"
+msgstr "Thiết bị đã ghép đôi"
+
+msgid "Paired devices can read SMS and change network settings."
+msgstr "Thiết bị đã ghép đôi có thể đọc SMS và thay đổi cài đặt mạng."
+
+msgid "Revoke access"
+msgstr "Thu hồi quyền truy cập"
+
+msgid "SMS over the paired USB connection are read-only."
+msgstr "Kết nối USB đã ghép đôi chỉ cho phép đọc SMS."
+
+msgid "Anyone who can open Web can read SMS and control the modem. You can set a Web password in Settings."
+msgstr "Bất kỳ ai mở được Web đều có thể đọc SMS và điều khiển modem. Bạn có thể đặt mật khẩu Web trong phần Cài đặt."
+
+msgid "Check the USB connection and API password."
+msgstr "Kiểm tra kết nối USB và mật khẩu API."
+
+msgid "Check the USB connection and pairing code."
+msgstr "Kiểm tra kết nối USB và mã ghép đôi."
+
+msgid "Check the USB connection."
+msgstr "Kiểm tra kết nối USB."
+
+msgid "Open modem web interface"
+msgstr "Mở giao diện web của modem"
+
+msgid "Allow pop-ups to open the modem web interface."
+msgstr "Cho phép cửa sổ bật lên để mở giao diện web của modem."
+
+msgid "Access expires in 10 minutes. Reopen the modem web interface to continue."
+msgstr "Quyền truy cập hết hạn sau 10 phút. Mở lại giao diện web của modem để tiếp tục."
+
+msgid "Could not open the modem web interface. Check the USB connection."
+msgstr "Không thể mở giao diện web của modem. Hãy kiểm tra kết nối USB."

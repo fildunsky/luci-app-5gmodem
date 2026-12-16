@@ -11,6 +11,7 @@ from profile_catalog import band_file, capabilities, key_for, model_alias, profi
 from profile_probes import lcd_measurements, merge_radio, radio_snapshot
 from profile_runtime import _prepare, readable, run_profile
 from radio_common import RES
+from telemetry import Telemetry
 from web import Website
 from web_access import Access
 
@@ -199,11 +200,10 @@ class ApplicationAccess(unittest.TestCase):
             self.site = Website(self.directory, '127.0.0.1', desktop=desktop)
 
     def test_initial_password_optional_and_changed_without_device(self):
-        self.assertEqual(self.site.options(), dict(mode='setup', peer=False, lan=False))
+        self.assertEqual(self.site.options(), dict(mode='open', peer=False, lan=False))
         self.assertNotIn(b'OpenStick', self.site.page(''))
-        with self.assertRaises(Expired):
-            self.site.login({})
-        token = self.site.login(dict(setup=True, password=''))
+        token = self.site.login({})
+        self.assertFalse((self.directory / 'access').exists())
         self.assertEqual(self.site.options()['mode'], 'open')
         second = self.site.login({})
         session = self.site.session(token)
@@ -215,10 +215,14 @@ class ApplicationAccess(unittest.TestCase):
             self.site.login(dict(password='incorrect'))
         with self.assertRaises(Expired):
             self.site.login(dict(setup=True, password=''))
-        self.assertTrue(self.site.login(dict(password='test-only')))
+        current = self.site.login(dict(password='test-only'))
+        self.assertTrue(current)
         self.assertTrue(Access(self.directory / 'access').verify('test-only'))
         self.assertEqual((self.directory / 'access').stat().st_mode & 0o777, 0o600)
         self.assertNotIn(b'test-only', (self.directory / 'access').read_bytes())
+        self.site.change_password(self.site.session(current), dict(old='test-only', password=''))
+        self.assertEqual(self.site.options()['mode'], 'open')
+        self.assertTrue(self.site.login({}))
 
     def test_corrupt_access_record_is_not_first_run(self):
         (self.directory / 'access').write_bytes(b'')
@@ -260,3 +264,67 @@ class GenericModemTests(unittest.TestCase):
         manager.call.side_effect = Gio.DBusError.new_for_dbus_error(
             "org.freedesktop.ModemManager1.Error.Core.Unauthorized", "denied")
         self.assertIsNone(_vendor_read(manager, item, "usb/00000000", False))
+
+
+class FibocomRadio(unittest.TestCase):
+    # Synthetic GTCCINFO and GTCAINFO samples. The same shell profile runs on OpenWrt.
+    LTE = '1,4,001,01,00,00,250,11,101,100,14,255,51,20'
+    NR = '1,9,001,01,00,00,635000,33,5078,500,67,255,77,65'
+    PCC = 'PCC:101,11,250,100,2,1,1,1,-90'
+    SCC = 'SCC1:2,0,103,22,1500,100,255,2,1,3,1,-89'
+    NR_PCC = 'PCC: 5078,33,635000,500,4,1,4,1,-88'
+    CESQ = '+CESQ: 99,99,255,255,20,51,67,74,63'
+
+    def sample(self, *rows, mode='4G', key='usb/0e8d7127'):
+        response = '\r\n'.join(rows)
+        return run_profile(key, lambda cmd: response if 'GTCAINFO' in cmd else '', mode=mode, model='FM350-GL')
+
+    def test_endc_even_with_lte_registration(self):
+        for key in ('usb/0e8d7127', 'usb/0e8d7126', 'pci/14c34d75'):
+            with self.subTest(key=key):
+                row = self.sample(self.NR, self.LTE, self.PCC, self.SCC, self.NR_PCC, self.CESQ, key=key)
+                self.assertTrue(row['mode'].startswith('5G NSA | B1'))
+                self.assertEqual((row['rsrp'], row['pci'], row['s1rsrp']), ('-90', '11', '-89'))
+                self.assertEqual(row['s2band'], 'n78 (3500 MHz) @100 MHz')
+                self.assertEqual([row['s2'+f] for f in ('state','pci','earfcn','rsrp','rsrq','sinr','mimo','mod')],
+                                 ['activated','33','635000','-80','-11.0','10.0','4','256QAM'])
+                self.assertNotIn('s2rssi', row)
+
+    def test_profile_and_telemetry_agree_without_changing_the_link_state(self):
+        row = self.sample(self.LTE, self.NR, self.PCC, self.SCC, self.NR_PCC)
+        modem = {'mode': '4G', 'luci': row}
+        telemetry = Telemetry('unused')
+        data = telemetry.sample(modem)
+        self.assertEqual((data['mode'], data['ca']), ('5G NSA', 'B1+B3+n78'))
+        self.assertEqual(modem['mode'], '4G')
+        row['s2state'] = 'deactivated'
+        self.assertEqual(telemetry.sample(modem)['mode'], '4G')
+
+    def test_fallbacks_and_unequal_cells(self):
+        row = self.sample(self.LTE, self.PCC, self.NR_PCC, self.CESQ)
+        self.assertEqual((row['s1rsrp'], row['s1rsrq'], row['s1sinr']), ('-83','-10.0','8.0'))
+        for nr in (self.NR.replace('635000','635001'), self.NR.replace(',33,',',34,'),
+                   self.NR.replace('5078','5077')):
+            row = self.sample(self.LTE, nr, self.PCC, self.NR_PCC, self.CESQ)
+            self.assertEqual(row['s1rsrp'], '-88')
+            self.assertNotIn('s1rsrq', row)
+            self.assertNotIn('s1sinr', row)
+
+    def test_claim_neighbor_and_deactivated_carrier_do_not_imply_nsa(self):
+        row = self.sample(self.LTE, '2,9,001,01,00,00,635000,33,67,255,77,65', self.PCC,
+                          'SCC1:1,0,5078,33,635000,500,255,4,1,3,1,-88', mode='5G | 4G')
+        self.assertTrue(row['mode'].startswith('LTE | B1'))
+        self.assertNotIn('s1band', row)
+        self.assertTrue(self.sample(self.LTE, self.PCC, self.SCC)['mode'].startswith('LTE-A |'))
+
+    def test_missing_and_standalone(self):
+        unknown = self.NR.replace('67,255,77,65','255,255,255,255')
+        sa = self.sample(unknown, self.NR_PCC.replace('-88','255'), '+CESQ:99,99,255,255,20,51')
+        self.assertTrue(sa['mode'].startswith('5G SA | n78'))
+        self.assertFalse({'rsrp','rsrq','sinr','s1band'} & sa.keys())
+        sa = self.sample(self.NR, self.NR_PCC)
+        self.assertEqual((sa['rsrp'], sa['rsrq'], sa['sinr']), ('-80','-11.0','10.0'))
+        row = self.sample(self.LTE, self.NR, self.PCC, 'SCC2:2,0,5078,33,635000,500,255,4,1,3,1,-88')
+        self.assertEqual(row['s1band'], 'n78 (3500 MHz) @100 MHz')
+        self.assertEqual(row['s1mod'], '64QAM')
+        self.assertNotIn('s2band', row)

@@ -65,6 +65,8 @@ the installed copies when the catalog changes.
 | `mm_gsv` | Enable the QMI LOC workaround for missing satellite reports on a tested ModemManager profile. |
 | `mm_wwan_nas` | Read LTE band and cell data through the active QMI proxy on a ModemManager WWAN port. |
 | `web`, `web_debug`, `web_radio`, `usb_at`, `usb_mode`, `usb_bands`, `usb_sms` | Select USB Ethernet and panel behavior, including hybrid sticks and optional product guards. Live driver, API and port checks still apply. |
+| `web_login`, `web_account` | Select factory or manual sign-in. An exact model name in `web_account` identifies an optional shared account preference for that model in Linux Web. Keep passwords out of the catalog. |
+| `tether=router` | Mark a USB gadget vendor for router detection. Linux requires a valid 5gmodem telemetry response on the USB link before showing a modem. |
 | `driver`, `newid`, `data`, `adb`, `coldplug`, `debug_ports`, `PROFILE_USB_*`, `PROFILE_QMI_AT_CONFIG` | Describe driver binding and [physical USB layouts](device-detection.md#shared-usb-layouts). |
 | `PROFILE_MBIM_NAS`, `PROFILE_TS_SENSORS`, `PROFILE_IDLE_MBIM_RESET` | Enable specific measurements or recovery paths after runtime checks. |
 

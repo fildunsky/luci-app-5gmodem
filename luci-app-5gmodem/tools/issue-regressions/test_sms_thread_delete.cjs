@@ -125,6 +125,64 @@ test('read-only conversations cannot select or delete messages', () => {
 	assert.deepEqual(f.calls, []);
 });
 
+function usbInbox() {
+	const f = fixture();
+	const path = 'web_1-2_1';
+	const c = f.context;
+	c.document = { hidden: false };
+	c.root = { isConnected: true };
+	c.L.env = { usbInbox: {} };
+	c.uci.get = () => path;
+	c.usbUnread = 11;
+	c.fs.exec_direct = (_, args) => {
+		f.calls.push(Array.from(args));
+		return args[0] === 'usb-import' ? '{"imported":true}' : '{"msg":[]}';
+	};
+	vm.runInContext(cut('var usbImport = null;', 'function doRefreshInner('), c);
+	f.load = (port = path) => c.receiveInbox(c.currentSource, [ 'SM', '/dev/5gmodem/' + port ]);
+	return f;
+}
+
+test('opening the USB inbox loads unread records before the list, once even during a poll', async () => {
+	const f = usbInbox();
+	await Promise.all([f.load(), f.load()]);
+	assert.deepEqual(f.calls, [
+		['usb-import', 'for=web_1-2_1'], ['recv', 'SM', '/dev/5gmodem/web_1-2_1']
+	]);
+	assert.equal(f.context.usbUnread, 0);
+	await f.load();
+	assert.equal(f.calls.filter(args => args[0] === 'usb-import').length, 1);
+});
+
+test('a hidden inbox, composer, stale page or different modem must not mark unread SMS', async () => {
+	const f = usbInbox();
+	f.context.document.hidden = true;
+	await f.load();
+	f.context.document.hidden = false;
+	f.state.screen = 'new';
+	await f.load();
+	f.state.screen = 'list';
+	await f.load('web_1-3_2');
+	f.context.root.isConnected = false;
+	await f.load();
+	assert.equal(f.calls.some(args => args[0] === 'usb-import'), false);
+	assert.equal(f.context.usbUnread, 11);
+});
+
+test('a failed USB read remains retryable and a late reply cannot replace another inbox', async () => {
+	const f = usbInbox();
+	const exec = f.context.fs.exec_direct;
+	f.context.fs.exec_direct = () => '{}';
+	assert.ok(JSON.parse(await f.load()).error);
+	assert.equal(f.context.usbUnread, 11);
+	f.context.fs.exec_direct = exec;
+	const pending = f.load();
+	f.context.currentSource = 'another';
+	await pending;
+	assert.deepEqual(f.calls, [['usb-import', 'for=web_1-2_1']]);
+	assert.equal(f.context.usbUnread, 11);
+});
+
 test('USB previews use their own notice and keep deletion disabled', () => {
 	const f = fixture();
 	f.context.L.env = { usbInbox: { note: 'USB' } };

@@ -5,6 +5,7 @@
 # VENDOR
 vendor/0421	-	web=probe,hilink
 vendor/0489	-	gps=foxconn
+vendor/0525	-	tether=router
 vendor/05c6	-	web=probe,hilink
 vendor/0846	-	web=probe,hilink
 vendor/0e8d	-	gps=fibocom
@@ -13,10 +14,15 @@ vendor/105b	-	gps=foxconn
 vendor/1076	-	web=probe,hilink
 vendor/1199	-	gps=sierra
 vendor/12d1	-	web=net,hilink gps=huawei web_debug=enable
+vendor/12d1	model=E3372|E8372	web_login=factory
+vendor/12d1	model=E3372-325|E3372S-325	web_login=manual
 vendor/1546	-	web=probe,hilink
 vendor/19d2	-	web=net,zte
+vendor/19d2	model=GW510-U	web_debug=enable web_login=factory web_account=GW510-U
+vendor/19d2	model=MF79U	web_login=factory
 vendor/1bbb	-	web=probe,hilink
 vendor/1bc7	-	gps=telit
+vendor/1d6b	-	tether=router
 vendor/1e0e	-	gps=simcom
 vendor/1e0e	proto=qmi	prefer=qmiraw
 vendor/1e2d	-	gps=foxconn

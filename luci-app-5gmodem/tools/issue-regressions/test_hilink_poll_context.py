@@ -56,6 +56,7 @@ class HilinkPollContext(unittest.TestCase):
     def test_web_password_default_empty_and_custom(self):
         command = (SHARE / 'modemswitch.sh').read_text().split('\nwebpass)\n', 1)[1].split('\n\t;;', 1)[0]
         command = command.replace('/tmp/5gmodem/', '"$CACHE_DIR"/')
+        command = command.replace('/etc/5gmodem-private/panel/', '$CACHE_DIR/')
         helpers = '\n'.join([one_liner('_hl_path'), one_liner('_web_pass'), one_liner('_web_user'),
                              function('_web_opt', 'hilink.sh'), function('_web_set', 'hilink.sh')])
         stub = '''
@@ -82,8 +83,11 @@ touch "$CACHE_DIR"/hilink_192_0_2_1_1_1.msmweb "$CACHE_DIR"/hilink_192_0_2_1_1_1
 touch "$CACHE_DIR"/hilink_192_0_2_1_1_2.msmweb.fail
 touch "$CACHE_DIR"/ztestok_192_0_2_1_1_1.sha256 "$CACHE_DIR"/ztejar_192_0_2_1_1_1
 touch "$CACHE_DIR"/ztestok_192_0_2_1_1_2.sha256 "$CACHE_DIR"/ztejar_192_0_2_1_1_2
+touch "$CACHE_DIR/m_1_1.rejected" "$CACHE_DIR/m_1_2.rejected"
 read_auth
 webpass webpass 1-1 empty
+test ! -e "$CACHE_DIR/m_1_1.rejected" || exit 1
+test -e "$CACHE_DIR/m_1_2.rejected" || exit 1
 test ! -e "$CACHE_DIR"/tendaauth_192_168_8_1_1_1.fail || exit 1
 test -e "$CACHE_DIR"/tendaauth_192_168_8_1_1_2.fail || exit 1
 test ! -e "$CACHE_DIR"/hilink_192_0_2_1_1_1.msmweb || exit 1

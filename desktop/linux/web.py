@@ -21,11 +21,12 @@ from urllib.parse import parse_qs, urlsplit
 from luci_host import (CSP as DESKTOP_CSP, Handler, LuCIHost, MENU, REQUEST_ERRORS, VIEW_ROOT, checkout, output,
                        PAGES as LUCI_PAGES, russian_catalog, split_command)
 from openstick import Expired, Panel
-from web_peer import Combined, connect
+from web_peer import Combined, RouterSession, connect, router_certificate
 from web_net import ipv4, stick_interface
 from web_telemetry import HTTP_PATH, WebTelemetry
 from web_widgets import Dashboard, Widgets
 from web_access import Access
+from usb_pair import Controllers, USBService
 
 HERE = Path(__file__).resolve().parent
 BASE = "/"
@@ -73,6 +74,7 @@ class DesktopBackend:
         if panel:
             self.provider.skip_usb = (Path('/sys/class/net') / panel[1] / 'device').resolve().parent.name
         directory = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "5gmodem-web"
+        self.provider.web.directory = directory
         self.features = Features(self.provider, directory)
 
         class BrowserAdapter(LuCIAdapter):
@@ -89,11 +91,15 @@ class DesktopBackend:
         self.thread.start()
 
     def poll(self):
+        from modem_snapshot import publish_panel
         while not self.stop.is_set():
             try:
                 with self.adapter.device_lock:
                     sample = self.provider.read(configure_signal=True)
                 self.adapter.update(sample)
+                panels = self.provider.web.modems
+                panel = next((m for m in sample["modems"] if m["id"] in panels), None)
+                publish_panel(panel, panels[panel["id"]].stamp if panel else 0)
                 try:
                     self.features.record(sample["modems"])
                 except OSError:
@@ -117,6 +123,10 @@ class Session(LuCIHost):
         self.adapter = adapter
         self.maps = None
         self.last = monotonic()
+        self.usb_resume = False
+        self.usb_retry = 0
+        self.usb_lock = Lock()
+        self.usb_window = None
 
 
 class Website:
@@ -141,6 +151,8 @@ class Website:
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
         self.access = Access(directory / 'access') if desktop else None
+        self.usb = USBService(self, directory) if desktop else None
+        self.controllers = Controllers(directory) if desktop else None
         self.bridge = None
         if openstick_api:
             if not desktop or panel:
@@ -186,8 +198,9 @@ class Website:
         self.attempts.append(monotonic())
         return True
 
-    def create(self, adapter):
+    def create(self, adapter, *, resume=False):
         session = Session(adapter)
+        session.usb_resume = resume
         self.sessions[session.token] = session
         self.attempts.clear()
         return session.token
@@ -197,13 +210,9 @@ class Website:
             if not self.allow_attempt():
                 return None
             if self.access:
-                if self.access.state() == 'setup':
-                    if data.get("setup") is not True:
-                        raise Expired()
-                    self.access.save(data.get("password"))
-                elif data.get("setup") or not self.access.verify(data.get("password", "")):
+                if data.get("setup") or not self.access.verify(data.get("password", "")):
                     raise Expired()
-                return self.create(Dashboard(self.desktop.adapter, self.widgets))
+                return self.create(Dashboard(self.desktop.adapter, self.widgets), resume=True)
         api = self.device_login(data)
         with self.lock:
             return self.create(Dashboard(api, self.widgets) if api.local_radio else api)
@@ -237,7 +246,7 @@ class Website:
             self.sessions.clear()
             if self.bridge:
                 self.bridge.sessions.clear()
-            return self.create(session.adapter)
+            return self.create(session.adapter, resume=session.usb_resume)
 
     def detach(self, session):
         if not self.desktop or not isinstance(getattr(session.adapter, "inner", None), Combined):
@@ -264,7 +273,36 @@ class Website:
                 raise Expired()
             session = self.sessions[token]
             self.activity = session.last = monotonic()
-            return session
+        if session.usb_resume and self.controllers.home.is_dir():
+            self.resume_usb(session)
+        return session
+
+    def resume_usb(self, session):
+        # A USB modem may finish booting well after the dashboard. Never wait
+        # on a USB request with the global login/session lock held.
+        with session.usb_lock:
+            if not session.usb_resume or monotonic() < session.usb_retry:
+                return
+            native = self.desktop.adapter
+            item = native.modem()
+            if not item or item.get("transport") != "router":
+                return
+            try:
+                panel = self.desktop.provider.web.device(item).panel
+                record = self.controllers.saved(panel)
+                if not record:
+                    return
+                inner = RouterSession(native, panel, record=record)
+            except (Expired, *REQUEST_ERRORS):
+                session.usb_retry = monotonic() + 30
+                return
+            with self.lock:
+                if self.sessions.get(session.token) is session and self.controllers.saved(panel) == record:
+                    session.adapter.inner = inner
+                    session.usb_resume = False
+                    return
+            inner.logout()
+            raise Expired()
 
     def forget(self, session):
         with self.lock:
@@ -412,23 +450,88 @@ class WebHandler(Handler):
             body = self.rfile.read(size)
             if path.startswith("/api/"):
                 return self.openstick(path, body)
+            if path == "/usb-api" and host.usb:
+                data = json.loads(body)
+                session = host.session(data["token"])
+                action = data.get("action", "status")
+                return self.json(host.usb.manage(action, data.get("id")))
             if path == "/usb-panel" and host.desktop:
                 data = json.loads(body)
                 session = host.session(data["token"])
                 native = host.desktop.adapter
                 active = session.adapter.exec("/usr/share/5gmodem/modemswitch.sh", ["active"])
                 item = native.modem(active) if active else None
+                if data.get('launch') is True:
+                    if not item or data.get('path') != active or item.get('transport') not in ('router', 'hilink'):
+                        return self.reply(409)
+                    from usb_window import launch
+                    panel = host.desktop.provider.web.device(item).panel
+                    if panel.key != active:
+                        return self.reply(409)
+                    return self.json(launch(self.server, session, panel, self.client_address[0],
+                                            item['transport'] == 'router'))
+                if item and item.get("transport") == "router":
+                    panel = host.desktop.provider.web.device(item).panel
+                    if isinstance(session.adapter.inner, Combined):
+                        return self.reply(409) if "path" in data else self.json({})
+                    paired = isinstance(session.adapter.inner, RouterSession)
+                    bindings = host.controllers
+                    saved = bindings.saved(panel)
+                    if "path" not in data:
+                        return self.json(dict(path=active, name=item["name"], router=True,
+                                              saved=bool(saved), peer=saved.get('id'),
+                                              open=host.access.state() == 'open',
+                                              legacy=bool(router_certificate(panel)),
+                                              paired=paired and session.adapter.inner.panel == panel))
+                    if active != data["path"]:
+                        return self.reply(409)
+                    if data.get("disconnect") is True or data.get("forget") is True:
+                        if data.get("forget"):
+                            if not saved:
+                                return self.reply(409)
+                            bindings.forget(panel)
+                        inner = native
+                    else:
+                        with host.lock:
+                            if not host.allow_attempt():
+                                return self.reply(429)
+                        record = saved
+                        if "code" in data:
+                            if saved:
+                                return self.reply(409)
+                            record = bindings.enroll(panel, data["code"])
+                        inner = RouterSession(native, panel, data.get("password"), record=record)
+                    with host.lock:
+                        if host.sessions.get(session.token) is not session:
+                            raise Expired()
+                        host.sessions.pop(session.token)
+                        token = host.create(Dashboard(inner, host.widgets))
+                    if paired:
+                        session.adapter.inner.logout()
+                    return self.json({"token": token})
+                if item and item.get("transport") == "hilink" and "path" not in data:
+                    panel_only = "web_access" not in item.get("capabilities", [])
+                    options = {} if panel_only else host.desktop.provider.web.device(item).login_options(item)
+                    return self.json(dict(path=active, name=item["name"], hilink=True,
+                                          panelOnly=panel_only, **options))
                 if not item or "web_access" not in item.get("capabilities", []):
                     return self.reply(409) if "path" in data else self.json({})
                 if "path" not in data:
                     return self.json({"path": active, "name": item["name"]})
                 if data["path"] != active:
                     return self.reply(409)
+                if data.get("forgetLogin") is True:
+                    host.desktop.provider.web.device(item).forget_login(item)
+                    return self.json({"ok": True})
                 with host.lock:
                     if not host.allow_attempt():
                         return self.reply(429)
-                host.desktop.provider.web.device(item).login(data.get("login"), data.get("password"))
-                return self.json({"ok": True})
+                panel_device = host.desktop.provider.web.device(item)
+                panel_device.login(
+                    data.get("login"), data.get("password"), item=item,
+                    preset=data.get("preset") is True, remember=data.get("remember") is True)
+                native.invalidate_sms(item["id"])
+                return self.json({"ok": True, **panel_device.login_options(item)})
             if path == "/detach":
                 return self.json({"token": host.detach(host.session(json.loads(body)["token"]))})
             if path in ("/attach", "/password"):
@@ -517,12 +620,23 @@ class WebServer(ThreadingHTTPServer):
         with self.host.lock:
             self.host.expire()
         try:
+            if self.host.usb:
+                self.host.usb.refresh()
             self.host.export()
         except REQUEST_ERRORS:
             self.host.telemetry.publish(None)
         # systemd restarts the service after USB address changes.
         if self.interface and str(ipv4(self.interface).ip) != self.host.address:
             raise OSError("Interface address changed")
+
+    def server_close(self):
+        if getattr(self, 'host', None):
+            with self.host.lock:
+                for session in self.host.sessions.values():
+                    session.usb_window = None
+            if self.host.usb:
+                self.host.usb.close()
+        super().server_close()
 
     def verify_request(self, request, client_address):
         return self.network is None or IPv4Address(client_address[0]) in self.network

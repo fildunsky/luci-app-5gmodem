@@ -1,4 +1,5 @@
 """Optional OpenStick HTTP contract for the existing Linux ModemManager provider."""
+from base64 import b64encode
 from hmac import compare_digest
 from http.cookies import CookieError, SimpleCookie
 import re
@@ -13,13 +14,19 @@ from modem import LOCATION, MESSAGING, MODEM
 from profile_bands import band_call, read_radio
 from radio_common import SENSOR_NAMES, lte_details
 from sms_common import fingerprint, owner_key
-from telemetry import number
+from telemetry import number, reported_mode
 
 
 COOKIE = "openstick_session"
 COOKIE_ATTRS = "; Path=/api/; HttpOnly; SameSite=Strict"
 READ = {"status", "gps", "sms", "sms/outgoing"}
-WRITE = {"radio", "bands", "gps", "sms/send", "sms/delete", "ussd"}
+WRITE = {"radio", "bands", "gps", "sms/send", "sms/delete", "ussd", "at"}
+AT_QUERIES = {"AT", "ATI", "AT+CSQ", "AT+COPS?", "AT+CREG?", "AT+CEREG?", "AT+CGMR"}
+
+
+def managed_at(modem):
+    return bool(modem.get("reserved_at") and "at" in modem.get("capabilities", [])
+                and "remoteproc" not in str(modem.get("bus_path")))
 
 
 def mode_name(mode):
@@ -48,11 +55,14 @@ def status(modem, radio):
     """Project the same measurements as the Linux Network page. Do not expose raw objects."""
     row = metrics(modem, 0)
     connected = modem["state"] == "connected"
-    technology = {"4G": "lte", "4G+": "lte", "3G": "umts", "2G": "gsm"}.get(modem.get("mode"))
+    mode = reported_mode(modem)
+    technology = {"4G": "lte", "4G+": "lte", "3G": "umts", "2G": "gsm"}.get(mode)
     info = dict(present=True, connected=connected, state=modem["state"], model=row["modem"],
+                at_supported=managed_at(modem), partial_bands=True, sms_read="sms_read" in modem.get("capabilities", []),
+                sms_write="sms_write" in modem.get("capabilities", []),
                 gps_supported="gps" in modem.get("capabilities", []),
                 registration={"1": "home", "5": "roaming"}.get(row["registration"], "unknown"),
-                technology=technology or modem.get("mode") or "", signal=number(row.get("signal")),
+                technology=technology or mode or "", signal=number(row.get("signal")),
                 operator=modem.get("operator"), operator_code=modem.get("operator_code"),
                 home_operator=modem.get("home_operator"),
                 home_code=modem.get("home_plmn"), mode=mode_name(radio["current"]),
@@ -61,10 +71,13 @@ def status(modem, radio):
         if row.get(key) and row[key] != "-":
             info[key] = row[key]
     qmi = lte_details(modem.get("lte"))
-    for key in ("rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "earfcn", "pci", "cid", "enbid", "tac", "bs_distance"):
-        value = number(row.get(key + "_dec" if key in ("cid", "tac") else key))
+    for key in ("csq", "rssi", "rsrp", "rsrq", "sinr", "rscp", "ecio", "earfcn", "pci", "cid",
+                "enbid", "tac", "lac", "bs_distance", "maxdl", "maxul", "cqi", "ri"):
+        value = number(row.get(key + "_dec" if key in ("cid", "tac", "lac") else key))
         if value is not None:
             qmi[key] = value
+    if row.get('rxdiv') in ('off', '2rx', '4rx', 'noant'):
+        qmi['rxdiv'] = row['rxdiv']
     if row.get("pband") and row["pband"] != "-":
         qmi["band"] = row["pband"]
     if row.get("neighbors"):
@@ -122,25 +135,37 @@ def sms_id(modem, row):
 
 class OpenStickAPI:
     """The USB client has no device selector. Never follow a browser's active tab."""
-    def __init__(self, host):
+    def __init__(self, host, pairing=None):
+        self.pairing = pairing
         self.host = host
         self.sessions = {}
 
     def request(self, endpoint, data, headers):
         write = data is not None
         with self.host.lock:
-            if self.host.access.state() != "password":
+            # Only the legacy HTTP bridge uses the Web password. The USB
+            # listener verifies its own per-device key even on an open Web UI.
+            if self.pairing is None and self.host.access.state() != "password":
                 return 403, {"error": "Set a Web password first"}, None
+            if self.pairing:
+                if not write and endpoint == 'certificate':
+                    return 200, dict(cert=b64encode(self.pairing.der).decode()), None
+                if write and endpoint == 'pair':
+                    pair = self.pairing.consume(data)
+                    return (200, pair, None) if pair else (403, {}, None)
             now = monotonic()
-            self.sessions = {key: s for key, s in self.sessions.items() if now - s["last"] < 1800}
+            self.sessions = {key: s for key, s in self.sessions.items() if now - s["last"] < 1800
+                             and (not self.pairing or s["peer"] in self.pairing.peers)}
             if write and endpoint == "login":
                 if len(self.sessions) >= 24 or not self.host.allow_attempt():
                     return 429, {}, None
-                if data.get("login", data.get("username")) != "root" or not self.host.access.verify(data.get("password")):
+                valid = (self.pairing.verify(data.get('id'), data.get('password')) if self.pairing
+                         else self.host.access.verify(data.get("password")))
+                if data.get("login", data.get("username")) != "root" or not valid:
                     return 401, {"authenticated": False}, None
                 self.host.attempts.clear()
                 token, csrf = token_urlsafe(32), token_urlsafe(24)
-                self.sessions[token] = dict(csrf=csrf, last=now)
+                self.sessions[token] = dict(csrf=csrf, last=now, peer=data.get("id"))
                 return (200, dict(authenticated=True, username="root", csrf=csrf),
                         f"{COOKIE}={token}{COOKIE_ATTRS}")
             try:
@@ -160,6 +185,8 @@ class OpenStickAPI:
             if write and endpoint == "logout":
                 del self.sessions[entry.value]
                 return 200, {"ok": True}, f"{COOKIE}=; Max-Age=0{COOKIE_ATTRS}"
+            if self.pairing and write and endpoint not in ("bands", "radio", "at"):
+                return 404, {}, None
             if endpoint not in (WRITE if write else READ):
                 return 404, {}, None
             self.host.activity = session["last"] = now
@@ -205,6 +232,11 @@ class OpenStickAPI:
         owner = snapshot_owner(modem)
         if owner and live_owner(manager, objects, item[MODEM]) != owner:
             raise ValueError("SIM changed")
+        if endpoint == "at":
+            if (not managed_at(modem) or set(data) != {"command"} or not isinstance(data["command"], str)
+                    or data["command"] not in AT_QUERIES):
+                raise ValueError("AT query unavailable")
+            return {"reply": features.dispatch("at.send", data, modem)["text"]}
         if endpoint == "gps":
             if data is None:
                 return gps_status(features, modem, manager, path, item)

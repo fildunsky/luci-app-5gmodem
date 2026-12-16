@@ -6,6 +6,9 @@ from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 import socket
 
+USB_ID = "18d1:d001"
+PRODUCT = "HandsomeMod Device"
+
 
 def ipv4(interface):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -16,7 +19,6 @@ def ipv4(interface):
 
 def usb_sticks():
     """Only consider a local USB connection with the matching product descriptor."""
-    from openstick import PRODUCT, USB_ID
 
     for device in Path("/sys/bus/usb/devices").iterdir():
         try:

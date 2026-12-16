@@ -8135,3 +8135,78 @@ msgstr "Автоматическое переподключение"
 
 msgid "Band selection is read-only."
 msgstr "Диапазоны доступны только для просмотра."
+
+msgid "API password"
+msgstr "Пароль API"
+
+msgid "Allow modem control over USB"
+msgstr "Разрешить управление модемом по USB"
+
+msgid "Cancel pairing"
+msgstr "Отменить привязку"
+
+msgid "Check the pairing code."
+msgstr "Проверьте код привязки."
+
+msgid "Could not update USB access. Check the USB interface and required packages."
+msgstr "Не удалось изменить доступ по USB. Проверьте интерфейс USB и необходимые пакеты."
+
+msgid "Disconnect session"
+msgstr "Завершить сеанс"
+
+msgid "Enter this code on the other device within two minutes."
+msgstr "Введите этот код на втором устройстве в течение двух минут."
+
+msgid "Forget device"
+msgstr "Забыть устройство"
+
+msgid "Install openssl-util to generate a USB certificate."
+msgstr "Для создания сертификата USB установите openssl-util."
+
+msgid "Manual API login"
+msgstr "Ручной вход в API"
+
+msgid "On the USB device, open Settings → Telemetry and select Pair device."
+msgstr "На USB-стике откройте «Настройки → Телеметрия» и нажмите «Связать устройство»."
+
+msgid "One-time code"
+msgstr "Одноразовый код"
+
+msgid "Pair device"
+msgstr "Связать устройство"
+
+msgid "Paired device"
+msgstr "Связанное устройство"
+
+msgid "Paired devices can read SMS and change network settings."
+msgstr "Связанные устройства могут читать SMS и менять параметры сети."
+
+msgid "Revoke access"
+msgstr "Отозвать доступ"
+
+msgid "SMS over the paired USB connection are read-only."
+msgstr "Через привязку по USB доступно только чтение SMS."
+
+msgid "Anyone who can open Web can read SMS and control the modem. You can set a Web password in Settings."
+msgstr "Каждый, кто может открыть Web, может читать SMS и управлять модемом. Пароль для входа можно задать в настройках."
+
+msgid "Check the USB connection and API password."
+msgstr "Проверьте подключение по USB и пароль API."
+
+msgid "Check the USB connection and pairing code."
+msgstr "Проверьте подключение по USB и код привязки."
+
+msgid "Check the USB connection."
+msgstr "Проверьте подключение по USB."
+
+msgid "Open modem web interface"
+msgstr "Открыть веб-интерфейс модема"
+
+msgid "Allow pop-ups to open the modem web interface."
+msgstr "Разрешите всплывающие окна, чтобы открыть веб-интерфейс модема."
+
+msgid "Access expires in 10 minutes. Reopen the modem web interface to continue."
+msgstr "Доступ открыт на 10 минут. Чтобы продолжить, откройте веб-интерфейс снова."
+
+msgid "Could not open the modem web interface. Check the USB connection."
+msgstr "Не удалось открыть веб-интерфейс модема. Проверьте подключение по USB."

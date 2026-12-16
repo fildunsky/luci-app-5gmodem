@@ -8,6 +8,7 @@ from unittest.mock import patch
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, Telemetry, automatic_apn
 from profile_probes import ts_temperature, parse_mbim_cells, proxy_band, proxy_cells, proxy_nas
 from modem import BEARER, LTE, MODEM, NR, SIGNAL, ModemManager, measurements, network_modem
+from modem_snapshot import publish_panel, display_panel
 
 
 MODEM_PATH = "/org/freedesktop/ModemManager1/Modem/1"
@@ -22,6 +23,36 @@ class AlmondBackendTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "tele.json"
         self.backend = AlmondBackend(self.path)
+
+    @patch('modem_snapshot.monotonic', return_value=101)
+    def test_web_panel_snapshot_private_short_lived_and_tied_to_usb(self, clock):
+        usb = self.path.parent
+        path = usb / 'panel.json'
+        (usb / '1-2').mkdir()
+        number = usb / '1-2' / 'devnum'
+        number.write_text('7')
+        panel = dict(id='web_1-2_7', name='Example', mode='LTE B3', state='connected', signal=78,
+                     luci=dict(operator_mcc='001', operator_mnc='01', pci='0', pband='B3',
+                               imei='000000000000000', phone='0000000000', imsi='000000000000000'),
+                     metrics=dict(values=dict(rsrp='-85')), connection=dict(interface='usb0', ipv4='192.0.2.2'),
+                     inbox=['Private'])
+        publish_panel(panel, 100, path)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotRegex(path.read_text(), '0000000000|Private|imei|imsi|phone')
+        row = display_panel(path, usb)
+        self.assertEqual((row['mode'], row['operator_code'], row['serving_cell']['pci']), ('LTE', '00101', '0'))
+        with patch.object(self.backend.mm, 'read', return_value=[]), patch('almond_backend.display_panel', return_value=row):
+            self.assertIsNone(self.backend.read())
+            self.assertEqual(self.backend.modems, [])
+            tele = json.loads(self.path.read_text())
+            self.assertEqual((tele['model'], tele['mode'], tele['band'], tele['rsrp']), ('Example','LTE','B3',-85))
+        clock.return_value = 125
+        self.assertIsNone(display_panel(path, usb))
+        clock.return_value = 102
+        number.write_text('8')
+        self.assertIsNone(display_panel(path, usb))
+        publish_panel(None, 0, path)
+        self.assertFalse(path.exists())
 
     def test_one_name_for_tab_network_card_and_telemetry(self):
         from features import Features

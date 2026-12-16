@@ -1,0 +1,9 @@
+Twemoji Country Flags
+
+Emoji artwork by Twitter and contributors, distributed under CC BY 4.0.
+https://github.com/twitter/twemoji
+https://creativecommons.org/licenses/by/4.0/
+
+The flag glyphs are a subset of Twemoji Mozilla. The WOFF2 file is included
+unchanged from country-flag-emoji-polyfill 0.1.8.
+https://github.com/talkjs/country-flag-emoji-polyfill

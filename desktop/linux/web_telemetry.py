@@ -10,11 +10,10 @@ import socket
 from threading import Lock, Thread
 from time import monotonic
 
-from telemetry import Telemetry, write_json
+from telemetry import HTTP_PATH, Telemetry, write_json
 
 DEFAULTS = dict(enabled=True, http=False, publish_ip=False, publish_phone=False, publish_gps=False,
                 mqtt=False, mqtt_host='', mqtt_port=1883, mqtt_user='', mqtt_pass='', name='', mqtt_topic='')
-HTTP_PATH = '/cgi-bin/5gmodem-tele'
 SENSORS = {'sig': ('Signal', '%'), 'oper': ('Operator', ''), 'mode': ('Network mode', ''),
            'band': ('Band', ''), 'rsrp': ('RSRP', 'dBm'), 'rsrq': ('RSRQ', 'dB'), 'sinr': ('SINR', 'dB'),
            'temp': ('Modem temperature', '°C'), 'rx': ('Download rate', 'B/s'), 'tx': ('Upload rate', 'B/s')}

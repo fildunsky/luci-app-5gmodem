@@ -467,8 +467,11 @@ known_modem_path() {
 }
 
 usb_gadget_vid() {
-	case "$1" in 0525|1d6b) return 0 ;; esac
-	return 1
+	local _catalog_dir=/usr/share/5gmodem/modem
+	case "$1" in ????) ;; *) return 1 ;; esac
+	[ -r "$_catalog_dir/catalog.sh" ] || return 1
+	command -v profile_resolve >/dev/null 2>&1 || . "$_catalog_dir/catalog.sh"
+	[ "$(profile_resolve "vendor/$1" "" "" "" "" "" "" tether)" = router ]
 }
 
 tether_cdc_vid() {
@@ -530,8 +533,15 @@ openstick_api_available() {
 
 openstick_netdev() {
 	local node="$1" port iface driver net
-	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null)" = 18d1:d001 ] || return 1
-	[ "$(cat "$node/product" 2>/dev/null)" = "HandsomeMod Device" ] || return 1
+	local vid path
+	vid=$(cat "$node/idVendor" 2>/dev/null) || return 1
+	path=${node##*/}
+	if [ "$vid:$(cat "$node/idProduct" 2>/dev/null)" = 18d1:d001 ]; then
+		[ "$(cat "$node/product" 2>/dev/null)" = "HandsomeMod Device" ] || return 1
+	else
+		[ "${2:-}" = enroll ] || [ -s "/etc/5gmodem-private/usb/m_$(printf '%s' "$path" | tr '.-' '__').json" ] || return 1
+		usb_gadget_vid "$vid" || return 1
+	fi
 	for port in "$node"/*:*/ttyUSB* "$node"/*:*/ttyACM* "$node"/*:*/tty/tty* "$node"/*:*/usbmisc/cdc-wdm*; do
 		[ ! -e "$port" ] || return 1
 	done

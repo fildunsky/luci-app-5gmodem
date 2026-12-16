@@ -1,13 +1,146 @@
 """Combine an authenticated USB OpenStick and local Linux modem tabs."""
 from http.client import HTTPConnection, HTTPException
 import json
+from pathlib import Path
+import re
 from threading import RLock
+from time import monotonic
 
 from luci_host import target_options
-from openstick import Expired, OpenStick, PATH
+from openstick import Expired, OpenStick, Panel, PATH
 from web_net import usb_socket
 
 BIN = "/usr/share/5gmodem/"
+
+
+def router_certificate(panel):
+    """Only locally enrolled USB gateways can receive an API password."""
+    cert = Path('/etc/5gmodem/peers') / (panel.address + '.pem')
+    return cert if cert.is_file() else None
+
+
+class RouterSession:
+    """Per-browser permissions on a native USB card. Keep its path and route."""
+    def __init__(self, native, panel, password=None, *, record=None):
+        cert = record['certificate'] if record else router_certificate(panel)
+        if record:
+            password = record['password']
+        if not cert or not isinstance(password, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', password):
+            raise ValueError('Missing USB pairing')
+        self.native, self.panel = native, panel
+        self.path = panel.key
+        self.port = '/dev/5gmodem/' + self.path
+        api = Panel(panel.address, panel.interface, certificate=cert)
+        if api.device != panel.number:
+            raise ValueError('USB device changed')
+        self.remote = OpenStick(api)
+        try:
+            auth = dict(login='root', password=password)
+            if record:
+                auth['id'] = record['id']
+            api.request('login', auth)
+            state = self.remote.status()
+        except Expired as exc:
+            raise ValueError('API login rejected') from exc
+        if not state.get('present'):
+            self.logout()
+            raise ValueError('No modem on USB router')
+        self.at = state.get('at_supported') is True
+
+    def __getattr__(self, key):
+        return getattr(self.native, key)
+
+    def logout(self):
+        with self.remote.lock:
+            try:
+                self.remote.logout()
+            except (OSError, ValueError, Expired):
+                pass
+            finally:
+                self.remote.panel.cookie = self.remote.panel.csrf = ''
+
+    def uci(self, method, params):
+        result = self.native.uci(method, params)
+        values = result.get('values', {})
+        if method == 'get' and values.get('main', {}).get('active_modem') == self.path and 'sms' in values:
+            values['sms'] = dict(values['sms'], readport=self.port, sms_via_mm='0', archive='0')
+        return result
+
+    def modems(self):
+        rows = self.native.modems()
+        for row in rows:
+            if row['path'] == self.path:
+                row.update(tty=[self.port] if self.at else [], at_console='api' if self.at else 'api-unavailable')
+        return rows
+
+    def exec(self, command, args, overrides=None):
+        args = args or []
+        verb = args[0] if args else ''
+        if command == BIN + 'listmodems.sh':
+            return self.modems()
+        options = target_options(command, args)
+        target = next((arg[4:] for arg in options if arg.startswith('for=')), None)
+        if command == BIN + '5gmodem.sh' and verb == 'peek' and len(args) > 1:
+            target = args[1]
+        target = target or (overrides or {}).get('SMS_MODEM') or next(
+            (a for a in options if a.startswith('/dev/5gmodem/')), None)
+        item = self.native.modem(target)
+        if not item or item['id'] != self.path or command not in (
+                BIN + '5gmodem.sh', BIN + 'bands.sh', BIN + 'smsbridge.sh', BIN + 'atcmd.sh'):
+            return self.native.exec(command, args, overrides)
+        if self.native.features.provider.web.device(item).panel != self.panel:
+            raise ValueError('USB router changed')
+        with self.remote.lock:
+            if command == BIN + '5gmodem.sh':
+                row = self.native.exec(command, args, overrides)
+                if isinstance(row, dict) and row.get('path') == self.path:
+                    snapshot = self.remote.snapshot()
+                    if snapshot.get('error'):
+                        return row
+                    if row.get('usb_private'):
+                        for key in ('path', 'iface', 'netdev', 'vidpid', 'protocol', 'iface_proto', 'ipaddr',
+                                    'ipaddr6', 'rx', 'tx', 'bus_path'):
+                            if key in row:
+                                snapshot[key] = row[key]
+                        snapshot['modem'] = self.remote.data['modem'].get('model') or row['modem']
+                        row.update(snapshot)
+                    elif not row.get('waiting_sim'):
+                        # Public telemetry is a short summary. Fill the missing
+                        # cell, receiver and signal data from the paired API,
+                        # keeping the local USB address, traffic and model.
+                        for k, v in self.remote.radio.get('metrics', {}).items():
+                            if k != 'modem':
+                                row[k] = v
+                        for k in ('mtemp', 'temps', 'conn_time', 'conn_time_sec'):
+                            if snapshot.get(k) not in (None, '', '-'):
+                                row[k] = snapshot[k]
+                        if row.get('pband') and '|' not in (row.get('mode') or ''):
+                            row['mode'] = snapshot['mode']
+                    state = self.remote.data['modem']
+                    supported = self.remote.radio.get('bands') or state.get('available')
+                    row.update(openstick=True, hl_modes='1' if supported else '0',
+                               no_at='0' if self.at else '1')
+                return row
+            if command == BIN + 'bands.sh':
+                return self.remote.bands(verb, [arg for arg in args[1:] if arg != 'for=' + self.path])
+            if command == BIN + 'atcmd.sh':
+                if not self.at or len(args) != 3 or args[0] != self.port:
+                    raise ValueError('AT unavailable on this modem')
+                return self.remote.panel.request('at', {'command': args[1]})['reply']
+            if verb == 'status':
+                return self.remote.sms(verb, []) + ', read-only: 1, usb-paired: 1'
+            # Avoid reading the entire SIM for every badge poll. Opening
+            # the SMS page still uses the normal short inbox cache.
+            if (verb == 'newcount' and self.remote.messages_at is not None
+                    and monotonic() - self.remote.messages_at < 60):
+                return str(sum(r['key'] not in self.remote.seen for r in self.remote.rows))
+            if verb in ('sent', 'recv', 'seen', 'seen-add', 'markread', 'newcount'):
+                return self.remote.sms(verb, args[1:])
+            if verb == 'queue-list':
+                return {'queued': []}
+            if verb in ('send', 'delete', 'delete-start'):
+                raise ValueError('SMS storage is read-only')
+            return {}
 
 
 class WebPeer:

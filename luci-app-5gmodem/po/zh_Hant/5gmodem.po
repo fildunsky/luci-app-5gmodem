@@ -7850,3 +7850,78 @@ msgstr "自動重新連線"
 
 msgid "Band selection is read-only."
 msgstr "頻段選擇僅供檢視。"
+
+msgid "API password"
+msgstr "API 密碼"
+
+msgid "Allow modem control over USB"
+msgstr "允許透過 USB 控制數據機"
+
+msgid "Cancel pairing"
+msgstr "取消配對"
+
+msgid "Check the pairing code."
+msgstr "請檢查配對碼。"
+
+msgid "Could not update USB access. Check the USB interface and required packages."
+msgstr "無法更新 USB 存取權限。請檢查 USB 介面和所需的套件。"
+
+msgid "Disconnect session"
+msgstr "結束工作階段"
+
+msgid "Enter this code on the other device within two minutes."
+msgstr "請在兩分鐘內於另一台裝置輸入此代碼。"
+
+msgid "Forget device"
+msgstr "忘記裝置"
+
+msgid "Install openssl-util to generate a USB certificate."
+msgstr "請安裝 openssl-util 以產生 USB 憑證。"
+
+msgid "Manual API login"
+msgstr "手動登入 API"
+
+msgid "On the USB device, open Settings → Telemetry and select Pair device."
+msgstr "在 USB 裝置上開啟「設定 → 遙測」，然後選取「配對裝置」。"
+
+msgid "One-time code"
+msgstr "一次性配對碼"
+
+msgid "Pair device"
+msgstr "配對裝置"
+
+msgid "Paired device"
+msgstr "已配對裝置"
+
+msgid "Paired devices can read SMS and change network settings."
+msgstr "已配對裝置可讀取簡訊並變更網路設定。"
+
+msgid "Revoke access"
+msgstr "撤銷存取權限"
+
+msgid "SMS over the paired USB connection are read-only."
+msgstr "透過已配對的 USB 連線只能讀取簡訊。"
+
+msgid "Anyone who can open Web can read SMS and control the modem. You can set a Web password in Settings."
+msgstr "任何可開啟 Web 的人都能讀取簡訊和控制數據機。可在設定中設定 Web 密碼。"
+
+msgid "Check the USB connection and API password."
+msgstr "請檢查 USB 連線與 API 密碼。"
+
+msgid "Check the USB connection and pairing code."
+msgstr "請檢查 USB 連線與配對碼。"
+
+msgid "Check the USB connection."
+msgstr "請檢查 USB 連線。"
+
+msgid "Open modem web interface"
+msgstr "開啟數據機網頁"
+
+msgid "Allow pop-ups to open the modem web interface."
+msgstr "請允許彈出式視窗以開啟數據機網頁。"
+
+msgid "Access expires in 10 minutes. Reopen the modem web interface to continue."
+msgstr "存取權將於 10 分鐘後到期。請重新開啟數據機網頁以繼續。"
+
+msgid "Could not open the modem web interface. Check the USB connection."
+msgstr "無法開啟數據機網頁。請檢查 USB 連線。"

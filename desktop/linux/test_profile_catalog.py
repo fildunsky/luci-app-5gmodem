@@ -70,7 +70,7 @@ class Catalog(unittest.TestCase):
     def test_all_handlers_registered_and_every_reference_exists(self):
         names = set('''metrics bands variants base_variant gps mm_gsv mm_wwan_nas web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
             esim_reset prefer probe recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
-            usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports
+            usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports tether web_login web_account
             PROFILE_USB_CONFIG_COUNT PROFILE_USB_BOOT_CONFIG PROFILE_USB_MBIM_CONFIG PROFILE_QMI_AT_CONFIG
             PROFILE_USB_QMI_IFACE PROFILE_USB_AT_IFACE PROFILE_USB_SERIAL PROFILE_USB_ECM_IFACE
             PROFILE_MBIM_NAS PROFILE_IDLE_MBIM_RESET PROFILE_TS_SENSORS PROFILE_USB_CONTEXT'''.split())

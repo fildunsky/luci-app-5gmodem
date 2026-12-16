@@ -1,7 +1,9 @@
 """AT measurements and explicit profile-backed LTE selection on an unbound USB function of a web modem."""
 from contextlib import contextmanager
-from ctypes import CDLL, c_int, c_long, c_void_p, byref, create_string_buffer
+from ctypes import CDLL, Structure, addressof, c_int, c_long, c_uint, c_void_p, byref, create_string_buffer, sizeof
+from fcntl import ioctl
 from functools import lru_cache
+from os import uname
 from pathlib import Path
 import re
 from select import select
@@ -56,12 +58,55 @@ def channel(panel, root=Path('/sys/bus/usb/devices')):
     return node, number, min(endpoints), max(endpoints)
 
 
+class _Bulk(Structure):
+    # linux/usbdevice_fs.h, native pointer alignment (including 32-bit ARM).
+    _fields_ = [('ep', c_uint), ('length', c_uint), ('timeout', c_uint), ('data', c_void_p)]
+
+
+@contextmanager
+def _usbfs(panel, channel_info):
+    """Use synchronous USBDEVFS transfers on minimal Linux images without libusb."""
+    # USBDEVFS_CLAIMINTERFACE and RELEASEINTERFACE use _IOR, which has
+    # different direction bits on some architectures (e.g. MIPS).
+    if not re.fullmatch(r'x86_64|i[3-6]86|aarch64|armv[5-8]l|riscv64', uname().machine):
+        raise OSError('Unsupported usbfs ABI')
+    node, number, out_ep, in_ep = channel_info
+    bulk = 0xc0005502 | (sizeof(_Bulk) << 16)
+    with node.open('r+b', buffering=0) as dev:
+        if channel(panel) != channel_info:
+            raise OSError('USB unavailable')
+        ioctl(dev, 0x8004550f, c_uint(number))
+        try:
+            def transfer(data, timeout):
+                length = len(data) or 4096
+                buf = create_string_buffer(data or length)
+                request = _Bulk(out_ep if data else in_ep, length, timeout, addressof(buf))
+                try:
+                    size = ioctl(dev, bulk, request)
+                except TimeoutError:
+                    if not data:
+                        return b''
+                    raise
+                if data and size != length:
+                    raise OSError('Incomplete USB transfer')
+                return buf.raw[:size]
+            yield transfer
+        finally:
+            ioctl(dev, 0x80045510, c_uint(number))
+
+
 @contextmanager
 def claim(panel, channel_info):
     """Wrap the exact enumerated device. Never detach a driver or reset USB."""
     node, number, out_ep, in_ep = channel_info
-    usb = CDLL('libusb-1.0.so.0')
-    wrap = usb.libusb_wrap_sys_device
+    try:
+        usb = CDLL('libusb-1.0.so.0')
+        wrap = usb.libusb_wrap_sys_device
+    except (OSError, AttributeError):
+        # Never try a second transport after a claim or a command has started.
+        with _usbfs(panel, channel_info) as transfer:
+            yield transfer
+        return
     ctx = c_void_p()
     handle = c_void_p()
     with node.open('r+b', buffering=0) as dev:

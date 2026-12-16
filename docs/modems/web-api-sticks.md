@@ -23,7 +23,9 @@ Vendor details: [huawei-hilink.md](huawei-hilink.md), [zte-tenda.md](zte-tenda.m
 
 ## Web login defaults
 
-`_web_user` and `_web_pass` read `web_user` / `web_pass` from the modem section and fall back to `admin` / `admin`, the factory pair of nearly every web-API stick and Mi-Fi. Every backend that logs in (ZTE goform, Tenda, ASR Duster) takes its credentials from these two helpers. The password field on the Modem page shows `admin` as a placeholder; an empty field means the default.
+In OpenWrt, choose **Factory password**, **Empty password** or **Custom password** on the Modem page. A panel may have its own unique password printed on the label. For a changed or unique password, choose **Custom password**. In Linux Web, profiles marked `web_login=factory` can prefill the sign-in form. Check the suggested value before pressing **Sign in**.
+
+Linux Web supports optional automatic sign-in for the GW510-U. Enable it once on the Modem page when signing in with the factory profile. The preference applies to the model. A failed automatic sign-in leaves only that stick in manual mode, even after a restart.
 
 ## Fix the modem path once
 
@@ -62,7 +64,7 @@ Vendor details: [huawei-hilink.md](huawei-hilink.md), [zte-tenda.md](zte-tenda.m
 | `zteapi_<addr>` | marks that the "API did not answer" log line was already written this boot |
 | `mtkadb_<addr>`, `mtkcell_<addr>`, `mtktemps_<addr>` | ADB enable throttle (10 min), AT cell cache (8 s), temperatures (1 min) |
 
-Login failures are backed off for 15 minutes so that the stick does not lock its web login. The web password is `5gmodem.m_<path>.web_pass` (user `web_user`), with `admin` as the default.
+On OpenWrt, Huawei, ZTE and Tenda stop retrying a rejected factory password for that modem. A marker under `/etc/5gmodem-private/panel/` survives reboot. Saving a new password choice clears the marker for that modem. Custom credentials retain the existing cooldown.
 
 ## Yota (15a9:*, 1076:8002, 19d2:0565)
 
@@ -74,5 +76,7 @@ These Netgear Aircard/Nighthawk sticks expose AT over TCP on `<addr>:5510`. `_ng
 
 ## USB composition switch (`hilink.sh mode debug|normal`)
 
-Some HiLink modems can expose serial AT ports (called "debug mode" in their web UI). After the switch the modem becomes a normal AT modem with TAC, band, EARFCN, USSD and an AT console. On an E3372: 12d1:14dc -> 12d1:1566, six ports in about 10 s. This is never done automatically, because it changes the modem's behaviour and can disable its web UI. Huawei uses `POST /api/device/mode <mode>1</mode>`. ZTE/Tenda use `goformId=SET_DEVICE_MODE&debug_enable=1` followed by a reboot (Tenda `deviceAction`, otherwise `REBOOT_DEVICE`).
+Some HiLink modems can expose serial AT ports in USB debug mode. Depending on the firmware these ports provide TAC, band, EARFCN, USSD and an AT console. The E3372 switches from 12d1:14dc to 12d1:1566 and exposes six ports in about 10 s. The change can disable the web UI. OpenWrt controls automatic switching with the per-modem `at_debug` setting. Linux limits automatic switching to [eligible ZTE profiles](../../desktop/linux/README.md) with an Ethernet-only layout and an installed ADB client.
+
+Huawei uses `POST /api/device/mode <mode>1</mode>`. ZTE/Tenda use `goformId=SET_DEVICE_MODE&debug_enable=1` followed by a reboot (Tenda `deviceAction`, otherwise `REBOOT_DEVICE`).
 

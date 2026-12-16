@@ -322,9 +322,12 @@
         if (!device) {
             const panel = add(layout, 'section');
             add(panel, 'strong', 'Доступ к 5gmodem Web');
-            add(panel, 'small', 'Этот пароль защищает вход в 5gmodem Web. Он не меняет пароль модема.');
-            const fields = add(panel, 'form', '', 'web-fields access-fields');
             const option = await access;
+            add(panel, 'small', option.mode === 'password'
+                ? 'Пароль защищает вход в Web, включая доступ к привязанным модемам.'
+                : option.lan ? 'Вход без пароля. Все, кто может открыть Web в локальной сети, могут читать SMS и управлять модемами.'
+                : 'Вход без пароля. Любой пользователь этого компьютера может читать SMS и управлять модемами.');
+            const fields = add(panel, 'form', '', 'web-fields access-fields');
             function secret(title, current) {
                 const input = add(fields, 'input');
                 input.placeholder = title;
@@ -344,7 +347,7 @@
                     status.textContent = 'Проверьте новый пароль и его подтверждение.';
                     return;
                 }
-                if (!first.value && !confirm('Разрешить доступ к 5gmodem Web без пароля?')) return;
+                if (!first.value && !confirm('Разрешить вход в Web, чтение SMS и управление модемами без пароля?')) return;
                 submit.disabled = true;
                 try {
                     const reply = await post('/password', {token, old:old?.value || '', password:first.value});
@@ -360,6 +363,20 @@
             if (reply.status === 401) return expired();
             if (!reply.ok) throw new Error();
             telemetrySettings(await reply.json());
+            if (!device && ui.usb) {
+                const node = await ui.usb.server(async (action, id) => {
+                    const reply = await post('/usb-api', {token, action, id});
+                    if (!reply.ok) throw new Error();
+                    return reply.json();
+                }, (await access).mode === 'open');
+                if (node) {
+                    node.style.marginTop = '14px';
+                    tele.append(node);
+                    if (location.hash === '#tele') {
+                        requestAnimationFrame(() => node.scrollIntoView({block: 'center'}));
+                    }
+                }
+            }
         } catch (_) {
             tele.textContent = 'Не удалось прочитать настройки телеметрии.';
         }
@@ -472,12 +489,51 @@
         byId('app').hidden = false;
         const name = root.dataset.page;
         if (name === 'diagnostics' && !device) {
-            window.desktopModemAccount = async function() {
+            window.desktopModemAccount = async function(pairs) {
                 const info = await post('/usb-panel', {token}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
                 const usb = !!info.path;
                 if (!usb && !(await access).peer && !stick) return null;
+                const launch = async () => {
+                    const r = await post('/usb-panel', {token, path: info.path, launch: true});
+                    if (!r.ok) throw new Error();
+                    return r.json();
+                };
+                if (info.router) return pairs.client(info, async data => {
+                    const reply = await post('/usb-panel', {token, path: info.path, ...data});
+                    if (!reply.ok) throw new Error();
+                    const result = await reply.json();
+                    clear();
+                    sessionStorage.setItem(storage, result.token);
+                    location.reload();
+                }, launch);
+                if (info.panelOnly) return pairs.webButton(launch);
                 const panel = document.createElement('form');
                 panel.className = 'tg-modem-account';
+                if (info.hilink) panel.append(pairs.webButton(launch));
+                const status = document.createElement('small');
+                status.setAttribute('role', 'status');
+                if (info.automatic) {
+                    const off = document.createElement('button');
+                    off.type = 'button';
+                    off.className = 'cbi-button';
+                    off.textContent = 'Отключить автовход для ' + info.account;
+                    off.onclick = async () => {
+                        off.disabled = true;
+                        try {
+                            const reply = await post('/usb-panel', {token, path: info.path, forgetLogin: true});
+                            if (!reply.ok) throw new Error();
+                            location.reload();
+                        } catch (_) {
+                            status.textContent = 'Не удалось отключить автовход.';
+                            off.disabled = false;
+                        }
+                    };
+                    panel.append(off, status);
+                    if (!info.manual) {
+                        status.textContent = 'Автовход включён для ' + info.account + '.';
+                        return panel;
+                    }
+                }
                 function field(text, type, value) {
                     const label = document.createElement('label');
                     label.append(document.createTextNode(text));
@@ -494,25 +550,47 @@
                 }
                 const disconnect = stick && !usb;
                 const user = !disconnect && field('Логин модема', 'text', usb ? 'admin' : 'root');
-                const pass = !disconnect && field('Пароль модема', 'password', '');
+                const initial = usb && info.preset === true ? user.value : '';
+                let suggested = !!initial;
+                const pass = !disconnect && field('Пароль модема', 'password', initial);
                 if (usb) pass.required = false;
                 const button = document.createElement('button');
                 button.type = 'submit';
                 button.className = 'cbi-button cbi-button-action';
                 button.textContent = disconnect ? 'Отключить сеанс' : 'Войти';
-                const hint = document.createElement('small');
-                hint.setAttribute('role', 'status');
+                const hint = status;
                 hint.textContent = usb ? 'Вход в панель ' + info.name + '. Пароль не сохраняется.'
                     : disconnect ? 'Панель USB-модема подключена. Выход сохранит мобильное соединение.'
                     : 'Вход в панель USB-модема на время сеанса. Пароль не сохраняется.';
+                const modelLogin = initial && info.account && !info.manual;
+                const manual = () => {
+                    suggested = false;
+                    button.textContent = 'Войти';
+                };
+                if (info.manual) {
+                    hint.textContent = 'Для этого модема автовход отключён. Введите пароль вручную.';
+                } else if (initial) {
+                    if (modelLogin) button.textContent = 'Войти и включить автовход';
+                    hint.textContent = modelLogin
+                        ? 'Автовход с заводским паролем будет действовать для всех ' + info.account + '. Если вы меняли пароль, введите свой.'
+                        : 'Подставлен заводской пароль. Если вы меняли его, введите свой. Пароль не сохраняется.';
+                    const edited = () => {
+                        manual();
+                        hint.textContent = 'Вход в панель ' + info.name + '. Пароль не сохраняется.';
+                    };
+                    pass.addEventListener('input', edited, {once: true});
+                    user.addEventListener('input', edited, {once: true});
+                }
                 panel.append(button, hint);
                 panel.onsubmit = async ev => {
                     ev.preventDefault();
                     if (button.disabled) return;
                     button.disabled = true;
                     try {
+                        const preset = suggested && user.value.trim() === initial && pass.value === initial;
                         const reply = await post(usb ? '/usb-panel' : disconnect ? '/detach' : '/attach',
-                            disconnect ? {token} : {token, path: info.path, login: user.value.trim(), password: pass.value});
+                            disconnect ? {token} : {token, path: info.path, login: user.value.trim(), password: pass.value,
+                                preset, remember: preset && !!modelLogin});
                         if (!reply.ok) {
                             hint.textContent = reply.status === 429 ? 'Подождите минуту и попробуйте ещё раз.'
                                 : 'Не удалось подключиться. Проверьте доступность модема, логин и пароль.';
@@ -520,6 +598,7 @@
                         }
                         const result = await reply.json();
                         if (usb) {
+                            if (result.automatic && !result.manual) return location.reload();
                             hint.textContent = 'Вход выполнен. Данные обновятся при следующем опросе.';
                             return;
                         }
@@ -531,6 +610,7 @@
                     } catch (_) {
                         hint.textContent = 'Не удалось связаться с модемом.';
                     } finally {
+                        if (suggested) manual();
                         if (pass) pass.value = '';
                         button.disabled = false;
                     }
@@ -554,12 +634,17 @@
         if (name === 'sendat') env.atConsole = (modem, port) => {
             const route = modem && modem.at_console;
             const qmi = /^mbim-qmi-([0-9]+)$/.exec(route);
+            if (route === 'api' && port) return {
+                label: '5gmodem API',
+                note: 'Доступны диагностические запросы AT, ATI, AT+CSQ, AT+COPS?, AT+CREG?, AT+CEREG? и AT+CGMR.'
+            };
             if (port) return {
                 label: route === 'manager' ? 'ModemManager' : 'USB',
                 note: route === 'manager' ? 'Доступ к AT-командам зависит от настроек ModemManager.' :
                     'Команды отправляются через USB выбранному модему.'
             };
             const note = !modem ? 'Модем пока не обнаружен.' :
+                route === 'api-unavailable' ? 'На стике нет безопасного канала AT. Модемом управляет ModemManager.' :
                 qmi ? 'В режиме MBIM модем не предоставляет AT-порт. Последовательные порты есть в USB-конфигурации ' + qmi[1] + ' (QMI). Смена конфигурации прервёт соединение.' :
                 route === 'mbim' ? 'В текущей конфигурации MBIM нет доступного канала AT.' :
                 route === 'qmi' ? 'Для этого подключения QMI программа не нашла отдельный AT-порт.' :
@@ -572,9 +657,7 @@
         }
         if (name === 'sms' && !stick) env.usbInbox = {
             direct: 'В режиме прямого подключения доступно чтение входящих SMS.',
-            note: 'SMS по USB доступны для чтения. Для отправки и удаления войдите в панель модема на вкладке «Модем».',
-            label: 'Загрузить новые SMS',
-            confirm: 'Модем отметит все новые SMS прочитанными при загрузке. Продолжить?'
+            note: 'При загрузке входящих модем отмечает новые SMS прочитанными. Для отправки и удаления войдите в панель модема на вкладке «Модем».'
         };
         if (name === 'settings') env.renderWebSettings = ui => settings(ui).catch(() => {
             const error = document.createElement('p');
@@ -610,42 +693,30 @@
             byId('internet').hidden = false;
         }
     }
-    function show(mode, opt) {
+    function show(mode) {
         const modem = mode === 'device';
-        const setup = mode === 'setup';
         byId('app').hidden = true;
         byId('gate').hidden = false;
         form.hidden = false;
-        byId('prompt').textContent = setup
-            ? 'Задайте пароль для этого приложения.' + (opt.lan ? ' Без пароля всем устройствам в этой локальной сети будут доступны SMS и управление модемом.' : ' Без пароля доступ получат все пользователи компьютера.')
-            : modem ? 'Для доступа к USB-модему введите данные его панели управления.' : 'Введите пароль приложения.';
+        byId('prompt').textContent = modem ? 'Для доступа к USB-модему введите данные его панели управления.' : 'Введите пароль приложения.';
         byId('credentials').hidden = !modem;
-        byId('confirmation').hidden = !setup;
-        byId('enter').textContent = setup ? 'Задать пароль' : modem ? 'Подключить' : 'Войти';
-        byId('password-label').textContent = setup ? 'Новый пароль' : modem ? 'Пароль модема' : 'Пароль';
-        byId('password').autocomplete = setup ? 'new-password' : 'current-password';
+        byId('enter').textContent = modem ? 'Подключить' : 'Войти';
+        byId('password-label').textContent = modem ? 'Пароль модема' : 'Пароль';
         byId('password').required = true;
-        byId('skip').hidden = !setup;
-        byId('skip').textContent = 'Продолжить без пароля';
-        byId('skip').onclick = () => login(mode, '');
         form.onsubmit = ev => {
             ev.preventDefault();
-            if (setup && byId('password').value !== byId('repeat').value) {
-                byId('error').textContent = 'Пароли не совпадают.';
-                return;
-            }
-            login(mode, byId('password').value);
+            login(byId('password').value);
         };
     }
-    async function login(mode, password) {
-        byId('skip').disabled = byId('enter').disabled = true;
+    async function login(password) {
+        byId('enter').disabled = true;
         byId('error').textContent = '';
         try {
             const response = await post('/login', {
-                login: byId('user').value, password, setup: mode === 'setup', token
+                login: byId('user').value, password, token
             });
             if (!response.ok) {
-                form.hidden = false;
+                show(device ? 'device' : 'password');
                 byId('error').textContent = response.status === 429 ? 'Подождите минуту и попробуйте ещё раз.'
                     : response.status === 401 ? 'Проверьте данные для входа.' : 'Не удалось выполнить вход.';
                 return;
@@ -661,8 +732,8 @@
             form.hidden = false;
             byId('error').textContent = 'Не удалось открыть интерфейс. Обновите страницу.';
         } finally {
-            byId('password').value = byId('repeat').value = '';
-            byId('skip').disabled = byId('enter').disabled = false;
+            byId('password').value = '';
+            byId('enter').disabled = false;
         }
     }
     if (token && root.dataset.page) {
@@ -674,8 +745,8 @@
         access.then(async opt => {
             if (token && (await post('/ready', {token})).ok) return location.replace(home);
             clear();
-            if (opt.mode === 'open') return login('open', '');
-            show(opt.mode, opt);
+            if (opt.mode === 'open') return login('');
+            show(opt.mode);
         }).catch(() => {
             form.hidden = false;
             byId('error').textContent = 'Сервер недоступен. Обновите страницу.';

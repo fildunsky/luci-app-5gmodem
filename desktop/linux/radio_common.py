@@ -34,6 +34,9 @@ def lte_details(source):
                 type(level) not in (int, float) or not -156 <= level <= -20):
             continue
         ports[port] = dict(port=port, rsrp=level)
+        quality = chain.get('rsrq')
+        if type(quality) in (int, float) and -50 <= quality <= 20:
+            ports[port]['rsrq'] = quality
         rssi = chain.get('rssi')
         if type(rssi) in (int, float) and -150 <= rssi < 0:
             ports[port]['rssi'] = rssi
@@ -51,7 +54,8 @@ def lte_fields(source):
     if 'txpower' in data:
         row['txpower'] = f"{data['txpower']:g} dBm"
     if 'rx_chains' in data:
-        row['antports'] = ' '.join(f"{r['port']}:{r['rsrp']:g}::" +
+        row['antports'] = ' '.join(f"{r['port']}:{r['rsrp']:g}:" +
+                                   (f"{r['rsrq']:g}" if 'rsrq' in r else '') + ':' +
                                    (f"{r['rssi']:g}" if 'rssi' in r else '') for r in data['rx_chains'])
     return row
 

@@ -1,6 +1,7 @@
 """Additional telemetry for the USB Android provider."""
 
 import json
+from ipaddress import IPv6Address
 from pathlib import Path
 import re
 from subprocess import PIPE, run
@@ -140,9 +141,15 @@ def interface_network(name):
     result = run(["ip", "-j", "address", "show", "dev", name],
                  capture_output=True, timeout=3, check=True)
     entries = json.loads(result.stdout)
-    addresses = {item["family"]: item["local"] for entry in entries
-                 for item in entry.get("addr_info", []) if item["scope"] == "global"
-                 and not (item.get("tentative") or item.get("dadfailed"))}
+    addresses = {}
+    for entry in entries:
+        for item in entry.get("addr_info", []):
+            if item["scope"] != "global" or item.get("tentative") or item.get("dadfailed"):
+                continue
+            family = item["family"]
+            if family == "inet6" and family in addresses and not IPv6Address(item["local"]).is_global:
+                continue
+            addresses[family] = item["local"]
     if not addresses:
         return {}
     output = {"interface": name, "ipv4": addresses.get("inet"), "ipv6": addresses.get("inet6")}

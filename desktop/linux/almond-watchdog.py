@@ -3,6 +3,7 @@
 
 import fcntl
 import json
+import os
 from pathlib import Path
 import signal
 import socket
@@ -217,8 +218,15 @@ class Watchdog:
     def publish(self, modem, routes, busy=False, *, cards=None):
         if cards is None:
             cards = uplink_cards(modem) if any(routes.values()) else []
-        radio = modem or {}
+        radio = modem or self.backend.panel or {}
         link = radio.get("connection", {})
+        if radio.get("connection_owner") == "web":
+            # Label a copy: idle_network caches the original ethernet cards.
+            cards = [dict(card, kind="mobile", name=radio.get("operator") or radio.get("name"),
+                          sim=radio.get("operator_code")) if card["device"] == link.get("interface")
+                     else card for card in cards]
+            if radio.get("state") != "connected":
+                link = {}
         fingerprint = (radio.get("id"), link.get("bearer"), link.get("interface"))
         seconds = link.get("seconds")
         sampled_ms = None
@@ -303,6 +311,9 @@ class Watchdog:
             except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError) as error:
                 self.priority_error = str(error)
             return True
+        if not modem and self.backend.panel and action in ("toggle", "apn", "metric", "bands", "bands.set"):
+            # These commands target an MM bearer, not a USB Ethernet panel.
+            return False
         if action in ("bands", "bands.set"):
             self.modem_request(modem, action, value)
             return True
@@ -475,6 +486,9 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        # Either init or the LCD launcher can win the boot race. Record the
+        # lock owner so a later service restart stops the actual watchdog.
+        write_json(RUN.parent / "5gmodem-lcd-watchdog.pid", os.getpid(), mode=0o600)
         watchdog = Watchdog()
         watchdog.route_events = route_monitor()
         try:

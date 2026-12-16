@@ -76,13 +76,13 @@ def at_console(modem):
 def protocol(modem):
     if modem["transport"] == "direct":
         return modem["control"]
-    return "dhcp" if modem["transport"] in ("adb", "hilink") else "modemmanager"
+    return "dhcp" if modem["transport"] in ("adb", "hilink", "router") else "modemmanager"
 
 
 def metrics(modem, at):
     path = modem_path(modem)
     details = modem.get("details", {})
-    if modem["transport"] == "hilink":
+    if modem["transport"] in ("hilink", "router"):
         row = dict(modem["luci"], path=path, age=str(round(at)), ts=int(time() - at))
         return sim_fields(row, details, modem.get("sim_state"))
     conn = modem.get("connection", {})
@@ -223,7 +223,7 @@ class LuCIAdapter:
     def modems(self):
         return [{
             "path": modem_path(modem), "model": modem["name"], "vidpid": modem.get("details", {}).get("usb_id"),
-            "backend": {"adb":"android","hilink":"hilink"}.get(modem["transport"], protocol(modem)),
+            "backend": {"adb":"android","hilink":"hilink","router":"router"}.get(modem["transport"], protocol(modem)),
             "proto": protocol(modem),
             "operator": modem.get("operator"), "comm_port": port_for(modem),
             "at_console": at_console(modem),
@@ -243,7 +243,7 @@ class LuCIAdapter:
             device = self.modem()
             values["main"]["active_modem"] = modem_path(device) if device else ""
             values["sms"]["sms_via_mm"] = "1" if device and device["transport"] == "mm" else "0"
-            if device and device['transport'] == 'direct' and 'sms_read' in device['capabilities']:
+            if device and device['transport'] in ('direct', 'hilink') and 'sms_read' in device['capabilities']:
                 values['sms']['readport'] = port_for(device)
             values["sms"]["ussd_via_mm"] = "1" if device and "ussd" in device["capabilities"] else "0"
             if device and device["transport"] == "mm":
@@ -253,8 +253,8 @@ class LuCIAdapter:
                 values[name] = {".name": name, ".type": "modem", ".index": len(values),
                                 "path": modem["path"], "model": modem["model"],
                                 "backend": modem["backend"], "proto": modem["proto"],
-                                "kind": {"android": "tether", "hilink": "hilink"}.get(modem["backend"], "serial"),
-                                "tether": "android" if modem["backend"] == "android" else ""}
+                                "kind": {"android": "tether", "router": "tether", "hilink": "hilink"}.get(modem["backend"], "serial"),
+                                "tether": modem["backend"] if modem["backend"] in ("android", "router") else ""}
             return {"values": values}
         if method == "changes":
             return {"changes": {"5gmodem": [["set", "main"]]} if self.config_dirty else {}}
@@ -458,7 +458,7 @@ class LuCIAdapter:
             output.append(dict(iface=name, sub=name, metric=row["metrics"].get("4", row["metrics"].get("6")),
                                proto=protocol(modem) if modem and modem.get("transport") else row["kind"],
                                metrics=row["metrics"], route_editable=row["editable"] or (managed and has_route), has_route=has_route,
-                               type=kind, label=(modem.get("operator") or name) if modem else uplink_label(row),
+                               type=kind, label=(modem.get("operator") or modem.get("name") or name) if modem else uplink_label(row),
                                ip=row["address"], live=name == primary,
                                default_visible=default_visible,
                                visible=(name in shown or default_visible) and name not in hidden))

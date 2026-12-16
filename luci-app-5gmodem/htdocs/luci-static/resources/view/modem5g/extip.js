@@ -50,11 +50,13 @@ function tick() {
 function withFlag(ip, cc) {
 	if (!ip) { return ''; }
 	var fl = mutil.flagEmoji(cc);
-	return fl ? (fl + ' ' + ip) : ip;
+	return fl ? E('span', {}, [
+		E('span', { 'class': 'tg-country-flag', title: cc.toUpperCase() }, fl), ' ' + ip
+	]) : ip;
 }
 
 return baseclass.extend({
-	API: 40206,
+	API: 40207,
 	init: function() {
 		if (_inited) { return _inited; }
 		_inited = L.resolveDefault(uci.load('5gmodem')).then(function() {

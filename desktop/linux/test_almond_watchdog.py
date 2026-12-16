@@ -82,7 +82,7 @@ class RedialTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.watchdog = MODULE["Watchdog"]()
-        self.watchdog.backend = Mock()
+        self.watchdog.backend = Mock(panel=None)
         self.watchdog.request = Mock(return_value=False)
         self.watchdog.health = Mock()
 
@@ -199,7 +199,26 @@ class IdleWatchdogTest(unittest.TestCase):
         self.watch.route_events.recv.side_effect = BlockingIOError
         self.watch.backend.read.return_value = None
         self.watch.backend.modems = []
+        self.watch.backend.panel = None
         self.watch.publisher = Mock()
+
+    def test_web_panel_is_display_only_and_never_appears_in_mm_snapshot(self):
+        self.watch.backend.panel = dict(id='web_1-2_9', name='Example USB', connection_owner='web',
+            signal=73, state='connected', operator='Example', operator_code='00101',
+            connection=dict(interface='usb0', ipv4='192.0.2.2'),
+            metrics=dict(values=dict(rsrp=-93)), serving_cell=dict(pci='5'))
+        self.cards.return_value = [dict(device='usb0', kind='ethernet')]
+        self.watch.tick()
+        state = next(c.args[1] for c in GLOBALS['write_json'].call_args_list if c.args[0].name == 'state.json')
+        self.assertEqual(state['modem']['name'], 'Example USB')
+        self.assertEqual(state['metrics']['rsrp'], -93)
+        self.assertEqual(state['serving_cell']['pci'], '5')
+        self.assertEqual(state['uplinks'][0]['kind'], 'mobile')
+        self.assertEqual(self.cards.return_value[0]['kind'], 'ethernet')
+        self.assertEqual(self.watch.publisher.publish.call_args.args[0], [])
+        self.watch.inbox.tick.assert_called_once_with(None)
+        self.watch.backend.change_connection.assert_not_called()
+        self.watch.backend.reset_failed_mbim.assert_not_called()
 
     def test_idle_only_refreshes_network_once_a_minute_but_keeps_snapshots_live(self):
         for now in range(100, 160, 5):

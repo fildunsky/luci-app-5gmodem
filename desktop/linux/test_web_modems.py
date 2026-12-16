@@ -1,13 +1,17 @@
+from ctypes import memmove, sizeof, string_at
 from ipaddress import IPv4Interface
+import json
 from pathlib import Path
 from subprocess import run
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from threading import Event
 from time import sleep
 from unittest.mock import patch
 
-from luci_adapter import metrics
+from luci_adapter import LuCIAdapter, metrics
+from telemetry import Telemetry
 import web_modems
 import usb_at
 from web_modems import USBPanel, WebModem, panels
@@ -73,6 +77,111 @@ class USBTest(unittest.TestCase):
         self.addCleanup(device.close)
         return device
 
+    def test_router_catalog_shared_with_openwrt(self):
+        helper, = web_modems.shell_functions((web_modems.RES / 'lib.sh').read_text(), ('usb_gadget_vid',))
+        script = helper.replace('/usr/share/5gmodem/', str(web_modems.RES) + '/') + '''
+for vid in 0525 1d6b 0bda; do
+    if usb_gadget_vid "$vid"; then echo "$vid"; fi
+done'''
+        found = run(['/bin/sh', '-c', script], capture_output=True, text=True, check=True)
+        self.assertEqual(found.stdout.splitlines(), ['0525', '1d6b'])
+        for vid in found.stdout.splitlines():
+            self.assertEqual(web_modems.web_profile(vid + ':0104').api, 'router')
+
+    @patch('web_modems.usb_socket')
+    @patch('web_modems.HTTPConnection')
+    @patch('web_modems.activation_time', return_value=70)
+    @patch('web_modems.monotonic', return_value=100)
+    @patch('web_modems.interface_network', return_value=dict(interface='usb0', ipv4='192.0.2.2',
+                                                              rx_bytes=4096, tx_bytes=2048))
+    def test_router_telemetry_reaches_network_and_priorities(self, network, clock, activated, http, sock):
+        panel = USBPanel('1-1', '1', '0525:a4a1', 'usb0', '192.0.2.1', 'cdc_ncm')
+        device = WebModem(panel)
+        self.addCleanup(device.close)
+        response = http.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = (b'{"model":"UFI003","oper":"Example","sig":67,"mode":"4G+",'
+                                      b'"band":"B3","ca":"B3+B1","rsrp":-88,"sinr":0,"temp":47,'
+                                      b'"temps":"pmic=47.1 bad=xxx","rx":7,"tx":8,"can_restart":true}')
+        with patch('web_modems.panels', return_value=[panel]):
+            modem = device.read()
+            with self.assertRaises(ValueError):
+                device.run('restart')
+        sock.assert_called_once_with('usb0', '192.0.2.1', 3)
+        http.return_value.request.assert_called_once_with('GET', '/cgi-bin/5gmodem-tele')
+        self.assertEqual(modem['capabilities'], [])
+        row = metrics(modem, 0)
+        self.assertEqual((row['modem'], row['protocol'], row['tether']), ('UFI003', 'ncm', 'router'))
+        self.assertEqual((row['mode'], row['pband'], row['signal']), ('LTE-A | B3+B1', 'B3', '67'))
+        self.assertEqual((row['rsrp'], row['sinr'], row['temps']), ('-88', '0', 'pmic=47.1'))
+        self.assertEqual((row['rx_bytes'], row['tx_bytes'], row['conn_time_sec']), (4096, 2048, '30'))
+        self.assertFalse(row['can_restart'])
+        tele = Telemetry(self.root / 'tele.json').sample(modem)
+        self.assertEqual((tele['mode'], tele['band'], tele['ca'], tele['temp']), ('4G+', 'B3', 'B3+B1', 47))
+        adapter = object.__new__(LuCIAdapter)
+        adapter.config = {'main': {}}
+        adapter.snapshots = ([modem], 0)
+        self.assertEqual(adapter.modems()[0]['backend'], 'router')
+        link = dict(name='usb0', kind='ethernet', preferred='4', metrics={'4':100}, editable=True, address='192.0.2.2')
+        with patch('luci_adapter.network_inventory', return_value=[link]):
+            priority, = adapter.route_list()
+            self.assertEqual((priority['type'], priority['label'], priority['metric']), ('modem', 'Example', 100))
+        network.return_value['ipv6'] = 'fd00::2'
+        with patch('web_modems.panels', return_value=[panel]):
+            local = device.read()
+        self.assertNotIn('ipv6', local['connection'])
+        self.assertEqual(local['luci']['ipaddr6'], '-')
+        response.read.return_value = b'{"model":"UFI003","sim_state":"absent","oper":"Example","sig":67}'
+        with patch('web_modems.panels', return_value=[panel]):
+            waiting = device.read()
+        self.assertEqual(waiting['sim_state'], 'absent')
+        self.assertNotEqual(waiting['state'], 'connected')
+        self.assertIsNone(waiting['operator'])
+        self.assertIsNone(waiting['signal'])
+        with patch('web_modems.panels', side_effect=[[panel], []]):
+            self.assertIsNone(device.read())
+
+    @patch('web_modems.usb_socket')
+    @patch('web_modems.HTTPConnection')
+    def test_usb_ethernet_needs_real_router_telemetry(self, http, sock):
+        device = self.device('1d6b:0104')
+        reply = http.return_value.getresponse.return_value
+        for status, body in [(302, b'{}'), (404, b'{}'), (200, b'<html>'), (200, b'{}'),
+                             (200, b'{"model":"Linux"}'), (200, b'{"model":"Linux","sig":true}'),
+                             (200, b'{"model":"Example","sig":45}' + b' ' * 16384)]:
+            with self.subTest(status=status, length=len(body)):
+                reply.status, reply.read.return_value = status, body
+                self.assertIsNone(device.read())
+        self.assertEqual(http.return_value.request.call_count, 7)
+        self.assertEqual(http.return_value.close.call_count, 7)
+
+    @patch('web_modems.monotonic', return_value=100)
+    @patch('web_modems.panels')
+    @patch.object(WebModem, 'read')
+    def test_router_poll_timeout_expires_and_unplug_clears_immediately(self, read, panels_mock, clock):
+        panel = USBPanel('1-1', '1', '0525:a4a1', 'usb0', '192.0.2.1', 'cdc_ncm')
+        panels_mock.return_value = [panel]
+        source = web_modems.WebModems()
+        self.addCleanup(source.close)
+        sample = dict(transport='router')
+        read.side_effect = [sample, TimeoutError(), TimeoutError(), sample]
+        self.assertEqual(source.read(set()), [])
+        device = source.modems[panel.key]
+        device.pending.result(timeout=2)
+        self.assertEqual(source.read(set()), [sample])
+        for start, expected in [(110, [sample]), (125, [])]:
+            clock.return_value = start
+            source.read(set())
+            self.assertIsInstance(device.pending.exception(timeout=2), TimeoutError)
+            self.assertEqual(source.read(set()), expected)
+        clock.return_value = 156
+        source.read(set())
+        device.pending.result(timeout=2)
+        self.assertEqual(source.read(set()), [sample])
+        panels_mock.return_value = []
+        self.assertEqual(source.read(set()), [])
+        self.assertNotIn(panel.key, source.modems)
+
     def test_yota_status_with_signal_before_registration(self):
         device = self.device('15a9:002d')
         status = Path(device.work.name) / 'yota_status'
@@ -130,6 +239,93 @@ class USBTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             device.login('example','a\nb')
 
+    def test_panel_preset_is_model_specific_and_a_refusal_suppresses_it(self):
+        device = self.device('19d2:0581')
+        device.directory = self.root
+        item = dict(id=device.panel.key, name='ZTE GW510-U', luci={'imei': '000000000000000'})
+        self.assertFalse(device.login_options(dict(item, name='Unknown OEM'))['preset'])
+        with patch.object(device, 'run', side_effect=ValueError('Rejected')) as submit:
+            self.assertTrue(device.login_options(item)['preset'])
+            submit.assert_not_called()
+            for _ in range(2):
+                with self.assertRaises(ValueError):
+                    device.login('example', 'synthetic', item=item, preset=True)
+            self.assertEqual(submit.call_count, 1)
+        self.assertFalse(device.login_options(item)['preset'])
+        self.assertTrue(device.login_options(dict(item, luci={'imei':'123456789012345'}))['preset'])
+        marker, preference = device.panel_policy(item)
+        self.assertIsNone(preference)
+        self.assertEqual(marker.read_bytes(), b'')
+        self.assertNotIn(item['luci']['imei'], marker.name)
+        with patch.object(device, 'run', return_value='ok') as submit:
+            device.login('example', 'changed', item=item)
+            submit.assert_called_once()
+        self.assertFalse(device.login_options(item)['preset'])
+        huawei = self.device('12d1:14dc')
+        huawei.directory = self.root
+        self.assertTrue(huawei.login_options(dict(item, name='E3372'))['preset'])
+        self.assertFalse(huawei.login_options(dict(item, name='E3372-325'))['preset'])
+
+    def test_model_account_is_shared_but_declines_are_per_modem(self):
+        def plug():
+            device = self.device('19d2:0581')
+            device.directory = self.root
+            return device
+        first = plug()
+        one = dict(id=first.panel.key, name='ZTE GW510-U', luci={'imei':'123456789012345'})
+        two = dict(one, luci={'imei':'310260123456789'})
+        self.assertEqual(first.login_options(one)['account'], 'GW510-U')
+        with patch.object(first, 'run', return_value='ok') as submit:
+            first.restore_login(one)
+            submit.assert_not_called()
+            first.login(web_modems.PANEL_USER, web_modems.PANEL_USER, item=one, preset=True, remember=True)
+            first.restore_login(one)
+            submit.assert_called_once()
+        second = plug()
+        self.assertTrue(second.login_options(two)['automatic'])
+        with patch.object(second, 'run', side_effect=ValueError('Rejected')) as submit:
+            for item in (dict(two, name='GW510-U OEM'), dict(two, name='MF79U'), dict(two, luci={})):
+                second.restore_login(item)
+            submit.assert_not_called()
+            second.restore_login(two)
+            second.restore_login(two)
+            submit.assert_called_once()
+        again = plug()
+        with patch.object(again, 'run', return_value='ok') as submit:
+            again.restore_login(dict(two, name='GW510-U'))
+            submit.assert_not_called()
+            again.login('example', 'changed', item=two)
+            submit.assert_called_once()
+        original = plug()
+        with patch.object(original, 'run', return_value='ok') as submit:
+            original.restore_login(one)
+            original.restore_login(one)
+            submit.assert_called_once()
+        self.assertTrue(original.login_options(one)['automatic'])
+        self.assertFalse(original.login_options(one)['manual'])
+        self.assertTrue(original.login_options(two)['manual'])
+        for path in (self.root / 'panel').iterdir():
+            self.assertEqual(path.read_bytes(), b'')
+            self.assertNotIn(one['luci']['imei'], path.name)
+        original.forget_login(one)
+        self.assertFalse(plug().login_options(one)['automatic'])
+
+    def test_panel_restore_failure_keeps_live_readings_and_survives_restart(self):
+        modem = self.device('19d2:0581')
+        modem.directory = self.root
+        row = dict(backend='hilink', modem='ZTE GW510-U', imei='123456789012345', signal='62')
+        item = dict(id=modem.panel.key, luci=row)
+        _, preference = modem.panel_policy(item)
+        preference.parent.mkdir()
+        preference.touch()
+        for attempt in (1, 0):
+            with patch.object(modem, 'run', side_effect=lambda op, **kw: json.dumps(row) if op == 'metrics' else 'error') as run:
+                self.assertEqual(modem.read()['signal'], 62)
+                self.assertEqual(modem.read()['signal'], 62)
+                self.assertEqual(sum(call.args[0] == 'login' for call in run.call_args_list), attempt)
+            modem = self.device('19d2:0581')
+            modem.directory = self.root
+
     def test_bands_preserve_other_radio_groups(self):
         device = self.device()
         data = device.bands('mgmtjson',[])['bands']
@@ -167,6 +363,80 @@ _zte_get() {
         self.assertEqual(modem['name'], 'Olax F90')
         self.assertEqual(modem['connection']['ipv6'], '2001:db8::1')
 
+    def test_debug_requires_intact_net_only_layout(self):
+        panel = self.device('19d2:0558').panel
+        usb = self.root / panel.bus
+        function = usb / '1-1:1.0'
+        (function / 'net' / panel.interface).mkdir(parents=True)
+        for key, value in dict(idVendor='19d2', idProduct='0558', devnum='1', bNumInterfaces='1').items():
+            (usb / key).write_text(value)
+        def eligible():
+            return web_modems.normal_usb_layout(panel, self.root)
+        self.assertFalse(eligible())
+        (function / 'bInterfaceClass').write_text('02')
+        self.assertTrue(eligible())
+        for path in ('ttyUSB0', 'tty/ttyACM0', 'usbmisc/cdc-wdm0'):
+            (function / path).parent.mkdir(exist_ok=True)
+            (function / path).touch()
+            self.assertFalse(eligible())
+            (function / path).unlink()
+        (usb / 'bNumInterfaces').write_text('2')
+        self.assertFalse(eligible())
+        adb = usb / '1-1:1.1'
+        adb.mkdir()
+        (adb / 'bInterfaceClass').write_text('ff')
+        self.assertFalse(eligible())
+        (adb / 'bInterfaceClass').write_text('0a')
+        self.assertTrue(eligible())
+        (usb / 'devnum').write_text('2')
+        self.assertFalse(eligible())
+
+    @patch('web_modems.which', return_value='/usr/bin/adb')
+    @patch('web_modems.normal_usb_layout', return_value=True)
+    def test_zte_debug_once_across_polling_and_usb_reset(self, layout, adb):
+        device = self.device('19d2:1405')
+        device.debug_switch = web_modems.DebugSwitch()
+        folder = Path(device.work.name)
+        with (folder / 'shared.sh').open('a') as f:
+            f.write("""
+_zte_get() { echo '{"modem_main_state":"modem_init_complete","network_type":"LTE","hardware_version":"GW510U-MB_B","lte_rsrp":"-95"}'; }
+_zte_set() { echo "$2" >> requests; echo '{"result":"set_devicemode successfully!"}'; }
+_tenda_on() { return 1; }
+""")
+        with patch.dict(web_modems.os.environ, FIVEGMODEM_AUTO_DEBUG='0'):
+            self.assertEqual(device.read()['luci']['web_debug'], 'enable')
+        with patch.dict(web_modems.os.environ, FIVEGMODEM_AUTO_DEBUG='1'):
+            self.assertIsNone(device.read())
+            self.assertEqual(device.read()['luci']['rsrp'], '-95')
+        self.assertEqual((folder / 'requests').read_text().splitlines(),
+                         ['goformId=SET_DEVICE_MODE&debug_enable=1', 'goformId=REBOOT_DEVICE'])
+        returned = USBPanel('1-1', '2', '19d2:1405', 'usb0', '192.0.2.1')
+        self.assertFalse(device.debug_switch.reserve(returned))
+        with patch('web_modems.monotonic', return_value=web_modems.monotonic() + 180):
+            self.assertFalse(device.debug_switch.reserve(returned))
+        layout.assert_called_once_with(device.panel)
+
+    @patch('web_modems.which', return_value='/usr/bin/adb')
+    @patch('web_modems.normal_usb_layout', return_value=True)
+    def test_zte_debug_refusal_preserves_telemetry_and_ready_profile_never_switches(self, layout, adb):
+        for code in ('19d2:0581', '19d2:0536', '19d2:1405', '12d1:14dc'):
+            device = self.device(code)
+            device.debug_switch = web_modems.DebugSwitch()
+            row = {'modem': 'ZTE GW510-U' if code == '19d2:0581' else 'Example'}
+            self.assertFalse(device.auto_debug(row))
+        layout.assert_not_called()
+        device = self.device('19d2:0558')
+        device.debug_switch = web_modems.DebugSwitch()
+        folder = Path(device.work.name)
+        with (folder / 'shared.sh').open('a') as f:
+            f.write("""
+_zte_set() { echo "$2" >> requests; echo '{"result":"unsuccessfully"}'; }
+""")
+        with patch.dict(web_modems.os.environ, FIVEGMODEM_AUTO_DEBUG='1'):
+            for _ in range(2):
+                self.assertEqual(device.read()['luci']['rsrp'], '-95')
+        self.assertEqual((folder / 'requests').read_text().splitlines(), ['goformId=SET_DEVICE_MODE&debug_enable=1'])
+
     def test_zte_measurements(self):
         device = self.device('19d2:1405')
         self.assertEqual(device.read()['luci']['rsrp'],'-95')
@@ -177,6 +447,117 @@ _zte_get() {
         self.assertEqual(device.bands('getmode', []), '1')
         with self.assertRaises(ValueError):
             device.bands('setall',['lte=1'])
+
+    def test_zte_decodes_each_snapshot_once_without_evaluating_fields(self):
+        device = self.device('19d2:1405')
+        folder = Path(device.work.name)
+        python = folder / 'python'
+        python.write_text('#!/bin/sh\necho run >> calls\nexec "' + sys.executable + '" "$@"\n')
+        python.chmod(0o700)
+        with (folder / 'shared.sh').open('a') as f:
+            f.write(r"""
+PYTHON=./python
+_zte_get() { cat snapshot; }
+""")
+        for value in ('-96', '-89'):
+            (folder/'snapshot').write_text(json.dumps({
+                'modem_main_state':'modem_init_complete', 'network_type':'LTE',
+                'network_provider':'Test $(touch executed)', 'lte_rsrp':value,
+                'unused':'a\nlte_rsrq=-7', 'ignored':{'lte_pci':'100'}, 'lte_pci':0,
+            }))
+            radio = device.read()['luci']
+            self.assertEqual(radio['rsrp'], value)
+            self.assertNotEqual(radio.get('rsrq'), '-7')
+            self.assertEqual(radio.get('pci'), '0')
+        self.assertEqual((folder/'calls').read_text().splitlines(), ['run', 'run'])
+        self.assertFalse((folder/'executed').exists())
+        (folder/'snapshot').write_text('{"modem_main_state":')
+        with self.assertRaises(ValueError):
+            device.read()
+
+    def test_hybrid_search_discards_stale_ppp_and_bars_but_keeps_live_at(self):
+        device = self.device('19d2:0581')
+        with (Path(device.work.name)/'shared.sh').open('a') as f:
+            f.write("""
+_zte_get() {
+    echo '{"modem_main_state":"modem_init_complete","network_type":"No Service","ppp_status":"ppp_connected","signalbar":"5"}'
+}
+""")
+        at = dict(PROFILE_PORT='/dev/null', ZEMSCIQ='+ZEMSCIQ: 1,16,257,0,1,"00101",9,1300,3,51,22,0',
+                  CGACT='+CGACT: 1,1')
+        inactive = dict(at, CGACT='+CGACT: 1,0\n+CGACT: 2,0')
+        active = dict(at, CGACT='+CGACT: 1,0\n+CGACT: 2,1')
+        with patch.object(usb_at, 'sample', side_effect=[at, {}, inactive, active]):
+            self.assertEqual(device.read()['luci']['pband'], 'B3')
+            waiting = device.read()
+            self.assertEqual((waiting['state'], waiting['signal']), ('searching', 0))
+            self.assertFalse(waiting['luci']['pband'])
+            self.assertEqual(device.read()['state'], 'searching')
+            self.assertEqual(device.read()['state'], 'connected')
+
+    @patch('web_modems.monotonic', return_value=100)
+    @patch('web_modems.panels')
+    @patch.object(WebModem, 'read')
+    def test_hilink_lost_request_retries_and_never_extends_snapshot(self, read, panels_mock, clock):
+        panel = USBPanel('1-1', '1', '19d2:0581', 'usb0', '192.0.2.1')
+        panels_mock.return_value = [panel]
+        source = web_modems.WebModems()
+        self.addCleanup(source.close)
+        sample = dict(transport='hilink')
+        read.side_effect = [TimeoutError(), sample, ValueError('timeout'), TimeoutError(), sample]
+        self.assertEqual(source.read(set()), [])
+        device = source.modems[panel.key]
+        self.assertIsInstance(device.pending.exception(timeout=2), TimeoutError)
+        self.assertEqual(source.read(set()), [])
+        clock.return_value = 105
+        source.read(set())
+        device.pending.result(timeout=2)
+        self.assertEqual(source.read(set()), [sample])
+        self.assertIsInstance(device.pending.exception(timeout=2), ValueError)
+        self.assertEqual(source.read(set()), [sample])
+        clock.return_value = 110
+        source.read(set())
+        self.assertIsInstance(device.pending.exception(timeout=2), TimeoutError)
+        self.assertEqual(source.read(set()), [sample])
+        clock.return_value = 130
+        self.assertEqual(source.read(set()), [])
+        device.pending.result(timeout=2)
+        panels_mock.return_value = []
+        self.assertEqual(source.read(set()), [])
+
+    @patch('usb_at.uname')
+    @patch('usb_at.CDLL', side_effect=OSError)
+    def test_zte_usbfs_without_libusb(self, library, uname):
+        uname.return_value.machine = 'armv7l'
+        panel = self.device('19d2:0581').panel
+        node = self.root / 'usb'
+        node.touch()
+        info = node, 4, 4, 132
+        operations = []
+        def usb_request(dev, code, arg):
+            operations.append(code)
+            if code in (0x8004550f, 0x80045510):
+                self.assertEqual(arg.value, 4)
+                return 0
+            self.assertEqual(code, 0xc0005502 | (sizeof(usb_at._Bulk) << 16))
+            if arg.ep == 4:
+                self.assertEqual(string_at(arg.data, arg.length), b'AT+ZRSSI\r')
+                return arg.length
+            self.assertEqual(arg.ep, 132)
+            if arg.timeout == 8:
+                raise TimeoutError()
+            reply = b'+ZRSSI: -60,0,-59,1\r\nOK\r\n'
+            memmove(arg.data, reply, len(reply))
+            return len(reply)
+        with patch.object(usb_at, 'channel', return_value=info), patch.object(usb_at, 'ioctl', usb_request):
+            with usb_at.claim(panel, info) as transfer:
+                usb_at.drain(transfer)
+                self.assertEqual(usb_at.read_reply(transfer, 'AT+ZRSSI', 'ZRSSI'), '+ZRSSI: -60,0,-59,1')
+        self.assertEqual((operations[0], operations[-1], len(operations)), (0x8004550f, 0x80045510, 5))
+        with patch.object(usb_at, 'channel', return_value=None), patch.object(usb_at, 'ioctl') as io:
+            with self.assertRaises(OSError), usb_at.claim(panel, info):
+                self.fail('Changed USB identity')
+            io.assert_not_called()
 
     def test_zte_hybrid_metrics_and_bands(self):
         device = self.device('19d2:0581')
@@ -307,6 +688,9 @@ _zte_sms_fetch() { echo '{"messages":[]}'; }
         route = self.root / 'route'
         route.write_text('Iface Destination Gateway Flags\nusb0 00000000 010200C0 0003\n')
         for vidpid, product, api in [
+                ('0525:a4a1', 'NCM Gadget', 'router'), ('1d6b:0104', 'Linux', 'router'),
+                ('18d1:d001', 'HandsomeMod Device', 'router'), ('18d1:d001', 'Android', None),
+                ('0bda:8153', 'Ethernet', None),
                 ('1286:4e31', 'Mobile Modem', 'asr'), ('0e8d:2004', 't60_extchg_k62', 'mt60'),
                 ('0e8d:2004', 'Android', None), ('15a9:003a', 'Modem', 'yota'),
                 ('15a9:ffff', 'Ethernet', None), ('19d2:0536', 'Modem', 'zte'),

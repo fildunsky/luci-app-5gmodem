@@ -9,6 +9,7 @@ from telemetry import Telemetry, write_json
 from profile_probes import ProfileProbes
 from profile_catalog import capabilities, key_for
 from modem import BEARER, MODEM, ModemManager
+from modem_snapshot import display_panel
 from connection import (NetworkError, DialError, automatic_apn, nmcli,
                         cellular_device as resolve_device, change_link)
 
@@ -24,6 +25,7 @@ class AlmondBackend(ProfileProbes):
     def __init__(self, telemetry):
         self.mm = ModemManager()
         self.modems = []
+        self.panel = None
         self.extra_probes = {}
         self.telemetry = Telemetry(telemetry)
         self.telemetry_error = ""
@@ -48,8 +50,11 @@ class AlmondBackend(ProfileProbes):
         if modem and modem["state"] in ("registered", "connecting", "connected"):
             self.fill_signal(modem)
         self.collect(modem, self.mm)
+        # A USB network modem is managed by Web. Show its measurements without
+        # adding it to the ModemManager snapshot or running any dial commands.
+        self.panel = None if modem else display_panel()
         try:
-            self.telemetry.publish(modem)
+            self.telemetry.publish(modem or self.panel)
         except OSError as error:
             self.telemetry_error = f"Телеметрия: {error.strerror or error}"
         else:

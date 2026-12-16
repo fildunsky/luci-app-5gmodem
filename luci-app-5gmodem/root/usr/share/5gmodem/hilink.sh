@@ -2,6 +2,7 @@
 RES=/usr/share/5gmodem
 CFG=5gmodem
 CACHE_DIR=/tmp/5gmodem
+WEB_AUTH_DIR=/etc/5gmodem-private/panel
 UA="5gmodem"
 . "$RES/lib.sh"
 
@@ -141,6 +142,9 @@ _hl_post_once() (
 )
 
 _hl_login() (
+	if [ -n "${WEB_AUTH_DIR:-}" ] && [ -z "${_WEB_HELD:-}" ]; then
+		_web_login_once "$3" _hl_login "$@"; return $?
+	fi
 	_a="$1"; _d="$2"; _p="$3"
 	_fail="$(_sess_file "$_a" "$_p").fail"
 	if [ -s "$_fail" ] && [ -z "$(find "$_fail" -mmin +15 2>/dev/null)" ]; then
@@ -170,7 +174,8 @@ _hl_login() (
 	fi
 	[ -n "$_r" ] || _r='<error><code>login_no_response</code></error>'
 	(umask 077; printf '%s' "$_r" > "$_fail")
-	logger -t 5gmodem "hilink(huawei): login to $_a failed; retry delayed for 15 minutes; check modem web password"
+	case "$(printf '%s' "$_r" | xval code)" in 108*) _web_rejected ;; esac
+	logger -t 5gmodem "hilink(huawei): login failed; check the modem web password"
 	printf '%s' "$_r"
 	return 1
 )
@@ -285,6 +290,41 @@ _web_set() {
 	[ "$(uci -q get "$section.web_pass_empty")" = 1 ] || uci -q get "$section.web_pass" >/dev/null
 }
 
+# OpenWrt background polling and the inbox may request login concurrently.
+# Remember only an explicit refusal of the default, never a password or a
+# transport failure. Manual Linux sign-in is serialized by the USB adapter.
+_web_login_once() (
+	umask 077
+	_WEB_HELD="m_$(printf '%s' "$(_hl_path "$1")" | tr -c 'a-zA-Z0-9' '_')"
+	[ "$_WEB_HELD" != m_ ] || return 1
+	shift
+	_web_lock="$CACHE_DIR/panel_$_WEB_HELD.busy"
+	if ! mkdir "$_web_lock" 2>/dev/null; then
+		[ -n "$(find "$_web_lock" -mmin +2 2>/dev/null)" ] || return 1
+		rmdir "$_web_lock" 2>/dev/null && mkdir "$_web_lock" 2>/dev/null || return 1
+	fi
+	trap 'rmdir "$_web_lock" 2>/dev/null' EXIT
+	[ ! -f "$WEB_AUTH_DIR/$_WEB_HELD.rejected" ] || return 1
+	# A model with an individual password must wait for the user even if
+	# an SMS request reaches the panel before the Modem page is opened.
+	_web_id=$(uci -q get "$CFG.$_WEB_HELD.vidpid") || _web_id=''
+	if [ -n "$_web_id" ] && command -v profile_get >/dev/null 2>&1; then
+		_web_model=$(uci -q get "$CFG.$_WEB_HELD.model") || _web_model=''
+		if [ "$(profile_get "$_web_id" web_login "$_web_model")" = manual ]; then
+			[ "$(uci -q get "$CFG.$_WEB_HELD.web_pass_empty")" = 1 ] ||
+				[ -n "$(uci -q get "$CFG.$_WEB_HELD.web_pass")" ] || return 1
+		fi
+	fi
+	"$@"
+)
+
+_web_rejected() {
+	[ -n "${_WEB_HELD:-}" ] && [ -n "${WEB_AUTH_DIR:-}" ] || return 0
+	[ "$(uci -q get "$CFG.$_WEB_HELD.web_pass_empty")" != 1 ] || return 0
+	[ -z "$(uci -q get "$CFG.$_WEB_HELD.web_pass")" ] || return 0
+	(umask 077; mkdir -p "$WEB_AUTH_DIR" && : > "$WEB_AUTH_DIR/$_WEB_HELD.rejected")
+}
+
 _zte_pass() { _web_pass "$1"; }
 
 _zte_b64() {
@@ -331,6 +371,9 @@ _zte_login_secret() {
 
 # $2: modem path, so that the web password is the one of this modem and not of the active one.
 _zte_login() {
+	if [ -n "${WEB_AUTH_DIR:-}" ] && [ -z "${_WEB_HELD:-}" ]; then
+		_web_login_once "$2" _zte_login "$@"; return $?
+	fi
 	_zl_f="$CACHE_DIR/ztestok_$(_sk "$1" "$2")"
 	# "-" = the firmware keeps the session per client IP and sets no stok cookie
 	# (ZX297520 clones, "Demo-Webs"); it can expire sooner, so it is re-checked every minute.
@@ -375,7 +418,8 @@ _zte_login() {
 		printf '%s' "$_zl_t"
 		return 0
 	fi
-	[ -f "$_zl_bad" ] || logger -t 5gmodem "hilink(zte): login to $1 failed - not retrying for 15 minutes so the stick does not lock its web login; set the web password in the modem section (web_pass)"
+	[ -z "$_zl_res" ] || _web_rejected
+	[ -f "$_zl_bad" ] || logger -t 5gmodem "hilink(zte): login failed; check the modem web password"
 	: > "$_zl_bad"
 	return 1
 }
@@ -521,6 +565,9 @@ _tenda_on() {
 }
 
 _tenda_login() {
+	if [ -n "${WEB_AUTH_DIR:-}" ] && [ -z "${_WEB_HELD:-}" ]; then
+		_web_login_once "$2" _tenda_login "$@"; return $?
+	fi
 	_tl_f="$CACHE_DIR/tendaauth_$(_sk "$1" "$2")"
 	_tl_bad="$_tl_f.fail"
 	if [ -f "$_tl_bad" ] && [ -z "$(find "$_tl_bad" -mmin +15 2>/dev/null)" ]; then
@@ -543,7 +590,8 @@ _tenda_login() {
 				return 0
 			fi ;;
 	esac
-	[ -f "$_tl_bad" ] || logger -t 5gmodem "hilink(tenda): login to $1 failed - wrong web password? Not retrying for 15 minutes so the stick does not lock its web login"
+	_web_rejected
+	[ -f "$_tl_bad" ] || logger -t 5gmodem "hilink(tenda): login failed; check the modem web password"
 	: > "$_tl_bad"
 	return 1
 }
@@ -1055,30 +1103,29 @@ zte_metrics_json() {
 		    fi
 		    return 1 ;;
 	esac
+	# The Linux adapter can decode the full reply once for all _zj lookups.
+	if command -v _zj_prepare >/dev/null 2>&1; then _zj_prepare "$_r" || return 1; fi
 	_zm_signal="$(_zj "$_r" lte_rsrp)$(_zj "$_r" rssi)"
 	[ -z "$_z_mt60" ] || _zm_signal="$_zm_signal$(_zj "$_r" rsrp)"
 	case "$_zm_signal" in
 		'')
 			rm -f "$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
-			_zm_ok=0
-			if _zte_login "$_a" "$_HLP" >/dev/null 2>&1; then
-				_zm_ok=1
-			else
-				_zm_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
-				if [ ! -f "$_zm_tokf.sha256" ] && [ ! -f "$_zm_tokf.b64" ] && [ -n "$(_zj "$_r" wa_inner_version)" ]; then
-					_zm_src=$(_hl_src "$_a" "$_HLP")
-					_zm_cfg=$(curl -s --max-time 3 ${_zm_src:+--interface "$_zm_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
-					case "$_zm_cfg" in
-						*PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*)
-							rm -f "$_zm_tokf.fail"
-							: > "$_zm_tokf.b64"
-							_zte_login "$_a" "$_HLP" >/dev/null 2>&1 && _zm_ok=1 ;;
-					esac
-				fi
+			# Choose the firmware's advertised encoding before sending the
+			# password. A refusal must never trigger a second login.
+			_zm_tokf="$CACHE_DIR/ztestok_$(_sk "$_a" "$_HLP")"
+			if [ ! -f "$_zm_tokf.fail" ] && [ ! -f "$_zm_tokf.sha256" ] && [ ! -f "$_zm_tokf.b64" ] && [ -n "$(_zj "$_r" wa_inner_version)" ]; then
+				_zm_src=$(_hl_src "$_a" "$_HLP")
+				_zm_cfg=$(curl -s --max-time 3 ${_zm_src:+--interface "$_zm_src"} -A "$UA" "http://$_a/js/config/ufi/mfxxx/config.js" 2>/dev/null)
+				case "$_zm_cfg" in
+					*PASSWORD_ENCODE_NEW:!1*|*PASSWORD_ENCODE_NEW:false*) : > "$_zm_tokf.b64" ;;
+				esac
 			fi
-			if [ "$_zm_ok" = 1 ]; then
+			if _zte_login "$_a" "$_HLP" >/dev/null 2>&1; then
 				_r2=$(_zte_get "$_a" "$_zm_cmd" "$_HLP")
-				case "$_r2" in *'"modem_main_state"'*|*'"ppp_status"'*) _r="$_r2" ;; esac
+				case "$_r2" in *'"modem_main_state"'*|*'"ppp_status"'*)
+					_r="$_r2"
+					if command -v _zj_prepare >/dev/null 2>&1; then _zj_prepare "$_r" || return 1; fi ;;
+				esac
 			fi ;;
 	esac
 	_model="ZTE"
@@ -1211,11 +1258,19 @@ ZC_EOF
 		_zxe=""; _zxc="$CACHE_DIR/zxat_$(_tk "$_HLP")"
 		[ -n "$_zxp" ] && [ -c "$_zxp" ] && _zxe=$(at_query "$_zxp" "AT+ZEMSCIQ=1" 4 3 2>/dev/null \
 			| tr -d '\r"' | sed -n 's/^+ZEMSCIQ: *1,//p' | head -1)
+		# During a cell search ZEMSCIQ may describe a candidate cell even
+		# though the modem has dropped all data contexts.
+		_zxctx=""
+		if [ "$_ntype" = "No Service" ] && [ -n "$_zxe" ]; then
+			_zxctx=$(at_query "$_zxp" "AT+CGACT?" 4 3 2>/dev/null | tr -d '\r ' \
+				| sed -n 's/^+CGACT:[0-9][0-9]*,\([01]\)$/\1/p')
+			case "$_zxctx" in *1*) _pps=ppp_connected ;; *0*) _zxe="" ;; *) _zxctx=unknown ;; esac
+		fi
 		# The port is often busy (the alignment page polls every 2 s, SMS reads, other polls):
 		# then the last AT reading, up to 30 s old, stands in, instead of the card losing
 		# SINR, RSRQ and the cell for that round.
 		_zxold=""
-		if [ -z "$_zxe" ] && [ -s "$_zxc" ]; then
+		if [ -z "$_zxe" ] && [ -s "$_zxc" ] && [ "$_ntype" != "No Service" ]; then
 			read -r _zxt _zxe _zxs _zxr _zxpp < "$_zxc"
 			case "$_zxt" in ''|*[!0-9]*) _zxe="" ;; *) [ $(( $(uptime_s) - _zxt )) -le 30 ] && _zxold=1 || _zxe="" ;; esac
 		fi
@@ -1260,7 +1315,7 @@ ZX_EOF
 				fi
 				_sp=$(sig_percent "$_ntype" "$_rsrp" "$_rsrq" "$_sinr" "" "" "$_rssi")
 				[ -n "$_sp" ] && _pct="$_sp"
-				if [ "$_pps" != ppp_connected ] && [ -z "$_zxold" ]; then
+				if [ "$_pps" != ppp_connected ] && [ -z "$_zxold$_zxctx" ]; then
 					at_query "$_zxp" "AT+CGACT?" 4 3 2>/dev/null | tr -d '\r ' | grep -q '^+CGACT:[0-9]*,1' \
 						&& _pps=ppp_connected
 				fi
@@ -1270,6 +1325,12 @@ ZX_EOF
 					[ "$_pps" = ppp_connected ] && _wanip=$(zx_wanip "$_HLP") ;;
 				esac
 			fi
+		fi
+		# GW510-U can keep five bars and the previous PPP state while
+		# searching. A fresh AT serving band above takes precedence.
+		if [ "$_ntype" = "No Service" ]; then
+			_pct=0
+			_pps=ppp_disconnected
 		fi ;;
 	esac
 	case "$_wanip" in ''|0.0.0.0)
@@ -1318,6 +1379,9 @@ ZX_EOF
 	printf '"operator_name":"%s",' "$(jsafe "$_op")"
 	printf '"operator_mcc":"%s","operator_mnc":"%s",' "$_mcc" "$_mnc"
 	printf '"registration":"%s",' "$_reg"
+	# PPP (or CGACT on a hybrid) confirms a session even if the firmware
+	# omits realtime_time and both traffic counters. A USB address alone cannot.
+	case "$_reg" in 1|5) printf '"data_connected":true,' ;; *) printf '"data_connected":false,' ;; esac
 	_zmode="$_ntype"
 	case "$_ntype" in *LTE*) [ -n "$_zpband" ] && _zmode="$_ntype $_zpband" ;; esac
 	printf '"mode":"%s",' "$(jsafe "$_zmode")"
@@ -1938,9 +2002,9 @@ _zte_sms_parse() {
 			return jesc(h)
 		}
 		function fld(r, k,   v) {
-			if (!match(r, "\"" k "\":\"[^\"]*\"")) return ""
+			if (!match(r, "\"" k "\"[[:space:]]*:[[:space:]]*\"[^\"]*\"")) return ""
 			v = substr(r, RSTART, RLENGTH)
-			sub("^\"" k "\":\"", "", v); sub("\"$", "", v)
+			sub("^\"" k "\"[[:space:]]*:[[:space:]]*\"", "", v); sub("\"$", "", v)
 			return v
 		}
 		function zdate(d,   p, n) {
@@ -1949,7 +2013,7 @@ _zte_sms_parse() {
 			return sprintf("20%02d-%02d-%02d %02d:%02d:%02d", p[1], p[2], p[3], p[4], p[5], p[6])
 		}
 		{
-			p = index($0, "\"messages\":")
+			p = match($0, /"messages"[[:space:]]*:[[:space:]]*\[/)
 			if (p == 0) next
 			s = substr($0, p)
 			n = split(s, rec, /\},[ ]*\{/)
@@ -1970,15 +2034,22 @@ _zte_sms_parse() {
 
 zte_sms_list() {
 	_zs_p=$(_hl_path "$2")
-	_zs_a=$(_addr_for "$_zs_p") || { echo '{"msg":[]}'; return 1; }
-	_zs_r=$(_zte_sms_fetch "$_zs_a" 1 "$_zs_p")
-	case "$_zs_r" in
-		*'"messages"'*) ;;
-		*) _zte_login "$_zs_a" "$_zs_p" >/dev/null 2>&1 && _zs_r=$(_zte_sms_fetch "$_zs_a" 1 "$_zs_p") ;;
-	esac
-	case "$_zs_r" in
-		*'"messages":[]'*|*'"messages": []'*|'') _zs_r=$(_zte_sms_fetch "$_zs_a" 0 "$_zs_p") ;;
-	esac
+	_zs_a=$(_addr_for "$_zs_p") || { echo '{"error":"unavailable"}'; return 1; }
+	# A locked panel can return a scalar "messages":"" instead of an array.
+	# Only a real empty array means that we should look on the SIM.
+	local store tried=0
+	for store in 1 0; do
+		_zs_r=$(_zte_sms_fetch "$_zs_a" "$store" "$_zs_p")
+		if ! printf '%s' "$_zs_r" | grep -Eq '"messages"[[:space:]]*:[[:space:]]*\['; then
+			if [ "$tried" = 0 ] && _zte_login "$_zs_a" "$_zs_p" >/dev/null 2>&1; then
+				tried=1
+				_zs_r=$(_zte_sms_fetch "$_zs_a" "$store" "$_zs_p")
+			fi
+			printf '%s' "$_zs_r" | grep -Eq '"messages"[[:space:]]*:[[:space:]]*\[' ||
+				{ echo '{"error":"unavailable"}'; return 1; }
+		fi
+		[ "$store" = 1 ] && printf '%s' "$_zs_r" | grep -Eq '"messages"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]' || break
+	done
 	printf '%s' "$_zs_r" | tr -d '\r\n' | _zte_sms_parse "${1:-in}"
 }
 
@@ -2543,6 +2614,9 @@ hl_setbands3g() { _hl_setbands 3g "$1" "$2"; }
 hl_setbands2g() { _hl_setbands 2g "$1" "$2"; }
 
 _zte_login_jar() {
+	if [ -n "${WEB_AUTH_DIR:-}" ] && [ -z "${_WEB_HELD:-}" ]; then
+		_web_login_once "$2" _zte_login_jar "$@"; return $?
+	fi
 	_zlj_nonce=""
 	if [ "$3" = 1 ] && [ ! -f "$CACHE_DIR/ztestok_$(_sk "$1" "$2").sha256" ]; then
 		_zlj_nonce=$(_zj "$(_zte_get "$1" 'LD&nomd' "$2")" LD)
@@ -2562,6 +2636,7 @@ $_zlj_p"
 		"$CACHE_DIR/ztejar_$(_sk "$1" "$2")" "$2")
 	case "$(_zj "$_zlj_r" result)" in
 		0|4) return 0 ;;
+		?*) _web_rejected ;;
 	esac
 	return 1
 }
@@ -3192,6 +3267,24 @@ msm_web() {
 	esac
 }
 
+# Shared by OpenWrt and Linux. A rejected or ambiguous write must not restart the stick.
+_zte_device_mode() {
+	local _a _r _result
+	_a=$(_addr_for "$(_hl_path "$1")") || { echo '{"success":false,"code":"noaddr"}'; return; }
+	_r=$(_zte_set "$_a" "goformId=SET_DEVICE_MODE&debug_enable=$2" "" "$1")
+	_result=$(_zj "$_r" result)
+	case "$_result" in
+		'set_devicemode successfully!'|successfully|success)
+			if _tenda_on "$_a" "$1"; then
+				_tenda_set "$_a" deviceAction '{"deviceAction":{"action":"0"}}' "$1" >/dev/null
+			else
+				_zte_set "$_a" "goformId=REBOOT_DEVICE" "" "$1" >/dev/null
+			fi
+			printf '{"success":true,"mode":"%s","reboot":1}\n' "$3" ;;
+		*) printf '{"success":false,"code":"%s"}\n' "$(jsafe "$_result")" ;;
+	esac
+}
+
 if [ "$2" = mt60 ] && [ -r "$RES/mt60-web.sh" ]; then
 	. "$RES/mt60-web.sh"
 	if mt60_native; then
@@ -3297,20 +3390,7 @@ case "$1" in
 			*) echo '{"error":"mode must be debug or normal"}'; exit 0 ;;
 		esac
 		case "$(_web_api "$3")" in
-			zte|mt60|yota-zte)
-				_a=$(_addr_for "$(_hl_path "$3")") || { echo '{"success":false,"code":"noaddr"}'; exit 0; }
-				_r=$(_zte_set "$_a" "goformId=SET_DEVICE_MODE&debug_enable=$_m" "" "$3")
-				case "$_r" in
-					*successfully*)
-						if _tenda_on "$_a" "$3"; then
-							_tenda_set "$_a" deviceAction '{"deviceAction":{"action":"0"}}' "$3" >/dev/null
-						else
-							_zte_set "$_a" "goformId=REBOOT_DEVICE" "" "$3" >/dev/null
-						fi
-						printf '{"success":true,"mode":"%s","reboot":1}\n' "$2" ;;
-					*) printf '{"success":false,"code":"%s"}\n' "$(_zj "$_r" result)" ;;
-				esac
-				exit 0 ;;
+			zte|mt60|yota-zte) _zte_device_mode "$3" "$_m" "$2"; exit 0 ;;
 		esac
 		_r=$(api_post /api/device/mode "<mode>$_m</mode>" "$3")
 		case "$_r" in

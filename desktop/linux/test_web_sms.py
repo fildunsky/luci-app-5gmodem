@@ -44,9 +44,11 @@ class WebInbox(unittest.TestCase):
         return self.adapter.exec(BRIDGE, list(args))
 
     def test_usb_preview_separates_counts_and_import(self):
-        item = dict(self.modem, transport='hilink', id='web_1_2')
+        item = dict(self.modem, transport='hilink', id='web_1-2_1', name='USB')
         self.adapter.update({'modems': [item]})
         selected = 'for=' + modem_path(item)
+        config = self.adapter.uci('get', {'config': '5gmodem'})['values']
+        self.assertEqual(config['sms']['readport'], '/dev/5gmodem/' + config['main']['active_modem'])
         rows = Inbox('SM', 3, 10, 1)
         for part in (1, 2):
             rows.append(dict(id='usb/' + str(part), number='0000', text='example', time='',

@@ -55,6 +55,35 @@ for key in sys.argv[1].removeprefix("@.").split("."):
 if isinstance(data,(str,int,float)):
     print(data)' "$2" 2>/dev/null
 }
+# A ZTE snapshot can require 50+ lookups. Keep a single record per scalar
+# in this shell only, without evaluating modem text or writing SIM data to disk.
+_zj_prepare() {
+    _zj_source="$1"
+    _zj_lines=$(printf '%s' "$1" | "$PYTHON" -ISc 'import json,sys
+data=json.load(sys.stdin)
+if not isinstance(data, dict):
+    sys.exit(1)
+for key, value in data.items():
+    if not key.isascii() or not key.replace("_","").isalnum():
+        continue
+    if isinstance(value, (str,int,float)):
+        text=str(value)
+        if not any(c in text for c in "\r\n\0"):
+            print(key+"="+text)' 2>/dev/null) || return 1
+}
+_zj() {
+    if [ -n "$_zj_source" ] && [ "$1" = "$_zj_source" ]; then
+        while IFS= read -r _zj_line; do
+            case "$_zj_line" in
+                "$2="*) printf '%s\n' "${_zj_line#*=}"; return ;;
+            esac
+        done <<ZJ_FIELDS
+$_zj_lines
+ZJ_FIELDS
+    else
+        printf '%s' "$1" | jsonfilter -e "@.$2"
+    fi
+}
 _web_user() { printf '%s' "$WEB_USER"; }
 _web_pass() { printf '%s' "$WEB_PASS"; }
 _web_set() { [ "$1" ] && [ "$operation" = login ]; }
@@ -85,6 +114,7 @@ if [ "$WEB_API" = asr ]; then
 fi
 if [ "$WEB_API" = zte ] || [ "$WEB_API" = mt60 ]; then
     case "$operation" in
+        debug) _zte_device_mode "$USB_PATH" 1 debug; exit $? ;;
         getmode) zte_getmode "$USB_PATH"; exit $? ;;
         setmode) zte_setmode "$1" "$USB_PATH"; exit $? ;;
         smsread)

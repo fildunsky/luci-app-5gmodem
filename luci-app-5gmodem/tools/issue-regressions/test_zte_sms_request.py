@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -7,6 +9,34 @@ from test_runtime_audit import function, shell
 
 
 class ZteSmsRequest(unittest.TestCase):
+    def test_locked_panel_is_not_an_empty_inbox(self):
+        helpers = '\n'.join(function(name, 'hilink.sh') for name in ('_zte_sms_parse', 'zte_sms_list'))
+        source = helpers + r'''
+_hl_path() { printf '%s' "$1"; }
+_addr_for() { echo 192.0.2.1; }
+_zte_login() { echo login >> "$READY.calls"; [ "$ALLOW" = 1 ] && touch "$READY"; }
+_zte_sms_fetch() {
+    if [ ! -f "$READY" ]; then echo '{"messages":""}'
+    elif [ "$2" = 1 ]; then echo '{"messages": []}'
+    else echo '{"messages": [{"id": "6", "tag": "1", "number": "000", "content": "0041"}, {"id":"7","tag":"0","content":"0042"}]}'
+    fi
+}
+zte_sms_list in 1-2
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, READY=os.path.join(folder, 'ready'))
+            calls = Path(folder, 'ready.calls')
+            denied = shell(source, dict(env, ALLOW='0'))
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn('error', json.loads(denied.stdout))
+            self.assertEqual(calls.read_text().splitlines(), ['login'])
+            allowed = shell(source, dict(env, ALLOW='1'))
+            self.assertEqual(allowed.returncode, 0)
+            self.assertEqual(calls.read_text().splitlines(), ['login', 'login'])
+            self.assertEqual([x['content'] for x in json.loads(allowed.stdout)['msg']], ['A', 'B'])
+            self.assertEqual(shell(source, env).stderr, '')
+            self.assertEqual(calls.read_text().splitlines(), ['login', 'login'])
+
     def test_sms_list_and_other_reads_on_both_api_paths(self):
         with tempfile.TemporaryDirectory() as cache:
             source = r'''

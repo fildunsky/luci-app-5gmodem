@@ -1,3 +1,18 @@
+/* Twemoji artwork by Twitter and contributors, CC BY 4.0
+   https://creativecommons.org/licenses/by/4.0/
+   Unmodified Twemoji Mozilla flag subset from country-flag-emoji-polyfill 0.1.8
+   https://github.com/talkjs/country-flag-emoji-polyfill */
+@font-face {
+  font-family: 'Twemoji Country Flags';
+  src: url('./TwemojiCountryFlags.woff2') format('woff2');
+  unicode-range: U+1F1E6-1F1FF;
+  font-display: swap;
+}
+.tg-country-flag {
+  font-family: 'Twemoji Country Flags', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+  font-weight: normal;
+  letter-spacing: normal;
+}
 
 :root {
   --tg-accent:      var(--proton-accent, #0095ff);
@@ -630,7 +645,7 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 }
 
 #nb-table {
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
 }
 #nb-table .td, #nb-table .th {
@@ -641,7 +656,13 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 }
 #nb-table .td:nth-child(1), #nb-table .th:nth-child(1) { width: 16%; }
 #nb-table .td:nth-child(2), #nb-table .th:nth-child(2) { width: 12%; }
-#nb-table .td:nth-child(n+3), #nb-table .th:nth-child(n+3) { width: 14.4%; }
+#nb-table .td:nth-child(n+3):not(:last-child), #nb-table .th:nth-child(n+3):not(:last-child) { width: 14.4%; }
+/* Reserve the natural width of the translated lock button. */
+#nb-table .nb-lock, #nb-table .nb-head .th:last-child {
+  width: 1%;
+  padding-inline-end: 0;
+  text-overflow: clip;
+}
 #nb-table .nb-serving { font-weight: 600; }
 #nb-table .nb-serving .td:first-child { opacity: .85; }
 .tg-nb-lockwarn { margin-top: .3em; color: #c98500; }

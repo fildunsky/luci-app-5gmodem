@@ -69,6 +69,8 @@ class SharedWebAssets(unittest.TestCase):
                     self.assertEqual((dest / 'desktop/linux/direct_sms.py').is_file(), linux)
                     self.assertEqual((dest / 'desktop/linux/mm_outbox.py').is_file(), linux)
                     self.assertEqual((dest / 'desktop/linux/openstick_api.py').is_file(), linux)
+                    self.assertEqual((dest / 'desktop/linux/usb_window.py').is_file(), linux)
+                    self.assertEqual((dest / 'luci-app-5gmodem/root/usr/share/5gmodem/usb-window.html').is_file(), linux)
                     self.assertEqual((dest / 'luci-app-5gmodem/root/usr/share/5gmodem/extip-common.sh').is_file(), linux)
                     self.assertEqual((dest / rule).is_file(), linux)
                     self.assertEqual((dest / rule.parent.parent / 'mbim' / rule.name).is_file(), linux)

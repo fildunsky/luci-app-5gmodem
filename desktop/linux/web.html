@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/luci-static/bootstrap/mobile.css">
   <link rel="stylesheet" href="/web.css?v=8">
   @SCRIPTS@
-  <script defer src="/web.js?v=7"></script>
+  <script defer src="/web.js?v=8"></script>
 </head>
 <body>
   <section id="gate">
@@ -23,12 +23,7 @@
       </div>
       <label id="password-label" for="password">Пароль</label>
       <input id="password" type="password" autocomplete="current-password" maxlength="512">
-      <div id="confirmation" hidden>
-        <label for="repeat">Повторите пароль</label>
-        <input id="repeat" type="password" autocomplete="new-password" maxlength="512">
-      </div>
       <button type="submit" id="enter">Войти</button>
-      <button type="button" class="secondary" id="skip" hidden>Продолжить без пароля</button>
       <div id="error" role="alert"></div>
     </form>
   </section>

@@ -7850,3 +7850,78 @@ msgstr "自動再接続"
 
 msgid "Band selection is read-only."
 msgstr "周波数帯の選択は表示のみです。"
+
+msgid "API password"
+msgstr "API パスワード"
+
+msgid "Allow modem control over USB"
+msgstr "USB 経由のモデム制御を許可"
+
+msgid "Cancel pairing"
+msgstr "ペアリングをキャンセル"
+
+msgid "Check the pairing code."
+msgstr "ペアリングコードを確認してください。"
+
+msgid "Could not update USB access. Check the USB interface and required packages."
+msgstr "USB アクセスを更新できません。USB インターフェースと必要なパッケージを確認してください。"
+
+msgid "Disconnect session"
+msgstr "セッションを終了"
+
+msgid "Enter this code on the other device within two minutes."
+msgstr "2 分以内にもう一方のデバイスでこのコードを入力してください。"
+
+msgid "Forget device"
+msgstr "デバイスの登録を解除"
+
+msgid "Install openssl-util to generate a USB certificate."
+msgstr "USB 証明書を生成するには openssl-util をインストールしてください。"
+
+msgid "Manual API login"
+msgstr "API に手動でログイン"
+
+msgid "On the USB device, open Settings → Telemetry and select Pair device."
+msgstr "USB デバイスで「設定 → テレメトリ」を開き、「デバイスをペアリング」を選択します。"
+
+msgid "One-time code"
+msgstr "ワンタイムコード"
+
+msgid "Pair device"
+msgstr "デバイスをペアリング"
+
+msgid "Paired device"
+msgstr "ペアリング済みデバイス"
+
+msgid "Paired devices can read SMS and change network settings."
+msgstr "ペアリング済みのデバイスは SMS を読み取り、ネットワーク設定を変更できます。"
+
+msgid "Revoke access"
+msgstr "アクセスを取り消す"
+
+msgid "SMS over the paired USB connection are read-only."
+msgstr "ペアリング済みの USB 接続では SMS の読み取りのみ可能です。"
+
+msgid "Anyone who can open Web can read SMS and control the modem. You can set a Web password in Settings."
+msgstr "Web を開ける人は誰でも SMS の閲覧とモデムの操作ができます。設定で Web のパスワードを設定できます。"
+
+msgid "Check the USB connection and API password."
+msgstr "USB 接続と API パスワードを確認してください。"
+
+msgid "Check the USB connection and pairing code."
+msgstr "USB 接続とペアリングコードを確認してください。"
+
+msgid "Check the USB connection."
+msgstr "USB 接続を確認してください。"
+
+msgid "Open modem web interface"
+msgstr "モデムの Web 画面を開く"
+
+msgid "Allow pop-ups to open the modem web interface."
+msgstr "モデムの Web 画面を開くにはポップアップを許可してください。"
+
+msgid "Access expires in 10 minutes. Reopen the modem web interface to continue."
+msgstr "10 分後にアクセスが終了します。続けるにはモデムの Web 画面を開き直してください。"
+
+msgid "Could not open the modem web interface. Check the USB connection."
+msgstr "モデムの Web 画面を開けません。USB 接続を確認してください。"

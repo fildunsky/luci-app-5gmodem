@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require view.modem5g.usbpairs as usbpairs';
 'require view.modem5g.modemtabs as modemtabs';
 'require dom';
 'require fs';
@@ -266,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40206, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40207, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -294,7 +295,7 @@ return view.extend({
 				var sec = 'm_' + path.replace(/[^A-Za-z0-9]/g, '_');
 				var vp = uci.get('5gmodem', sec, 'vidpid');
 				if (!vp) { return ''; }
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'uiprofile', vp ]), '');
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'uiprofile', vp, path ]), '');
 			})
 		]);
 	},
@@ -1259,7 +1260,7 @@ return view.extend({
 		modemtabs.attach();
 		if (L.env.desktop) {
 			var desktop = this.modemSections(false, false);
-			var account = window.desktopModemAccount ? window.desktopModemAccount() : null;
+			var account = window.desktopModemAccount ? window.desktopModemAccount(usbpairs) : null;
 			var desktopView = this;
 			return Promise.resolve(account).then(function(panel) {
 				var nodes = [ desktop.head ];
@@ -1758,9 +1759,20 @@ return view.extend({
 			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 			return uci.get('5gmodem', sc, 'kind') === 'hilink' || activeMsmWeb || mutil.isOpenStick(uci, sc);
 		})();
+		var usbHilink = activeKind === 'hilink' && /^[0-9]+-[0-9]+(\.[0-9]+)*$/.test(activePath);
+		if (!m.readonly && (usbHilink || (activeKind === 'tether' && (webPassHl ||
+			uci.get('5gmodem', 'm_' + activePath.replace(/[^A-Za-z0-9]/g, '_'), 'tether') === 'router')))) {
+			o = s.taboption('ports', form.DummyValue, '_usb_pairing', _('Modem access'));
+			o.renderWidget = function() {
+				return usbpairs.router(activePath, usbHilink).then(function(node) { return node || E('span', {}, '—'); });
+			};
+		}
 		if (webPassHl) {
 			var webPassSection = 'm_' + activePath.replace(/[^A-Za-z0-9]/g, '_');
 			var openstickWeb = mutil.isOpenStick(uci, webPassSection);
+			var webRejected = /^web_rejected=1$/m.test(String(res[8] || ''));
+			var individualPass = /^web_login=manual$/m.test(String(res[8] || ''));
+			var manualPass = webRejected || individualPass;
 			var webPass = uci.get('5gmodem', webPassSection, 'web_pass_empty') === '1'
 				? '' : (uci.get('5gmodem', webPassSection, 'web_pass') || undefined);
 			var saveWebPass = function(action, value) {
@@ -1778,11 +1790,13 @@ return view.extend({
 				o.remove = function() { uci.unset('5gmodem', webPassSection, 'web_user'); };
 			}
 			o = s.taboption('ports', ListDropdown, '_web_pass_mode', _('Modem web password'));
-			o.value('default', _('Factory password'));
+			if (!individualPass) { o.value('default', _('Factory password')); }
 			if (!openstickWeb) { o.value('empty', _('Empty password')); }
 			o.value('custom', _('Custom password'));
+			if (webRejected) { o.description = _('The modem asks for its web password - enter it on the Modem page'); }
 			o.rmempty = false;
 			o.load = function() {
+				if (manualPass && webPass == null) { return 'custom'; }
 				return webPass == null || (openstickWeb && webPass === '') ? 'default' : (webPass === '' ? 'empty' : 'custom');
 			};
 			o.write = function(section_id, value) {
@@ -1794,9 +1808,9 @@ return view.extend({
 			o = s.taboption('ports', form.Value, '_web_pass', _('Custom password'));
 			o.depends('_web_pass_mode', 'custom');
 			o.password = true;
-			o.rmempty = false;
+			o.rmempty = manualPass && webPass == null;
 			o.load = function() { return webPass || ''; };
-			o.write = function(section_id, value) { return saveWebPass('set', value); };
+			o.write = function(section_id, value) { if (value) { return saveWebPass('set', value); } };
 			o.remove = function() {};
 		}
 		if (atDebugHl) {

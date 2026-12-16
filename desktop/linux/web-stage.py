@@ -21,14 +21,14 @@ def stage(destination, source, linux=False):
                 copy(file, dest / file.relative_to(folder))
 
     here = Path(__file__).resolve().parent
-    for name in ("web.py", "service_cards.py", "diagnostics.py", "diagnostic_system.py", "uplink_health.py", "web_access.py", "web_net.py", "web_peer.py", "openstick.py", "luci_host.py", "web.html", "web.css",
+    for name in ("web.py", "service_cards.py", "diagnostics.py", "diagnostic_system.py", "uplink_health.py", "web_access.py", "usb_pair.py", "web_net.py", "web_peer.py", "openstick.py", "luci_host.py", "web.html", "web.css",
                  "5gmodem-radio.service", "openstick_radio.py", "openstick_qmi.py", "openstick_loc.py", "qmi_bands.py",
                  "radio_common.py", "web_probes.py", "web_widgets.py", "telemetry.py", "web_telemetry.py",
                  "web.js", "5gmodem.svg", "5gmodem-web.service"):
         copy(here / name)
     (destination / "desktop/linux/build-version").write_text("PKG_VERSION:=" + version() + "\n")
     if linux:
-        for name in ("modem.py", "modem_snapshot.py", "sms_common.py", "web_modems.py", "usb_at.py", "usb_sms.py", "web-profile.sh",
+        for name in ("modem.py", "modem_snapshot.py", "sms_common.py", "web_modems.py", "usb_window.py", "usb_at.py", "usb_sms.py", "web-profile.sh",
                      "android_details.py", "features.py", "mm_outbox.py", "luci_adapter.py", "openstick_api.py",
                      "connection.py", "dialer.py", "direct_client.py", "direct_link.py", "direct_radio.py", "direct_fibocom.py", "direct_bands.py",
                      "direct_sms.py", "direct_ussd.py", "serial_at.py", "usb_rules.py",
@@ -36,9 +36,11 @@ def stage(destination, source, linux=False):
             copy(here / name)
         resources = Path("luci-app-5gmodem/root/usr/share/5gmodem")
         stage_profiles(destination / resources, udev=destination / here.relative_to(ROOT) / 'udev')
+        copy(ROOT / resources / "usb-window.html")
         copy(ROOT / "luci-app-5gmodem/root/etc/config/5gmodem")
     copy(MENU)
-    for name in ("apn.list", "lte-earfcn.tsv", "signal-percent.awk", "speedtest-probes.awk"):
+    for name in ("apn.list", "lte-earfcn.tsv", "signal-percent.awk", "speedtest-probes.awk",
+                 "licenses/TwemojiCountryFlags.txt"):
         copy(ROOT / "luci-app-5gmodem/root/usr/share/5gmodem" / name)
     for name in ("ussdcodes.user", "phonebook.user", "atcmmds.user", "atcmmds/generic.user", "atcmmds/qualcomm.user"):
         copy(TEMPLATES / name)

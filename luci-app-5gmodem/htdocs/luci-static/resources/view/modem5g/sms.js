@@ -42,8 +42,10 @@ var callForwardSMS = rpc.declare({
 
 var smsReadOnly = false;
 var smsDirect = false;
+var smsPaired = false;
 var usbUnread = null;
 function readOnlyText() {
+	if (smsPaired) { return _('SMS over the paired USB connection are read-only.'); }
 	if (smsDirect && L.env.usbInbox) { return L.env.usbInbox.direct; }
 	return usbUnread != null ? L.env.usbInbox.note : _('Android SMS storage is read-only.');
 }
@@ -117,6 +119,7 @@ function sms_mem_label(v, m) {
 }
 
 function sms_parse_status(res) {
+	smsPaired = /usb-paired:\s*1/i.test(String(res || ''));
 	smsDirect = !!(L.env && L.env.usbInbox && /direct:\s*1/i.test(String(res || '')));
 	smsReadOnly = /read-only:\s*1/i.test(String(res || ''));
 	var unread = L.env && L.env.usbInbox && String(res || '').match(/usb-unread:\s*(\d+)/);
@@ -644,7 +647,7 @@ function isPortlessSmsModem() {
 	if (!p) { return false; }
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
-	return isFg360SmsModem() || mutil.isOpenStick(uci, sec) || kind === 'hilink' || (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android');
+	return uci.get('5gmodem', sec, 'usb_paired') === '1' || isFg360SmsModem() || mutil.isOpenStick(uci, sec) || kind === 'hilink' || (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android');
 }
 
 // A saved preference may belong to a different modem. Match the protocol
@@ -667,6 +670,7 @@ function sms_transport() {
 	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
+	if (uci.get('5gmodem', sec, 'usb_paired') === '1') { return '5gmodem USB'; }
 	if (mutil.isOpenStick(uci, sec)) { return 'AI OpenStick'; }
 	if (isFg360SmsModem() && !uci.get('5gmodem', 'sms', 'readport')) { return 'FG360'; }
 	if (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android') { return 'Android'; }
@@ -808,7 +812,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40206, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40207, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1063,26 +1067,6 @@ return view.extend({
 		};
 		var errAlert = alertBox('warn', 'warn', _('Could not read messages - will retry on the next refresh'));
 		var roAlert = alertBox('info', 'info', readOnlyText());
-		var importBtn = null;
-		if (L.env && L.env.usbInbox) {
-			importBtn = E('button', { 'class': 'btn cbi-button cbi-button-action', 'type': 'button',
-				'click': function() {
-					var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
-					if (!path || !usbUnread || !window.confirm(L.env.usbInbox.confirm)) { return; }
-					importBtn.disabled = true;
-					L.resolveDefault(fs.exec_direct(BRIDGE, [ 'usb-import', 'for=' + path ]), '').then(function(out) {
-						importBtn.disabled = false;
-						if (path !== uci.get('5gmodem', '@5gmodem[0]', 'active_modem')) { return; }
-						var result;
-						try { result = JSON.parse(out); } catch (e) {}
-						if (!result || !result.imported) {
-							ui.addNotification(null, E('p', _('Could not read messages - will retry on the next refresh')), 'error');
-						}
-						doRefresh(false, true);
-					});
-				} }, L.env.usbInbox.label);
-			roAlert.appendChild(importBtn);
-		}
 
 		/* ---------- list pane ---------- */
 		var lp = {};
@@ -1709,11 +1693,10 @@ return view.extend({
 			markBtns.forEach(function(b) { b.style.display = smsReadOnly && !smsDirect ? 'none' : ''; b.disabled = !n; });
 			writeBtns.forEach(function(b) { b.style.display = smsReadOnly ? 'none' : ''; });
 			errAlert.style.display = (S.error && S.msgs.length) ? '' : 'none';
-			if (importBtn) {
+			if (L.env && L.env.usbInbox) {
 				roAlert.querySelector('div').textContent = readOnlyText();
 				roAlert.classList.toggle('tg-sms-hidem', usbUnread == null);
 				roAlert.classList.toggle('tg-sms-usb', usbUnread != null);
-				importBtn.hidden = !usbUnread;
 			}
 			roAlert.style.display = smsReadOnly ? '' : 'none';
 		}
@@ -1849,6 +1832,33 @@ return view.extend({
 			return p.then(function(r) { done(); return r; }, function(e) { done(); throw e; });
 		}
 
+		// Reading unread PDUs marks them read on the stick. Only the visible
+		// inbox may request that operation, never the envelope or a hidden tab.
+		var usbImport = null;
+		function receiveInbox(source, readArgs) {
+			function receive() {
+				return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'recv' ].concat(readArgs)));
+			}
+			if (!usbUnread || !L.env.usbInbox || document.hidden || !root.isConnected || S.screen === 'new') {
+				return receive();
+			}
+			var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+			if (!path || readArgs[1] !== '/dev/5gmodem/' + path) { return receive(); }
+			if (usbImport && usbImport.source === source) { return usbImport.promise; }
+			var request = { source: source };
+			usbImport = request;
+			request.promise = L.resolveDefault(fs.exec_direct(BRIDGE, [ 'usb-import', 'for=' + path ]), '').then(function(out) {
+				if (usbImport === request) { usbImport = null; }
+				if (S.deleting || source !== sms_cache_key()) { return; }
+				var result;
+				try { result = JSON.parse(out); } catch (e) {}
+				if (!result || !result.imported) { return '{"error":"USB import failed"}'; }
+				usbUnread = 0;
+				return receive();
+			});
+			return request.promise;
+		}
+
 		function doRefreshInner(updateCount) {
 			if (smsStoragePending) { return Promise.resolve(); }
 			var source = sms_cache_key();
@@ -1877,7 +1887,7 @@ return view.extend({
 				var t = st.t, u = st.u;
 				S.u = u; S.t = t;
 				if (u != null) { msg_bar(Math.floor(u), t); }
-				return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'recv' ].concat(readArgs))).then(function(res2) {
+				return receiveInbox(source, readArgs).then(function(res2) {
 					if (!res2 || S.deleting || source !== sms_cache_key()) { return; }
 					res2 = res2.replace(/\\u([0-9a-fA-F]{2})f{6}([0-9a-fA-F]{2})/g, '\\u$1$2');
 					res2 = res2.replace(/[\u0000-\u001F]+/g, ' ');
@@ -1997,6 +2007,12 @@ return view.extend({
 		// the list needs the read marks to tell new messages apart; the placeholders show meanwhile
 		S.loading = true; renderAll();
 		Promise.all([ self._seenP, self._smsStorageP ]).then(function() { doRefresh(true, true); });
+		if (L.env && L.env.usbInbox) {
+			document.addEventListener('visibilitychange', function onVisible() {
+				if (!root.isConnected) { document.removeEventListener('visibilitychange', onVisible); return; }
+				if (!document.hidden && usbUnread != null && !usbImport && !S.loading) { doRefresh(false); }
+			});
+		}
 		// not while a deletion runs: a stick busy deleting answers the list with nothing, and the
 		// page showed "No messages" until the job ended; finish() refreshes anyway
 		poll.add(function() { return (document.hidden || S.deleting) ? Promise.resolve() : doRefresh(false); }, 15);

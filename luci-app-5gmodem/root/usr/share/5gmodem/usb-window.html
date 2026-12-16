@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>5gmodem USB</title>
+<meta name="referrer" content="no-referrer">
+<body>5gmodem USB…
+<script>
+(async () => {
+    const key = location.hash.slice(1);
+    history.replaceState(null, '', location.pathname);
+    if (!/^[a-f0-9]{64}$/.test(key)) throw Error();
+    const response = await fetch(location.pathname, {method: 'POST', body: key});
+    if (!response.ok) throw Error();
+    location.replace(await response.text());
+})().catch(() => { document.body.textContent = '5gmodem USB · 403'; });
+</script>

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import socket
 from threading import Thread
 from time import monotonic
@@ -9,6 +10,56 @@ from time import monotonic
 ENDPOINT = Path('/run/5gmodem-lcd/modems.sock')
 MAX_BYTES = 512 * 1024
 MAX_AGE = 25
+PANEL = ENDPOINT.with_name('web-panel.json')
+
+
+def publish_panel(item, stamp, path=PANEL):
+    """Send only display fields back to an LCD watchdog, never a second modem owner."""
+    from telemetry import write_json
+    try:
+        if not path.parent.is_dir() or path.parent.stat().st_uid != os.geteuid():
+            return
+        if not item:
+            path.unlink(missing_ok=True)
+            return
+        row = item['luci']
+        link = item['connection']
+        screen = {k: item.get(k) for k in ('id', 'name', 'operator', 'state', 'signal', 'sim_state')}
+        # A HiLink mode can already contain the band shown by the widget.
+        mode = item.get('mode') or ''
+        screen['mode'] = re.sub(r'\s+[Bn]\d+(?:\+[Bn]\d+)*$', '', mode)
+        code = str(row.get('operator_mcc', '')) + str(row.get('operator_mnc', ''))
+        if re.fullmatch('[0-9]{5,6}', code):
+            screen['operator_code'] = code
+        screen['connection_owner'] = 'web'
+        screen['connection'] = {k: link[k] for k in ('interface', 'ipv4', 'ipv6', 'seconds', 'rx_bytes', 'tx_bytes')
+                                if link.get(k) not in (None, '', '-')}
+        screen['serving_cell'] = {k: row[field] for k, field in (
+            ('pci', 'pci'), ('earfcn', 'earfcn'), ('tac', 'tac_dec'), ('id', 'cid_dec'))
+            if str(row.get(field, '')).isdecimal()}
+        metrics = item['metrics']['values']
+        screen['metrics'] = {'values': {k: metrics[k] for k in ('csq', 'rssi', 'rsrp', 'rsrq', 'sinr') if k in metrics}}
+        screen['luci'] = {k: row[k] for k in ('pband', 'mtemp', 's1band', 's2band', 's3band', 's4band',
+                                               's1state', 's2state', 's3state', 's4state') if k in row}
+        write_json(path, dict(at=stamp, panel=screen), mode=0o600)
+    except OSError:
+        pass  # An optional display must never interrupt Web polling.
+
+
+def display_panel(path=PANEL, usb=Path('/sys/bus/usb/devices')):
+    """Discard a stale snapshot even if Web stopped before an unplug."""
+    try:
+        if path.is_symlink() or path.stat().st_uid != os.geteuid():
+            return None
+        snapshot = json.loads(path.read_text())
+        panel = snapshot['panel']
+        key = re.fullmatch(r'web_([0-9]+-[0-9]+(?:\.[0-9]+)*)_([0-9]+)', panel['id'])
+        if (key and 0 <= monotonic() - snapshot['at'] < MAX_AGE
+                and (usb / key[1] / 'devnum').read_text().strip() == key[2]):
+            return panel
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 class SnapshotPublisher:

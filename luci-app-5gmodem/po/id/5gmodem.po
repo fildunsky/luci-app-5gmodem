@@ -7850,3 +7850,78 @@ msgstr "Sambungkan ulang otomatis"
 
 msgid "Band selection is read-only."
 msgstr "Pilihan pita frekuensi hanya dapat dilihat."
+
+msgid "API password"
+msgstr "Kata sandi API"
+
+msgid "Allow modem control over USB"
+msgstr "Izinkan kontrol modem melalui USB"
+
+msgid "Cancel pairing"
+msgstr "Batalkan pemasangan"
+
+msgid "Check the pairing code."
+msgstr "Periksa kode pemasangan."
+
+msgid "Could not update USB access. Check the USB interface and required packages."
+msgstr "Gagal memperbarui akses USB. Periksa antarmuka USB dan paket yang diperlukan."
+
+msgid "Disconnect session"
+msgstr "Akhiri sesi"
+
+msgid "Enter this code on the other device within two minutes."
+msgstr "Masukkan kode ini di perangkat lain dalam dua menit."
+
+msgid "Forget device"
+msgstr "Lupakan perangkat"
+
+msgid "Install openssl-util to generate a USB certificate."
+msgstr "Instal openssl-util untuk membuat sertifikat USB."
+
+msgid "Manual API login"
+msgstr "Masuk ke API secara manual"
+
+msgid "On the USB device, open Settings → Telemetry and select Pair device."
+msgstr "Di perangkat USB, buka Pengaturan → Telemetri dan pilih Pasangkan perangkat."
+
+msgid "One-time code"
+msgstr "Kode sekali pakai"
+
+msgid "Pair device"
+msgstr "Pasangkan perangkat"
+
+msgid "Paired device"
+msgstr "Perangkat terpasang"
+
+msgid "Paired devices can read SMS and change network settings."
+msgstr "Perangkat yang dipasangkan dapat membaca SMS dan mengubah pengaturan jaringan."
+
+msgid "Revoke access"
+msgstr "Cabut akses"
+
+msgid "SMS over the paired USB connection are read-only."
+msgstr "SMS hanya dapat dibaca melalui sambungan USB yang dipasangkan."
+
+msgid "Anyone who can open Web can read SMS and control the modem. You can set a Web password in Settings."
+msgstr "Siapa saja yang dapat membuka Web dapat membaca SMS dan mengontrol modem. Anda dapat menetapkan kata sandi Web di Pengaturan."
+
+msgid "Check the USB connection and API password."
+msgstr "Periksa koneksi USB dan kata sandi API."
+
+msgid "Check the USB connection and pairing code."
+msgstr "Periksa koneksi USB dan kode pemasangan."
+
+msgid "Check the USB connection."
+msgstr "Periksa koneksi USB."
+
+msgid "Open modem web interface"
+msgstr "Buka antarmuka web modem"
+
+msgid "Allow pop-ups to open the modem web interface."
+msgstr "Izinkan pop-up untuk membuka antarmuka web modem."
+
+msgid "Access expires in 10 minutes. Reopen the modem web interface to continue."
+msgstr "Akses berakhir dalam 10 menit. Buka kembali antarmuka web modem untuk melanjutkan."
+
+msgid "Could not open the modem web interface. Check the USB connection."
+msgstr "Tidak dapat membuka antarmuka web modem. Periksa koneksi USB."

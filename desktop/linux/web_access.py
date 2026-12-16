@@ -14,7 +14,7 @@ class Access:
         try:
             return 'open' if self.path.read_bytes() == b'open\n' else 'password'
         except FileNotFoundError:
-            return 'setup'
+            return 'open'
 
     def verify(self, password):
         if not isinstance(password, str) or len(password) > 512:

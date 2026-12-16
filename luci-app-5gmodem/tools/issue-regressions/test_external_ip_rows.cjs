@@ -53,3 +53,24 @@ for (const [id, key, field, local, external, country] of [
     assert.equal(shown(), local);
     assert.equal(watched.size, 0);
 }
+
+// A browser without native country emoji must get a local flag font. Keep
+// both the IP and unknown-country fallback independent of font loading.
+const view = path.resolve(__dirname, '../../htdocs/luci-static/resources/view/modem5g');
+const utils = fs.readFileSync(path.join(view, 'mutil.js'), 'utf8');
+const flagEmoji = vm.runInNewContext(utils.slice(utils.indexOf('function flagEmoji('),
+    utils.indexOf('return baseclass.extend')) + '\nflagEmoji;');
+const extipModule = fs.readFileSync(path.join(view, 'extip.js'), 'utf8');
+const api = vm.runInNewContext('(function(){' + extipModule + '})()', {
+    baseclass: { extend: x => x }, mutil: {flagEmoji}, E: ctx.E
+});
+const ip = '2001:db8::1';
+const flag = api.withFlag(ip, 'kz').value;
+assert.equal(flag[0].attrs.class, 'tg-country-flag');
+assert.equal(flag[0].value, String.fromCodePoint(0x1F1F0, 0x1F1FF));
+assert.equal(flag[1], ' ' + ip);
+assert.equal(api.withFlag(ip, ''), ip);
+assert.equal(api.withFlag('', 'KZ'), '');
+const css = fs.readFileSync(path.join(view, 'modem.css'), 'utf8');
+const font = css.match(/url\('\.\/([a-zA-Z]+\.woff2)'\)/)[1];
+assert.equal(fs.readFileSync(path.join(view, font)).toString('ascii', 0, 4), 'wOF2');

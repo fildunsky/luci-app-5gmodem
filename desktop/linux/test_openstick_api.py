@@ -133,6 +133,179 @@ class BridgeTest(unittest.TestCase):
         panel.request("login", self.credentials)
         return OpenStick(panel)
 
+    def tls_gadget(self):
+        from usb_pair import Listener
+        # Substitute loopback and an ephemeral port for the physical gadget.
+        def local(server, iface, link, ctx, api):
+            from http.server import ThreadingHTTPServer
+            from threading import BoundedSemaphore
+            ThreadingHTTPServer.__init__(server, ('127.0.0.1', 0), __import__('usb_pair').Handler)
+            server.slots = BoundedSemaphore(6)
+            server.network, server.context, server.api = link.network, ctx, api
+            server.authority = '127.0.0.1:9443'
+        self.enterContext(patch('usb_pair.gadget', return_value=('lo', IPv4Interface('127.0.0.1/8'))))
+        self.enterContext(patch.object(Listener, '__init__', local))
+        self.site.usb.manage('enable')
+        self.addCleanup(self.site.usb.close)
+        def usb(name, address, timeout, port):
+            self.assertEqual((name, address, port), ('lo', '127.0.0.1', 9443))
+            return socket.create_connection((address, self.site.usb.listener.server_port), timeout)
+        for ctx in (patch('usb_pair.usb_socket', usb), patch('openstick.usb_socket', usb),
+                    patch.object(Panel, 'peer_id', return_value='1')):
+            self.enterContext(ctx)
+        from web_modems import USBPanel
+        return USBPanel('1-1', '1', '0525:a4a1', 'lo', '127.0.0.1', 'cdc_ncm')
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+    @patch('openstick_api.read_radio', return_value=RADIO)
+    def test_persistent_tls_pair(self, _):
+        from usb_pair import Controllers, USBService, certificate, discover
+        from web_peer import RouterSession
+        from openstick import Expired
+        panel = self.tls_gadget()
+        self.assertEqual(self.site.access.state(), 'open')
+        self.request('login', self.credentials, 403)
+        with self.assertRaises(Expired):
+            Panel(panel.address, panel.interface, certificate=certificate(panel)).request(
+                'login', dict(login='root', password='', id='0'*16))
+        self.assertTrue(discover(panel))
+        client = self.site.controllers
+        value = self.site.usb.manage('issue')['code']
+        with self.assertRaises(ValueError):
+            client.enroll(panel, ('0' if value[0] != '0' else '1') + value[1:])
+        self.assertEqual(self.site.usb.pair.pending[2], 5)
+        record = client.enroll(panel, value)
+        self.assertNotIn('unlock', record)
+        self.assertEqual(client.path(panel).stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(ValueError):
+            client.enroll(panel, value)
+        self.site.usb.manage('issue')
+        self.site.usb.close()
+        self.site.usb = USBService(self.site, self.site.desktop.features.directory)
+        self.addCleanup(self.site.usb.close)
+        self.site.usb.refresh()
+        self.assertIsNone(self.site.usb.pair.pending)
+        client = Controllers(self.site.desktop.features.directory)
+        saved = client.saved(panel)
+        self.assertEqual(saved, record)
+        session = RouterSession(self.adapter, panel, record=saved)
+        self.assertEqual(len(session.remote.panel.request('sms')), 1)
+        self.site.usb.manage('revoke', saved['id'])
+        with self.assertRaises(Expired):
+            session.remote.panel.request('sms')
+        with self.assertRaises(ValueError):
+            RouterSession(self.adapter, panel, record=saved)
+        client.forget(panel)
+        self.assertFalse(client.get(panel))
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+    @patch('openstick_api.read_radio', return_value=RADIO)
+    def test_controller_only_uses_web_access(self, _):
+        from usb_pair import save
+        panel = self.tls_gadget()
+        # A browser on the controller and a separate modem host, connected
+        # through the pinned TLS listener. Only the USB link is simulated.
+        with TemporaryDirectory() as tmp, patch('web.russian_catalog', return_value={}):
+            provider = SimpleNamespace(web=SimpleNamespace(device=lambda _: SimpleNamespace(panel=panel)))
+            features = Features(provider, tmp)
+            adapter = LuCIAdapter(features)
+            self.addCleanup(adapter.close)
+            desktop = SimpleNamespace(features=features, adapter=adapter, provider=provider)
+            controller = Website(Path(tmp), '127.0.0.1', desktop=desktop)
+            adapter.snapshots = ([dict(id=panel.key, name='Fixture', transport='router')], monotonic())
+            adapter.active = panel.key
+            server = WebServer(controller, 0)
+            self.addCleanup(server.server_close)
+            worker = Thread(target=server.serve_forever, args=(0.03,), daemon=True)
+            worker.start()
+            self.addCleanup(worker.join)
+            self.addCleanup(server.shutdown)
+
+            def post(route, expected=200, **data):
+                client = HTTPConnection(controller.address, server.server_port, timeout=5)
+                try:
+                    client.request('POST', '/'+route, json.dumps(data),
+                                   {'Origin': controller.origin, 'Content-Type': 'application/json'})
+                    res = client.getresponse()
+                    self.assertEqual(res.status, expected, route)
+                    return json.loads(res.read() or '{}')
+                finally:
+                    client.close()
+
+            token = post('login')['token']
+            post('usb-panel', 401, token='', launch=True, path=panel.key)
+            post('usb-panel', 409, token=token, launch=True, path='removed')
+            with patch('usb_window.launch', return_value={'url': 'fixture'}) as show:
+                # The launcher must work before the stick issues a code.
+                self.assertEqual(post('usb-panel', token=token, path=panel.key, launch=True)['url'], 'fixture')
+                self.assertEqual(show.call_args.args[2:], (panel, '127.0.0.1', True))
+            client = controller.controllers
+            save(client.path(panel), dict(unlock='legacy', id='0'*16))
+            self.assertFalse(post('usb-panel', token=token)['saved'])
+            self.assertFalse(client.saved(panel))
+            code = self.site.usb.manage('issue')['code']
+            post('usb-panel', 401, token='', path=panel.key, code=code)
+            token = post('usb-panel', token=token, path=panel.key, code=code)['token']
+            info = post('usb-panel', token=token)
+            self.assertTrue(info['open'] and info['paired'] and info['saved'])
+            self.assertFalse({'password', 'certificate', 'unlock'} & info.keys())
+            token = post('password', token=token, password='fixture-only')['token']
+            post('login', 401)
+            self.assertTrue(post('usb-panel', token=token)['paired'])
+            post('logout', token=token)
+            token = post('login', password='fixture-only')['token']
+            self.assertTrue(post('usb-panel', token=token)['paired'])
+            token = post('usb-panel', token=token, path=panel.key, disconnect=True)['token']
+            self.assertFalse(post('usb-panel', token=token)['paired'])
+            token = post('usb-panel', token=token, path=panel.key)['token']
+            self.assertFalse(post('usb-panel', token=token)['open'])
+            token = post('password', token=token, old='fixture-only', password='')['token']
+            post('logout', token=token)
+            token = post('login')['token']
+            self.assertTrue(post('usb-panel', token=token)['paired'])
+            post('usb-panel', token=token, path=panel.key, forget=True)
+            self.assertFalse(client.get(panel))
+
+    @unittest.skipUnless(all(shutil.which(name) for name in ('openssl','curl','ucode','busybox')),
+                         'OpenWrt client tools required')
+    def test_openwrt_usb_client_pins_linux_server(self):
+        self.tls_gadget()
+        code = self.site.usb.manage('issue')['code']
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, value in {'idVendor':'0525', 'idProduct':'a4a1', 'devnum':'1'}.items():
+                (root / name).write_text(value)
+            script = (RES / 'usb-client.sh').read_text().replace('/etc/5gmodem-private/usb', './bindings')
+            port = self.site.usb.listener.server_port
+            script = script.replace('curl -q', f'curl -q --connect-to 127.0.0.1:9443:127.0.0.1:{port}')
+            (root/'client').write_text(script)
+            runner = """
+umask 077
+RES=$1
+node=.
+work=.
+sec=m_1_1
+gateway=127.0.0.1
+net=lo
+action=$2
+devnum=1
+uci() { :; }
+. ./client
+"""
+            def call(action, code=''):
+                return subprocess.run(['busybox','ash','-c',runner,'fixture',str(RES),action,code],
+                                      cwd=tmp, capture_output=True, timeout=15)
+            bad = ('0' if code[0] != '0' else '1') + code[1:]
+            self.assertNotEqual(call('join', bad).returncode, 0)
+            self.assertEqual(self.site.usb.pair.pending[2], 5)
+            result = call('join', code)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {'ok':True})
+            self.assertEqual(call('snapshot').returncode, 0)
+            identity = json.loads((root/'login').read_text())
+            self.assertTrue(self.site.usb.pair.verify(identity['id'], identity['password']))
+            self.assertEqual(self.site.usb.manage('status')['peers'][0]['name'], 'OpenWrt')
+
     def test_auto_discovery_requires_api_advertisement(self):
         local = IPv4Interface("192.0.2.2/24")
         self.site.origin = "http://192.0.2.1"  # HTTP Host of the synthetic gateway.
@@ -142,6 +315,32 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(auto_panel(), ("192.0.2.1", "usb0"))
             self.site.bridge = None
             self.assertIsNone(auto_panel())
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_api_at_is_reserved_and_diagnostic_only(self, _):
+        self.login()
+        self.modem['capabilities'].append('at')
+        self.assertFalse(self.request('status')['modem']['at_supported'])
+        with patch.object(self.adapter.features, 'dispatch', return_value={'text': 'OK'}) as send:
+            self.request('at', {'command': 'AT'}, 400)
+            self.modem.update(reserved_at=True, bus_path='0000000.remoteproc')
+            self.request('at', {'command': 'AT'}, 400)
+            self.modem['bus_path'] = '1-1'
+            self.assertTrue(self.request('status')['modem']['at_supported'])
+            for cmd in ('AT+CFUN=0', 'ATI\rAT', 'ATI;AT', ''):
+                self.request('at', {'command': cmd}, 400)
+            send.assert_not_called()
+            self.assertEqual(self.request('at', {'command': 'AT+CSQ'}), {'reply': 'OK'})
+            send.assert_called_once_with('at.send', {'command': 'AT+CSQ'}, self.modem)
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_api_at_linux_client(self, _):
+        self.modem['capabilities'].append('at')
+        self.modem.update(reserved_at=True, bus_path='1-1')
+        peer = self.linux_peer()
+        port, = peer.modems()[0]['tty']
+        with patch.object(self.adapter.features, 'dispatch', return_value={'text': 'OK'}):
+            self.assertEqual(peer.exec('/usr/share/5gmodem/atcmd.sh', [port, 'AT', '5']), 'OK')
 
     @patch("openstick_api.read_radio", return_value=RADIO)
     def test_linux_peer_radio_traffic_and_disconnect(self, _):
@@ -223,7 +422,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_explicit_access_and_session_lifecycle(self):
         self.request("login", self.credentials, 403)
-        self.assertEqual(self.site.access.state(), "setup")
+        self.assertEqual(self.site.access.state(), "open")
         self.site.access.save("")
         self.request("login", self.credentials, 403)
         self.login()
@@ -258,6 +457,21 @@ class BridgeTest(unittest.TestCase):
         self.modem["statistics_id"] = "mm:other"
         self.request("radio", dict(mode="4g"), 409)
         self.assertFalse(self.bus.calls)
+
+    @patch("openstick_api.read_radio", return_value=RADIO)
+    def test_5g_carrier_overrides_lte_registration_in_status(self, _):
+        self.login()
+        self.modem['mode'] = '4G'
+        self.modem['luci'] = {'mode': '5G NSA | B3 / n78', 'pband': 'B3',
+                              's1band': 'n78', 's1state': 'activated'}
+        self.adapter.snapshots = ([self.modem], monotonic())
+        payload = self.request("status")
+        self.assertEqual(payload["modem"]["technology"], "5G | 4G")
+        self.assertIn("5G NSA", self.linux_peer().snapshot()["mode"])
+        if shutil.which("ucode"):
+            row = subprocess.check_output(["ucode", str(RES / "openstick-api.uc"), "snapshot"],
+                                          input=json.dumps(payload), text=True, timeout=5)
+            self.assertEqual(json.loads(row)["mode"], "5G NSA | B3")
 
     @unittest.skipUnless(shutil.which("ucode"), "requires ucode")
     @patch("openstick_api.read_radio", return_value=RADIO)

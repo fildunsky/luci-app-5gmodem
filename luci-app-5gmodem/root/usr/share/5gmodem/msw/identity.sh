@@ -102,6 +102,10 @@ swap_cleanup() {
 	logger -t 5gmodem "modem swap on $1: $_old -> $_new, dropping stale settings"
 	purge_path_caches "$1"
 	park_profile "$2"
+	case "$2" in
+		*[!A-Za-z0-9_]*) ;;
+		m_*) rm -f "/etc/5gmodem-private/panel/$2.rejected" ;;
+	esac
 	_oif=$(uci -q get "$CFG.$2.network")
 	_oimei=$(uci -q get "$CFG.$2.imei")
 	if [ -n "$_oif" ] && uci -q get "network.$_oif" >/dev/null 2>&1 \
