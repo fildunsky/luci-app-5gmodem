@@ -1618,7 +1618,8 @@ if [ -n "$_AMP" ]; then
 	fi
 	profile_link "$_AMP" "$(printf '%s' "$_AREG" | jsonfilter -e '@.proto' 2>/dev/null)"
 	_band_resolve
-	if [ "$(profile_field "$_band_profile" probe)" = compal ]; then
+	if [ -n "$_found" ] && [ "$(profile_field "$_band_profile" probe)" = compal ] &&
+	   [ "$(profile_field "$_band_profile" family)" != compal ]; then
 		. /usr/share/5gmodem/iscompal.sh
 		if is_compal "$_AMP"; then _band_resolve "" "" compal
 		else _band_resolve "" "" foxconn; fi

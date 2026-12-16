@@ -114,7 +114,7 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
                MODE_NUM={'2G': '0', '3G': '2', '4G': '7', '4G+': '7', '5G': '11', '5G | 4G': '13'}.get(mode, ''),
                MODE={'2G': 'GSM', '3G': 'UMTS', '4G': 'LTE', '4G+': 'LTE-A',
                      '5G': '5G NR', '5G | 4G': '5G NSA'}.get(mode, '-'),
-               FIELDS=' '.join(fields))
+               PROFILE_FAMILY=policy.get('family', ''), FIELDS=' '.join(fields))
     for name in ('MODE_NUM', 'MODE', 'CSQ', 'CSQ_PER', 'COPS_MCC', 'COPS_MNC'):
         value = (context or {}).get(name)
         if value is not None and re.fullmatch(r'[0-9A-Za-z +.-]{1,16}', str(value)):

@@ -7925,3 +7925,9 @@ msgstr "Akses berakhir dalam 10 menit. Buka kembali antarmuka web modem untuk me
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr "Tidak dapat membuka antarmuka web modem. Periksa koneksi USB."
+
+msgid "Unavailable while GPS is on"
+msgstr "Tidak tersedia saat GPS aktif"
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr "Pada beberapa versi firmware Compal, modem berhenti melaporkan daya pancar dan tingkat sinyal tiap antena saat GPS aktif."

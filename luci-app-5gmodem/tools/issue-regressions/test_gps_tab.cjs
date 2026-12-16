@@ -28,9 +28,9 @@ async function main() {
     for (const check of refreshMenu(standalone, { load: unexpected }, { exec: unexpected })) await check();
 
     const prefix = '5gmodem.gps.supported';
-    const storage = new Map();
     let active = '1-1';
     const originalKey = prefix + '.1-1';
+    const storage = new Map([[originalKey, '0']]);
     let hidden, response, pendingResponse;
     const refresh = make(
         { load: () => Promise.resolve(), get: (_config, _section, option) => option === 'active_modem' ? active : '1' },
@@ -44,7 +44,8 @@ async function main() {
         { lsTouch: () => {} },
     );
 
-    response = { code: 0, stdout: '{"supported":1}' };
+    assert.equal(hidden, true);
+    response = { code: 0, stdout: '{"supported":1,"family":"compal","source":"at","modes":"","reboot":0,"outport":""}' };
     await refresh();
     assert.equal(hidden, false);
     assert.equal(storage.get(originalKey), '1');

@@ -138,6 +138,14 @@ class SamsungComposition(unittest.TestCase):
         records = stand.listmodems()
         self.assertEqual(records[0]['tty'], [f'{stand.root}/dev/ttyUSB0'])
 
+    def test_compal_rndis_uses_the_product_on_the_same_usb_port(self):
+        stand = self.stand(vendor='04b7', product='9058')
+        stand.rndis()
+        self.assertEqual(stand.run('android_phone_path 1-1', LIB).returncode, 0)
+        (stand.usb / 'product').write_text('VOS_5G\n')
+        self.assertEqual(stand.run('known_modem_path 1-1', LIB).returncode, 0)
+        self.assertNotEqual(stand.run('android_phone_path 1-1', LIB).returncode, 0)
+
     def test_phone_detection_needs_android_vendor_tethering_and_no_serial_ports(self):
         stand = self.stand()
         stand.samsung()

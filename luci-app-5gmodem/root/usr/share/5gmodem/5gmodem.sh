@@ -1103,10 +1103,12 @@ if [ -n "$_LT4220_QMI" ] && [ -n "$NETUP" ] && proto_in uqmi "$(uci -q get "netw
 	esac
 fi
 
-CSQ=$(echo "$O" | awk -F[,\ ] '/^\+CSQ/ {print $2; exit}')
-
-[ "x$CSQ" == "x" ] && CSQ=-1
-if [ $CSQ -ge 0 -a $CSQ -le 31 ]; then
+CSQ=$(printf '%s\n' "$O" | awk -F, '/^[[:space:]]*\+CSQ:/ {
+	sub(/^[[:space:]]*\+CSQ:[[:space:]]*/, "", $1)
+	sub(/[[:space:]]+$/, "", $1)
+	if ($1 ~ /^[0-9]+$/ && $1 + 0 <= 31) { print $1 + 0; exit }
+}')
+if [ -n "$CSQ" ]; then
 	CSQ_PER=$(($CSQ * 100/31))
 else
 	CSQ=""
@@ -1578,7 +1580,7 @@ _sanv S1SINR S2SINR S3SINR S4SINR
 _sanv S1RSSI S2RSSI S3RSSI S4RSSI RI
 _sanv PMIMO PMOD S1MIMO S1MOD S2MIMO S2MOD
 _sanv S3MIMO S3MOD S4MIMO S4MOD BANDWIDTH ENBID ULCC
-_sanv PATHLOSS TXPOWER UECAT CQI VOLTE RSCP
+_sanv PATHLOSS TXPOWER TX_IDLE GPS_RADIO_LIMIT UECAT CQI VOLTE RSCP
 _sanv MAXDL MAXUL AMBRDL AMBRUL QCI
 _sanv ECIO RSRP RSRQ RSSI SINR _SN_CONNST
 _sanv _SN_ALIAS _SN_CPORT BS_DIST TEMPS BATTERY BATTERY_CHG
@@ -1707,6 +1709,8 @@ $_SN_SIMWAIT,
 "pathloss":"${_J_PATHLOSS}",
 "bs_distance":"${_J_BS_DIST}",
 "txpower":"${_J_TXPOWER}",
+"tx_idle":"${_J_TX_IDLE}",
+"gps_radio_limit":"${_J_GPS_RADIO_LIMIT}",
 "uecat":"${_J_UECAT}",
 "maxdl":"${_J_MAXDL}",
 "maxul":"${_J_MAXUL}",
@@ -1827,10 +1831,9 @@ elif [ -z "$_LT4220_MM_QMI" ] && [ -e /usr/bin/sms_tool ]; then
 	if [ -z "$_LT4220_MBIM" ] && [ -n "$VIDPID" ]; then
 		profile_link "$_POLL_AM" "$_pf_proto"
 		profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER"
-		if [ "$_metrics_probe" = compal ] && [ -n "$_POLL_AM" ]; then
+		if [ "$_metrics_probe" = compal ] && [ -z "$PROFILE_FAMILY" ] && [ -n "$_POLL_AM" ]; then
 			. "$RES/iscompal.sh"
 			if is_compal "$_POLL_AM" "$("$RES/modemswitch.sh" wdm "$_POLL_AM" 2>/dev/null)" "$DEVICE"; then
-				_IS_COMPAL=1
 				profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER" "" compal
 			else
 				profile_metrics "$VIDPID" "$MODEL" "$FW" "$PROFILE_PROTO" "$PROFILE_OWNER" "" foxconn
@@ -2308,8 +2311,8 @@ _qmi_fill() {
 	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ] && [ -z "$MAXDL" ] && [ -s "$_QS_P.rate" ]; then
 		read -r MAXDL MAXUL < "$_QS_P.rate"
 	fi
-	[ -z "$ANTPORTS" ] && [ -s "$_QS_P.ant" ] && ANTPORTS=$(cat "$_QS_P.ant")
-	[ -z "$RXDIV" ] && [ -s "$_QS_P.rxd" ] && RXDIV=$(cat "$_QS_P.rxd")
+	{ [ -z "$ANTPORTS" ] || [ "$_CP_AT_ANT" = 1 ]; } && [ -s "$_QS_P.ant" ] && ANTPORTS=$(cat "$_QS_P.ant")
+	{ [ -z "$RXDIV" ] || [ "$_CP_AT_ANT" = 1 ]; } && [ -s "$_QS_P.rxd" ] && RXDIV=$(cat "$_QS_P.rxd")
 	if [ -s "$_QS_P.ca" ]; then
 		_qs_ca=$(cat "$_QS_P.ca")
 		case "$_qs_ca" in
@@ -2400,7 +2403,7 @@ _qmi_fill() {
 		esac
 	fi
 	case "$BANDWIDTH" in ''|-) [ -s "$_QS_P.bw" ] && BANDWIDTH=$(cat "$_QS_P.bw") ;; esac
-	case "$TXPOWER"  in ''|-) [ -s "$_QS_P.tx" ] && TXPOWER=$(cat "$_QS_P.tx") ;; esac
+	case "$TXPOWER"  in ''|-) [ "$TX_IDLE" != 1 ] && [ -s "$_QS_P.tx" ] && TXPOWER=$(cat "$_QS_P.tx") ;; esac
 	[ -s "$_QS_P.dist" ] && BS_DIST=$(cat "$_QS_P.dist")
 	case "$MODE" in
 		UMTS*|WCDMA*|HSDPA*|HSUPA*|HSPA*|3G*)

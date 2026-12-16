@@ -7925,3 +7925,9 @@ msgstr "Quyền truy cập hết hạn sau 10 phút. Mở lại giao diện web 
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr "Không thể mở giao diện web của modem. Hãy kiểm tra kết nối USB."
+
+msgid "Unavailable while GPS is on"
+msgstr "Không khả dụng khi bật GPS"
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr "Với một số phiên bản firmware Compal, modem ngừng báo công suất phát và mức tín hiệu của từng ăng-ten khi bật GPS."

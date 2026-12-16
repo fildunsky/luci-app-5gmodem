@@ -29,6 +29,7 @@ read-only query, see below) and caches the answer in
 
 | Family | Probe / state | On / off | Start mode | Position |
 |---|---|---|---|---|
+| Compal RXM-G1 | `AT+BSVINFO?`, then session state from `AT+BGPS?` | `AT+BGPS=1` / `AT+BGPS=0` | — | `AT+BGPS?` returns decimal degrees, altitude above mean sea level and heading when available |
 | Quectel (`2c7c`) | `AT+QGPS?` → `+QGPS: 0/1` | `AT+QGPS=1` / `AT+QGPSEND` | `AT+QGPSDEL=0/2/1` (cold/warm/hot) with the receiver off, then `AT+QGPS=1` | `AT+QGPSLOC=2`: `utc,lat,lon,hdop,alt,fix,cog,spkm,spkn,date,nsat`, degrees with sign; `+CME ERROR: 516` = no fix yet |
 | SIMCom (`1e0e`) | `AT+CGPS?` → `+CGPS: 0/1,mode` | `AT+CGPS=1,1` / `AT+CGPS=0` | `AT+CGPSCOLD` / `AT+CGPSHOT`; both need the receiver stopped and start it themselves. There is no warm start | `AT+CGPSINFO`: `ddmm.mmmmmm,N,dddmm.mmmmmm,E,ddmmyy,hhmmss.s,alt,speed(knots),course` |
 | Telit (`1bc7`) | `AT$GPSP?` → `$GPSP: 0/1` | `AT$GPSP=1/0` | `AT$GPSR=1/2/3` (cold/warm/hot) with the receiver off, then `AT$GPSP=1` | `AT$GPSACP`: same fields as Quectel, coordinates as `ddmm.mmmmN` |
@@ -264,7 +265,6 @@ Foxconn, Fibocom and Sierra give the position only as NMEA on a separate tty. `_
 the modem's ttys from `listmodems.sh`, skips the AT port and the SMS/USSD ports, and reads each one
 for 2 s. The first one that sends `$G?xxx,` sentences is cached in `/tmp/5gmodem/gnss_port_<modem>`. PCIe modems (T99W175, T99W373 over MHI) give NMEA on `/dev/wwanXnmeaY`; `listmodems.sh` does not list it, so those nodes are tried after the ttys. They are not ttys, so `stty` is skipped for them.
 
-The Qualcomm generic ids `05c6:90d5`, `90d6` and `9025` are shared with the Compal RXM-G1. They are probed as Foxconn: a Compal answers nothing to `AT+GPS?`, so it stays unsupported, and an empty answer is not cached.
 Before reading, the port is put into `stty raw -echo`: with the default line discipline the tty
 echoes what it receives back into the modem. Without `stty` (it is a dependency of both packages)
 the NMEA path is skipped.
@@ -425,9 +425,33 @@ are kept in the searching state with no coordinates. A modem can report a
 cellular estimate with uncertainty spanning thousands of kilometres and invalid
 GNSS time; the presence of coordinate fields alone does not establish a fix.
 
-Compal devices sharing Qualcomm USB IDs with Foxconn are identified through their
-USB product descriptor. Their GNSS support is discovered through ModemManager or
-the QMI LOC service. Foxconn-specific AT GPS controls are not selected for them.
+### Compal RXM-G1
+
+The [shared catalog](../modems/qualcomm-sdx55.md#telling-compal-apart-from-t99w175)
+uses the USB product and manufacturer. If those are generic, GNSS discovery
+checks the managed module identity or reads `AT+CGMM` and, when needed,
+`AT+CGMR` on this device's own port. The cached result tracks the USB device
+number, port and owner so replacing a module at the same path triggers a new
+probe. The factory `05c6:9063` composition can operate without a serial port.
+
+With direct MBIM, the network interface owns the control channel. The USB
+interface labelled GPS can have only an interrupt endpoint and no serial port.
+The DUN port supports native GNSS queries on compatible firmware. ModemManager
+location still takes priority when available. Without a positive AT probe the
+existing QMI LOC discovery and channel ownership checks still apply.
+
+`AT+BSVINFO?` returns `Position fix is ongong:0` even before the first session,
+when `AT+BGPS?` can return just `OK`. The flag can remain at 1 after a stop.
+Use the session report from `AT+BGPS?` when present. A stopped session reports
+`Status is unknown` and clears the position. Ignore provisional coordinates
+during `In Progress`. Start and stop have been tested on hardware. Successful
+fix parsing has only been tested with simulated replies.
+
+During a hardware check on `05c6:90d5`, `AT+BINFO` returned only `OK` while
+the receiver was searching. Stopping GPS restored per-chain readings and
+transmit power under load. Restarting GPS reproduced the empty response.
+The Network page continues to show RSSI and CSQ when available. The GPS page
+explains this firmware limitation for the native AT receiver.
 
 ### Optional external map layers
 

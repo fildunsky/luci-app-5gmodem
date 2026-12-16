@@ -72,7 +72,11 @@ BEGIN {
     ctx["owner"] = ENVIRON["CAT_OWNER"]
     ctx["product"] = ENVIRON["CAT_PRODUCT"]
     ctx["family"] = ENVIRON["CAT_FAMILY"]
-    if (!ctx["family"] && (model " " product) ~ /SG500M2|RXMG1|VOS5G|TRICASCADE|COMPAL/) ctx["family"] = "compal"
+    # A generic Qualcomm product is common in the debug and RNDIS compositions.
+    # An explicit family or a known different module takes precedence.
+    if (!ctx["family"] && (model " " product) !~ /T99W175|MV31|DW5930/ &&
+        ((model " " product) ~ /SG500M2|RXMG1|VOS5G|TRICASCADE/ ||
+         firmware ~ /^(RXMG1|SG500M2)/)) ctx["family"] = "compal"
     want = ENVIRON["CAT_FIELD"]
 }
 !NF || /^#/ { next }

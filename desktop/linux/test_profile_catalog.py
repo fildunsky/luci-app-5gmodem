@@ -69,7 +69,7 @@ fi
 class Catalog(unittest.TestCase):
     def test_all_handlers_registered_and_every_reference_exists(self):
         names = set('''metrics bands variants base_variant gps mm_gsv mm_wwan_nas web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
-            esim_reset prefer probe recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
+            esim_reset prefer probe family recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
             usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports tether web_login web_account
             PROFILE_USB_CONFIG_COUNT PROFILE_USB_BOOT_CONFIG PROFILE_USB_MBIM_CONFIG PROFILE_QMI_AT_CONFIG
             PROFILE_USB_QMI_IFACE PROFILE_USB_AT_IFACE PROFILE_USB_SERIAL PROFILE_USB_ECM_IFACE
@@ -137,9 +137,29 @@ class Catalog(unittest.TestCase):
 
     def test_compal_gnss_policy_in_factory_and_shared_configurations(self):
         self.assertEqual(resolve('usb/05c69063')['gps'], 'compal')
-        for key in ('usb/05c690d5', 'usb/05c690d6', 'usb/05c69025'):
+        for key in ('usb/05c690d5', 'usb/05c690d6', 'usb/05c69025', 'usb/1e2d00b7'):
             self.assertEqual(resolve(key, product='RXM-G1')['gps'], 'compal')
             self.assertEqual(resolve(key, family='foxconn')['gps'], 'foxconn')
+            self.assertEqual(resolve(key, 'T99W175', product='Compal')['gps'], 'foxconn')
+            for identity in (dict(model='SG500M2-X'), dict(product='Tri Cascade'),
+                             dict(revision='+CGMR: RXM-G1.0'), dict(product='VOS_5G')):
+                for proto, owner in (('qmi', 'mm'), ('mbim', 'direct'), ('rndis', 'direct')):
+                    row = resolve(key, proto=proto, owner=owner, **identity)
+                    self.assertEqual((row['family'], row['gps'], row['metrics']),
+                                     ('compal', 'compal', 'usb/05c690d6'))
+                    self.assertEqual(row.get('band_access') == 'read', owner == 'direct')
+
+    def test_compal_extra_compositions_require_positive_identity(self):
+        for key in ('usb/05c69058', 'usb/04b79058', 'usb/05c69091', 'usb/05c6901f', 'usb/05c6905b'):
+            plain = resolve(key, product='Qualcomm HS-USB')
+            for prop in ('family', 'gps', 'metrics', 'bands'):
+                self.assertNotIn(prop, plain)
+            row = resolve(key, 'RXMG1')
+            self.assertEqual(row.pop('family'), 'compal')
+            self.assertEqual(row.pop('gps'), 'compal')
+            self.assertEqual(row.pop('metrics'), 'usb/05c690d6')
+            self.assertEqual(row, plain)
+        self.assertEqual(resolve('usb/05c69091')['adb'], '1')
 
     def test_direct_service_enforces_access_before_radio_commands(self):
         dev = SimpleNamespace(profile='usb/0489e0b4', protocol='qmi', id='test',

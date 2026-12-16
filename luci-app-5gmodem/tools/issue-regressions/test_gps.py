@@ -313,7 +313,8 @@ class Parsers(unittest.TestCase):
 
 class StatusWithStubs(unittest.TestCase):
     # gps.sh against a fake modem: lib.sh, uci and listmodems.sh are replaced
-    def run_gps(self, vidpid, answers, *args, uci='', sysfs=None, cache=None, busy=False):
+    def run_gps(self, vidpid, answers, *args, uci='', sysfs=None, cache=None, busy=False,
+                tty_path='1-1', second_call=None):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             (t / 'res').mkdir()
@@ -332,6 +333,7 @@ class StatusWithStubs(unittest.TestCase):
                             else f"\t\t'{c}') printf '%s\\n' '{a}' 'OK' ;;\n" for c, a in answers.items())
             (t / 'res/lib.sh').write_text(
                 'secname() { echo m_1_1; }\nis_devpath() { return 0; }\n'
+                f'tty_usbpath() {{ echo {tty_path}; }}\n'
                 'at_query() {\n\techo "$2" >> "$GPS_TMP/sent"\n\tcase "$2" in\n' + cases +
                 "\t\t*) echo ERROR ;;\n\tesac\n}\n")
             (t / 'res/listmodems.sh').write_text('#!/bin/sh\necho \'[{"path":"1-1","tty":[]}]\'\n')
@@ -346,6 +348,9 @@ class StatusWithStubs(unittest.TestCase):
             (t / 'bin/ubus').chmod(0o755)
             env = dict(stub_bin(t), GPS_RES=str(t / 'res'), GPS_TMP=str(t / 'tmp'), GPS_SYS=str(t / 'sys'))
             r = shell(f'sh {GPS} ' + ' '.join(args), env=env)
+            if second_call:
+                second_call(t / 'sys')
+                r = shell(f'sh {GPS} ' + ' '.join(args), env=env)
             sent = (t / 'tmp/sent').read_text().split('\n') if (t / 'tmp/sent').exists() else []
             return r, [s for s in sent if s]
 
@@ -392,17 +397,88 @@ class StatusWithStubs(unittest.TestCase):
         self.assertTrue(json.loads(r.stdout)['pending'])
 
     def test_devices_with_no_gnss_query_or_qmi_node_are_unsupported(self):
-        def compal(root):
+        r, sent = self.run_gps('19d2:1485', {}, 'caps')
+        j = json.loads(r.stdout)
+        self.assertEqual((j['family'], j['supported'], sent), ('', 0, []))
+        self.assertNotIn('pending', j)
+
+    @staticmethod
+    def compal(root):
+        dev = root / 'bus/usb/devices/1-1'
+        dev.mkdir(parents=True)
+        (dev / 'product').write_text('VOS_5G\n')
+
+    def test_compal_direct_mbim_and_foxconn_share_usb_id(self):
+        probe = 'AT+BSVINFO?'
+        for value in ('Position fix is ongong:0', 'Position fix is ongoing: 1'):
+            r, sent = self.run_gps('05c6:90d5', {probe: value}, 'caps', sysfs=self.compal)
+            j = json.loads(r.stdout)
+            self.assertEqual((j['family'], j['supported'], j['source'], sent),
+                             ('compal', 1, 'at', [probe]))
+        for answer, pending in (('ERROR', False), ('OK', True)):
+            r, sent = self.run_gps('05c6:90d5', {probe: (answer,)}, 'caps', sysfs=self.compal)
+            j = json.loads(r.stdout)
+            self.assertEqual((j['supported'], bool(j.get('pending')), sent), (0, pending, [probe]))
+        r, sent = self.run_gps('05c6:90d5', {'AT+CGMM': 'T99W175', 'AT+GPS?': 'GPS is Enable'}, 'caps')
+        self.assertEqual((json.loads(r.stdout)['family'], sent), ('foxconn', ['AT+CGMM', 'AT+GPS?']))
+
+    def test_compal_generic_usb_names_require_module_identity_once_per_attachment(self):
+        for vp in ('05c6:90d5', '05c6:90d6', '1e2d:00b7', '05c6:9025', '05c6:9058',
+                   '04b7:9058', '05c6:9091', '05c6:901f'):
+            with self.subTest(vp=vp):
+                ans = {'AT+CGMM': 'SG500M2-X', 'AT+BSVINFO?': 'Position fix is ongoing: 0'}
+                r, sent = self.run_gps(vp, ans, 'caps', second_call=lambda root: None)
+                j = json.loads(r.stdout)
+                self.assertEqual((j['family'], j['source'], j['supported']), ('compal', 'at', 1))
+                self.assertEqual(sent, ['AT+CGMM', 'AT+BSVINFO?'])
+
+    def test_compal_revision_and_replacement_by_foxconn_with_same_usb_id(self):
+        ans = {'AT+CGMM': 'Qualcomm HS-USB', 'AT+CGMR': 'AT+CGMR\n+CGMR: SG500M2-X.1',
+               'AT+BSVINFO?': 'Position fix is ongoing: 0'}
+        r, sent = self.run_gps('05c6:9025', ans, 'caps')
+        self.assertEqual(json.loads(r.stdout)['family'], 'compal')
+        self.assertEqual(sent, ['AT+CGMM', 'AT+CGMR', 'AT+BSVINFO?'])
+
+        def replace(root):
             dev = root / 'bus/usb/devices/1-1'
             dev.mkdir(parents=True)
-            (dev / 'product').write_text('RXMG1\n')
+            (dev / 'devnum').write_text('2\n')
+            lib = root.parent / 'res/lib.sh'
+            lib.write_text(lib.read_text().replace('SG500M2-X.1', 'T99W175'))
 
-        for sysfs, family in ((None, ''), (compal, 'compal')):
-            with self.subTest(family=family):
-                r, sent = self.run_gps('19d2:1485', {}, 'caps', sysfs=sysfs)
-                j = json.loads(r.stdout)
-                self.assertEqual((j['family'], j['supported'], sent), (family, 0, []))
-                self.assertNotIn('pending', j)
+        ans['AT+GPS?'] = 'GPS is Disable'
+        r, sent = self.run_gps('05c6:9025', ans, 'caps', second_call=replace)
+        self.assertEqual(json.loads(r.stdout)['family'], 'foxconn')
+        self.assertEqual(sent[-3:], ['AT+CGMM', 'AT+CGMR', 'AT+GPS?'])
+
+    def test_compal_never_borrows_a_sibling_port_or_a_managed_port(self):
+        managed = '\t*m_1_1.network) echo wwan ;;\n\t*network.wwan.proto) echo modemmanager ;;\n'
+        for vp, kw in (('05c6:9063', dict(tty_path='1-2')), ('05c6:9025', dict(uci=managed))):
+            r, sent = self.run_gps(vp, {}, 'caps', **kw)
+            self.assertEqual(json.loads(r.stdout)['supported'], 0)
+            self.assertEqual(sent, [])
+
+    def test_compal_start_and_stop_use_native_commands(self):
+        for action, value in (('on', 1), ('off', 0)):
+            write = f'AT+BGPS={value}'
+            r, sent = self.run_gps('05c6:90d5', {'AT+BSVINFO?': 'Position fix is ongong:0',
+                                                 write: ''}, action, sysfs=self.compal)
+            self.assertEqual((json.loads(r.stdout)['ok'], sent), (1, ['AT+BSVINFO?', write]))
+
+    def test_compal_session_wins_over_stale_ongoing_flag(self):
+        point = '\nLatitude:1.250000,Longitude:-2.500000\nAltitudeWrtMeanSeaLevel:12.0 meters\nHeading:Unknown'
+        for flag, reply, state, fix in (
+                (0, '', 'off', 0),
+                (1, '[Session] In Progress' + point, 'on', 0),
+                (1, '[Session] Status is unknown' + point, 'off', 0),
+                (1, '[Session] Success' + point, 'on', 3),
+                (1, '[Session] Success\nLatitude:91,Longitude:2', 'on', 0)):
+            r, _ = self.run_gps('05c6:90d5', {'AT+BSVINFO?': f'Position fix is ongong:{flag}',
+                                              'AT+BGPS?': reply}, 'status', sysfs=self.compal)
+            j = json.loads(r.stdout)
+            self.assertEqual((j['state'], j['source'], j['fix'] or 0), (state, 'at', fix))
+            self.assertEqual((j['lat'], j['lon'], j['alt'], j['course']),
+                             (1.25, -2.5, 12, None) if fix else (None,) * 4)
 
     def test_old_gnss_cache_entries_are_handled(self):
         cmd = 'AT$GPSP?'
@@ -458,6 +534,10 @@ qmicli_p() {
             q = (t / 'tmp/q').read_text()
             self.assertIn('--client-cid=5 --client-no-release-cid --loc-get-position-report', q)
             self.assertIn('--client-cid=5 --loc-stop', q)          # released together with the session
+            uci = t / 'bin/uci'
+            uci.write_text(uci.read_text().replace('19d2:1485', '05c6:9063'))
+            j = run('caps')
+            self.assertEqual((j['family'], j['source'], j['supported']), ('compal', 'qmi', 1))
 
     def test_quectel_position(self):
         r, sent = self.run_gps('2c7c:0800', {
@@ -596,6 +676,7 @@ case "$*" in
 	*--location-enable-gps-nmea*) touch "$T/on"; echo 'successfully setup location gathering' ;;
 	*--location-disable-gps-nmea*) rm -f "$T/on"; echo 'successfully setup location gathering' ;;
 	*--location-get*) cat "$T/get" ;;
+	*"-K"*) echo 'modem.generic.model : SG500M2-X' ;;
 esac
 ''')
             (t / 'bin/mmcli').chmod(0o755)
@@ -628,6 +709,13 @@ esac
                       '-m 3 --location-set-gps-refresh-rate=2', '-m 3 -J --location-get',
                       '-m 4 --location-enable-gps-nmea', '-m 4 --location-disable-gps-nmea --location-disable-gps-raw'):
                 self.assertIn(a, mm)
+            uci = t / 'bin/uci'
+            uci.write_text(uci.read_text().replace('2c7c:0800', '05c6:9063'))
+            j = run('caps')
+            self.assertEqual((j['family'], j['source'], j['supported']), ('compal', 'mm', 1))
+            uci.write_text(uci.read_text().replace('05c6:9063', '05c6:9025'))
+            j = run('caps')
+            self.assertEqual((j['family'], j['source'], j['supported']), ('compal', 'mm', 1))
             self.assertFalse((t / 'tmp/sent').exists())                    # no AT on a port MM holds
 
     def test_mm_parse_keeps_inview_without_fix(self):

@@ -2321,3 +2321,9 @@ msgstr ""
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr ""
+
+msgid "Unavailable while GPS is on"
+msgstr ""
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr ""

@@ -452,7 +452,7 @@ usb_web_link() {
 }
 
 known_modem_path() {
-	local _catalog_dir=/usr/share/5gmodem/modem
+	local _catalog_dir=/usr/share/5gmodem/modem _km_product
 	_km_d="/sys/bus/usb/devices/$1"
 	[ -n "$1" ] && [ -f "$_km_d/idVendor" ] || return 1
 	read -r _km_v < "$_km_d/idVendor"
@@ -462,7 +462,12 @@ known_modem_path() {
 	case "$_km_v" in
 		1e0e|2c7c|2cb7|1508|1bc7|1199|0f3d|413c|03f0|0489|105b|8087|1e2d|2dee|216f|2cd2|1286|1690|2020|33f8|1410|0af0|1c9e) return 0 ;;
 	esac
-	[ -n "$(profile_get "usb/$_km_v$_km_p" metrics)" ] && return 0
+	# RNDIS compositions can share a vendor with Android phones. Only
+	# classify a conditional profile when this USB device matches it.
+	[ -r "$_catalog_dir/catalog.sh" ] || return 1
+	command -v profile_get >/dev/null 2>&1 || . "$_catalog_dir/catalog.sh"
+	_km_product=$(cat "$_km_d/product" "$_km_d/manufacturer" 2>/dev/null)
+	[ -n "$(profile_get "usb/$_km_v$_km_p" metrics "" "" "" "$_km_product")" ] && return 0
 	usb_web_path "$1" && [ "$USB_WEB_EXACT" = 1 ]
 }
 

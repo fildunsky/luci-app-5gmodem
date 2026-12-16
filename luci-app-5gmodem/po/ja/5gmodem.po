@@ -7925,3 +7925,9 @@ msgstr "10 分後にアクセスが終了します。続けるにはモデムの
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr "モデムの Web 画面を開けません。USB 接続を確認してください。"
+
+msgid "Unavailable while GPS is on"
+msgstr "GPS 使用中は取得できません"
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr "Compal の一部のファームウェアでは、GPS をオンにすると送信電力とアンテナごとの信号レベルを取得できなくなります。"

@@ -514,6 +514,8 @@ return view.extend({
 			E('div', { 'class': 'tg-gps-rxnote', 'style': 'margin-top:6px' }, _('A cold start takes several minutes under open sky.'))
 		]);
 		rx.restart = E('button', { 'class': 'cbi-button', 'style': 'display:none' }, _('Restart the search'));
+		rx.radioNote = E('div', { 'class': 'tg-gps-rxnote', 'style': 'display:none' },
+			_('Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on.'));
 		rx.rebootNote = E('div', { 'class': 'tg-gps-rxnote', 'style': 'display:none' },
 			_('On this modem the GNSS setting is stored in the modem and applied by its restart: the connection drops for about a minute.'));
 		// Telit: the connector the receiver listens on (gps.sh antport); hidden for other modems
@@ -554,7 +556,8 @@ return view.extend({
 				rx.modes,
 				rx.ant,
 				E('div', { 'class': 'tg-gps-rxact' }, [ rx.restart ]),
-				rx.rebootNote
+				rx.rebootNote,
+				rx.radioNote
 			])
 		], !isPhone);
 		rx.note = E('div', { 'class': 'tg-gps-rxnote' }, '');
@@ -940,6 +943,7 @@ return view.extend({
 			rx.modes.style.display = showModes ? '' : 'none';
 			rx.restart.style.display = showModes ? '' : 'none';
 			rx.rebootNote.style.display = (managed && +j.reboot === 1) ? '' : 'none';
+			rx.radioNote.style.display = (src === 'at' && j.family === 'compal' && running) ? '' : 'none';
 		}
 
 		function tick() {

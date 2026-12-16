@@ -30,6 +30,7 @@ uci() { return 1; }
 emit() { printf '%s\0%s\0' "$1" "$2" >&5; }
 DEVICE=/dev/null
 _DEVICE=$DEVICE
+PROFILE_AT_TRANSPORT=1
 _PORT_OK=1
 REG=1
 REGOK=1

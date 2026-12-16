@@ -47,22 +47,31 @@ usb/0489e0b5	-	metrics=usb/0489e0b5 bands=0489e0b5 mm_at=dedicated prefer=modemm
 usb/0489e0b5	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/0489e0ee	-	metrics=usb/0489e0ee bands=0489e0ee
 usb/0489e0f0	-	metrics=usb/0489e0f0 bands=0489e0f0 slots=qmi esim_reset=1 esim=1
+usb/04b79058	-	probe=compal
+usb/04b79058	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c66000	-	metrics=usb/05c66000
+usb/05c6901f	-	probe=compal
+usb/05c6901f	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c69025	-	generic_label=T99W175 metrics=usb/05c69025 bands=05c69025 gps=foxconn slots=qmi esim_reset=1 prefer=modemmanager probe=compal esim=1 driver=option1 data=4 adb=1 coldplug=bind
-usb/05c69025	family=compal	metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli
+usb/05c69025	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli
 usb/05c69025	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c69025	family=compal,owner=direct	band_access=read
-usb/05c69063	-	metrics=usb/05c69063 bands=05c69063 gps=compal band_via=mmcli PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=1 PROFILE_USB_MBIM_CONFIG=3
+usb/05c69058	-	probe=compal
+usb/05c69058	family=compal	family=compal metrics=usb/05c690d6 gps=compal
+usb/05c6905b	-	probe=compal
+usb/05c6905b	family=compal	family=compal metrics=usb/05c690d6 gps=compal
+usb/05c69063	-	family=compal metrics=usb/05c69063 bands=05c69063 gps=compal band_via=mmcli PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=1 PROFILE_USB_MBIM_CONFIG=3
 usb/05c69063	owner=direct	band_access=read
-usb/05c69091	-	data=2 driver=option1 newid=ff adb=1 coldplug=bind
+usb/05c69091	-	data=2 driver=option1 newid=ff adb=1 coldplug=bind probe=compal
+usb/05c69091	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c690b4	-	metrics=usb/05c690b4 bands=05c690b4 web=rndis,at driver=option1 newid=ff adb=1 coldplug=bind
 usb/05c690d5	-	generic_label=T99W175 metrics=usb/05c690d5 bands=05c690d5 gps=foxconn slots=qmi esim_reset=1 prefer=foxconn probe=compal esim=1 adb=1 coldplug=bind repair=modemmanager
 usb/05c690d5	proto=mbim|mbimp	mm_only=1 recovery_probe=compal
-usb/05c690d5	family=compal	metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
+usb/05c690d5	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
 usb/05c690d5	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d5	family=compal,owner=direct	band_access=read
-usb/05c690d6	-	metrics=usb/05c690d6 bands=05c690d6 gps=foxconn slots=ceiswitchsim band_via=mmcli coldplug=bind
-usb/05c690d6	family=compal	gps=compal
+usb/05c690d6	-	metrics=usb/05c690d6 bands=05c690d6 gps=foxconn slots=ceiswitchsim band_via=mmcli coldplug=bind probe=compal
+usb/05c690d6	family=compal	family=compal gps=compal
 usb/05c690d6	proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d6	owner=direct	band_access=read
 usb/05c69215	-	metrics=usb/05c69215 bands=05c69215
@@ -178,7 +187,7 @@ usb/1e0e9019	-	metrics=usb/1e0e9019 bands=1e0e9019
 usb/1e0e901e	-	metrics=usb/1e0e901e bands=1e0e901e
 usb/1e2d00b3	-	metrics=usb/1e2d00b3 bands=1e2d00b3 slots=qmi esim_reset=1 esim=1
 usb/1e2d00b7	-	generic_label=T99W175 metrics=usb/1e2d00b7 bands=1e2d00b7 slots=qmi esim_reset=1 probe=compal esim=1
-usb/1e2d00b7	family=compal	metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
+usb/1e2d00b7	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
 usb/1e2d00b7	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/1e2d00b7	family=compal,owner=direct	band_access=read
 usb/1e2d00b8	-	generic_label=T99W175 metrics=usb/1e2d00b8 bands=1e2d00b8 slots=qmi esim_reset=1 esim=1

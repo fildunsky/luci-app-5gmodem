@@ -20,9 +20,10 @@ For the SDX62 sibling (T99W373 / MV32-W) see [foxconn-dell.md](foxconn-dell.md).
 
 ## Telling Compal apart from T99W175
 
-- 05c6:90d5, 05c6:9025 and 1e2d:00b7 are each used by both vendors, and the two firmwares are incompatible. A Compal answers neither `^TEMP?` nor `^DEBUG?` (the reply is empty), so its metrics and bands have to come over QMI.
-- Every profile calls the shared helper `iscompal.sh: is_compal` before anything else. If it matches, the profile sets `_IS_COMPAL=1`, sources `05c690d6` and returns. An older profile-local check read debugfs only, and it silently failed on builds where debugfs was not mounted.
-- On 05c6:9025 the USB descriptor is a generic Qualcomm "HSUSB Device", with no `VOS_5G` or `Tri Cascade` strings. So the helper also checks the model name (`SG500M2-X`) via QMI, MM or AT.
+- The shared catalog checks model, product and revision. Both platforms pass the resolved family to the metrics handler. This matters when a second identity query fails or when the AT port is reserved.
+- On `05c6:90d5`, `05c6:90d6`, `05c6:9025` and `1e2d:00b7`, the Compal branch uses `05c690d6`. The usual Foxconn commands such as `^TEMP?` and `^DEBUG?` are incompatible with Compal firmware.
+- On `05c6:9025` the descriptor may say only “Qualcomm HSUSB Device”. OpenWrt can use `is_compal` to check the model via QMI, ModemManager or AT on the same USB path. The GPS probe checks the identity through the current owner.
+- Additional reported compositions include RNDIS (`04b7:9058`, `05c6:9058`), Qualcomm debug modes (`05c6:9091`, `05c6:901f`) and MBIM (`05c6:905b`). The catalog enables the same measurement and GNSS handlers only on a positive Compal match. These entries do not select a dialer, force a serial driver binding or change the USB configuration. A device without a usable AT port needs a supported management service.
 - Inside `05c690d6`, MM detection matches both `RXMG1` (firmware string) and `SG500M2-X` (model). The 1e2d:00b7 prototype reports an empty revision (`--`), so matching on `RXMG1` alone left `_MM_OK=0`, and TAC/CID/IMEI/model were never read through mmcli.
 - `_qualcomm_sdx55_extras` has its own independent guard (`[ -n "$_IS_COMPAL" ] && return 0`), so Compal output is never parsed as `^DEBUG?`.
 - 05c6:9063 had a band profile but no metric profile. The snapshot only sources `"$RES/modem/$VIDPID"` and has no fallback to a similar profile, so the vendor block never ran. The file now delegates to `05c690d6`. The AT fallbacks inside it simply return empty when there is no AT port.
@@ -141,7 +142,7 @@ When MM is not running (umbim/uqmi mode), `qmicli` is used only if `qmi_channel_
 - Source: `qmicli --nas-get-lte-cphy-ca-info`, which gives PCI, EARFCN, bandwidth and state per carrier.
 - **Only activated SCCs count as aggregation.** QMI also lists configured-but-deactivated carriers. On a single B3 the modem listed three SCCs (B40/B7/B1), all deactivated, and the card showed "4G+ | B3 / B40 / B7 / B1". Carriers with `State: deactivated` go into the per-carrier table with `S<n>STATE=deactivated` but stay out of the header. Firmwares that omit `State` altogether are treated as active.
 - Band string formats: the table gets `B40 @20 MHz` (the front end splits on ` @` in `mutil.caSplitBand`). The header gets the width inside the frequency brackets, `B40 (2300 MHz @20)`, because the card renders bracket contents small and grey.
-- There are no per-SCC signal levels in any command (QMI gives RSRP/RSRQ/SNR for the serving cell only), so those stay empty.
+- QMI signal information covers the serving cell. Firmware with `AT+LCAINFO` may also report RSRP per SCC.
 
 ### 5G and the technology label
 
@@ -158,11 +159,14 @@ When MM is not running (umbim/uqmi mode), `qmicli` is used only if `qmi_channel_
 
 ### Extra AT metrics (AT port present)
 
-When the poll has a tty AT port (90d6, not 9063), the profile reads `AT+BINFO`:
+With an AT port on a Compal device, the profile reads `AT+BINFO` and supplements missing LTE measurements.
 
 - `downlink modulation num_layer` → `pmimo` (rank); layer 0 modulation → `pmod`. Both only while `num_layer > 0`: idle layers read `BPSK` or empty.
 - `PCC CQI` first codeword → `cqi` (0 skipped).
-- Without qmicli only: `tx_pwr` → TX power; `RXn rsrp` / `RXn power` → antenna ports (`-256` = idle chain, skipped), live chain count → `rxdiv`; `AT+LCAINFO` `SCC n Band:b RSRP:x dbm` → `SnRSRP` when the band matches `SnBAND`. With qmicli the QMI values win (they carry RSRQ per port).
+- When LTE RSSI is missing, the fifth field of the five-value `AT$QCSQ` reply supplies dBm. The first field of `AT+CESQ` is GSM RXLEV and commonly reads 99 on LTE. The usual CSQ calculation from RSSI applies only if the modem omitted a valid CSQ.
+- `tx_pwr` gives current TX power in dBm. When the TX section is invalid and LTE RRC explicitly reports idle, LuCI shows the idle state and skips any older QMI power sample.
+- `RXn rsrp` and `RXn power` supply antenna levels when QMI omits them. Per-chain QMI readings take precedence when available. Idle chains with `-256` are skipped. The live chain count determines `rxdiv`. The profile uses SCC RSRP from `AT+LCAINFO` when the band matches `SnBAND`. QMI can also supply RSRQ per port.
+- [GNSS over the same AT port](../subsystems/gps.md#compal-rxm-g1) works with the direct MBIM dialer. During an active GPS search some firmware returns only `OK` for `AT+BINFO`. LuCI explains the missing measurements when the cached receiver state confirms the search. It never interrupts GPS for a reading.
 
 Under ModemManager the port is available only when `mm_at_allowed` agrees (`mbimp` with the iface up).
 

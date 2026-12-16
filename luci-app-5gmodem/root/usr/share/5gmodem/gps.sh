@@ -163,6 +163,35 @@ gnss_parse_at() {
 	}'
 }
 
+# RXM-G1 returns provisional positions even while searching. BSVINFO can keep
+# reporting "ongong:1" after stop, so the session in BGPS takes precedence.
+gnss_parse_compal() {
+	awk '
+	{ sub(/\r$/, "") }
+	/^\[Session\]/ { session = tolower($0) }
+	/^Latitude:/ {
+		n = split($0, p, /, *Longitude:/)
+		sub(/^Latitude: */, "", p[1])
+		if (n == 2) { la = p[1]; lo = p[2] }
+	}
+	/^AltitudeWrtMeanSeaLevel:/ { sub(/^[^:]*: */, ""); al = $1 }
+	/^Heading:/ { sub(/^[^:]*: */, ""); co = $1 }
+	END {
+		if (session == "") exit
+		if (session ~ /status is unknown|stopped|inactive/) { print "state=off"; print "fix=0"; exit }
+		print "state=on"
+		if (session !~ /^\[session\] (success|successful|fix obtained)$/ ||
+		    la !~ /^-?[0-9]+(\.[0-9]+)?$/ || lo !~ /^-?[0-9]+(\.[0-9]+)?$/ ||
+		    la + 0 < -90 || la + 0 > 90 || lo + 0 < -180 || lo + 0 > 180) {
+			print "fix=0"; exit
+		}
+		print "lat=" la; print "lon=" lo
+		if (al ~ /^-?[0-9]+(\.[0-9]+)?$/) { print "fix=3"; print "alt=" al + 0 }
+		else print "fix=2"
+		if (co ~ /^[0-9]+(\.[0-9]+)?$/ && co + 0 < 360) print "course=" co + 0
+	}'
+}
+
 # qmicli --loc-get-position-report on stdin -> "key=value" lines (libqmi 1.36 wording,
 # src/qmicli/qmicli-loc.c: position_report_received). Speed comes in m/s, time as ms since 1970.
 gnss_parse_qmi() {
@@ -236,6 +265,7 @@ gnss_parse_state() {
 	fam == "telit"   && /^\$GPSP: *[01]/   { s = ($0 ~ /: *1/) ? "on" : "off" }
 	fam == "meig"    && /^\+GPSSTATE: *[0-9]/ { s = ($0 ~ /: *0/) ? "off" : "on" }
 	fam == "fibocom" && /^\+ *GTGPSPOWER: *[01]/ { s = ($0 ~ /: *1/) ? "on" : "off" }
+	fam == "compal" && /^Position fix is ongo(i)?ng: *[01]$/ { s = ($0 ~ /: *1$/) ? "on" : "off" }
 	fam == "foxconn" && /GPS is (Enable|Disable)/ { s = ($0 ~ /Enable/) ? "on" : "off" }
 	fam == "foxconn" && /^(\+GPS(_MODE)?: *)?[01]$/ { s = ($0 ~ /1$/) ? "on" : "off" }
 	# Huawei ^WPINFO: a bit mask of the GNSS systems in the positioning state, 0 = none
@@ -329,7 +359,7 @@ case "$1" in
 		printf '{"zone":"%s","offset":%s,"now":%s}\n' "$_clock_zone" "${_clock_offset:-null}" "$_clock_now"
 		exit 0 ;;
 	parse-nmea)  gnss_parse_nmea; exit 0 ;;
-	parse-at)    gnss_parse_at "$2"; exit 0 ;;
+	parse-at)    if [ "$2" = compal ]; then gnss_parse_compal; else gnss_parse_at "$2"; fi; exit 0 ;;
 	parse-state) gnss_parse_state "$2"; exit 0 ;;
 	parse-qmi)   gnss_parse_qmi; exit 0 ;;
 	parse-mm)    gnss_parse_mm; exit 0 ;;
@@ -352,6 +382,7 @@ if [ -n "$_sec" ]; then
 	_kind=$(uci -q get "5gmodem.$_sec.kind")
 fi
 [ -n "$_atp" ] || _atp=$(uci -q get 5gmodem.@5gmodem[0].at_port)
+QMI_TARGET_PATH=$_TGT
 _K=$(printf '%s' "${_sec:-none}" | tr -c 'A-Za-z0-9_\n' '_')
 CAPS="$TD/gnss_caps_$_K"
 LAST="$TD/gnss_last_$_K.json"
@@ -373,17 +404,50 @@ _tmo() {
 	return $_tm_rc
 }
 
-# Family by USB vendor; Dell ids split between Foxconn and Sierra builds.
-_family_hint() {
-	if [ -n "$_TGT" ]; then
-		case "$(cat "$SYS/bus/usb/devices/$_TGT/product" 2>/dev/null)" in
-			*VOS_5G*|*RXMG1*|*RXM-G1*|*SG500M2*) echo compal; return ;;
-		esac
-	fi
+# Use the same USB identity rules as the metrics collector. A port can
+# alternate between a Compal and a Foxconn with exactly the same VID:PID.
+_gps_profile() {
 	local _catalog_dir="$RES/modem"
+	local node="$SYS/bus/usb/devices/$_TGT" policy product net
+	_hint= _identity_probe= _attachment=
 	[ -r "$RES/modem/catalog.sh" ] || return 0
 	. "$RES/modem/catalog.sh"
-	profile_get "$_vp" gps
+	[ -n "$_TGT" ] && product=$(cat "$node/product" "$node/manufacturer" 2>/dev/null)
+	policy=$(profile_get "$_vp" "" "" "" "" "$product")
+	_hint=$(profile_field "$policy" gps)
+	_identity_probe=$(profile_field "$policy" probe)
+	if [ "$_identity_probe" = compal ] || [ "$_hint" = compal ]; then
+		# A factory composition may have no tty. Never borrow another
+		# modem's global port, including after USB re-enumeration.
+		net=$(uci -q get "5gmodem.$_sec.network")
+		_gps_owner=direct
+		if { [ -n "$net" ] && [ "$(uci -q get "network.$net.proto")" = modemmanager ]; } ||
+		   { command -v mm_owns_path >/dev/null 2>&1 && mm_owns_path "$_TGT"; }; then
+			_gps_owner=mm
+			_atp=
+		elif [ -n "$_atp" ] && command -v tty_usbpath >/dev/null 2>&1 &&
+		     [ "$(tty_usbpath "$_atp")" != "$_TGT" ]; then _atp=; fi
+		_attachment="$_vp:$(cat "$node/devnum" 2>/dev/null):$_hint:$_atp:$_gps_owner"
+	fi
+}
+
+# Debug/RNDIS can identify only as "Qualcomm HS-USB". Consult the
+# current owner once per attachment, before selecting any vendor command.
+_gps_module_family() {
+	local _catalog_dir="$RES/modem" model rev info
+	if [ -n "$1" ]; then
+		info=$(_mm -m "$1" -K) || return 1
+		model=$(printf '%s\n' "$info" | sed -n 's/^modem\.generic\.model *: *//p')
+		rev=$(printf '%s\n' "$info" | sed -n 's/^modem\.generic\.revision *: *//p')
+	elif [ -n "$_atp" ]; then
+		model=$(_at 'AT+CGMM' | tr -d '\r' | sed '/^AT+CGMM$/d; /^OK$/d; /^ERROR$/d')
+		case "$model" in
+			''|*Qualcomm*|*QUALCOMM*|*SDX*|*HSUSB*|*HS-USB*) rev=$(_at 'AT+CGMR' | sed '/^AT+CGMR/d') ;;
+		esac
+	else
+		return 1
+	fi
+	profile_resolve "usb/${_vp%:*}${_vp#*:}" "$model" "$rev" "" "" "" "" gps
 }
 
 _probe_cmd() {
@@ -393,6 +457,7 @@ _probe_cmd() {
 		telit)   echo 'AT$GPSP?' ;;
 		meig)    echo 'AT+GPSSTATE?' ;;
 		fibocom) echo 'AT+GTGPSPOWER?' ;;
+		compal)  echo 'AT+BSVINFO?' ;;
 		foxconn) echo 'AT+GPS?' ;;
 		sierra)  echo 'AT!GPSSTATUS?' ;;
 		huawei)  echo 'AT^WPDOM?' ;;
@@ -685,15 +750,22 @@ _openstick_restore() {
 }
 
 _caps() {
+	_gps_profile
+	if [ -n "$_attachment" ]; then
+		for _cf in "$CAPS" "$CAPS.neg"; do
+			if [ -s "$_cf" ] && ! grep -Fxq "attachment=$_attachment" "$_cf"; then
+				rm -f "$_cf" "$TD/gnss_port_$_K" "$TD/gnss_mmidx_$_K"
+			fi
+		done
+	fi
 	# the cache belongs to one modem: another modem on the same USB port gets a fresh probe
 	# (the usb hotplug script 71-5gmodem-resolve drops these files as well)
 	if [ -s "$CAPS" ]; then
 		_cached_family=$(sed -n 's/^fam=//p' "$CAPS" | head -n 1)
-		_current_family=$(_family_hint)
 		if [ "$(sed -n 's/^vp=//p' "$CAPS" | head -n 1)" = "$_vp" ] \
 			&& grep -qE '^(sup=1|confirmed=1)$' "$CAPS" \
 			&& { [ "$_cached_family" = openstick ] || ! _openstick; } \
-			&& { { [ "$_cached_family" != compal ] && [ "$_current_family" != compal ]; } || [ "$_cached_family" = "$_current_family" ]; }; then
+			&& { [ "$_cached_family" != compal ] || [ -n "$_attachment" ]; }; then
 			cat "$CAPS"; return
 		fi
 		rm -f "$CAPS" "$TD/gnss_port_$_K"
@@ -745,12 +817,18 @@ vp=$_vp"
 		printf '%s\n' "$_c" 'pending=1'
 		return
 	fi
-	_fam=$(_family_hint)
+	_fam=$_hint
 	# ModemManager owns the modem: its location API, not AT commands on a port MM holds
-	if _mc_s=$(_mm_status) && [ -n "$(_kv "$_mc_s" mmsrc)" ]; then
+	_mc_s=$(_mm_status) || _mc_s=
+	if [ -n "$_attachment" ] && [ "$_fam" != compal ] &&
+	   [ "$(_gps_module_family "$(_kv "$_mc_s" mmidx)")" = compal ]; then
+		_fam=compal
+	fi
+	if [ -n "$_mc_s" ] && [ -n "$(_kv "$_mc_s" mmsrc)" ]; then
 		_c="sup=1
 fam=${_fam:-modemmanager}
 loc=mm
+attachment=$_attachment
 modes=
 reboot=0
 hw=$(_kv "$_mc_s" state)
@@ -762,6 +840,7 @@ vp=$_vp"
 		return
 	fi
 	_sup=0; _st=""; _r=""; _op=""; _gap=""
+	[ -n "$_attachment" ] && [ -n "$_mc_s" ] && _atp=
 	_probe=$(_probe_cmd "$_fam")
 	if [ -n "$_probe" ] && [ -n "$_atp" ]; then
 		_r=$(AT_QUERY_RAW=1 _at "$_probe" | awk -v probe="$_probe" '
@@ -798,6 +877,7 @@ vp=$_vp"
 	fi
 	_loc=nmea
 	case "$_fam" in quectel|simcom|telit|meig) _loc=at ;; esac
+	[ "$_fam:$_sup" = compal:1 ] && _loc=at
 	_modes=""
 	case "$_fam" in
 		quectel|telit|fibocom) _modes="cold warm hot" ;;
@@ -825,6 +905,7 @@ hw=$_st
 lock=$_lock
 outport=$_op
 atport=$_gap
+attachment=$_attachment
 vp=$_vp"
 	# Old negative caches could come from an echo or a partial reply.
 	if [ "$_sup" = 1 ] || [ -z "$_TGT" ] \
@@ -994,6 +1075,14 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 				fi
 			fi
+		elif [ "$_fam" = compal ] && [ "$(_kv "$_c" loc)" = at ]; then
+			_src=at
+			_d=$(_at 'AT+BGPS?' | gnss_parse_compal)
+			_st=$(_kv "$_d" state)
+			# Before the first session BGPS can reply with just OK.
+			if [ -z "$_st" ]; then
+				_st=$(_at 'AT+BSVINFO?' | gnss_parse_state compal)
+			fi
 		elif [ "$(_kv "$_c" loc)" = at ]; then
 			_src=at
 			if [ "$_st" != off ]; then
@@ -1131,6 +1220,8 @@ _power() {
 		simcom:off)  _send_ok 'AT+CGPS=0' ;;
 		telit:on)    _send_ok 'AT$GPSP=1' ;;
 		telit:off)   _send_ok 'AT$GPSP=0' ;;
+		compal:on)   _send_ok 'AT+BGPS=1' ;;
+		compal:off)  _send_ok 'AT+BGPS=0' ;;
 		# SLM770A takes a bare GPSRUN; SLM820/828 want the NMEA outport and run parameters (luci-app-gpoint)
 		meig:on)     _send_ok 'AT+GPSRUN' || { _at 'AT+GPSCFG="outport",1' >/dev/null; _send_ok 'AT+GPSRUN=0,30,100,0,1'; } ;;
 		meig:off)    _send_ok 'AT+GPSSTOP' ;;

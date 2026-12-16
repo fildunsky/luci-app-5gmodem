@@ -8,7 +8,7 @@ from unittest.mock import patch
 from openstick import Expired
 from profile_bands import band_call, selection, shared_view
 from profile_catalog import band_file, capabilities, key_for, model_alias, profile_key, reported_model, stage_profiles
-from profile_probes import lcd_measurements, merge_radio, radio_snapshot
+from profile_probes import apply_profile, lcd_measurements, merge_radio, radio_snapshot
 from profile_runtime import _prepare, readable, run_profile
 from radio_common import RES
 from telemetry import Telemetry
@@ -17,6 +17,40 @@ from web_access import Access
 
 
 class SharedProfiles(unittest.TestCase):
+    def test_compal_lte_reads_the_fifth_qcsq_field_only_on_the_right_model(self):
+        replies = {'AT+CESQ': '+CESQ: 99,99,255,255,20,45',
+                   'AT+BINFO': '<LTE PCC INFO>\ntx_pwr: 19.5 dBm,pa_gain_state 0',
+                   'AT$QCSQ': '$QCSQ: -125,-2,0,0, -72\r\nOK'}
+        def read(cmd):
+            return replies.get(cmd.upper())
+
+        # A previously confirmed product/revision must survive an unavailable
+        # second CGMM query (e.g. while using a managed AT transport).
+        for key in ('05c690d5', '05c690d6', '05c69025', '1e2d00b7', '05c69058',
+                    '04b79058', '05c69091', '05c6901f'):
+            with self.subTest(key=key):
+                identity = dict(product='VOS_5G') if key != '05c69025' else dict(revision='SG500M2-X.1')
+                data = run_profile('usb/' + key, read, **identity)
+                self.assertEqual((data.get('rssi'), data.get('txpower')), ('-72', '19.5 dBm'))
+                modem = {'metrics': {'values': {}}}
+                apply_profile(modem, data)
+                self.assertEqual(modem['metrics']['values']['csq'], 20)
+                modem['metrics']['values']['csq'] = 17
+                apply_profile(modem, data)
+                self.assertEqual(modem['metrics']['values']['csq'], 17)
+        replies['AT+BINFO'] = '<LTE PCC INFO>\nTX POWER INFO:<INVALID>\nLTE RRC STATE:IDLE_CAMPED_NORMAL'
+        for value in ('-125,-2,0,0', '-125,-2,0,0,0', '-125,-2,0,0,-256', '1,2,3,4,-78x'):
+            replies['AT$QCSQ'] = '$QCSQ: ' + value
+            data = run_profile('usb/05c690d5', read, model='RXM-G1')
+            self.assertNotIn('rssi', data)
+            self.assertNotIn('txpower', data)
+            self.assertEqual(data['tx_idle'], '1')
+        for model, mode in (('Foxconn T99W175', '4G'), ('RXM-G1', '3G')):
+            trace = {}
+            replies['AT+CGMM'] = model
+            run_profile('usb/05c690d5', read, model=model, mode=mode, trace=trace)
+            self.assertNotIn('AT$QCSQ', trace['commands'])
+
     def test_fibocom_shared_usb_and_pcie(self):
         def read(cmd):
             return {'AT+GTSENRDTEMP=1': '+GTSENRDTEMP: 1,38000',

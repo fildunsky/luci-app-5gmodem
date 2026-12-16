@@ -11,7 +11,7 @@ from time import monotonic
 
 from profile_catalog import for_modem, handler, key_for, reported_model
 from profile_runtime import run_profile
-from radio_common import RES, lte_details, radio_signal_percent
+from radio_common import RES, csq_from_rssi, lte_details, radio_signal_percent
 from connection import NetworkError
 from serial_at import exchange, exclusive_port, reserved_port
 
@@ -285,6 +285,10 @@ def apply_profile(modem, row):
     for field in ('rssi', 'rsrp', 'rsrq', 'sinr', 'rscp', 'ecio', 'csq'):
         if re.fullmatch(r'-?[0-9]{1,3}(?:[.]\d+)?', row.get(field, '')):
             values.setdefault(field, float(row[field]))
+    # Vendor measurements may arrive after MM has already built its signal snapshot.
+    rssi = values.get('rssi')
+    if 'rssi' in row and isinstance(rssi, (int, float)) and -160 <= rssi < 0:
+        values.setdefault('csq', csq_from_rssi(rssi))
     if row.get('pband'):
         modem.setdefault('band', row['pband'].split()[0])
     if row.get('mtemp') and re.fullmatch(r'-?[0-9]{1,3}(?:[.]\d+)?(?: .*|°C)?', row['mtemp']):

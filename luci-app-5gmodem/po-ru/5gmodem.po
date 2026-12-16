@@ -8210,3 +8210,9 @@ msgstr "Доступ открыт на 10 минут. Чтобы продолж�
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr "Не удалось открыть веб-интерфейс модема. Проверьте подключение по USB."
+
+msgid "Unavailable while GPS is on"
+msgstr "Недоступно при включённом GPS"
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr "На некоторых прошивках Compal при включённом GPS модем перестаёт сообщать мощность передатчика и уровни сигнала по антеннам."

@@ -370,7 +370,9 @@ var CELL_ROWS = [
 		if (j.backend === 'android') { return ''; }
 		return mutil.decHexPair(j.tac_d, j.tac_h) || mutil.decHexPair(j.tac_dec, j.tac_hex); } },
 	{ id: 'pathloss', text: function(j) { return mutil.cellVal(j.pathloss); } },
-	{ id: 'txpower',  text: function(j) { return mutil.cellVal(j.txpower); } },
+	{ id: 'txpower',  text: function(j) {
+		return mutil.cellVal(j.txpower) || (j.tx_idle === '1' ? _('registered, idle') :
+			j.gps_radio_limit === '1' ? _('Unavailable while GPS is on') : ''); } },
 	{ id: 'cqi',      text: function(j) { return mutil.cellVal(j.cqi); } },
 	{ id: 'ri',       text: function(j) { return mutil.cellVal(j.ri); } },
 	{ id: 'uecat',    text: function(j) { return mutil.cellVal(j.uecat); } },
@@ -1561,7 +1563,7 @@ function updateSimIcon(name, plmn) {
 	if (si.getAttribute('src') != want) { si.setAttribute('src', want); }
 }
 
-function fillAntPorts(raw, rxdiv, isFg360, antennaMode) {
+function fillAntPorts(raw, rxdiv, isFg360, antennaMode, gpsLimited) {
 	var block = document.getElementById('antports-block');
 	var tbl = document.getElementById('antports-table');
 	if (!block || !tbl) { return; }
@@ -1581,7 +1583,7 @@ function fillAntPorts(raw, rxdiv, isFg360, antennaMode) {
 			rxl.style.display = '';
 			rxl.style.color = red ? '#c00' : '';
 			rxl.textContent = txt;
-		} else if (isFg360 || rxl.getAttribute('data-hadata') !== '1') {
+		} else if (isFg360 || gpsLimited || rxl.getAttribute('data-hadata') !== '1') {
 			rxl.style.display = 'none';
 		}
 		if (txt) { rxl.setAttribute('data-hadata', '1'); }
@@ -1593,7 +1595,7 @@ function fillAntPorts(raw, rxdiv, isFg360, antennaMode) {
 	var hasRsrq = !isFg360 || rows.some(function(l) { return !!l.split(':')[2]; });
 	var hasRssi = rows.some(function(l) { return (/^[^:]*:[^:]*:[^:]*:-?\d/).test(l); });
 	if (!rows.length) {
-		if (isFg360 || block.getAttribute('data-hadata') !== '1') { block.style.display = 'none'; }
+		if (isFg360 || gpsLimited || block.getAttribute('data-hadata') !== '1') { block.style.display = 'none'; }
 		return;
 	}
 	block.style.display = '';
@@ -2115,7 +2117,8 @@ function applyMetrics(json) {
 					}
 
 					bandsui.pollTick(firstDevice);
-				fillAntPorts(json.antports, json.rxdiv, json.backend === 'fg360', json.antenna_mode);
+				fillAntPorts(json.antports, json.rxdiv, json.backend === 'fg360', json.antenna_mode,
+					json.gps_radio_limit === '1');
 
 					var t;
 					var wicon = mutil.icon('icons/5gmodem/cloading.svg');
@@ -2534,7 +2537,7 @@ function applyMetrics(json) {
 							if (row.style.display === 'none') { return; }
 						} else {
 							if (key !== 'csq' && value == null) { return; }
-							var hide = key === 'csq' ? json.signal == 0 || json.signal == '-' : value === '-';
+							var hide = key === 'csq' ? value == null || value === '' || value === '-' : value === '-';
 							view.style.visibility = hide ? 'hidden' : 'visible';
 							if (hide) { return; }
 						}

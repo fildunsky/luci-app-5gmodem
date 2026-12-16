@@ -10,18 +10,19 @@ case "$(readlink -f "/sys/class/usbmisc/${_WDM##*/}/device/driver" 2>/dev/null)"
 	*/cdc_mbim) _MBIM_OPT="--device-open-mbim" ;;
 esac
 
+[ "$PROFILE_FAMILY" = compal ] && _IS_COMPAL=1
 [ "$_IS_COMPAL" = "1" ] || _IS_COMPAL=0
 _MM_OK=0
 if command -v mmcli >/dev/null 2>&1; then
 	_MM_K=$(mmcli -m "$_MMIDX" -K 2>/dev/null)
 	case "$_MM_K" in
-		*RXMG1*|*RXM-G1*|*SG500M2-X*)
+		*RXMG1*|*RXM-G1*|*SG500M2*|*VOS_5G*)
 			_IS_COMPAL=1
 			_MM_OK=1
 			;;
 	esac
 fi
-if [ "$_IS_COMPAL" = "0" ]; then
+if [ "$_IS_COMPAL" = "0" ] && [ "$_metrics_probe" != compal ]; then
 	. /usr/share/5gmodem/iscompal.sh
 	is_compal "$_POLL_AM" "$_WDM" "$DEVICE" && _IS_COMPAL=1
 fi
@@ -213,8 +214,7 @@ if [ "$REGOK" = "1" ]; then
 			[ -n "$T" ] && PCI="$T"
 
 			O2=$(sms_tool -d $DEVICE at "at+cesq")
-			T=$(echo "$O2" | awk -F[,:] '/^\+CESQ/ {print $2}' | xargs)
-			[ -n "$T" ] && [ "x$T" != "x99" ] && RSSI=$((T*2-113))
+			# CESQ starts with GSM RXLEV, which is 99 on LTE. It is not CSQ.
 			T=$(echo "$O2" | awk -F[,:] '/^\+CESQ/ {print $7}' | xargs)
 			case "$T" in ''|*[!0-9]*|255) ;; *) RSRP=$((T-141)) ;; esac
 			T=$(echo "$O2" | awk -F[,:] '/^\+CESQ/ {print $6}' | xargs)
@@ -314,24 +314,52 @@ if [ "$REGOK" = "1" ]; then
 
 fi
 
-_CP_AT=0
+_CP_AT=${PROFILE_AT_TRANSPORT:-0}
 case "$DEVICE" in /dev/tty*) [ -c "$DEVICE" ] && _CP_AT=1 ;; esac
 if [ "$REGOK" = "1" ] && [ "$_QC_LTE" = 1 ] && [ "$_CP_AT" = 1 ]; then
+	# Direct MBIM owns cdc-wdm. The DUN port still reports LTE RSSI in dBm
+	# in the fifth field of $QCSQ. Keep an existing NAS measurement.
+	case "$MODE_NUM:$MODE" in
+		7:*|*:LTE*|*:4G*|*:5G*NSA*)
+			case "$RSSI" in
+				''|-)
+					T=$(sms_tool -d "$DEVICE" at 'AT$QCSQ' 2>/dev/null | awk -F, '
+						/^\$QCSQ[[:space:]]*:/ && NF == 5 {
+							gsub(/[[:space:]]/, "", $5)
+							if ($5 ~ /^-[0-9]+$/ && $5 + 0 >= -121 && $5 + 0 < -25) print $5
+							exit
+						}')
+					[ -n "$T" ] && RSSI="$T" ;;
+			esac ;;
+	esac
 	[ -n "$OB" ] || OB=$(sms_tool -d $DEVICE at "at+binfo" 2>/dev/null)
 	OB=$(printf '%s\n' "$OB" | tr -d '\r')
 	case "$OB" in
 	*"LTE PCC INFO"*)
-		T=$(printf '%s\n' "$OB" | sed -n 's/^tx_pwr: *\(-\{0,1\}[0-9][0-9]*\) *dBm.*/\1/p' | head -1)
-		[ -z "$TXPOWER" ] && [ "$_QMICLI_OK" != 1 ] && [ -n "$T" ] && TXPOWER="$T dBm"
-		if [ -z "$ANTPORTS" ] && [ "$_QMICLI_OK" != 1 ]; then
+		T=$(printf '%s\n' "$OB" | awk '
+			/^[[:space:]]*tx_pwr: *-?[0-9]+(\.[0-9]+)? *dBm/ {
+				sub(/^[[:space:]]*tx_pwr: */, ""); sub(/ *dBm.*/, "")
+				if ($0 + 0 >= -100 && $0 + 0 <= 40) print
+				exit
+			}')
+		[ -z "$TXPOWER" ] && [ -n "$T" ] && TXPOWER="$T dBm"
+		# Never present a cached power reading as current while the radio is idle.
+		case "$OB" in
+			*"TX POWER INFO:<INVALID>"*"LTE RRC STATE:IDLE"*) [ -n "$TXPOWER" ] || TX_IDLE=1 ;;
+		esac
+		# A usable QMI channel need not implement per-chain measurements.
+		# Keep these AT values until the NAS supplement supplies better data.
+		if [ -z "$ANTPORTS" ]; then
 			_CP_N=0
 			for _CP_I in 0 1 2 3; do
 				_CP_R=$(printf '%s\n' "$OB" | sed -n "s/^RX$_CP_I rsrp: *\(-[0-9][0-9]*\) dBm.*/\1/p" | head -1)
 				case "$_CP_R" in ''|-256) continue ;; esac
 				_CP_P=$(printf '%s\n' "$OB" | sed -n "s/^RX$_CP_I power: *\(-[0-9][0-9]*\) dBm.*/\1/p" | head -1)
+				[ "$_CP_P" = -256 ] && _CP_P=
 				ANTPORTS="$ANTPORTS${ANTPORTS:+ }$_CP_I:$_CP_R::$_CP_P"
 				_CP_N=$((_CP_N + 1))
 			done
+			[ "$_CP_N" -gt 0 ] && _CP_AT_ANT=1
 			if [ -z "$RXDIV" ]; then
 				case "$_CP_N" in
 					1) RXDIV="off" ;;
@@ -349,6 +377,17 @@ if [ "$REGOK" = "1" ] && [ "$_QC_LTE" = 1 ] && [ "$_CP_AT" = 1 ]; then
 		T=$(printf '%s\n' "$OB" | sed -n 's/^PCC CQI *\([0-9][0-9]*\).*/\1/p' | head -1)
 		[ -z "$CQI" ] && [ -n "$T" ] && [ "$T" != 0 ] && CQI="$T"
 		;;
+	*)
+		# During a GNSS session some versions return just OK. Use the
+		# receiver's own state for this attachment, without polling GPS
+		# or interrupting the search to obtain a radio measurement.
+		_cp_caps="/tmp/5gmodem/gnss_caps_$_hl_sec"
+		_cp_last="/tmp/5gmodem/gnss_last_$_hl_sec.json"
+		if [ -n "$_hl_sec" ] && [ -s "$_cp_last" ] && [ -s "$_cp_caps" ] &&
+		   [ ! "$_cp_caps" -nt "$_cp_last" ] && grep -qx 'fam=compal' "$_cp_caps" &&
+		   grep -Fq '"family":"compal","state":"on","source":"at"' "$_cp_last"; then
+			GPS_RADIO_LIMIT=1
+		fi ;;
 	esac
 	if [ -n "$S1BAND" ] && [ -z "$S1RSRP" ] && [ "$_QMICLI_OK" != 1 ]; then
 		_CP_CA=$(sms_tool -d $DEVICE at "at+lcainfo" 2>/dev/null | tr -d '\r')

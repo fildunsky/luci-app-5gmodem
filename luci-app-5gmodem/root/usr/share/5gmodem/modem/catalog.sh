@@ -70,12 +70,13 @@ profile_link() {
 # A poll uses one snapshot even when several capabilities are needed.
 profile_metrics() {
 	local snapshot key value
-	_metrics_handler=$1 _metrics_probe= PROFILE_MBIM_NAS= PROFILE_TS_SENSORS=
+	_metrics_handler=$1 _metrics_probe= PROFILE_FAMILY= PROFILE_MBIM_NAS= PROFILE_TS_SENSORS=
 	snapshot=$(profile_resolve "$@") || return 1
 	while IFS='=' read -r key value; do
 		case "$key" in
 			metrics) _metrics_handler=$value ;;
 			probe) _metrics_probe=$value ;;
+			family) PROFILE_FAMILY=$value ;;
 			PROFILE_MBIM_NAS) PROFILE_MBIM_NAS=$value ;;
 			PROFILE_TS_SENSORS) PROFILE_TS_SENSORS=$value ;;
 		esac

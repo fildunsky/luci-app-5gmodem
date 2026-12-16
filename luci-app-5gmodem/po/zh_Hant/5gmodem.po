@@ -7925,3 +7925,9 @@ msgstr "存取權將於 10 分鐘後到期。請重新開啟數據機網頁以�
 
 msgid "Could not open the modem web interface. Check the USB connection."
 msgstr "無法開啟數據機網頁。請檢查 USB 連線。"
+
+msgid "Unavailable while GPS is on"
+msgstr "GPS 開啟時無法使用"
+
+msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
+msgstr "使用部分版本的 Compal 韌體時，開啟 GPS 後，數據機會停止回報發射功率和各天線的訊號強度。"
