@@ -22,6 +22,29 @@ class PairTest(unittest.TestCase):
         self.native.features.provider.web.device.return_value = SimpleNamespace(panel=self.panel)
 
     @patch('web_peer.Panel')
+    def test_paired_uplink_identity_is_local_to_usb_interface(self, panel):
+        state = dict(present=True, model='Fixture', operator='Fixture LTE')
+        panel.return_value.device = self.panel.number
+        panel.return_value.request.side_effect = [{}, dict(modem=state)]
+        client = RouterSession(self.native, self.panel, record=dict(
+            certificate='fixture', password='x'*32, id='0'*16))
+        item = self.native.modem.return_value
+        item.update(connection=dict(interface='usb0'), name='5gmodem USB')
+        initial = [dict(type='modem', iface='usb0', label='5gmodem USB', sub='usb0', metric=90),
+                   dict(type='modem', iface='usb1', label='Other'), dict(visibility=True)]
+        self.native.exec.side_effect = lambda *_: [r.copy() for r in initial]
+        self.assertEqual(client.modems()[0]['operator'], 'Fixture LTE')
+        for action in ('list', 'visibility'):
+            rows = client.exec(BIN+'netpri.sh', [action])
+            self.assertEqual(rows[0], dict(initial[0], label='Fixture LTE', sub='Fixture'))
+            self.assertEqual(rows[1:], initial[1:])
+        state['sim_state'] = 'absent'
+        self.assertEqual(client.exec(BIN+'netpri.sh', ['list'])[0]['label'], 'Fixture')
+        self.native.features.provider.web.device.return_value = SimpleNamespace(panel=None)
+        self.assertEqual(client.exec(BIN+'netpri.sh', ['list']), initial)
+        self.assertEqual(panel.return_value.request.call_count, 2)
+
+    @patch('web_peer.Panel')
     def test_only_enrolled_usb_device_receives_login(self, panel):
         with patch('web_peer.router_certificate', return_value=None), self.assertRaises(ValueError):
             RouterSession(self.native, self.panel, 'x' * 32)
@@ -49,6 +72,12 @@ class PairTest(unittest.TestCase):
         self.assertEqual((row['csq'], row['rssi'], row['antports']), ('19', '-75', '1:-92.4:-12:'))
         self.assertEqual((row['iface'], row['ipaddr'], row['modem']), ('usb0', '192.0.2.2', 'Fixture'))
         self.assertEqual((row['pci'], row['neighbors'][0]['pci'], row['conn_time_sec']), ('0','14',100))
+        for model, expected in [('Radio', 'Radio'), ('0', '5gmodem USB')]:
+            self.native.exec.return_value = dict(path=self.panel.key, usb_private=True, modem='5gmodem USB')
+            client.remote.data['modem']['model'] = model
+            self.native.modems.return_value = [dict(path=self.panel.key, model='5gmodem USB')]
+            self.assertEqual(client.modems()[0]['model'], expected)
+            self.assertEqual(client.exec(BIN+'5gmodem.sh', ['cached'])['modem'], expected)
 
     @patch('web_peer.router_certificate', return_value='fixture')
     @patch('web_peer.Panel')
@@ -227,6 +256,23 @@ function mm(args, raw) {
         snapshot.write_text(json.dumps(row))
         (self.folder/'uptime').write_text('200.1 600.0')
         self.assertNotIn('qmi', self.request('status'))
+
+    def test_mm_uses_luci_model_without_enabling_soc_at(self):
+        for name, output in [('listmodems', 'devices'), ('5gmodem', 'snapshot')]:
+            script = self.folder / (name + '.sh')
+            script.write_text('#!/bin/sh\ncat ' + output + '\n')
+            script.chmod(0o700)
+        path = '000.remoteproc'
+        (self.folder/'devices').write_text(json.dumps([dict(path=path, model='Fixture board')]))
+        radio = json.loads(self.radio.read_text())
+        radio.update(model='0', plugin='qcom-soc', ports=['wwan0at1 (at)'])
+        self.radio.write_text(json.dumps(radio))
+        for name, expected in [('', 'Fixture board'), ('Fixture modem', 'Fixture modem')]:
+            (self.folder/'snapshot').write_text(json.dumps(dict(path=path, modem=name, protocol='modemmanager')))
+            self.request('login', dict(login='root', password=self.password))
+            modem = self.request('status')['modem']
+            self.assertEqual(modem['model'], expected)
+            self.assertFalse(modem['at_supported'])
 
     def test_local_profiles_use_targeted_luci_operations(self):
         def script(name, body):

@@ -7940,3 +7940,6 @@ msgstr "Ưu tiên LTE EARFCN %s mà không khóa PCI? Cài đặt sẽ được 
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr "Modem ưu tiên tần số LTE này. Mạng vẫn có thể chọn kênh khác."
+
+msgid "AT unavailable"
+msgstr "AT không khả dụng"

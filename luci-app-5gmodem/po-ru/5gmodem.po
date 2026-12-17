@@ -8225,3 +8225,6 @@ msgstr "Выбрать приоритетную частоту LTE EARFCN %s б�
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr "Модем отдаёт предпочтение этой частоте LTE. Сеть может перевести его на другой канал."
+
+msgid "AT unavailable"
+msgstr "AT недоступен"

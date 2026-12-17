@@ -66,10 +66,30 @@ class RouterSession:
             values['sms'] = dict(values['sms'], readport=self.port, sms_via_mm='0', archive='0')
         return result
 
+    def display_model(self, fallback):
+        model = self.remote.data['modem'].get('model')
+        if not isinstance(model, str) or model.strip().lower() in ('', '-', '--', '0', 'unknown'):
+            return fallback
+        return model.strip()
+
+    def operator(self):
+        state = self.remote.data['modem']
+        fields = self.remote.data.get('measurements') or {}
+        if (not state.get('present') or state.get('sim_state') == 'absent'
+                or fields.get('sim_state') == 'absent' or str(fields.get('waiting_sim')) == '1'):
+            return None
+        name = state.get('operator')
+        if isinstance(name, str) and name.strip().lower() not in ('', '-', '--', 'unknown'):
+            return name.strip()
+
     def modems(self):
         rows = self.native.modems()
         for row in rows:
             if row['path'] == self.path:
+                if row.get('model') in (None, '', '5gmodem USB'):
+                    row['model'] = self.display_model('5gmodem USB')
+                if row.get('operator') in (None, '', '-'):
+                    row['operator'] = self.operator()
                 row.update(tty=[self.port] if self.at else [], at_console='api' if self.at else 'api-unavailable')
         return rows
 
@@ -78,6 +98,23 @@ class RouterSession:
         verb = args[0] if args else ''
         if command == BIN + 'listmodems.sh':
             return self.modems()
+        if command == BIN + 'netpri.sh' and verb in ('list', 'visibility'):
+            rows = self.native.exec(command, args, overrides)
+            # Keep paired metadata scoped to this session and its USB interface.
+            item = self.native.modem(self.path)
+            if not item or item.get('connection', {}).get('interface') != self.panel.interface:
+                return rows
+            try:
+                if self.native.features.provider.web.device(item).panel != self.panel:
+                    return rows
+            except ValueError:
+                return rows
+            for row in rows:
+                if row.get('type') == 'modem' and row.get('iface') == self.panel.interface:
+                    model = self.display_model(item.get('name'))
+                    row.update(label=item.get('operator') or self.operator() or model or row['label'],
+                               sub=model or row.get('sub'))
+            return rows
         options = target_options(command, args)
         target = next((arg[4:] for arg in options if arg.startswith('for=')), None)
         if command == BIN + '5gmodem.sh' and verb == 'peek' and len(args) > 1:
@@ -102,7 +139,7 @@ class RouterSession:
                                     'ipaddr6', 'rx', 'tx', 'bus_path'):
                             if key in row:
                                 snapshot[key] = row[key]
-                        snapshot['modem'] = self.remote.data['modem'].get('model') or row['modem']
+                        snapshot['modem'] = self.display_model(row['modem'])
                         row.update(snapshot)
                     elif not row.get('waiting_sim'):
                         # Public telemetry is a short summary. Fill the missing

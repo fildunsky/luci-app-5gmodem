@@ -7940,3 +7940,6 @@ msgstr "Utamakan LTE EARFCN %s tanpa mengunci PCI? Pengaturan tetap tersimpan se
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr "Modem mengutamakan frekuensi LTE ini. Jaringan masih dapat memilih kanal lain."
+
+msgid "AT unavailable"
+msgstr "AT tidak tersedia"

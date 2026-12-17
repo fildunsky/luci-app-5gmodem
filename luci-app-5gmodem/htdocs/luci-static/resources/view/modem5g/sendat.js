@@ -64,6 +64,7 @@ function hms() {
 }
 
 function atPort() {
+	if (window._sendatUnavailable) { return ''; }
 	if (L.env && L.env.atConsole) { return window._sendatLmPort || ''; }
 	if (window._sendatLmPort === 'ccci' || (window._sendatLmPort || '').indexOf('usb-api:') === 0) { return window._sendatLmPort; }
 	var port = uci.get('5gmodem', 'sms', 'atport');
@@ -324,10 +325,11 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40210, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40211, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
+		window._sendatUnavailable = false;
 		window._sendatLmPort = '';
 		window._sendatLmModel = window._sendatLmVp = '';
 		this._consoleModem = null;
@@ -354,10 +356,22 @@ return view.extend({
 							window._sendatLmModel = String(m.model || '');
 						}
 					});
-					if (!L.env.atConsole && uci.get('5gmodem', 'm_' + act.replace(/[^A-Za-z0-9]/g, '_'), 'usb_paired') === '1') {
+					var section = 'm_' + act.replace(/[^A-Za-z0-9]/g, '_');
+					var paired = uci.get('5gmodem', section, 'usb_paired') === '1';
+					var soc = /\.remoteproc$/.test(act) && uci.get('5gmodem', section, 'mm_at') !== '1';
+					if (L.env.atConsole) {
+						window._sendatUnavailable = !!self._consoleModem && self._consoleModem.at_console === 'api-unavailable';
+					} else if (paired || soc) {
+						window._sendatUnavailable = true;
 						return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'cached', '5', 'for=' + act ]), '{}').then(function(raw) {
 							var row = JSON.parse(raw);
-							if (row.path === act && row.usb_at === true) { window._sendatLmPort = 'usb-api:' + act; }
+							if (row.path !== act || row.error) { return res; }
+							if (paired && row.usb_at === true) {
+								window._sendatLmPort = 'usb-api:' + act;
+								window._sendatUnavailable = false;
+							} else if (soc && !paired && String(row.mm_running) === '0') {
+								window._sendatUnavailable = false;
+							}
 							return res;
 						}).catch(function() { return res; });
 					}
@@ -420,6 +434,9 @@ return view.extend({
 	render: function (loadResults) {
 		modemtabs.attach();
 		loadPageCss();
+		if (window._sendatUnavailable) {
+			return E('p', { 'class': 'tg-at-unavailable' }, _('AT unavailable'));
+		}
 		if (L.env && L.env.atConsole && !atPort()) {
 			return E('div', { 'class': 'tg-at' }, [
 				this.renderHead(),

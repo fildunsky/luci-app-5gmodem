@@ -7940,3 +7940,6 @@ msgstr "优先使用 LTE EARFCN %s 而不锁定 PCI？重启后仍会保留此�
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr "调制解调器优先使用此 LTE 频率。网络仍可选择其他信道。"
+
+msgid "AT unavailable"
+msgstr "AT 不可用"

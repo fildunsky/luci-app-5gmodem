@@ -22,7 +22,8 @@ function current() {
 	check(type(path) == 'string' && match(path, /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,80}$/));
 	let row = json(read(base + '5gmodem.sh cached 10 for=' + path));
 	check(row.path == path && !row.error && !row.openstick && row.backend != 'router');
-	if (row.iface_proto == 'modemmanager' || row.protocol == 'modemmanager') return null;
+	if (row.iface_proto == 'modemmanager' || row.protocol == 'modemmanager')
+		return { mm: true, model: row.modem || devices[0].model };
 	check(row.age != null && int(row.age) >= 0 && int(row.age) <= 45);
 	return { path, row, tty: devices[0].tty, owner: 'native:' + sha256(sprintf('%J',
 		[path, devices[0].serial, row.vidpid, row.imei, row.iccid || row.imsi, row.iface_proto])) };
@@ -80,7 +81,15 @@ function cmux(s) {
 
 export function run(action, data, owner, allow_at) {
 	let s = current();
-	if (!s) return mm.run(action, data, owner, allow_at === true);
+	if (!s || s.mm) {
+		let result = mm.run(action, data, owner, allow_at === true);
+		// Embedded modems can report "0" as the model. LuCI already resolves
+		// the board name, even before the first full radio sample is ready.
+		if (action == 'status' && s && type(s.model) == 'string' &&
+		    !match(trim(s.model), /^(0|-+|unknown)?$/i))
+			result.modem.model = trim(s.model);
+		return result;
+	}
 	if (action == 'owner') return s.owner;
 	check(s.owner === owner);
 	let at = allow_at !== false && !!cmux(s);

@@ -7940,3 +7940,6 @@ msgstr "PCI を固定せずに LTE EARFCN %s を優先しますか？再起動�
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr "モデムはこの LTE 周波数を優先します。ネットワークが別のチャネルを選択する場合があります。"
+
+msgid "AT unavailable"
+msgstr "AT は利用できません"

@@ -2336,3 +2336,6 @@ msgstr ""
 
 msgid "The modem prefers this LTE frequency. The network may still select another channel."
 msgstr ""
+
+msgid "AT unavailable"
+msgstr ""
