@@ -684,7 +684,14 @@ def main():
                         help="Serve the OpenWrt OpenStick client from one local ModemManager modem")
     parser.add_argument("--luci-source")
     parser.add_argument("--open", action="store_true", help="Launch the local browser")
+    if os.name == "nt":
+        parser.add_argument("--tray", action="store_true", help="Run in the Windows notification area")
     args = parser.parse_args()
+    tray = getattr(args, "tray", False)
+    if tray:
+        import windows_tray
+        if windows_tray.existing():
+            return
     if args.openstick_api and (args.on_stick or args.openstick):
         parser.error("--openstick-api needs a local modem, not an OpenStick panel")
     address, interface, panel = "127.0.0.1", None, None
@@ -712,12 +719,15 @@ def main():
         site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
         with WebServer(site, args.port, interface) as server:
             url = site.origin + "/"
-            if args.open and not args.on_stick:
+            if tray:
+                windows_tray.run(server, args.open)
+            elif args.open and not args.on_stick:
                 import webbrowser
                 webbrowser.open(url)
             elif args.on_stick or os.isatty(1):
                 print(url, flush=True)
-            server.serve_forever()
+            if not tray:
+                server.serve_forever()
             if getattr(server, "restart", False):
                 raise SystemExit(75)
     except KeyboardInterrupt:

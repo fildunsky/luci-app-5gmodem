@@ -3,6 +3,7 @@ from functools import lru_cache
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from ipaddress import ip_address
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -206,8 +207,12 @@ def ping(host):
     try:
         af, addr = resolve(host, 443, socket.AF_UNSPEC)
         try:
-            reply = run(['ping', '-n', '-c', '1', '-W', '2', addr], timeout=3,
-                        capture_output=True, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
+            if os.name == 'nt':
+                reply = run(['ping.exe', '-n', '1', '-w', '2000', addr], timeout=3,
+                            capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+            else:
+                reply = run(['ping', '-n', '-c', '1', '-W', '2', addr], timeout=3,
+                            capture_output=True, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
             match = re.search(rb'time[=<]([0-9.]+)\s*ms', reply.stdout)
             if not reply.returncode and match:
                 return dict(ok=1, ms=round(float(match[1])), via='icmp', ip=addr)
@@ -228,6 +233,7 @@ def ping(host):
 def probes():
     raw = fetch(PROBES, size=250000)
     out = run(['awk', '-f', str(RES / 'speedtest-probes.awk')], input=raw,
+              creationflags=0x08000000 if os.name == 'nt' else 0,
               timeout=2, check=True, capture_output=True)
     down, up = out.stdout.decode().splitlines()
     return down, up

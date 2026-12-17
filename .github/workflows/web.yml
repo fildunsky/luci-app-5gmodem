@@ -29,7 +29,7 @@ jobs:
       - name: Package shared views and platform runtimes
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y gettext python3-cryptography
+          sudo apt-get install -y gettext python3-cryptography python3-pil clang llvm lld
           for target in linux windows-amd64 windows-arm64; do
             /usr/bin/python3 desktop/portable/build.py out --target "$target" --luci-source vendor-luci
           done

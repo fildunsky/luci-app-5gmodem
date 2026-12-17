@@ -2,11 +2,11 @@
 
 Extract the entire ZIP into a private, writable folder. Keep the launcher next to
 the app directory. Run as your desktop user. The browser opens on
-http://127.0.0.1:8088/ and the server stops with Ctrl+C.
+http://127.0.0.1:8088/ on the local computer.
 
 ## Linux
 
-Run `/usr/bin/python3 -EsB start.py`. Use Python 3.11 or newer with PyGObject,
+Run `/usr/bin/python3 -EsB start.py` and stop with Ctrl+C. Use Python 3.11 or newer with PyGObject,
 Gio, python-cryptography, ModemManager, NetworkManager, iproute2, BusyBox and awk.
 Use system packages for your architecture (x86-64, ARM64 or ARMv7).
 
@@ -19,7 +19,11 @@ direct dialer, vendor tools and the GTK tray are separate from this Web archive.
 
 ## Windows
 
-Run `5gmodem.cmd` from the extracted x64 (amd64) or ARM64 package.
+Double-click `5gmodem.exe` in the extracted x64 (amd64) or ARM64 folder.
+Keep the entire folder together. Closing the browser leaves the tray running.
+Click the signal bars to reopen Web. Right-click for SMS, Settings, monochrome
+mode or Exit. The bars use the paired modem's signal while the Web session
+is active. Dim bars indicate no reading. Launching the EXE again reopens Web.
 Python is included. This preview uses Windows USB network adapters and the
 paired 5gmodem router API. Windows manages the connection. Native Linux
 dialers, serial AT ports and direct control of Windows WWAN are unavailable.

@@ -48,13 +48,12 @@ def build(output, source, target, cache):
         (app / 'target').write_text(target, encoding='ascii')
         if target != 'linux':
             windows(app / 'runtime', target.split('-')[1], cache)
-            for name in ('windows_backend.py', 'usb_window.py'):
+            for name in ('windows_backend.py', 'usb_window.py', 'windows_tray.py'):
                 shutil.copyfile(LINUX / name, app / 'desktop/linux' / name)
             shutil.copyfile(ROOT / 'luci-app-5gmodem/root/usr/share/5gmodem/usb-window.html',
                             app / 'luci-app-5gmodem/root/usr/share/5gmodem/usb-window.html')
-            (base / '5gmodem.cmd').write_text(
-                '@echo off\ncd /d "%~dp0"\n"app\\runtime\\python.exe" -X utf8 start.py %*\nif errorlevel 1 pause\n',
-                encoding='ascii', newline='\r\n')
+            from win_build import compile_launcher
+            compile_launcher(app, base, target.split('-')[1])
         output.mkdir(parents=True, exist_ok=True)
         archive = output / f'5gmodem-web-{version()}-{target}.zip'
         with ZipFile(archive, 'w', ZIP_DEFLATED, compresslevel=6) as z:

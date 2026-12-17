@@ -133,3 +133,30 @@ class WindowsUSB(unittest.TestCase):
             self.assertEqual(backend.exec('5gmodem.sh', ['cached'])['rx'], 10)
             with self.assertRaises(OSError):
                 windows.bind(None, 'usb3', '10.1.2.9')
+
+
+class WindowsTray(unittest.TestCase):
+    def test_signal_uses_only_active_paired_device(self):
+        from threading import RLock
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import windows_tray
+        site = SimpleNamespace(lock=RLock(), sessions={})
+        self.assertIsNone(windows_tray.signal(site))
+        peer = Mock(spec=windows_tray.RouterSession)
+        peer.remote = Mock(lock=RLock(), radio={'metrics': {'signal': '73'}})
+        peer.remote.status.return_value = {'present': True, 'signal': 33}
+        peer.native = Mock()
+        peer.panel = peer.native.device.return_value.panel
+        site.sessions[1] = SimpleNamespace(last=1, adapter=SimpleNamespace(inner=peer))
+        self.assertEqual(windows_tray.signal(site), 73)
+        peer.remote.radio = {}
+        self.assertEqual(windows_tray.signal(site), 33)
+        peer.remote.status.return_value['signal'] = '-'
+        self.assertIsNone(windows_tray.signal(site))
+        peer.remote.status.return_value['signal'] = 101
+        self.assertIsNone(windows_tray.signal(site))
+        peer.panel = None
+        peer.remote.status.reset_mock()
+        self.assertIsNone(windows_tray.signal(site))
+        peer.remote.status.assert_not_called()

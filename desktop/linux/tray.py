@@ -7,8 +7,6 @@ import re
 from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import Element, SubElement, tostring
 
-from gi.repository import GLib
-
 from luci_host import STATIC
 
 
@@ -23,6 +21,7 @@ def artwork():
 
 class TraySignal:
     def __init__(self):
+        from gi.repository import GLib
         self.config = Path(GLib.get_user_config_dir()) / "5gmodem-desktop/tray-style"
         try:
             self.mono = self.config.read_text().strip() == "mono"
