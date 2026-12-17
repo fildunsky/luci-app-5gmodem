@@ -78,31 +78,33 @@ def windows_smoke():
         raise TimeoutError('Tray window did not change state')
 
     exe = root.parent / '5gmodem.exe'
-    with tempfile.TemporaryDirectory() as work:
-        env = dict(os.environ, LOCALAPPDATA=work)
-        assert not window()
-        image = exe.read_bytes()
-        pe = int.from_bytes(image[60:64], 'little')
-        assert image[pe:pe+4] == b'PE\0\0'
-        assert int.from_bytes(image[pe+92:pe+94], 'little') == 2  # Windows GUI subsystem
-        assert (root / 'runtime/pythonw.exe').is_file()
-        subprocess.run([exe], env=env, check=True, timeout=10)
-        wait_for(window)
-        hwnd = w.HWND(window())
-        try:
-            pid = w.DWORD()
-            user.GetWindowThreadProcessId(hwnd, c.byref(pid))
-            assert pid.value
-            assert all(name not in ('5gmodem.cmd', '5gmodem.bat') for name in os.listdir(root.parent))
-            with client.open('http://127.0.0.1:8088/access', timeout=5) as response:
-                assert json.load(response)['windows']
-            subprocess.run([exe], env=env, check=True, timeout=10)
-            time.sleep(2)
-            assert window() == hwnd.value
-        finally:
-            user.PostMessageW(hwnd, 0x10, 0, 0)
-            wait_for(lambda: not window())
-        print('Windows tray startup, repeat launch and exit passed')
+    # The GUI starts the default browser. It must keep its own LOCALAPPDATA
+    # because the browser can remain open after the tray process has exited.
+    if (Path(os.environ['LOCALAPPDATA']) / '5gmodem-web').exists():
+        raise RuntimeError('Run the GUI smoke test on a clean Windows profile')
+    assert not window()
+    image = exe.read_bytes()
+    pe = int.from_bytes(image[60:64], 'little')
+    assert image[pe:pe+4] == b'PE\0\0'
+    assert int.from_bytes(image[pe+92:pe+94], 'little') == 2  # Windows GUI subsystem
+    assert (root / 'runtime/pythonw.exe').is_file()
+    subprocess.run([exe], check=True, timeout=10)
+    wait_for(window)
+    hwnd = w.HWND(window())
+    try:
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        assert pid.value
+        assert all(name not in ('5gmodem.cmd', '5gmodem.bat') for name in os.listdir(root.parent))
+        with client.open('http://127.0.0.1:8088/access', timeout=5) as response:
+            assert json.load(response)['windows']
+        subprocess.run([exe], check=True, timeout=10)
+        time.sleep(2)
+        assert window() == hwnd.value
+    finally:
+        user.PostMessageW(hwnd, 0x10, 0, 0)
+        wait_for(lambda: not window())
+    print('Windows tray startup, repeat launch and exit passed')
 
 
 if os.name == 'nt':
