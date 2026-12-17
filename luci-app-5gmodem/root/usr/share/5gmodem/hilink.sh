@@ -1478,10 +1478,23 @@ _yota_fields() {
 		iccid = v["UICC-ID"]; sub(/[Ff]$/, "", iccid)
 		if (!length(digits(iccid))) iccid = v["ICCID"]
 		sub(/[Ff]$/, "", iccid)
-		# Gemtek encodes the LTE channel in thousands, e.g. 3300000 = EARFCN 3300.
 		ear = digits(v["EARFCN"])
-		if (!length(ear) && v["CenterFreq"] ~ /^[1-9][0-9]*000$/)
-			ear = substr(v["CenterFreq"], 1, length(v["CenterFreq"])-3)
+		freq = v["CenterFreq"]
+		# Gemtek 01.00.* shares the display name but sends EARFCN x 1000.
+		# Only assume kHz on whole MHz boundaries for known YRMR2 firmware.
+		khz = v["FirmwareVersion"] ~ /^(YRMR2_)?1[.]10([[:space:]]|$)/ || freq !~ /000$/
+		if (!length(ear) && khz && tolower(v["DeviceName"]) == "modem yota 4g lte") {
+			# TS 36.101 table 5.7.3-1, in units of 100 kHz.
+			if (freq ~ /^[1-9][0-9]*00$/) {
+				f = freq / 100
+				if (f >= 18050 && f < 18800) ear = 1200 + f - 18050
+				else if (f >= 26200 && f < 26900) ear = 2750 + f - 26200
+				else if (f >= 7910 && f < 8210) ear = 6150 + f - 7910
+			}
+		} else if (!length(ear) && freq ~ /^[1-9][0-9]*000$/) {
+			# Gemtek encodes the LTE channel in thousands.
+			ear = substr(freq, 1, length(freq)-3)
+		}
 		pwr = level(v["TxPWR"])
 		if (pwr+0 < -50 || pwr+0 > 23) pwr = ""
 		rssi = level(v["RSSI"])

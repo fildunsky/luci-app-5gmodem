@@ -215,6 +215,17 @@ done'''
         self.assertEqual(row['imei'], '123456789012345')
         self.assertFalse(any(row.get(key) for key in ('imsi', 'iccid', 'phone')))
 
+    def test_yota_swift_frequency(self):
+        device = self.device('15a9:002d')
+        (Path(device.work.name) / 'yota_status').write_text(
+            'DeviceName=Modem YOTA 4G LTE\nInterfaceType=lte\nState=Connected\n'
+            '3GPP.CenterFreq=1842400\n3GPP.RSSI=-61\nConnectedTime=16055\n')
+        modem = device.read()
+        self.assertEqual(modem['mode'], 'LTE B3')
+        self.assertEqual(modem['connection']['seconds'], 16055)
+        row = metrics(modem, 0)
+        self.assertEqual((row['pband'], row['earfcn'], row['csq']), ('B3', '1574', '26'))
+
     def test_hilink_network(self):
         device = self.device()
         modem = device.read()

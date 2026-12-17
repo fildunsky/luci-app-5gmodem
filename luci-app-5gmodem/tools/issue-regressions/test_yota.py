@@ -51,6 +51,23 @@ SentBytes=1024
         self.assertEqual((data['rx'], data['tx'], data['rx_bytes'], data['tx_bytes']),
                          ('2.0 MiB', '1.0 KiB', '2097152', '1024'))
 
+    def test_swift_downlink_khz(self):
+        prefix = 'DeviceName=Modem YOTA 4G LTE\nFirmwareVersion=1.10 (04/08/2016)\n3GPP.CenterFreq='
+        for freq, channel, band in [(1842400, '1574', 'B3'), (1842000, '1570', 'B3'),
+                                    (2650000, '3050', 'B7'), (806000, '6300', 'B20')]:
+            data = self.read('Connected', prefix + str(freq) + '\n3GPP.TxPWR=-70')
+            self.assertEqual((data['earfcn'], data['pband']), (channel, band))
+            self.assertNotIn('txpower', data)
+        data = self.read('Connected', prefix + '1842400\n3GPP.EARFCN=3300')
+        self.assertEqual(data['earfcn'], '3300')
+        for freq in ('1842401', '1880000', '821000', '2690000'):
+            self.assertNotIn('earfcn', self.read('Connected', prefix + freq))
+
+    def test_same_display_name_with_legacy_channel_encoding(self):
+        prefix = 'DeviceName=Modem YOTA 4G LTE\nFirmwareVersion=01.00.13.999\n3GPP.CenterFreq='
+        for freq, channel in [('3048000', '3048'), ('1842000', '1842')]:
+            self.assertEqual(self.read('Connected', prefix + freq)['earfcn'], channel)
+
     def test_use_channel_table_and_ignore_stale_or_ambiguous_values(self):
         data = self.read('Connected', '3GPP.CenterFreq=6275000\n3GPP.eNBID=001AB\n3GPP.ICCID=0000000000000000002\n')
         self.assertEqual((data['pband'], data['enbid'], data['iccid']), ('B20', '427', '0000000000000000002'))
