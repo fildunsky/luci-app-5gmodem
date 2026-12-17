@@ -142,18 +142,6 @@ at_for_path() {
 	return 1
 }
 
-mmk_val() {
-	printf '%s\n' "$1" | sed -n "s/^$2 *: *//p" | head -1
-}
-
-mmk_imei() {
-	_mki_v=$(mmk_val "$1" 'modem\.3gpp\.imei' | tr -cd '0-9')
-	case "${#_mki_v}" in 14|15|16) echo "$_mki_v"; return 0 ;; esac
-	_mki_v=$(mmk_val "$1" 'modem\.generic\.equipment-identifier' | tr -cd '0-9')
-	case "${#_mki_v}" in 14|15|16) echo "$_mki_v"; return 0 ;; esac
-	return 1
-}
-
 resolve_at_gate() {
 	_RG_QUIET=0; _RG_NEVER=0; _RG_PORT=""; _RG_MM=""; _RG_MMK=""
 	_rg_frag=""
@@ -803,6 +791,14 @@ autosetup)
 	note_foreign_uci firewall "modemswitch autosetup"
 	[ "$(uci -q get "$CFG.@5gmodem[0].auto_setup")" = "0" ] && exit 0
 
+	MM_RESTORE_IMEI="$3"
+	if [ -n "$MM_RESTORE_IMEI" ]; then
+		case "$2" in ''|*[!0-9.-]*) exit 1 ;; esac
+		[ "$(live_mm_imei "$2")" = "$MM_RESTORE_IMEI" ] || exit 1
+		_restore_if=$(uci -q get "$CFG.m_park_$MM_RESTORE_IMEI.network")
+		[ -n "$_restore_if" ] && ! iface_user_off "$_restore_if" || exit 1
+		[ "$(uci -q get "network.$_restore_if.modem_imei")" = "$MM_RESTORE_IMEI" ] || exit 1
+	fi
 	TARGETS="$2"
 	if [ -z "$TARGETS" ]; then
 		for _p in $("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[*].path' 2>/dev/null); do
@@ -967,6 +963,10 @@ resolve)
 					| grep -oE '^[0-9]{14,16}$' | head -1)
 			else
 				_rs_imei=$(mmk_imei "$_RG_MMK")
+			fi
+			# Leave ownership changes to ensure_section, which parks the old profile first.
+			if [ -n "$_rs_imei" ] && [ -n "$(uci -q get "$CFG.m_park_$_rs_imei.network")" ]; then
+				_rs_imei=""
 			fi
 			_rs_prev=$(uci -q get "$CFG.$SEC.imei" | tr -cd '0-9')
 			if [ "$_RG_QUIET" = 1 ] && [ -n "$_rs_imei" ] && [ -z "$_rs_prev" ]; then

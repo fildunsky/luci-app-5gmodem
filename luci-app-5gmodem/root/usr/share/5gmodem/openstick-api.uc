@@ -146,7 +146,7 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 			modem.state == 'registered' || modem.registration == 'home' || modem.registration == 'roaming';
 		let signal = modem.signal;
 		let baseMode = mode ?? modem.technology ?? '-';
-		let info = { backend: 'router', openstick: true, tether: 'router', tether_state: 'ready',
+		let info = { backend: 'router', openstick: true, cell_trials: paired && modem.cell_trials === true, tether: 'router', tether_state: 'ready',
 			modem: paired ? (modem.model || '5gmodem USB') : 'AI OpenStick',
 			vidpid: paired ? ARGV[8] : '18d1:d001', protocol: 'rndis', iface_proto: 'dhcp', onbus: '1',
 			path, iface, netdev, gateway, ipaddr,
@@ -210,6 +210,7 @@ if (action == 'snapshot' || action == 'bands' || action == 'band-mask') {
 			if (q.bs_distance != null && q.bs_distance > 0) info.bs_distance = '' + q.bs_distance;
 			if (type(q.neighbors) == 'array' && length(q.neighbors)) {
 				info.neighbors = map(filter(q.neighbors, c => type(c) == 'object'), (c) => ({
+					rat: type(c.rat) == 'string' ? c.rat : '',
 					band: type(c.band) == 'string' ? c.band : '',
 					earfcn: c.earfcn != null ? '' + c.earfcn : '',
 					pci: c.pci != null ? '' + c.pci : '',

@@ -10,7 +10,37 @@ function band(ch, i) {
 }
 function emit(ch, p, serving, k) {
     k=key(ch,p)
-    printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"%s\",\"serving\":%d}", (nout++ ? "," : ""),band(ch),ch,p,rp[k],rq[k],ri[k],serving
+    printf "%s{\"band\":\"%s\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"%s\",\"serving\":%d%s}", (nout++ ? "," : ""),band(ch),ch,p,rp[k],rq[k],ri[k],serving,(serving && cid ? sprintf(",\"id\":%d",cid) : "") (serving && tac ? sprintf(",\"tac\":%d",tac) : "")
+}
+# mbimcli --ms-query-base-stations-info (via mbim-proxy). Keep the same
+# cell contract as NAS. Only accept decimal fields inside LTE blocks.
+/^LTE Serving cell:[[:space:]]*$/ { ms=1; next }
+/^Neighboring LTE cells:/ { if (ms) ms=2; next }
+/^[^ \t]/ { ms=0 }
+ms {
+    field=$0
+    sub(/^[ \t]+/,"",field)
+    sub(/[ \t]*:.*/,"",field)
+    n=$0
+    sub(/^[^:]*:[ \t]*/,"",n)
+    sub(/[ \t].*/,"",n)
+    if (field=="Provider id" || field=="Cell id") {
+        ch=p=""
+        if (ms==1 && field=="Cell id" && n ~ /^[0-9]+$/ && n+0>0 && n+0<268435456) cid=n+0
+    } else if (field=="EARFCN") {
+        ch=(n ~ /^[0-9]+$/ && n+0<=262143) ? n+0 : ""
+        p=""
+    } else if (field=="Physical cell id" && ch!="" && n ~ /^[0-9]+$/ && n+0<=503) {
+        p=n+0
+        if (ms==1) { sc=ch; sp=p }
+        k=key(ch,p)
+        if (!(k in seen)) { seen[k]=1; channels[++nc]=ch; ids[nc]=p }
+    } else if (field=="TAC" && ms==1 && n ~ /^[0-9]+$/ && n+0<65535) tac=n+0
+    else if (p!="" && n ~ /^-?[0-9]+([.][0-9]+)?$/) {
+        if (field=="RSRP" && n+0>=-160 && n+0<=-20) rp[k]=n
+        if (field=="RSRQ" && n+0>=-50 && n+0<=0) rq[k]=n
+    }
+    next
 }
 /^Intrafrequency LTE Info/ { sec=1; ch=p=""; next }
 /^Interfrequency LTE Info/ { sec=2; ch=p=""; next }

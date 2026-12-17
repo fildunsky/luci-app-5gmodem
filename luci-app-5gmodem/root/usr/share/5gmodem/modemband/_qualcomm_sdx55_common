@@ -14,17 +14,17 @@ getbands() {
 	_bp_read | _bp_list LTE Enable
 }
 
-# SDX55 can acknowledge a long LTE,2 list without applying it. Never use
+# Verify what SDX55 applied independently of the command response. Never use
 # bare BAND_PREF to restore LTE: that resets WCDMA and NR as well.
 _LTE_VERIFIED_WRITE=1
-_SDX_LTE_SHORT_FORM=
 _sdx_lte_read() {
 	local reply
 	reply=$(_bp_command 'BAND_PREF?') || return 1
 	reply=$(printf '%s\n' "$reply" | tr '\r' '\n')
 	_bp_has_section LTE "$reply" Enable || return 1
 	_bp_has_section LTE "$reply" Disable || return 1
-	printf '%s\n' "$reply" | grep -q '^OK[[:space:]]*$' || return 1
+	# Non-debug sms_tool consumes the terminal OK, including on writes.
+	case "$reply" in *ERROR*|*"COMMAND NOT SUPPORT"*) return 1 ;; esac
 	printf '%s\n' "$reply"
 }
 
@@ -33,7 +33,7 @@ _sdx_enabled() {
 }
 
 setbands() {
-	local reply supported wanted current band omit="" cmd response retry
+	local reply supported wanted current band cmd response retry
 	unset _BP_REPLY
 	reply=$(_sdx_lte_read) || { sleep 1; reply=$(_sdx_lte_read) || return 1; }
 	supported=$(_bp_sup LTE "$reply")
@@ -50,27 +50,14 @@ setbands() {
 	[ -n "$wanted" ] || return 1
 	current=$(_sdx_enabled "$reply")
 	[ "$current" != "$wanted" ] || return 0
-	set -- $wanted
-	if [ -z "$_SDX_LTE_SHORT_FORM" ] || [ "$#" -le "$_SDX_LTE_SHORT_FORM" ]; then
-		cmd="BAND_PREF=LTE,2,$(echo "$wanted" | tr ' ' ',')"
-	else
-		for band in $supported; do
-			case " $wanted " in *" $band "*) ;; *) omit="$omit $band" ;; esac
-		done
-		set -- $omit
-		if [ "$#" -gt 0 ] && [ "$#" -le "$_SDX_LTE_SHORT_FORM" ]; then
-			cmd="BAND_PREF=LTE,1,$(echo "${omit# }" | tr ' ' ',')"
-		else
-			# MV31-W AT guide, section 15.48: one colon-separated argument.
-			cmd="BAND_PREF_EXT=LTE,2,$(echo "$wanted" | tr ' ' ':')"
-		fi
-	fi
+	cmd="BAND_PREF=LTE,2,$(echo "$wanted" | tr ' ' ',')"
 	response=$(_bp_command "$cmd") || return 1
-	case "$response" in ''|*ERROR*) return 1 ;; esac
+	case "$response" in *ERROR*|*"COMMAND NOT SUPPORT"*) return 1 ;; esac
 	for retry in 0 1 2; do
 		[ "$retry" = 0 ] || sleep 1
 		reply=$(_sdx_lte_read) || continue
-		[ "$(_sdx_enabled "$reply")" = "$wanted" ] && return 0
+		[ "$(_sdx_enabled "$reply")" = "$wanted" ] || continue
+		[ "$(_bp_sup LTE "$reply")" = "$supported" ] && return 0
 	done
 	logger -t 5gmodem "SDX55: LTE band selection not confirmed"
 	return 1
@@ -126,7 +113,7 @@ setcelllock() {
 	case "$1" in
 		off)
 			sms_tool -d $_DEVICE at "AT^LTE_LOCK" >/dev/null 2>&1
-			sms_tool -d $_DEVICE at "AT^WCDMA_LOCK" >/dev/null 2>&1
+			[ "$CELL_TRIAL_OWNER" = 1 ] || sms_tool -d $_DEVICE at "AT^WCDMA_LOCK" >/dev/null 2>&1
 			;;
 		cell)
 			_sc_ar="$2"; _sc_pc="$3"
@@ -148,6 +135,11 @@ setcelllock() {
 getcelllock() {
 	# one LTE_LOCK? read serves both the lock value and the "off" check at the end
 	_gcl_o=$(sms_tool -d $_DEVICE at "AT^LTE_LOCK?" 2>/dev/null | tr -d '\r' | grep -v '^AT')
+	if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+		# A truncated or unknown payload is not evidence that LTE is unlocked.
+		printf '%s\n' "$_gcl_o" | grep -Eq '^[+^]?LTE_LOCK: *([(][0-9]+,[0-9]+[)]|[0-9]+,[0-9]+|[(][)])? *$' ||
+			{ echo Unsupported; return; }
+	fi
 	O=$(printf '%s\n' "$_gcl_o" | sed -n 's/^\^*LTE_LOCK: *//p' | head -1 | tr -d '() ')
 	if [ -n "$O" ]; then
 		_PC=$(echo "$O" | cut -d, -f1)
@@ -167,7 +159,12 @@ getcelllock() {
 	fi
 	case "$_gcl_o" in
 		*ERROR*)    : ;;
-		*LTE_LOCK*) echo "off"; return ;;
+		*LTE_LOCK*)
+			if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+				printf '%s\n' "$_gcl_o" | grep -Eq '^[+^]?LTE_LOCK: *([(][)])? *$' ||
+					{ echo Unsupported; return; }
+			fi
+			echo "off"; return ;;
 	esac
 	echo "Unsupported"
 }

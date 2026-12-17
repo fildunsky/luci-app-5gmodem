@@ -2,7 +2,7 @@
 # In-app updates sat at 5% and 0 bytes while a manual download worked. github.com answers the
 # browser_download_url with a Content-Security-Policy line over 4 KB, and uclient-fetch (wget on
 # OpenWrt) waits for the end of a header line longer than its 4 KB buffer until the timeout.
-# The updater must fetch the package and the release notes through the asset API address with
+# After a Pages failure the updater should use the asset API address with
 # "Accept: application/octet-stream", and net_fetch must pass that header on every path.
 import os
 import re
@@ -33,13 +33,38 @@ if [ -n "$o" ] && [ "$o" != - ]; then printf 'pkg' > "$o"; else printf 'pkg'; fi
 class UpdateAssetUrl(unittest.TestCase):
     def test_updater_uses_api_asset_address(self):
         src = (SHARE / 'update.sh').read_text()
-        self.assertIn("jsonfilter -e \"@.assets[@.name='$NAME'].url\"", src)
-        self.assertIn('ACC="Accept: application/octet-stream"', src)
-        self.assertIn('net_fetch 120 "$URL" "$F" "$ACC" download', src)
+        self.assertIn('release_fetch "$NAME" 120 "$F"', src)
         self.assertIn('release_fetch "$MTK_NAME" 60 "$MTK_FILE"', src)
-        self.assertIn("net_fetch \"$timeout\" \"$url\" \"$file\" 'Accept: application/octet-stream' download", src)
-        self.assertRegex(src, r"notes-\$2\.txt'\]\.url\"")
-        self.assertIn('net_fetch 7 "$_nl_url" "" "Accept: application/octet-stream" check', src)
+        self.assertIn('release_fetch "notes-$2.txt" 7 "" check', src)
+        fn = function('release_fetch', 'update.sh')
+        self.assertLess(fn.index("].url"), fn.index('].browser_download_url'))
+        self.assertIn("Accept: application/octet-stream", fn)
+
+    def test_slow_pages_leaves_only_remaining_time_for_api(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = '\n'.join(function(name, 'update.sh') for name in
+                            ('release_json', 'release_fetch'))
+            src += '\n' + function('_nf_remaining', 'lib.sh')
+            src += f'\nTMP="{d}"\n' + r"""
+API=api/latest
+FEED=pages
+# Model a Pages request which has already used all but two seconds.
+check_deadline() { read -r now _ </proc/uptime; echo $((${now%%.*} + 2)); }
+release_tag() { [ -z "$1" ] || echo v99.0; }
+release_source() { echo pages; }
+jsonfilter() { cat >/dev/null; echo api; }
+net_fetch() {
+    case "$2" in api/*) echo "$1" >> "$TMP/budgets" ;; esac
+    return 1
+}
+release_json fresh
+J=release
+release_fetch notes-ru.txt 7 "" check
+"""
+            shell(src)
+            budgets = (Path(d) / 'budgets').read_text().splitlines()
+            self.assertEqual(len(budgets), 2)
+            self.assertTrue(all(0 < int(t) <= 2 for t in budgets))
 
     def run_fetch(self, mode, out, header='Accept: application/octet-stream', transfer=''):
         with tempfile.TemporaryDirectory() as d:

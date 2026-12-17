@@ -94,4 +94,7 @@ done
 	usign -S -m ipk-sha256sums -s "$keys/usign.sec" -x ipk-sha256sums.sig
 	usign -V -m ipk-sha256sums -p ../feed/keys/5gmodem.pub -x ipk-sha256sums.sig
 )
+if [[ ${PUBLISH_WEB:-} == 1 ]]; then
+	python3 .github/scripts/sign-web.py "$GITHUB_REF_NAME" web-portable "$out" "$keys/apk.pem"
+fi
 chmod -R a+rX "$out"

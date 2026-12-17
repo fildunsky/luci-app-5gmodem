@@ -95,6 +95,83 @@
         look.dataset.tgset = 'look';
         const tiles = add(look, 'div', '', 'cbi-section-node');
         const layout = add(view, 'div', '', 'web-settings');
+        if (!device) {
+            const card = add(layout, 'section', '', 'web-update');
+            add(card, 'strong', 'Обновления 5gmodem Web');
+            const fields = add(card, 'div', '', 'web-fields');
+            const version = add(fields, 'div');
+            const message = add(fields, 'small', 'Проверка версии…');
+            message.setAttribute('role', 'status');
+            const progress = add(fields, 'progress');
+            progress.hidden = true;
+            const notes = add(fields, 'div', '', 'web-release-notes');
+            const button = add(fields, 'button', 'Проверить обновления');
+            button.type = 'button';
+            button.disabled = true;
+            const errors = {
+                io: 'Не удалось получить или сохранить обновление. Проверьте подключение и доступ к папке программы.',
+                dependency: 'Для проверки подписи установите пакет Python cryptography.',
+                space: 'Недостаточно места для распаковки обновления.',
+                invalid: 'Не удалось проверить подпись или содержимое обновления. Установка отменена.'
+            };
+            async function request(action, expected) {
+                button.disabled = true;
+                try {
+                    const reply = await post('/web-update', {token, action, version:expected});
+                    if (reply.status === 401) return expired();
+                    if (!reply.ok) throw new Error();
+                    if (action === 'restart') {
+                        message.textContent = 'Перезапуск 5gmodem Web…';
+                        clear();
+                        for (let i = 0; i < 30; i++) {
+                            await new Promise(resolve => setTimeout(resolve, 1000));
+                            if (await fetch('/access', {cache:'no-store'}).then(r => r.ok, () => false)) {
+                                location.reload();
+                                return;
+                            }
+                        }
+                        message.textContent = 'Запустите 5gmodem Web ещё раз.';
+                        return;
+                    }
+                    const state = await reply.json();
+                    const stage = state.stage;
+                    const busy = ['checking','download','verify'].includes(stage);
+                    const install = stage === 'available' && state.portable;
+                    version.textContent = 'Установлено ' + state.current;
+                    notes.textContent = state.notes || '';
+                    notes.hidden = !state.notes;
+                    progress.hidden = stage !== 'download';
+                    if (!progress.hidden) {
+                        progress.max = state.total;
+                        if (state.received) progress.value = state.received;
+                        else progress.removeAttribute('value');
+                    }
+                    const available = 'Доступна версия ' + state.latest + '.';
+                    message.textContent = ({
+                        idle: 'Обновления ещё не проверялись.',
+                        checking: 'Проверка обновлений…',
+                        available: install ? available : available + ' Для установки откройте переносимую сборку на этом компьютере.',
+                        current: 'Установлена последняя версия.',
+                        download: state.received ? 'Скачивание ' + Math.floor(state.received / 1024) + ' из ' +
+                            Math.ceil(state.total / 1024) + ' КБ' : 'Подключение к GitHub…',
+                        verify: 'Проверка и распаковка…',
+                        ready: 'Версия ' + state.latest + ' готова. После перезапуска потребуется войти снова.',
+                        error: errors[state.error]
+                    })[stage] || 'Не удалось проверить обновление.';
+                    button.textContent = stage === 'ready' ? 'Перезапустить' :
+                        install ? 'Установить ' + state.latest : busy ? 'Подождите…' : 'Проверить обновления';
+                    button.disabled = busy;
+                    button.onclick = () => request(stage === 'ready' ? 'restart' : install ? 'install' : 'check', state.latest);
+                    if (busy) setTimeout(() => { if (card.isConnected) request('status'); }, 700);
+                } catch (_) {
+                    message.textContent = 'Не удалось получить состояние обновления.';
+                    button.textContent = 'Повторить';
+                    button.disabled = false;
+                    button.onclick = () => request('status');
+                }
+            }
+            request('status');
+        }
         const alignmentLink = sections.querySelector('[data-web-page="align"]');
         const rank = () => ui.rank(config.netpri_rank);
         const animator = ui.animate(rank);
@@ -363,7 +440,7 @@
             if (reply.status === 401) return expired();
             if (!reply.ok) throw new Error();
             telemetrySettings(await reply.json());
-            if (!device && ui.usb) {
+            if (!device && ui.usb && !(await access).windows) {
                 const node = await ui.usb.server(async (action, id) => {
                     const reply = await post('/usb-api', {token, action, id});
                     if (!reply.ok) throw new Error();

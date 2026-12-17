@@ -276,6 +276,8 @@ class Owner:
     def request(self, action, ident, args):
         if action in ('ussd.start', 'ussd.reply', 'ussd.cancel'):
             return self.ussd(action, ident, args)
+        if action == 'cell':
+            return self.cell(ident, args)
         if action == 'inbox':
             return self.inbox(ident, args)
         if action in ('bands', 'refreshbands', 'setall', 'setmode'):
@@ -359,6 +361,33 @@ class Owner:
             return 'off'
         return policy.get('nas_access', policy.get('band_access', 'write'))
 
+    def cell(self, ident, args):
+        """Keep all serial I/O in the existing owner. No raw AT socket."""
+        from profile_bands import cell_call
+        if not isinstance(args, list) or len(args) != 2 or not all(isinstance(v, str) for v in args):
+            raise ValueError('Invalid cell operation')
+        with self.radio_lock:
+            with self.lock:
+                row = self.sample
+                if (not row or ident != self.device.id or not row.get('direct_cell')
+                        or row['direct']['busy'] or row['direct']['external']
+                        or row.get('sim_state') != 'ready' or monotonic() - row['at'] > 30):
+                    raise NetworkError('Порт занят или устройство сменилось.')
+            self.device.check()
+            if self.device.lease and not self.device.lease.active():
+                raise NetworkError('Управление вернулось к ModemManager.')
+
+            def send(command):
+                self.device.check()
+                value = self.radio.query(command)
+                return 'ERROR' if value is None else value or 'OK'
+
+            try:
+                return cell_call(row, args[0], send, expected=args[1])
+            finally:
+                if args[0] != 'get':
+                    self.wake.set()
+
     def bands(self, action, ident, args):
         if not isinstance(args, list) or not all(isinstance(s, str) and '\0' not in s for s in args):
             raise NetworkError('Некорректные параметры диапазонов.')
@@ -403,6 +432,8 @@ class Owner:
                 state['notice'] = 'Подключён IPv4. Глобальный адрес IPv6 пока не получен.'
             can_select = self.band_access(row) != 'off'
             self.sample = dict(row, at=monotonic(), direct=state, direct_bands=can_select and not external)
+            if isinstance(self.radio, Fibocom) and not external and row.get('sim_state') == 'ready':
+                self.sample['direct_cell'] = True
 
     def stop(self, lost=False):
         self.ipv6_retries.clear()

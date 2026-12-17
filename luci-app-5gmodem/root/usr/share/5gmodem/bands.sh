@@ -42,6 +42,27 @@ case "$1" in
 		esac ;;
 esac
 
+case "$1" in
+	setcelllock|setbands|setall|setmode|mmsetbands)
+		if [ "$CELL_TRIAL_OWNER" != 1 ] && [ -n "$BANDS_ACTIVE_MODEM" ] &&
+		   [ -d "/tmp/5gmodem/trial-$BANDS_ACTIVE_MODEM/running" ]; then
+			echo "Cell trial in progress"
+			exit 1
+		fi ;;
+esac
+
+if [ "$1" = celltrial ]; then
+	[ -n "$BANDS_ACTIVE_MODEM" ] || exit 1
+	shift
+	case "$BANDS_ACTIVE_MODEM" in
+		*[!0-9.-]*) ;;
+		*) if [ -s "/etc/5gmodem-private/usb/m_$(printf '%s' "$BANDS_ACTIVE_MODEM" | tr '.-' '__').json" ]; then
+			exec /usr/share/5gmodem/openstick.sh "$BANDS_ACTIVE_MODEM" native celltrial "$@"
+		fi ;;
+	esac
+	exec /bin/sh /usr/share/5gmodem/cell-trial.sh openwrt "$BANDS_ACTIVE_MODEM" "$@"
+fi
+
 if [ "$1" = "mmsetbands" ]; then
 	[ -n "$2" ] || { echo "no bands"; exit 1; }
 	[ -n "$3" ] || { echo "no modem index"; exit 1; }
@@ -147,6 +168,7 @@ _global_opt() {
 }
 
 _persist_bands() {
+	[ "$CELL_TRIAL_OWNER" != 1 ] || return 0
 	_pb_sec="m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g')"
 	[ "$_pb_sec" != "m_" ] || return 0
 	# remembered so a write the modem rejects can be taken back (_unpersist_bands)
@@ -579,6 +601,11 @@ set5gmode() {
 }
 
 _celllock_effective() {
+	if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+		[ "$_CELLLOCK_WRITEONLY" != 1 ] || { echo Unsupported; return; }
+		getcelllock
+		return
+	fi
 	_cle_now=$(getcelllock)
 	[ "$_CELLLOCK_READBACK" != 1 ] && [ "$_cle_now" = "off" ] || { printf '%s\n' "$_cle_now"; return 0; }
 	_cle_sec=$(active_modem | sed 's/[^A-Za-z0-9]/_/g')
@@ -601,6 +628,13 @@ _celllock_write() {
 		arfcn) wanted="arfcn $2" ;;
 		*) return 1 ;;
 	esac
+	if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+		[ "$_CELLLOCK_WRITEONLY" != 1 ] || return 1
+		case "$1" in
+			off) [ "$(getcelllock)" = "$CELL_TRIAL_EXPECTED" ] || return 1 ;;
+			*) [ "$(getcelllock)" = off ] || return 1 ;;
+		esac
+	fi
 	reply=$(setcelllock "$@" 2>/dev/null)
 	rc=$?
 	_bands_flush
@@ -619,6 +653,8 @@ _celllock_write() {
 			case "$actual" in ''|Unsupported) return 0 ;; *) return 1 ;; esac
 		fi
 	fi
+	# Trials check fresh reads after reconnect and never replace the user's saved lock.
+	[ "$CELL_TRIAL_OWNER" != 1 ] || return 0
 	[ -n "$_bs_am" ] || return 0
 	if [ "$wanted" = off ]; then
 		uci -q delete "5gmodem.$_bs_sec.celllock" 2>/dev/null
@@ -1654,12 +1690,16 @@ fi
 # After a reset the USB device may exist before its serial nodes. Retry
 # discovery only, never a write, and never borrow another modem's port.
 _band_wait_usb_at() {
-	local node="/sys/bus/usb/devices/$_AMP" num port attempt
+	local node="/sys/bus/usb/devices/$_AMP" num port attempt=0 iface proto rc
+	iface=$(uci -q get "5gmodem.$_bs_sec.network")
+	proto=$(uci -q get "network.$iface.proto")
+	case "$proto" in modemmanager|mbimp) . /usr/share/5gmodem/quirks.sh ;; esac
 	read -r num < "$node/devnum" || return 1
 	[ "$(cat "$node/idVendor")$(cat "$node/idProduct")" = "$_AVIDPID" ] || return 1
 	port="$1"
-	for attempt in 0 1 2 3 4 5; do
-		if [ "$attempt" != 0 ]; then
+	while [ "$attempt" -le 20 ]; do
+		attempt=$((attempt + 1))
+		if [ "$attempt" != 1 ]; then
 			sleep 1
 			port=$(uci -q get "5gmodem.$_bs_sec.at_port")
 			[ -c "$port" ] || port=$(/usr/share/5gmodem/registry.sh path "$_AMP" | jsonfilter -e '@.at_port')
@@ -1667,6 +1707,16 @@ _band_wait_usb_at() {
 		[ "$(cat "$node/devnum")" = "$num" ] || return 1
 		[ -c "$port" ] || continue
 		[ "$( . /usr/share/5gmodem/lib.sh; tty_usbpath "$port")" = "$_AMP" ] || continue
+		pgrep -f "gcom .*-d *$port" >/dev/null 2>&1 && continue
+		# The tty can already exist while MM is reconnecting after a soft reset.
+		case "$proto" in
+			modemmanager|mbimp)
+				mm_at_allowed "$_AMP" "$_bs_sec" >/dev/null
+				rc=$?
+				[ "$rc" = 1 ] && continue
+				[ "$rc" = 0 ] || [ "$rc" = 2 ] || return 1 ;;
+		esac
+		[ "$(cat "$node/devnum")" = "$num" ] || return 1
 		printf '%s\n' "$port"
 		return 0
 	done
@@ -1680,7 +1730,11 @@ if [ -n "$_PROFILE_LOADED$_band_pending" ]; then
 	   { [ "$1" = setbands ] || [ -n "$_SA_LTE" ]; }; then
 		case "$_AMP" in
 			[0-9]*-[0-9]*)
+				# Do not hold the AT queue while waiting for the dialer.
+				_sdx_gen=$(cat "/sys/bus/usb/devices/$_AMP/devnum") || exit 1
+				at_unlock
 				_ATP=$(_band_wait_usb_at "$_ATP") || { echo '{"error":"port not found"}'; exit 1; }
+				_bs_at=""
 				;;
 		esac
 	fi
@@ -1707,6 +1761,10 @@ if [ -n "$_DEVICE" ] && [ "$_DEVICE" != "$_bs_at" ]; then
 	fi
 fi
 
+if [ -n "$_sdx_gen" ] && [ "$(cat "/sys/bus/usb/devices/$_AMP/devnum")" != "$_sdx_gen" ]; then
+	echo '{"error":"modem changed"}'
+	exit 1
+fi
 _PORT_OK=0
 [ -n "$_DEVICE" ] && [ -e "$_DEVICE" ] && _PORT_OK=1
 if [ "$_PORT_OK" = 1 ] && pgrep -f "gcom .*-d *$_DEVICE" >/dev/null 2>&1; then
@@ -2337,10 +2395,17 @@ case $1 in
 			case "$_mi_modes" in *5g*) _mi_nrat=1 ;; esac
 		fi
 		_mi_lock=""
-		if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ] && [ "$_PORT_OK" = 1 ] && [ -n "$MM_AT_PORT" ]; then
+		if [ "$_CELLLOCK_WRITEONLY" != 1 ] && [ "$_PORT_OK" = 1 ] && [ -n "$MM_AT_PORT" ]; then
 			_mi_state=$(_celllock_effective)
 			case "$_mi_state" in
-				off|arfcn\ *) _mi_lock=$(printf '"earfcn_only":1,"celllock":"%s",' "$_mi_state") ;;
+				off|arfcn\ *|cell\ *)
+					printf '%s\n' "$_mi_state" | grep -Eq '^(off|arfcn [0-9]+|cell [0-9]+ [0-9]+)( remembered)?$' || _mi_state=Unsupported
+					_mi_only=1
+					if [ -n "$_DW_PAIR_MODEL" ] && _dw_pair_fw "$(_dw_fw)"; then
+						case "$_DW_PAIR_MODEL:$_mi_state" in 81e4:arfcn*) ;; *) _mi_only=0 ;; esac
+					fi
+					_mi_lock=$(printf '"celllock":"%s",' "$_mi_state")
+					if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ]; then _mi_lock="${_mi_lock}\"earfcn_only\":$_mi_only,"; fi ;;
 			esac
 		fi
 		printf '{"source":"mmcli",%s"nrat":%s,"allowedmode":"%s","preferredmode":"%s","currentmode":"%s","modes":[%s],"sup3g":[%s],"cur3g":[%s],"sup4g":[%s],"cur4g":[%s],"sup5g":[%s],"cur5g":[%s],"other":[%s]}\n' \
@@ -2667,7 +2732,17 @@ case $1 in
 		if [ "$_PORT_OK" = "1" ]; then CL=$(_celllock_effective); else CL=$(_celllock_remembered); fi
 		if [ "x$CL" != "xUnsupported" ]; then
 			json_add_string celllock "$CL"
-			[ "$_CELLLOCK_EARFCN_ONLY" != 1 ] || json_add_int earfcn_only 1
+			if [ "$_CELLLOCK_WRITEONLY" = 1 ]; then json_add_int cell_writeonly 1; fi
+			if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ]; then
+				if [ -z "$_DW_PAIR_MODEL" ] || ! _dw_pair_fw "$(_dw_fw)"; then
+					json_add_int earfcn_only 1
+				else
+					case "$_DW_PAIR_MODEL:$CL" in
+						81e4:arfcn*) json_add_int earfcn_only 1 ;;
+						*) json_add_int earfcn_only 0 ;;
+					esac
+				fi
+			fi
 		fi
 		G5=$(_live_or_unsupported get5gmode)
 		if [ "x$G5" != "xUnsupported" ]; then

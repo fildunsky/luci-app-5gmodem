@@ -244,7 +244,7 @@ setcelllock() {
 		logger -t 5gmodem "celllock: QNWLOCK failed (sms_tool exit $_scl_rc): $(echo "$_scl_o" | tr -d '\r' | tr '\n' ' ' | head -c 120)"
 		echo "Unsupported"; return 1
 	fi
-	sms_tool -d $_DEVICE at "at+qnwlock=\"save_ctrl\",1,1" >/dev/null 2>&1
+	[ "$CELL_TRIAL_OWNER" = 1 ] || sms_tool -d $_DEVICE at "at+qnwlock=\"save_ctrl\",1,1" >/dev/null 2>&1
 	return 0
 }
 

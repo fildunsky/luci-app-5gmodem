@@ -155,3 +155,6 @@ html[data-darkmode=false] #app .alert-message button { color: #233d56; opacity: 
 .tg-at-head .tginfo-status .tginfo-loc { white-space:normal; overflow-wrap:anywhere; line-height:1.45 }
 .tg-sms .tg-sms-usb { flex-wrap:wrap }
 .tg-sms .tg-sms-usb > div { flex:1 1 190px }
+.web-update progress { width:100%; height:9px; accent-color:#208b6a }
+.web-update button { justify-self:start; max-width:100% }
+.web-release-notes { white-space:pre-line; overflow-wrap:anywhere; font-size:14px; line-height:1.55 }

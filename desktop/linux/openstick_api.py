@@ -82,7 +82,7 @@ def status(modem, radio):
     if row.get("pband") and row["pband"] != "-":
         qmi["band"] = row["pband"]
     if row.get("neighbors"):
-        qmi["neighbors"] = [{key: cell[key] for key in ("band", "pci", "earfcn", "rsrp", "rsrq", "rssi", "serving")
+        qmi["neighbors"] = [{key: cell[key] for key in ("rat", "band", "pci", "earfcn", "rsrp", "rsrq", "rssi", "serving")
                              if key in cell} for cell in row["neighbors"] if isinstance(cell, dict)]
     connection = modem.get("connection", {}) if connected else {}
     bearer = dict(connected=connected)
@@ -211,12 +211,39 @@ class OpenStickAPI:
                 if endpoint != "status":
                     return 401, {}, None
             session["device"] = key
-            if modem["transport"] != "mm":
+            if endpoint in ("bands", "radio") and adapter.trial_active(modem):
+                return 409, {}, None
+            if endpoint == "native-bands" and data.get("action") == "celltrial":
+                if not self.pairing or not adapter.trial_key(modem):
+                    return 409, {}, None
+                args = data.get("args")
+                if (set(data) != {"action", "args"} or not isinstance(args, list)
+                        or not all(isinstance(arg, str) for arg in args)):
+                    return 409, {}, None
+                if args == ["info"] and adapter.trial_active(modem):
+                    value = "active"
+                elif args == ["info"]:
+                    lock = adapter.profile_cell(modem, "get")
+                    kind = {1: "arfcn", 0: "both"}.get(lock.get("earfcn_only"), "cell")
+                    value = kind if lock else "unsupported"
+                    if lock and modem["transport"] == "mm":
+                        try:
+                            bands = band_call(modem, "json", [])
+                            if bands.get("enabled") and not bands.get("readonly"):
+                                value += " mask"
+                        except (OSError, SubprocessError, ValueError):
+                            pass
+                else:
+                    value = adapter.trial(modem, args)
+                result = {"value": value}
+            elif modem["transport"] != "mm":
                 result = native_request(adapter, modem, endpoint, data)
             elif endpoint == "native-bands":
                 return 409, {}, None
             else:
                 result = self.dispatch(adapter, modem, endpoint, data, paired=self.pairing is not None)
+            if endpoint == "status" and self.pairing and adapter.trial_key(modem):
+                result["modem"]["cell_trials"] = True
         if endpoint in ("sms/send", "sms/delete"):
             adapter.invalidate_sms(modem["id"])
         return 200, result, None

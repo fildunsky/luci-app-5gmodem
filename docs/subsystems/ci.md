@@ -96,7 +96,13 @@ the APK index, and the opkg index. A
 separate usign-signed checksum manifest authenticates individual IPKs for
 the in-app updater and for offline verification. The attach job uses a
 write-scoped token to validate the draft release notes before uploading the
-signed archives. The Pages job deploys the signed feed before
+signed archives. It also builds `latest.json` with the English notes, package
+names, sizes and SHA-256 digests from the signed feed. The six translations
+and the signed IPK checksum manifest go under `updates/<tag>/`. LuCI checks
+Pages first. A missing or invalid index falls back to GitHub Releases.
+If an individual download fails, the updater requests that same tag from
+the API, even when a newer release has appeared. APK signature and identity checks and IPK manifest
+verification apply to both sources. The Pages job deploys the signed feed before
 the publish job promotes the draft to latest.
 
 Release assets keep the existing filenames so older updaters can find them.
@@ -137,3 +143,18 @@ The manual build unpacks the verified SDK on the runner. It caches
 `staging_dir`, `build_dir` and `dl` separately from the tarball to reuse
 the compiled dependencies. The key combines the SDK digest and the package
 Makefile hash. Fallback caches must match the SDK digest.
+
+## Portable Web builds
+
+Run **Build 5gmodem Web** manually or push changes to the desktop directory
+on master or a `codex/web-*` branch. The `web-portable` artifact contains a
+Linux ZIP for system Python and two Windows ZIPs with pinned Python runtimes.
+Smoke tests start the unpacked server on Linux and Windows x64 and ARM64.
+
+Tag builds also call this workflow. Until the Windows preview has been
+tested manually, leave the repository variable `PUBLISH_WEB` unset.
+Set it to `1` to require all Web jobs to succeed before signing, include
+the three packages and `5gmodem-web.json` in the release and publish them
+under `web/` on Pages. The Web index uses the existing P-256 signing key
+with a dedicated message prefix. The launcher checks the signature, version,
+target, length and SHA-256 before switching to a new directory.

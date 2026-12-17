@@ -91,8 +91,8 @@ setcelllock() {
 	case "$1" in
 		off)
 			_mv32_at "LTE_LOCK" >/dev/null 2>&1
-			_mv32_at "WCDMA_LOCK" >/dev/null 2>&1
-			_mv32_at "NR5G_LOCK" >/dev/null 2>&1
+			[ "$CELL_TRIAL_OWNER" = 1 ] || _mv32_at "WCDMA_LOCK" >/dev/null 2>&1
+			[ "$CELL_TRIAL_OWNER" = 1 ] || _mv32_at "NR5G_LOCK" >/dev/null 2>&1
 			;;
 		cell)
 			_m32_ar="$2"; _m32_pc="$3"
@@ -114,6 +114,11 @@ setcelllock() {
 getcelllock() {
 	# one LTE_LOCK? read serves both the lock value and the "off" check at the end
 	_m32_lr=$(_mv32_at "LTE_LOCK?" | grep -v '^AT')
+	if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+		# A truncated or unknown payload is not evidence that LTE is unlocked.
+		printf '%s\n' "$_m32_lr" | grep -Eq '^[+^]?LTE_LOCK: *([(][0-9]+,[0-9]+[)]|[0-9]+,[0-9]+|[(][)])? *$' ||
+			{ echo Unsupported; return; }
+	fi
 	_m32_o=$(printf '%s\n' "$_m32_lr" | sed -n 's/.*LTE_LOCK:[[:space:]]*//p' | head -1)
 	case "$_m32_o" in
 		*[0-9]*)
@@ -144,7 +149,12 @@ getcelllock() {
 	esac
 	case "$_m32_lr" in
 		*ERROR*)    : ;;
-		*LTE_LOCK*) echo "off"; return ;;
+		*LTE_LOCK*)
+			if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+				printf '%s\n' "$_m32_lr" | grep -Eq '^[+^]?LTE_LOCK: *([(][)])? *$' ||
+					{ echo Unsupported; return; }
+			fi
+			echo "off"; return ;;
 	esac
 	echo "Unsupported"
 }

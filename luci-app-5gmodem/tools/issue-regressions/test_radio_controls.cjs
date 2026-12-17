@@ -18,7 +18,7 @@ function page() {
       getElementById: () => null,
       querySelectorAll: selector => c.groups[selector.match(/data-btype="([^"]+)"/)[1]] || []
     },
-    window: { setTimeout: fn => timers.push(fn) },
+    window: { confirm: () => true, setTimeout: fn => timers.push(fn) },
     ui: { showModal() {}, hideModal() {}, addNotification: (_, text, level) => notices.push([text, level]) },
     fs: {
       exec: async (_, args) => { writes.push(Array.from(args)); return { code: 0 }; },
@@ -93,6 +93,12 @@ const button = (n, initial, now) => ({
   l.reply = 'off';
   await l.tick();
   assert.equal(l.lockedCell(), null);
+
+  const pair = page();
+  pair.renderCellLock('off', false);
+  pair.window.confirm = () => false;
+  assert.equal(pair.lockCell(1900, 0), false);
+  assert.equal(pair.writes.length, 0);
 
   const dell = page();
   dell.renderCellLock('off', true);

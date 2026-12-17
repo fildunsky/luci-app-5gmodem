@@ -274,6 +274,75 @@ function mm(args, raw) {
             self.assertEqual(modem['model'], expected)
             self.assertFalse(modem['at_supported'])
 
+    def test_trials_require_pairing_and_target_local_modem_only(self):
+        for name, body in [('listmodems', '''echo '[{"path":"1-1"}]' '''), ('5gmodem', 'cat snapshot'),
+                           ('bands', 'echo "$@" > call; cat reply'), ('cell-trial', ':')]:
+            script = self.folder / (name + '.sh')
+            script.write_text('#!/bin/sh\n' + body + '\n')
+            script.chmod(0o700)
+        pair = self.request('pair', {'code':self.admin('issue')['code'][-8:], 'name':'Fixture'})
+        for proto in ('qmi', 'modemmanager'):
+            (self.folder/'snapshot').write_text(json.dumps(dict(path='1-1', age=1, protocol=proto)))
+            payload = dict(action='celltrial', args=['status'])
+            csrf = self.request('login', dict(login='root', password=self.password))['csrf']
+            self.request('native-bands', dict(payload, _csrf=csrf), 409)
+            payload['_csrf'] = self.request('login', dict(pair, login='root'))['csrf']
+            self.assertTrue(self.request('status')['modem']['cell_trials'])
+            (self.folder/'reply').write_text('{"bands":{"celllock":"off","earfcn_only":0}}')
+            self.assertEqual(self.request('native-bands', dict(payload, args=['info']))['value'], 'both mask')
+            (self.folder/'reply').write_text('')
+            args = ['scan','ping','keep','1900:0','1300:12']
+            self.request('native-bands', dict(payload, args=args))
+            self.assertEqual((self.folder/'call').read_text().strip(), 'celltrial for=1-1 ' + ' '.join(args))
+            for bad in [args+['for=2-1'], args+['1:504'], args+['1:2;'], args+['1:1']*5,
+                        ['stop','1:1'], ['hard',*args[1:]], ['scan','ping','keep',None]]:
+                self.request('native-bands', dict(payload, args=bad), 409)
+            rows = 'done\n2/2\n1900 0 yes 1900 0 -89 2.4 50 - - 100'
+            (self.folder/'reply').write_text(rows)
+            self.assertEqual(self.request('native-bands', payload)['value'], rows)
+            self.request('native-bands', dict(payload, args=['stop']))
+            self.assertEqual((self.folder/'call').read_text().strip(), 'celltrial for=1-1 stop')
+
+    @patch('web_peer.Panel')
+    def test_web_reads_router_trial_after_reopening(self, panel):
+        for name, body in [('listmodems','cat devices'),('5gmodem','cat snapshot'),
+                           ('bands','echo "$@" > call; cat report'), ('cell-trial',':')]:
+            script = self.folder / (name + '.sh')
+            script.write_text('#!/bin/sh\n' + body + '\n')
+            script.chmod(0o700)
+        (self.folder/'devices').write_text('[{"path":"1-1"}]')
+        (self.folder/'snapshot').write_text(json.dumps(dict(path='1-1', age=1, protocol='qmi',
+            mode='LTE', registration='1', neighbors=[dict(earfcn=1900,pci=0,rat='lte')])))
+        peer = USBPanel('2-2','2','0525:a4a1','usb0','192.0.2.1','cdc_ncm')
+        native = Mock()
+        native.modem.return_value = {'id':peer.key}
+        native.exec.return_value = dict(path=peer.key, modem='Fixture', mode='LTE', usb_private=True)
+        native.features.provider.web.device.return_value.panel = peer
+        pair = self.request('pair', {'code':self.admin('issue')['code'][-8:], 'name':'Fixture'})
+        pair['certificate'] = 'fixture'
+        panel.return_value.device = peer.number
+        def dispatch(endpoint, data=None):
+            if endpoint == 'login':
+                reply = self.request(endpoint, data)
+                self.csrf = reply['csrf']
+                return reply
+            return self.request(endpoint, dict(data, _csrf=self.csrf) if data else None)
+        panel.return_value.request.side_effect = dispatch
+        session = RouterSession(native, peer, record=pair)
+        def run(*args):
+            return session.exec(BIN+'bands.sh', ['celltrial', *args, 'for='+peer.key])
+        row = session.exec(BIN+'5gmodem.sh', ['cached','5','for='+peer.key])
+        self.assertTrue(row['cell_trials'])
+        self.assertEqual(row['neighbors'][0]['pci'], '0')
+        (self.folder/'report').write_text('{"bands":{"celllock":"off"}}')
+        self.assertEqual(run('info'), 'cell mask')
+        run('scan','ping','keep','1900:0')
+        self.assertEqual((self.folder/'call').read_text().strip(), 'celltrial for=1-1 scan ping keep 1900:0')
+        session = RouterSession(native, peer, record=pair)
+        (self.folder/'report').write_text('done\n1/1\n1900 0 yes 1900 0 -89 2.4 50 - - 100')
+        self.assertIn('yes 1900 0', run('status'))
+        self.assertEqual(native.exec.call_count, 1)
+
     def test_local_profiles_use_targeted_luci_operations(self):
         def script(name, body):
             path = self.folder / (name + '.sh')

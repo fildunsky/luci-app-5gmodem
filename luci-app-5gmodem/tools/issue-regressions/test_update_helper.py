@@ -1,3 +1,5 @@
+import base64
+import runpy
 import hashlib
 import json
 import os
@@ -8,13 +10,13 @@ import tempfile
 import time
 import unittest
 
-from test_runtime_audit import SHARE
+from test_runtime_audit import SHARE, function
 
 SOURCE = (SHARE / 'update.sh').read_text()
 
 
 class HelperUpdateTests(unittest.TestCase):
-    def update(self, pm, installed=None, target='1.4-r1', failure='', lite=False, previous='98.0-r1', concurrent=False):
+    def update(self, pm, installed=None, target='1.4-r1', failure='', lite=False, previous='98.0-r1', concurrent=False, outage="", check=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / 'bin'
@@ -45,6 +47,26 @@ class HelperUpdateTests(unittest.TestCase):
             if failure == 'main_signature':
                 main_digest = '0' * 64
             (root / 'sums').write_text(f'{main_digest}  {asset}\n{digest}  {helper_asset}\n')
+            if outage:
+                # Use the actual Pages publisher to catch mismatched paths or metadata.
+                signed = root / 'signed'
+                release = signed / 'release'
+                release.mkdir(parents=True)
+                folder = signed / 'feed' / pm
+                folder.mkdir(parents=True)
+                (folder / asset).write_bytes(b'main-package')
+                (folder / helper_asset).write_bytes(b'helper-package')
+                for lang in ('ru', 'id', 'ja', 'vi', 'zh_Hans', 'zh_Hant'):
+                    (release / f'notes-{lang}.txt').write_text(lang + ' notes')
+                (release / 'ipk-sha256sums').write_bytes((root / 'sums').read_bytes())
+                (release / 'ipk-sha256sums.sig').write_text('test signature')
+                publisher = Path(__file__).resolve().parents[3] / '.github/scripts/update-index.py'
+                runpy.run_path(str(publisher))['build']('v99.0', signed, 'English notes')
+                if failure == 'tamper':
+                    (folder / asset).write_bytes(b'fake-package')
+                if failure == 'mismatch':
+                    index = signed / 'feed/latest.json'
+                    index.write_text(index.read_text().replace('v99.0', 'v99.1'))
             (root / 'feed-apk').mkdir()
             if failure != 'key_missing':
                 (root / 'feed-apk' / '5gmodem.pem').write_text('test key')
@@ -116,9 +138,32 @@ try:
 except (KeyError,ValueError,AttributeError): pass
 ''')
             (binary / 'jsonfilter').chmod(0o755)
-            (root / 'lib.sh').write_text(r'''
+            (root / 'lib.sh').write_text(function('_nf_remaining', 'lib.sh') + r'''
+_b64() { printf '%s' "$1" | base64; }
 net_fetch() {
  echo "$2" >> "$ROOT/fetches"
+ case "$2" in
+  "$FEED"/*)
+   [ -n "$OUTAGE" ] && [ "$FAILURE" != offline ] || return 1
+   case "$OUTAGE:$2" in
+    assets:*/latest.json) return 1 ;;
+    files:*/latest.json|wrong_tag:*/latest.json) ;;
+    files:*|wrong_tag:*) return 1 ;;
+   esac
+   src="$ROOT/signed/feed/${2#"$FEED"/}"
+   if [ -n "$3" ]; then cp "$src" "$3"; else cat "$src"; fi
+   return $? ;;
+  "${API%/latest}/tags/v99.0")
+   if [ "$OUTAGE" = wrong_tag ]; then echo '{"tag_name":"v99.1"}'; else cat "$ROOT/release"; fi
+   return 0 ;;
+  "$API")
+   case "$OUTAGE" in
+    403|429) echo "HTTP error $OUTAGE" >> "$6"; return 1 ;;
+    network) return 1 ;;
+   esac ;;
+  https://api.example/*)
+   [ "$OUTAGE" != assets ] || return 1 ;;
+ esac
  case "$2" in
   *releases/latest) cat "$ROOT/release" ;;
   https://api.example/sums) cp "$ROOT/sums" "$3" ;;
@@ -150,8 +195,13 @@ sleep() { /bin/sleep 0.01; }
             updater = root / 'update.sh'
             updater.write_text(source)
             env = dict(os.environ, PATH=f'{binary}:{os.environ["PATH"]}', ROOT=str(root),
-                       MAIN=main, FAILURE=failure, HELPER_TARGET=target,
+                       MAIN=main, FAILURE=failure, OUTAGE=outage, HELPER_TARGET=target,
                        SLOW_TRANSFER=str(int(concurrent)))
+            if check:
+                command = ['busybox', 'ash', str(updater), 'check', 'ru']
+                self.checked = json.loads(subprocess.check_output(command, env=env, timeout=10))
+                if not self.checked['success']:
+                    return self.checked
             result = subprocess.run(['busybox', 'ash', str(updater), 'install'], env=env,
                                     text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -179,6 +229,65 @@ sleep() { /bin/sleep 0.01; }
             fetches = (root / 'fetches').read_text().splitlines() if (root / 'fetches').exists() else []
             leftover = any(tmp.glob(f'update.*/5gmodem-mtk-at.{ext}'))
             return status, calls, fetches, (root / 'helper_version').read_text().strip(), leftover
+
+    def test_pages_check_and_install_without_api(self):
+        for pm in ('apk', 'opkg'):
+            for lite in (False, True):
+                with self.subTest(pm=pm, lite=lite):
+                    status, _, urls, helper, _ = self.update(
+                        pm, installed='1.0-r1', lite=lite, outage='429' if lite else '403', check=True)
+                    self.assertTrue(self.checked['success'], self.checked)
+                    self.assertEqual(self.checked['latest'], 'v99.0')
+                    self.assertEqual(self.checked['update_available'], 1)
+                    self.assertEqual(base64.b64decode(self.checked['notes']), b'ru notes')
+                    self.assertTrue(status['success'], status)
+                    self.assertEqual(helper, '1.4-r1')
+                    self.assertTrue(urls[0].endswith('/latest.json'), urls)
+                    self.assertTrue(all('.github.io/' in url for url in urls), urls)
+
+    def test_pages_asset_failure_uses_checked_tag(self):
+        for pm in ('apk', 'opkg'):
+            status, _, urls, helper, _ = self.update(pm, installed='1.0-r1', outage='files')
+            self.assertTrue(status['success'], status)
+            self.assertEqual(helper, '1.4-r1')
+            self.assertTrue(any('/releases/tags/v99.0' in u for u in urls))
+            self.assertFalse(any(u.endswith('/releases/latest') for u in urls))
+            self.assertIn('https://api.example/main', urls)
+        status, _, urls, *_ = self.update('apk', outage='wrong_tag')
+        self.assertFalse(status['success'])
+        self.assertNotIn('https://api.example/main', urls)
+
+    def test_invalid_pages_index_uses_api(self):
+        status, _, urls, *_ = self.update('apk', outage='pages', failure='mismatch', check=True)
+        self.assertTrue(status['success'], status)
+        self.assertTrue(urls[0].endswith('/latest.json'))
+        self.assertTrue(urls[1].endswith('/releases/latest'))
+        self.assertEqual(self.checked['latest'], 'v99.0')
+
+    def test_quota_exhausted_during_asset_download(self):
+        for pm in ('apk', 'opkg'):
+            status, _, urls, _, _ = self.update(pm, installed='1.0-r1', outage='assets')
+            self.assertTrue(status['success'], status)
+            self.assertIn('https://api.example/main', urls)
+            self.assertTrue(any(f'/{pm}/luci-app-' in url for url in urls), urls)
+
+    def test_pages_cannot_bypass_signatures_or_downgrade(self):
+        for pm, failure in [('apk', 'main_signature'), ('opkg', 'bad_manifest_signature'),
+                            ('opkg', 'main_signature')]:
+            status, calls, *_ = self.update(pm, outage='403', failure=failure)
+            self.assertEqual(status['error'], 'invalid_signature')
+            self.assertFalse(any(c.startswith(('apk add ', 'opkg install ')) for c in calls))
+        status, *_ = self.update('apk', outage='403', failure='tamper')
+        self.assertEqual(status['error'], 'download_incomplete')
+        status, *_ = self.update('apk', outage='403', previous='99.0-r2')
+        self.assertEqual(status['error'], 'version_mismatch')
+
+    def test_api_denial_is_distinct_from_offline(self):
+        for outage in ('403', '429', 'network'):
+            status = self.update('apk', outage=outage, failure='offline', check=True)
+            self.assertEqual(status['error'], 'Could not reach GitHub' if outage == 'network'
+                             else 'github_api_denied')
+        self.assertFalse(self.update('apk', outage='403', failure='mismatch', check=True)['success'])
 
     def test_absent_helper_is_not_fetched_or_installed(self):
         for pm in ('apk', 'opkg'):

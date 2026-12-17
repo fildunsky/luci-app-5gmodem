@@ -5978,6 +5978,9 @@ msgstr "Đang chuẩn bị: đọc thông tin bản phát hành…"
 msgid "Lost contact with the router during the update."
 msgstr "Mất kết nối với router trong lúc cập nhật."
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr "GitHub đã chặn yêu cầu API (403 hoặc 429). Kho gói không khả dụng. Hãy thử lại sau."
+
 msgid "Could not reach GitHub"
 msgstr "Không kết nối được GitHub"
 

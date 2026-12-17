@@ -89,7 +89,7 @@ setup_one_modem() {
 		return 0
 	fi
 
-	SEC=$(ensure_section "$P")
+	SEC=$(ensure_section "$P") || return 1
 	# A stick can switch from RNDIS to QMI without changing its VID:PID.
 	# Never replace a manually configured uplink or override an explicit protocol.
 	local rebuild=""
@@ -157,6 +157,9 @@ setup_one_modem() {
 	fi
 
 	_ex=$(iface_for_imei "$(imei_for_path "$P")")
+	if [ -n "$MM_RESTORE_IMEI" ]; then
+		[ "$_ex" = "$_restore_if" ] && [ "$(live_mm_imei "$P")" = "$MM_RESTORE_IMEI" ] || return 1
+	fi
 	[ -n "$_ex" ] || _ex=$(iface_for_path "$P")
 	if [ -n "$_ex" ] && ! iface_owned_by "$_ex" "$P" "$(imei_for_path "$P")"; then
 		logger -t 5gmodem "autosetup: $_ex is owned by another modem - not adopting, will create our own"

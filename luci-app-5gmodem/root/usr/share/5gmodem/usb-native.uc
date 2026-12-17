@@ -23,7 +23,7 @@ function current() {
 	let row = json(read(base + '5gmodem.sh cached 10 for=' + path));
 	check(row.path == path && !row.error && !row.openstick && row.backend != 'router');
 	if (row.iface_proto == 'modemmanager' || row.protocol == 'modemmanager')
-		return { mm: true, model: row.modem || devices[0].model };
+		return { mm: true, path, row, model: row.modem || devices[0].model };
 	check(row.age != null && int(row.age) >= 0 && int(row.age) <= 45);
 	return { path, row, tty: devices[0].tty, owner: 'native:' + sha256(sprintf('%J',
 		[path, devices[0].serial, row.vidpid, row.imei, row.iccid || row.imsi, row.iface_proto])) };
@@ -79,8 +79,42 @@ function cmux(s) {
 		match(fs.readlink(port) || '', /^\/dev\/gsmtty[0-9]+$/);
 }
 
-export function run(action, data, owner, allow_at) {
+// No port, program, path or AT text is accepted from a paired controller.
+function trial(s, data) {
+	let args = data.args;
+	check(length(keys(data)) == 2 && type(args) == 'array' && length(args) &&
+		!s.row.waiting_sim && fs.access(base + 'cell-trial.sh'));
+	let cmd = base + 'bands.sh ';
+	if (length(args) == 1 && args[0] === 'info') {
+		if (fs.access('/tmp/5gmodem/trial-' + s.path + '/running')) return { value: 'active' };
+		let view = json(read(cmd + 'mgmtjson for=' + s.path));
+		let b = view.bands ?? view;
+		if (b.cell_writeonly || !match(b.celllock || '', /^(off|cell [0-9]+ [0-9]+|arfcn [0-9]+)$/))
+			return { value: 'unsupported' };
+		return { value: (b.earfcn_only === 1 ? 'arfcn' : b.earfcn_only === 0 ? 'both' : 'cell') +
+			(b.readonly ? '' : ' mask') };
+	}
+	for (let arg in args) check(type(arg) == 'string' && !match(arg, /[^a-z0-9:.-]/));
+	if (!(length(args) == 1 && index(['status','stop'], args[0]) >= 0)) {
+		check(length(args) >= 4 && length(args) <= 9 && index(['scan','soft','hard'], args[0]) >= 0 &&
+			(args[0] === 'scan' || length(args) == 4) && index(['ping','speed'], args[1]) >= 0 &&
+			index(['keep','band'], args[2]) >= 0);
+		for (let item in slice(args, 3)) {
+			let m = match(item, /^(0|[1-9][0-9]{0,4}):(-|0|[1-9][0-9]{0,2})$/);
+			check(m && (m[2] == '-' || int(m[2]) <= 503));
+		}
+	}
+	return { value: read(cmd + 'celltrial for=' + s.path + ' ' + join(' ', args)) };
+}
+
+export function run(action, data, owner, allow_at, paired) {
 	let s = current();
+	if (action == 'native-bands' && data.action === 'celltrial') {
+		check(paired && s && (s.mm ? mm.run('owner', null, null) : s.owner) === owner);
+		return trial(s, data);
+	}
+	if (s && (action == 'radio' || action == 'bands') && fs.access('/tmp/5gmodem/trial-' + s.path + '/running'))
+		die('Cell trial in progress');
 	if (!s || s.mm) {
 		let result = mm.run(action, data, owner, allow_at === true);
 		// Embedded modems can report "0" as the model. LuCI already resolves
@@ -88,6 +122,8 @@ export function run(action, data, owner, allow_at) {
 		if (action == 'status' && s && type(s.model) == 'string' &&
 		    !match(trim(s.model), /^(0|-+|unknown)?$/i))
 			result.modem.model = trim(s.model);
+		if (action == 'status' && paired && s && !s.row.waiting_sim && fs.access(base + 'cell-trial.sh'))
+			result.modem.cell_trials = true;
 		return result;
 	}
 	if (action == 'owner') return s.owner;
@@ -96,6 +132,7 @@ export function run(action, data, owner, allow_at) {
 	if (action == 'status') {
 		let result = status(s.row);
 		result.modem.at_supported = at;
+		if (paired && !s.row.waiting_sim && fs.access(base + 'cell-trial.sh')) result.modem.cell_trials = true;
 		return result;
 	}
 	if (action == 'at') {

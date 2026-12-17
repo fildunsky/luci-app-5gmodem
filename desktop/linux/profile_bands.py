@@ -152,3 +152,58 @@ def band_call(item, action, args):
     if not any(groups(radio['available']).values()) and item.get('profile_bands'):
         data = dict(shared_view(item['profile_bands']), modes=data['modes'], currentmode=radio['current'])
     return dict(source='vendor', bands=data) if action == 'mgmtjson' else data
+
+
+def cell_transport(item):
+    if not item:
+        return None
+    if item.get('transport') == 'direct' and item.get('direct_cell'):
+        return 'owner'
+    if item.get('transport') == 'mm' and 'at' in item.get('capabilities', []):
+        return 'manager'
+
+
+def cell_call(item, operation, send, *, expected=''):
+    """Use the installed cell lock profile via the existing managed AT transport."""
+    from profile_catalog import key_for, reported_model
+    from profile_runtime import run_profile
+    key = key_for(item)
+    if not key or not cell_transport(item):
+        return {}
+
+    restart = radio_down = False
+
+    def query(command):
+        nonlocal restart, radio_down
+        # Some profiles request a reboot immediately after the write.
+        # Verify the setting first, then perform a single restart.
+        if command == 'AT+CFUN=1,1':
+            restart = True
+            return 'OK'
+        if command in ('AT+CFUN=4', 'AT+CFUN=0'):
+            radio_down = True
+        if command.startswith('AT^EFS=') and '",' in command:
+            restart = True
+        reply = send(command).strip()
+        if command == 'AT+CFUN=1' and 'ERROR' not in reply:
+            radio_down = False
+        if 'ERROR' in reply or reply.endswith('OK'):
+            return reply
+        return reply + '\nOK'
+
+    details = item.get('details', {})
+    try:
+        result = run_profile(key, query, bands=True, cell=operation, model=reported_model(item),
+                             revision=details.get('firmware') or '', owner=item['transport'], expected=expected,
+                             proto=item.get('control') or '', product=details.get('product') or '')
+    finally:
+        if radio_down and 'ERROR' in send('AT+CFUN=1'):
+            raise ValueError('Could not restore the radio')
+    if 'earfcn_only' in result:
+        result['earfcn_only'] = int(result['earfcn_only'])
+    if operation != 'get':
+        if result.get('celllock') != operation:
+            raise ValueError('Cell lock not confirmed')
+        if restart and 'ERROR' in send('AT+CFUN=1,1'):
+            raise ValueError('Modem restart failed')
+    return result

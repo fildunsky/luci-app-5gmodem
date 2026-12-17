@@ -158,17 +158,28 @@ class RouterSession:
                     if not row.get('waiting_sim'):
                         row.update(measurements(self.remote.data.get('measurements', {})))
                     supported = state.get('native_controls') or self.remote.radio.get('bands') or state.get('available')
-                    row.update(openstick=True, hl_modes='1' if supported else '0',
+                    row.update(openstick=True, cell_trials=state.get('cell_trials') is True, hl_modes='1' if supported else '0',
                                no_at='0' if self.at else '1')
                 return row
             if command == BIN + 'bands.sh':
                 extra = [arg for arg in args[1:] if arg != 'for=' + self.path]
+                if verb == 'celltrial':
+                    if target != self.path or self.remote.data['modem'].get('cell_trials') is not True:
+                        raise ValueError('Cell comparison unavailable')
+                    return self.remote.panel.request('native-bands', dict(action=verb, args=extra))['value']
                 if self.remote.data['modem'].get('native_controls') is True:
                     if verb not in ('json', 'jsonrefresh', 'mgmtjson', 'getmode', 'applyresult', 'setall', 'setmode'):
                         return {}
                     if verb in ('setall', 'setmode') and target != self.path:
                         raise ValueError('Select the USB modem before changing bands')
-                    return self.remote.panel.request('native-bands', dict(action=verb, args=extra))['value']
+                    value = self.remote.panel.request('native-bands', dict(action=verb, args=extra))['value']
+                    # Paired peers forward bands and modes, not cell lock operations.
+                    if isinstance(value, dict):
+                        view = value.get('bands', value)
+                        if isinstance(view, dict):
+                            for name in ('celllock', 'celllock5g'):
+                                view.pop(name, None)
+                    return value
                 return self.remote.bands(verb, extra)
             if command == BIN + 'atcmd.sh':
                 if not self.at or len(args) != 3 or args[0] != self.port:

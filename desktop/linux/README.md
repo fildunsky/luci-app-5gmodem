@@ -44,6 +44,12 @@ SIM identifiers, a phone number and connection addresses.
 
 ## Browser version
 
+For the versioned Linux and Windows ZIP archives see the
+[portable Web instructions](../portable/README.md). The Settings card
+checks the signed Web index on Pages and falls back to release downloads.
+Only a local portable launcher may install and restart. Source checkouts,
+LAN views and system services keep their existing deployment method.
+
 Run `./desktop/linux/web.py --open` as your desktop user. The server listens on
 loopback by default. Open `http://127.0.0.1:8088/` in a browser. A new
 installation opens without a password. Under **Settings → 5gmodem Web
@@ -507,6 +513,19 @@ On OpenWrt, non-ModemManager connections use the same local band and SMS
 handlers as LuCI, including built-in modems. Linux hosts can also serve
 direct QMI/MBIM and HiLink devices. Available controls depend on the
 local driver. The USB API never changes the connection manager.
+
+With current software on both devices, **Network → Compare LTE cells**
+runs on the modem host. It requires a local driver that can read back the
+lock. Choose up to six targets for a scan or one for a hold. The host
+measures its own data connection and restores the previous band selection
+after a scan. Keep a backup connection during tests. A modem restart may
+interrupt service. Optional speed tests use about 6 MB per sample.
+
+Closing the browser does not stop a job. Reopen Network on the paired
+controller for progress and results, or choose **Stop and restore** to
+release a hold. Keep the host powered and its service running. If the USB
+link goes down, you can also stop the job from the host's own dashboard.
+The controller does not need remote AT console access.
 
 You can open the modem's own dashboard before pairing. Select the USB
 device on the controller, go to **Modem → Modem access** (under **Ports

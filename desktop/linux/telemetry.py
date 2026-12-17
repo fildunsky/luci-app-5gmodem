@@ -101,7 +101,7 @@ def reported_mode(modem):
 
 def write_json(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink() or path.parent.stat().st_uid != os.geteuid():
+    if path.parent.is_symlink() or (os.name != 'nt' and path.parent.stat().st_uid != os.geteuid()):
         raise PermissionError(f"Unexpected owner or symlink: {path.parent}")
     tmp = None
     try:

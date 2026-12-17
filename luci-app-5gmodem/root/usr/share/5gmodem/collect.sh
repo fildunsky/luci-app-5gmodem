@@ -1366,6 +1366,13 @@ mm_fail_verdict() {
 		_mf_r=$(printf '%s\n' "$_mf_k" | sed -n 's/^modem\.generic\.state-failed-reason *: *//p' | head -1)
 		_mf_sim=$(printf '%s\n' "$_mf_k" | sed -n 's/^modem\.generic\.sim *: *//p' | head -1)
 		echo "### modem $_mf_i (${_mf_d##*/}): state $_mf_s"
+		if printf '%s\n' "$_mf_k" | grep -q '^modem\.generic\.primary-port *: *tty' &&
+		   printf '%s\n' "$_mf_k" | grep -q '^modem\.generic\.drivers.*: *cdc_mbim'; then
+			echo "    WARNING: MBIM driver present but ModemManager selected a serial port. Check USB composition."
+		fi
+		case "$_mf_r" in sim-missing|sim-error)
+			echo "    Check the active slot and adapter contacts. A missing ATR means the SIM did not respond." ;;
+		esac
 		case "$_mf_s" in
 			connected)
 				_mf_if=$(uci -q show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)\.device='\(.*\)'$/\1 \2/p" \
@@ -1965,7 +1972,10 @@ report() {
 			exit 0
 		fi
 		echo "--- rf-band-info ---"; qmicli -d "$W" $MB $PX --nas-get-rf-band-info 2>&1 | head -20
-		echo "--- signal-info ---";  qmicli -d "$W" $MB $PX --nas-get-signal-info 2>&1 | head -20'
+		echo "--- signal-info ---";  qmicli -d "$W" $MB $PX --nas-get-signal-info 2>&1 | head -20
+		if qmicli -d "$W" $MB $PX --uim-get-card-status 2>/dev/null | grep -qi no-atr-received; then
+			echo "SIM slot reported no ATR. Check the selected slot and adapter contacts. Other slots may still work."
+		fi'
 	run 20 "HiLink modem: its own web API" sh -c '
 		P=$(uci -q get 5gmodem.@5gmodem[0].active_modem)
 		S="m_$(echo "$P" | sed "s/[^A-Za-z0-9]/_/g")"

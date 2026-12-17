@@ -15,7 +15,7 @@ from uuid import uuid4
 from features import (DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url,
                       uplink_label, uplink_visible, ussd_3g_default)
 from radio_common import RES, lte_fields, sim_fields
-from profile_bands import band_call, shared_view
+from profile_bands import band_call, cell_call, cell_transport, shared_view
 from profile_catalog import capabilities as profile_capabilities, key_for, usb_layout
 from diagnostics import diagnostic
 from linux_esim import Esim
@@ -158,6 +158,8 @@ class LuCIAdapter:
     def __init__(self, features):
         self.features = features
         self.device_lock = Lock()
+        self.trial_gate = Lock()
+        self.trials = {}
         self.config_lock = RLock()
         self.config_dirty = False
         self.snapshots = ([], monotonic())
@@ -798,6 +800,104 @@ class LuCIAdapter:
                     result.update(dialer.choices(modem, result))
         return result
 
+    def profile_cell(self, device, operation, expected=''):
+        if cell_transport(device) == 'owner':
+            from direct_client import request
+            return request(device['primary_port'], 'cell', device['id'], [operation, expected])
+        return cell_call(device, operation, lambda cmd: self.features.dispatch(
+            'at.send', {'command': cmd}, device)['text'], expected=expected)
+
+    @staticmethod
+    def trial_key(device):
+        if not cell_transport(device):
+            return ''
+        info = device.get('details', {})
+        value = (info.get('identity') or {}).get('imei') or info.get('imei') or ''
+        return value if re.fullmatch('[0-9]{14,16}', str(value)) else ''
+
+    def trial_rpc(self, key, request):
+        with self.device_lock:
+            devices, stamp = self.snapshots
+            matches = [d for d in devices if self.trial_key(d) == key]
+            if not key or len(matches) != 1 or not 0 <= monotonic() - stamp < 30:
+                raise ValueError('Waiting for original device')
+            device = matches[0]
+            if request == 'identity':
+                return 'selected'
+            if request == 'sample':
+                row = metrics(device, monotonic() - stamp)
+                return ' '.join(str(row.get(k) or '-') if row.get(k) != 0 else '0'
+                                for k in ('registration', 'earfcn', 'pci', 'rsrp', 'sinr', 'iface')) + ' ' + str(int(stamp))
+            if request == 'lock' or request.startswith('apply '):
+                op = 'get' if request == 'lock' else request[6:]
+                op, _, expected = op.partition(' expected ')
+                return self.profile_cell(device, op, expected)['celllock']
+            if device.get('transport') != 'mm':
+                raise ValueError('No verified LTE mask transport')
+            if request == 'bands':
+                info = band_call(device, 'json', [])
+                if not info.get('readonly'):
+                    return ' '.join(map(str, info['enabled']))
+            if request.startswith('mask '):
+                band_call(device, 'setall', ['lte=' + request[5:]])
+                return 'ok'
+            raise ValueError('Unsupported trial operation')
+
+    def trial_run(self, key, directory, args):
+        from subprocess import Popen, PIPE, DEVNULL
+        try:
+            with Popen(['/bin/sh', str(RES / 'cell-trial.sh'), 'linux', *args], cwd=directory,
+                       stdout=PIPE, stdin=PIPE, stderr=DEVNULL, text=True) as proc:
+                for line in proc.stdout:
+                    try:
+                        value = self.trial_rpc(key, line.rstrip())
+                        answer = 'ok:' + str(value) if not re.search(r'[\\r\\n]', str(value)) else 'error'
+                    except (NetworkError, GLib.Error, OSError, SubprocessError, ValueError, KeyError, TypeError):
+                        answer = 'error'
+                    print(answer, file=proc.stdin, flush=True)
+        finally:
+            if not (directory / 'state').exists() or (directory / 'running').exists():
+                (directory / 'state').write_text('interrupted')
+
+    def trial_active(self, device):
+        with self.trial_gate:
+            job = self.trials.get(self.trial_key(device))
+            return bool(job and job[1].is_alive())
+
+    def trial(self, device, args):
+        from tempfile import TemporaryDirectory
+        from threading import Thread
+        key = self.trial_key(device)
+        with self.trial_gate:
+            job = self.trials.get(key)
+            if args == ['status']:
+                if not job:
+                    return 'idle'
+                directory = Path(job[0].name)
+                state, rows = directory / 'state', directory / 'rows'
+                progress = directory / 'progress'
+                return ((state.read_text().strip() if state.exists() else 'preparing') + '\n' +
+                        (progress.read_text() if progress.exists() else '') + (rows.read_text() if rows.exists() else ''))
+            if args == ['stop']:
+                if job:
+                    (Path(job[0].name) / 'cancel').touch()
+                return 'ok'
+            if (not key or not 4 <= len(args) <= 9 or args[0] not in ('scan', 'soft', 'hard')
+                    or args[1] not in ('ping', 'speed') or args[2] not in ('band', 'keep')
+                    or (args[0] != 'scan' and len(args) != 4)
+                    or not all(re.fullmatch(r'(?:0|[1-9][0-9]{0,4}):(?:-|0|[1-9][0-9]{0,2})', v)
+                               and (v.endswith(':-') or int(v.split(':')[1]) <= 503) for v in args[3:])):
+                raise ValueError('Invalid cell trial')
+            if job and job[1].is_alive():
+                raise ValueError('Cell trial in progress')
+            if job:
+                job[0].cleanup()
+            folder = TemporaryDirectory(prefix='5gm-cell-')
+            worker = Thread(target=self.trial_run, args=(key, Path(folder.name), args), daemon=True)
+            self.trials[key] = (folder, worker)
+            worker.start()
+            return 'ok'
+
     def exec(self, command, args, overrides=None):
         args = args or []
         options = target_options(command, args)
@@ -915,6 +1015,24 @@ class LuCIAdapter:
         if (command == "atcmd.sh" and len(args) == 3 and modem and args[0] == port_for(modem)
                 and "at" in modem["capabilities"]):
             return self.call_device("at.send", {"command": args[1]}, modem)["text"]
+        if command == "bands.sh" and action == "celltrial":
+            if not modem or not path or path != modem_path(modem):
+                raise ValueError('Select the modem first')
+            return self.trial(modem, [a for a in args[1:] if not a.startswith('for=')])
+        if command == "bands.sh" and action in ("setmode", "setall", "setcelllock"):
+            if self.trial_active(modem):
+                raise ValueError('Cell trial in progress')
+        if command == "bands.sh" and action in ("getcelllock", "setcelllock"):
+            if not modem or not path or path != modem_path(modem):
+                raise ValueError('Select the modem first')
+            operation = 'get' if action == 'getcelllock' else ' '.join(v for v in args[1:] if not v.startswith('for='))
+            if operation == 'get' and action != 'getcelllock':
+                raise ValueError('Invalid cell command')
+            with self.device_lock:
+                result = self.profile_cell(modem, operation)
+            if not result:
+                raise ValueError('No verified cell control')
+            return result['celllock']
         if command == "bands.sh" and action in ("json", "jsonrefresh", "mgmtjson", "getmode", "setmode", "setall", "applyresult"):
             extra = [v for v in args[1:] if not v.startswith("for=")]
             if modem and modem['transport'] == 'hilink':
@@ -931,8 +1049,13 @@ class LuCIAdapter:
                     raise ValueError(str(error)) from error
             if action in ('setall', 'setmode') and not modem:
                 raise ValueError('Модем сменился. Обновите страницу.')
-            if modem and modem['transport'] == 'direct' and modem.get('profile_bands'):
-                data = shared_view(modem['profile_bands'])
+            if modem and modem['transport'] == 'direct' and (modem.get('profile_bands') or cell_transport(modem)):
+                data = shared_view(modem.get('profile_bands') or {})
+                if action == 'mgmtjson' and cell_transport(modem):
+                    try:
+                        data.update(self.profile_cell(modem, 'get'))
+                    except (NetworkError, OSError, ValueError):
+                        pass
                 if action in ('json', 'jsonrefresh'):
                     return data
                 if action == 'mgmtjson':
@@ -940,7 +1063,14 @@ class LuCIAdapter:
             if not modem or modem["transport"] != "mm":
                 return {}
             with self.device_lock:
-                return band_call(modem, action, extra)
+                result = band_call(modem, action, extra)
+                if action == 'mgmtjson' and 'at' in modem.get('capabilities', []):
+                    try:
+                        lock = self.profile_cell(modem, 'get')
+                        result['bands'].update(lock)
+                    except (NetworkError, OSError, ValueError, SubprocessError, GLib.Error):
+                        pass
+                return result
         if command == "bands.sh" and action == "mtk-package-needed":
             return "0"
         if command == "setopt.sh" and action == "applyset":

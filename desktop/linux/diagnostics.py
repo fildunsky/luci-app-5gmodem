@@ -67,6 +67,8 @@ def sample(reading, modem, anonymous):
     row['profile'] = token((modem.get('details') or {}).get('profile'))
     row['state'] = token(modem.get('state'))
     row['sim_state'] = token(modem.get('sim_state') or reading.get('sim_state'))
+    if modem.get('sim_error') == 'no-atr-received':
+        row['sim_error'] = 'no-atr-received'
     row['capabilities'] = [v for v in modem.get('capabilities', []) if v in (
         'at', 'sms_read', 'sms_write', 'ussd', 'gps', 'bands', 'mode', 'restart', 'esim')]
     row['ports'] = [v for v in modem.get('ports', []) if port_name(v)]
@@ -116,6 +118,8 @@ def findings(row, link, mm, nm, network, checks, logs):
         notes.append('No modem in the current snapshot. Check USB configuration, drivers and ports.')
     elif row.get('error'):
         notes.append('No current reading. Check the connection owner and data port.')
+    if row.get('sim_error') == 'no-atr-received':
+        notes.append('No ATR received. Check SIM contacts and the active slot on the adapter.')
     if row.get('sim_state') in ('absent', 'locked'):
         notes.append('SIM missing.' if row['sim_state'] == 'absent' else 'SIM locked.')
     if row.get('state') in ('searching', 'failed', 'disabled'):

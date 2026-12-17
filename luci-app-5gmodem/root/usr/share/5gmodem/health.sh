@@ -504,6 +504,19 @@ GONE_HEAL_MIN=180
 
 STUCK_DOWN_MIN=900
 
+# Only defer recovery during an actual change or measurement. A hold or
+# fallback can last hours and must not disable ordinary link recovery.
+cell_trial_active() {
+	local dir="/tmp/5gmodem/trial-$1" pid phase
+	[ -s "$dir/pid" ] && read -r pid < "$dir/pid" || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	if [ "$2" = changing ]; then
+		read -r phase < "$dir/state" || return 1
+		case "$phase" in preparing|applying|waiting|measuring|restoring) ;; *) return 1 ;; esac
+	fi
+	tr '\000' '\n' 2>/dev/null < "/proc/$pid/cmdline" | grep -qxF '/usr/share/5gmodem/cell-trial.sh'
+}
+
 heal_cap() { case "$1" in none) echo 0 ;; ifup) echo 1 ;; power) echo 3 ;; *) echo 2 ;; esac }
 
 RADIO_GAP=900
@@ -724,6 +737,7 @@ heal() {
 		esac
 		_h_path=$(uci -q get "$CFG.$_h_sec.path")
 		[ -n "$_h_path" ] || continue
+		cell_trial_active "$_h_path" changing && continue
 		_h_absent=""
 		if ! usb_path_present "$_h_path"; then
 			[ "$_h_cap" -ge 3 ] && [ "$_h_st" = gone ] || continue
@@ -1001,6 +1015,7 @@ lock_guard() {
 	[ "$H_LR" = "1" ] || return 0
 	_lg_p=$(uci -q get "$CFG.@5gmodem[0].active_modem")
 	[ -n "$_lg_p" ] || return 0
+	cell_trial_active "$_lg_p" && return 0
 	_lg_sec="m_$(printf '%s' "$_lg_p" | sed 's/[^A-Za-z0-9]/_/g')"
 	_lg_f="/tmp/5gmodem/lockguard.$_lg_sec"
 	_lg_v=$(uci -q get "$CFG.$_lg_sec.celllock")

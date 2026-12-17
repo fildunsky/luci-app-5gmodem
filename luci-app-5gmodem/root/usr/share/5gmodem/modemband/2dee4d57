@@ -16,7 +16,7 @@ getcelllock() {
 		| sed -n 's/^\^CELLLOCK: *//p' | head -1)
 	[ -n "$O" ] || { echo "Unsupported"; return; }
 	_EN=$(echo "$O" | awk -F, '{print $1}')
-	[ "$_EN" = "1" ] || { echo "off"; return; }
+	case "$_EN" in 0) echo off; return ;; 1) ;; *) echo Unsupported; return ;; esac
 	_LT=$(echo "$O" | awk -F, '{gsub(/"/,"",$3); print $3}')
 	_AR=$(echo "$O" | awk -F, '{print $4}')
 	_PC=$(echo "$O" | awk -F, '{print $5}')

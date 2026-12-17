@@ -5978,6 +5978,9 @@ msgstr "準備中: リリース情報を読み込んでいます…"
 msgid "Lost contact with the router during the update."
 msgstr "アップデート中にルーターとの接続が切れました。"
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr "GitHub が API リクエストを拒否しました（403 または 429）。パッケージリポジトリも利用できません。後でもう一度お試しください。"
+
 msgid "Could not reach GitHub"
 msgstr "GitHub に接続できません"
 

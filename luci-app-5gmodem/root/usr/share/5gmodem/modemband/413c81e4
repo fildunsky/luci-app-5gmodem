@@ -4,3 +4,4 @@
 getinfo() {
 	echo "Dell DW5829e-eSIM"
 }
+_DW_PAIR_MODEL=81e4

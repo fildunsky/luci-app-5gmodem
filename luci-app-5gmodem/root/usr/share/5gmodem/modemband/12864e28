@@ -57,7 +57,8 @@ getcelllock() {
 	case "$_cl_m" in
 		1) echo "arfcn $_cl_f" ;;
 		2) echo "cell $_cl_f $_cl_p" ;;
-		*) echo "off" ;;
+		0) echo "off" ;;
+		*) echo "Unsupported" ;;
 	esac
 }
 

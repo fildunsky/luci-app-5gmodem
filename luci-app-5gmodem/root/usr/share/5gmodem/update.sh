@@ -5,6 +5,7 @@
 REPO="fildunsky/luci-app-5gmodem"
 API="https://api.github.com/repos/$REPO/releases/latest"
 PAGE="https://github.com/$REPO/releases/latest"
+FEED="https://${REPO%/*}.github.io/${REPO#*/}"
 PKG_FULL="luci-app-5gmodem"
 PKG_LITE="luci-app-5gmodem-lite"
 PKG="$PKG_FULL"
@@ -123,18 +124,58 @@ fast_version() {
 	done
 }
 
-api_json() {
+release_tag() {
+	printf '%s' "$1" | jsonfilter -e '@.tag_name' 2>/dev/null
+}
+
+# Keep the original synchronous LuCI budgets across both sources.
+check_deadline() {
+	local now
+	read -r now _ </proc/uptime || return 1
+	echo $((${now%%.*} + $1))
+}
+
+pages_valid() {
+	local tag name
+	[ "$(release_source "$1")" = pages ] || return 1
+	tag=$(release_tag "$1")
+	printf '%s\n' "$tag" | grep -Eq '^v[0-9]+([.][0-9]+)+$' || return 1
+	case "$PM" in
+		apk) name=$(asset_name "$1" "$PKG" apk) ;;
+		opkg) name=$(asset_name "$1" "$PKG" ipk) ;;
+		*) return 1 ;;
+	esac
+	case "$name" in "$PKG"[-_]"${tag#v}"-r*) ;; *) return 1 ;; esac
+	# A stale CDN response must not hide a release already installed locally.
+	[ "$(version_gt "${CUR:-$PREV}" "${tag#v}")" != 1 ]
+}
+
+release_json() {
+	local data errors rc=1 _nf_deadline="" budget=15 remaining
 	if [ "$1" != fresh ] && [ -s "$APIC" ] && [ -n "$(find "$APIC" -mmin -5 2>/dev/null)" ]; then
 		cat "$APIC"; return 0
 	fi
-	if [ "$1" = fresh ]; then
-		_aj=$(net_fetch 10 "$API" "" "" check) || return 1
-	else
-		_aj=$(net_fetch 15 "$API" 6>&-) || return 1
+	[ "$1" != fresh ] || budget=10
+	_nf_deadline=$(check_deadline "$budget") || return 1
+	if ! data=$(net_fetch 6 "$FEED/latest.json" "" "" check 6>&-) || ! pages_valid "$data"; then
+		remaining=$(_nf_remaining "$budget") || return 1
+		errors=$(mktemp "$TMP/api-errors.XXXXXX") || return 1
+		data=$(net_fetch "$remaining" "$API" "" "" check "$errors" 6>&-) || data=""
+		# A 403 can also be a policy refusal. Don't report a disconnected router.
+		grep -Eq '(HTTP[^0-9]*|error: |returned error: |response: |HTTP/[0-9.]+ )(403|429)([^0-9]|$)' "$errors" && rc=2
+		rm -f "$errors"
+		[ -n "$(release_tag "$data")" ] || return "$rc"
 	fi
-	printf '%s' "$_aj" | jsonfilter -e '@.tag_name' >/dev/null 2>&1 || return 1
-	printf '%s' "$_aj" > "$APIC.tmp" && mv "$APIC.tmp" "$APIC"
-	printf '%s' "$_aj"
+	printf '%s' "$data" > "$APIC.$$.tmp" && mv "$APIC.$$.tmp" "$APIC"
+	printf '%s' "$data"
+}
+
+release_source() {
+	printf '%s' "$1" | jsonfilter -e '@.source' 2>/dev/null
+}
+
+api_error() {
+	if [ "$1" = 2 ]; then echo github_api_denied; else echo 'Could not reach GitHub'; fi
 }
 
 asset_name() {
@@ -177,11 +218,45 @@ package_version_newer() {
 	}'
 }
 
+# If Pages loses an asset after a successful check, resolve the exact tag.
+# Never mix packages or manifests from two releases across a deployment.
 release_fetch() {
-	local asset="$1" timeout="$2" file="$3" url
-	url=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$asset'].url" 2>/dev/null)
-	[ -n "$url" ] || return 1
-	net_fetch "$timeout" "$url" "$file" 'Accept: application/octet-stream' download 6>&-
+	local asset="$1" timeout="$2" file="$3" mode="${4:-download}" url tag path _nf_deadline="" data="$J" limit
+	if [ "$mode" = check ]; then
+		_nf_deadline=$(check_deadline "$timeout") || return 1
+	fi
+	tag=$(release_tag "$J")
+	printf '%s\n' "$tag" | grep -Eq '^v[0-9]+([.][0-9]+)+$' || return 1
+	case "$asset" in
+		*.apk) path=apk ;;
+		*.ipk) path=opkg ;;
+		ipk-sha256sums|ipk-sha256sums.sig|notes-*.txt) path="updates/$tag" ;;
+		*) return 1 ;;
+	esac
+	if [ "$(release_source "$J")" = pages ]; then
+		limit=$timeout
+		[ "$mode" != check ] || limit=3
+		net_fetch "$limit" "$FEED/$path/$asset" "$file" "" "$mode" 6>&- && return 0
+		[ -z "$file" ] || rm -f "$file"
+		limit=$(_nf_remaining 6) || return 1
+		data=$(net_fetch "$limit" "${API%/latest}/tags/$tag" "" "" check 6>&-) || return 1
+		[ "$(release_tag "$data")" = "$tag" ] || return 1
+		path=""
+	fi
+	# Prefer short asset API redirects on uclient-fetch.
+	timeout=$(_nf_remaining "$timeout") || return 1
+	url=$(printf '%s' "$data" | jsonfilter -e "@.assets[@.name='$asset'].url" 2>/dev/null)
+	if [ -n "$url" ]; then
+		net_fetch "$timeout" "$url" "$file" 'Accept: application/octet-stream' "$mode" 6>&- && return 0
+	else
+		url=$(printf '%s' "$data" | jsonfilter -e "@.assets[@.name='$asset'].browser_download_url" 2>/dev/null)
+		[ -z "$url" ] || { net_fetch "$timeout" "$url" "$file" "" "$mode" 6>&- && return 0; }
+	fi
+	# The index was unavailable but individual files may still be reachable.
+	[ -n "$path" ] || return 1
+	[ -z "$file" ] || rm -f "$file"
+	timeout=$(_nf_remaining "$timeout") || return 1
+	net_fetch "$timeout" "$FEED/$path/$asset" "$file" "" "$mode" 6>&-
 }
 
 ipk_manifest_verify() {
@@ -270,10 +345,11 @@ check)
 	PM=$(pkgman)
 	PKG=$(detect_pkg "$PM")
 	CUR=$(installed_version "$PM")
-	J=$(api_json fresh)
+	api_rc=0
+	J=$(release_json fresh) || api_rc=$?
 	LAT=$(printf '%s' "$J" | jsonfilter -e '@.tag_name' 2>/dev/null)
 	if [ -z "$LAT" ]; then
-		printf '{"success":false,"error":"Could not reach GitHub","pm":"%s","current":"%s"}\n' "$PM" "$(json_esc "$CUR")"
+		printf '{"success":false,"error":"%s","pm":"%s","current":"%s"}\n' "$(api_error "$api_rc")" "$PM" "$(json_esc "$CUR")"
 		exit 0
 	fi
 	LATV=${LAT#v}
@@ -286,13 +362,8 @@ check)
 	NOTES=$(printf '%s' "$J" | jsonfilter -e '@.body' 2>/dev/null)
 	case "$2" in
 		ru|id|ja|vi|zh_Hans|zh_Hant)
-			# API address for the same reason as the package below (long headers on github.com)
-			_nl_url=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='notes-$2.txt'].url" 2>/dev/null)
-			if [ -n "$_nl_url" ]; then
-				# A budget above 5 s lets net_fetch give the direct GitHub redirect chain 3 s.
-				_nl_txt=$(net_fetch 7 "$_nl_url" "" "Accept: application/octet-stream" check | head -c 8192)
-				[ -n "$_nl_txt" ] && NOTES="$_nl_txt"
-			fi
+			_nl_txt=$(release_fetch "notes-$2.txt" 7 "" check | head -c 8192)
+			[ -n "$_nl_txt" ] && NOTES="$_nl_txt"
 			;;
 	esac
 	PUB=$(printf '%s' "$J" | jsonfilter -e '@.published_at' 2>/dev/null)
@@ -360,7 +431,7 @@ install)
 			PREV=$(installed_version "$PM")
 
 			st prepare
-			J=$(api_json) || { fail "Could not reach GitHub"; return; }
+			J=$(release_json) || { fail "$(api_error "$?")"; return; }
 			NAME=$(asset_name "$J" "$PKG" "$EXT")
 			[ -n "$NAME" ] || { fail "asset_pending"; return; }
 			target_build=$(printf '%s' "$NAME" | sed -n "s/^$PKG[-_]\([0-9][0-9.]*-r[0-9][0-9]*\)[-_.].*$/\1/p")
@@ -371,22 +442,11 @@ install)
 			   { [ -n "$previous_build" ] && package_version_newer "$previous_build" "$target_build"; }; then
 				fail "version_mismatch"; return
 			fi
-			# The API address of the asset, not browser_download_url: github.com answers the latter
-			# with a Content-Security-Policy line over 4 KB, and uclient-fetch (wget on OpenWrt) waits
-			# for the end of a header line longer than its 4 KB buffer until the timeout. The API
-			# redirects straight to the file server with short headers.
-			URL=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$NAME'].url" 2>/dev/null)
-			ACC="Accept: application/octet-stream"
-			if [ -z "$URL" ]; then
-				URL=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$NAME'].browser_download_url" 2>/dev/null)
-				ACC=""
-			fi
 			TOTAL=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$NAME'].size" 2>/dev/null)
 			# "sha256:<hex>" published by GitHub for the asset; older releases have none
 			SUM=$(printf '%s' "$J" | jsonfilter -e "@.assets[@.name='$NAME'].digest" 2>/dev/null \
 				| sed -n 's/^sha256:\([0-9a-fA-F]\{64\}\)$/\1/p' | tr 'A-F' 'a-f')
 			case "$TOTAL" in ''|*[!0-9]*) TOTAL=0 ;; esac
-			[ -n "$URL" ] || { fail "asset_pending"; return; }
 
 			if [ "$PM" = opkg ]; then
 				rm -f "$WORK/ipk-sha256sums" "$WORK/ipk-sha256sums.sig"
@@ -405,7 +465,7 @@ install)
 			F="$WORK/$PKG.$EXT"
 			rm -f "$F" "$F.ok"
 			st download 0 "$DOWNLOAD_TOTAL"
-			( net_fetch 120 "$URL" "$F" "$ACC" download 6>&- && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
+			( release_fetch "$NAME" 120 "$F" && : > "$F.ok" ) >/dev/null 2>&1 </dev/null &
 			_dp=$!
 			while kill -0 "$_dp" 2>/dev/null; do
 				st download "$(fsize "$F")" "$DOWNLOAD_TOTAL"

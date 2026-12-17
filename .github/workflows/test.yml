@@ -24,7 +24,7 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends busybox gcc libc6-dev python3-gi gir1.2-glib-2.0 gettext
+          sudo apt-get install -y --no-install-recommends busybox gcc libc6-dev python3-gi gir1.2-glib-2.0 python3-cryptography gettext
       - name: Shell and LuCI syntax
         run: |
           git ls-files -z '*.sh' '*.init' '*/root/etc/init.d/*' '*/root/etc/hotplug.d/*' \

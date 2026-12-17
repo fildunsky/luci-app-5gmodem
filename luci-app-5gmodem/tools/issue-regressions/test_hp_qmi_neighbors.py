@@ -77,5 +77,24 @@ printf '[%s]' "$NEIGHBORS"
         self.assertEqual(result, qmi)
 
 
+class MbimFallback(unittest.TestCase):
+    def test_primary_before_supplement(self):
+        text = (SHARE / '5gmodem.sh').read_text()
+        self.assertLess(text.index('\nIFPROTO='), text.index('\n_mbim_supplement\n'))
+
+    def test_shared_parser_busybox(self):
+        import json
+        import subprocess
+        sample = ('LTE Serving cell:\n\tCell id: 1234\n\tEARFCN: 1900\n\tPhysical cell id: 0\n'
+                  '\tTAC: 10\n\tRSRP: -83 dBm\nNeighboring LTE cells: 1\n'
+                  '\tNeighboring cell [1]:\n\t\tCell id: unknown\n\t\tEARFCN: 3400\n'
+                  '\t\tPhysical cell id: 0\n\t\tRSRP: -89 dBm\n')
+        rows = subprocess.check_output(['busybox', 'awk', '-f', SHARE / 'qmi-lte-cells.awk',
+                                        SHARE / 'lte-earfcn.tsv', '-'], text=True, input=sample)
+        serving, neighbor = json.loads('[' + rows + ']')
+        self.assertEqual((serving['id'], serving['pci'], serving['tac']), (1234, '0', 10))
+        self.assertEqual((neighbor['band'], neighbor['rsrp'], neighbor['serving']), ('7', '-89', 0))
+
+
 if __name__ == '__main__':
     unittest.main()

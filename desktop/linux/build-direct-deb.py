@@ -11,7 +11,7 @@ from profile_catalog import stage_profiles
 HERE = Path(__file__).resolve().parent
 MODULES = """direct_service direct_link direct_radio direct_fibocom direct_sms direct_ussd direct_client direct_bands mm_observer
              connection serial_at usb_rules radio_common profile_probes profile_catalog profile_runtime profile_bands qmi_bands qmi_thermal
-             modem modem_snapshot sms_common android_details web_modems usb_at usb_sms web_net""".split()
+             modem modem_snapshot sms_common android_details telemetry web_modems usb_at usb_sms web_net""".split()
 
 
 def stage(root):
@@ -20,6 +20,7 @@ def stage(root):
     dest.mkdir(parents=True)
     for name in MODULES:
         copyfile(HERE / (name + '.py'), dest / (name + '.py'))
+    copyfile(HERE / 'profile-run.sh', dest / 'profile-run.sh')
     stage_profiles(lib / 'luci-app-5gmodem/root/usr/share/5gmodem', udev=dest / 'udev')
     unit = '5gmodem-direct@.service'
     units = root / 'usr/lib/systemd/system'
@@ -34,6 +35,7 @@ Version: 0.1.0~local6
 Architecture: all
 Maintainer: 5gmodem project <noreply@example.invalid>
 Depends: python3 (>= 3.10), python3-gi, iproute2, libmbim-utils, libqmi-utils, modemmanager, systemd, udev
+Recommends: busybox
 Description: Optional direct MBIM and QMI owner for 5gmodem Web
  Only devices selected by a local administrator are managed.
 """)

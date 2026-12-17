@@ -368,6 +368,9 @@ msgstr ""
 msgid "Lost contact with the router during the update."
 msgstr ""
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr ""
+
 msgid "Could not reach GitHub"
 msgstr ""
 

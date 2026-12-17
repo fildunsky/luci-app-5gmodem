@@ -26,6 +26,7 @@ from web_net import ipv4, stick_interface
 from web_telemetry import HTTP_PATH, WebTelemetry
 from web_widgets import Dashboard, Widgets
 from web_access import Access
+from web_update import Updates
 from usb_pair import Controllers, USBService
 
 HERE = Path(__file__).resolve().parent
@@ -143,15 +144,16 @@ class Website:
         self.lock = Lock()
         self.attempts = deque()
         self.sessions = {}
+        self.updates = Updates(address == "127.0.0.1" and bool(desktop))
         self.menu = json.loads(MENU.read_text())
-        self.pages = PAGES if desktop else PAGES - {"esim"}
+        self.pages = PAGES if desktop and os.name != "nt" else PAGES - {"esim"}
         directory = desktop.features.directory if desktop else Path("/var/lib/5gmodem-web")
         self.widgets = Widgets(directory / "widgets.json", not desktop)
         self.telemetry = WebTelemetry(directory)
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
         self.access = Access(directory / 'access') if desktop else None
-        self.usb = USBService(self, directory) if desktop else None
+        self.usb = USBService(self, directory) if desktop and os.name != "nt" else None
         self.controllers = Controllers(directory) if desktop else None
         self.bridge = None
         if openstick_api:
@@ -187,7 +189,8 @@ class Website:
 
     def options(self):
         return {"mode": self.access.state() if self.access else "device",
-                "peer": bool(self.desktop and self.panel), "lan": self.address != "127.0.0.1"}
+                "peer": bool(self.desktop and self.panel), "lan": self.address != "127.0.0.1",
+                **({"windows": True} if os.name == "nt" else {})}
 
     def allow_attempt(self):
         self.expire()
@@ -364,7 +367,8 @@ class Website:
                        "strings[s] : s;};})(" + json.dumps(self.catalog, ensure_ascii=False) + ");").encode()
         else:
             content = file.read_bytes()
-        mime = guess_type(path)[0] or "application/octet-stream"
+        mime = ("text/javascript" if path.endswith(".js") else
+                guess_type(path)[0] or "application/octet-stream")
         return mime, gzip.compress(content, 3) if compress else content
 
 
@@ -539,6 +543,20 @@ class WebHandler(Handler):
                 caller = host.session(data["token"])
                 token = host.attach(caller, data) if path == "/attach" else host.change_password(caller, data)
                 return self.json({"token": token}) if token else self.reply(429)
+            if path == "/web-update":
+                if self.headers.get_content_type() != "application/json" or not host.desktop:
+                    return self.reply(403)
+                data = json.loads(body)
+                host.session(data["token"])
+                action = data.get("action", "status")
+                if action == "restart":
+                    if host.updates.request("status")["stage"] != "ready":
+                        return self.reply(409)
+                    self.json({"ok": True})
+                    self.server.restart = True
+                    self.server.shutdown()
+                    return
+                return self.json(host.updates.request(action, data.get("version")))
             if path in ("/widgets", "/telemetry"):
                 data = json.loads(body)
                 session = host.session(data["token"])
@@ -683,7 +701,13 @@ def main():
     if args.openstick:
         panel = (str(args.openstick), stick_interface(args.openstick))
     source = checkout(args.luci_source)
-    desktop = None if args.on_stick else DesktopBackend(panel)
+    if os.name == "nt":
+        if interface or panel or args.openstick_api:
+            parser.error("Windows supports local USB network adapters only")
+        from windows_backend import WindowsBackend
+        desktop = WindowsBackend()
+    else:
+        desktop = None if args.on_stick else DesktopBackend(panel)
     try:
         site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
         with WebServer(site, args.port, interface) as server:
@@ -694,6 +718,8 @@ def main():
             elif args.on_stick or os.isatty(1):
                 print(url, flush=True)
             server.serve_forever()
+            if getattr(server, "restart", False):
+                raise SystemExit(75)
     except KeyboardInterrupt:
         pass
     finally:

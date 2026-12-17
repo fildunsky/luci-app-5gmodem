@@ -735,6 +735,8 @@ else
 		[ -n "$_age" ] && [ "$_age" -lt 3 ] && { serve_cache "$_age"; exit 0; }
 	fi
 fi
+_SN_DEVICE_GEN=$(modem_generation "$_POLL_AM")
+
 
 if [ -n "$_PINNED" ]; then
 	_pin_rec=$("$RES/registry.sh" path "$_POLL_AM" 2>/dev/null)
@@ -1649,6 +1651,7 @@ $_SN_SIMWAIT,
 "no_at":"$_SN_NOAT",
 "at_unavailable":"${_LT4220_MBIM:+1}",
 "imei":"${_J_NR_IMEI}",
+"device_generation":"$_SN_DEVICE_GEN",
 "imsi":"${_J_NR_IMSI}",
 "iccid":"${_J_NR_ICCID}",
 "at_debug":"$_SN_ATDBG",
@@ -2207,6 +2210,69 @@ _poll_chan_free() {
 
 _QS_TTL=25
 _QS_STALE=300
+# Optional Basic Connect Extensions fallback. Query only an existing MBIM
+# proxy and explicitly match the USB instance. Do not start a second owner.
+_mbim_supplement() {
+	local wdm node gen file now then ch pci rp rq cid tac rows bn saved
+	case "$MODE" in LTE*|4G*) ;; *) return ;; esac
+	case "$IFPROTO" in modemmanager|mbimp) ;; *) return ;; esac
+	[ -n "$_POLL_AM" ] && [ -n "$_MKEY" ] && command -v mbimcli >/dev/null || return
+	case ":$RSRP:$RSRQ:$PCI:$EARFCN:" in *:-:*|*::*) ;; *) [ -z "$NEIGHBORS" ] || return ;; esac
+	grep -q ' @mbim-proxy$' /proc/net/unix || return
+	wdm=$("$RES/modemswitch.sh" wdm "$_POLL_AM")
+	case "$wdm" in /dev/cdc-wdm[0-9]*) ;; *) return ;; esac
+	[ -c "$wdm" ] || return
+	node="/sys/class/usbmisc/${wdm##*/}/device"
+	[ "$(basename "$(readlink -f "$node/driver")")" = cdc_mbim ] || return
+	[ "$(readlink -f "$node/..")" = "$(readlink -f "/sys/bus/usb/devices/$_POLL_AM")" ] || return
+	read -r gen < "$node/../devnum" || return
+	file="/tmp/5gmodem/mbim-cell-$_MKEY-$gen"
+	now=$(uptime_s)
+	then=$(cat "$file.time" 2>/dev/null)
+	case "$then" in ''|*[!0-9]*) then=-200 ;; esac
+	if [ $((now-then)) -ge 120 ] || { [ -s "$file" ] && [ $((now-then)) -ge 15 ]; }; then
+		echo "$now" > "$file.time"
+		(
+			LC_ALL=C mbimcli -p -d "$wdm" --ms-query-base-stations-info > "$file.raw" &
+			pid=$!
+			for second in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+			kill "$pid" 2>/dev/null
+			if wait "$pid"; then
+				awk -f "$RES/qmi-lte-cells.awk" "$RES/lte-earfcn.tsv" - < "$file.raw" > "$file.new"
+				if [ -s "$file.new" ]; then
+					{ echo "$now"; cat "$file.new"; } > "$file.ready"
+					mv "$file.ready" "$file"
+				else
+					rm -f "$file"
+				fi
+			else
+				rm -f "$file"
+			fi
+			rm -f "$file.raw" "$file.new"
+		) </dev/null >/dev/null 2>&1 8>&- 9>&- &
+	fi
+	[ -s "$file" ] || return
+	{ read -r saved && rows=$(cat); } < "$file" || return
+	case "$saved" in ''|*[!0-9]*) return ;; esac
+	[ "$now" -ge "$saved" ] && [ $((now-saved)) -le 20 ] || return
+	ch=$(jsonfilter -s "[$rows]" -e '@[0].earfcn') || return
+	pci=$(jsonfilter -s "[$rows]" -e '@[0].pci') || return
+	cid=$(jsonfilter -s "[$rows]" -e '@[0].id')
+	case "$EARFCN" in ''|-|"$ch") ;; *) return ;; esac
+	case "$PCI" in ''|-|"$pci") ;; *) return ;; esac
+	case "$CID_DEC" in ''|-|0|"$cid") ;; *) [ -z "$cid" ] || return ;; esac
+	case "$RSRP" in ''|-) rp=$(jsonfilter -s "[$rows]" -e '@[0].rsrp'); [ -z "$rp" ] || RSRP="$rp" ;; esac
+	case "$RSRQ" in ''|-) rq=$(jsonfilter -s "[$rows]" -e '@[0].rsrq'); [ -z "$rq" ] || RSRQ="$rq" ;; esac
+	case "$CID_DEC" in ''|-|0) [ -z "$cid" ] || { CID_DEC=$cid; CID_HEX=$(printf '%X' "$cid"); } ;; esac
+	case "$TAC" in ''|-) tac=$(jsonfilter -s "[$rows]" -e '@[0].tac'); [ -z "$tac" ] || TAC=$(printf '%X' "$tac") ;; esac
+	EARFCN=$ch
+	PCI=$pci
+	case "$PBAND" in ''|-) bn=$(earfcn2band "$ch"); [ -z "$bn" ] || PBAND=$(band4g "$bn") ;; esac
+	case "$MODE" in LTE|4G|LTE-A) [ -z "$PBAND" ] || MODE="$MODE | $PBAND" ;; esac
+	case "$ENBID" in ''|-) [ -z "$cid" ] || [ "$cid" -le 255 ] || ENBID=$((cid / 256)) ;; esac
+	case "$NEIGHBORS" in ''|'-'|'[]') NEIGHBORS="$rows" ;; esac
+}
+
 _qmi_supplement() {
 	command -v qmicli >/dev/null 2>&1 || return 0
 	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
@@ -2646,6 +2712,8 @@ if { [ "$IFPROTO" = modemmanager ] || [ -n "$_MM_OWNS" ]; } && command -v mmcli 
 	fi
 fi
 
+# IFPROTO and the primary MM readings must already be known.
+_mbim_supplement
 if [ -z "$PHONE" ] && command -v mmcli >/dev/null 2>&1; then
 	if [ -z "$_MI" ]; then
 		_MK=""
@@ -2797,6 +2865,14 @@ if [ -n "$AMP_SEC" ] && [ -n "$NR_IMEI" ] && [ "$(_active_path)" = "$_POLL_AM" ]
 				NR_IMEI=""
 			fi
 			_old_imei=$(uci -q get "5gmodem.$AMP_SEC.imei")
+			_own_if=$(uci -q get "5gmodem.$AMP_SEC.network")
+			_stamp_owner=""
+			[ -z "$_own_if" ] || _stamp_owner=$(uci -q get "network.$_own_if.modem_imei")
+			# Only autosetup may move a profile. Avoid scanning network on every poll.
+			if [ "$_old_imei" != "$NR_IMEI" ] || { [ -n "$_own_if" ] && [ -z "$_stamp_owner" ]; }; then
+				_other_owner=$(iface_for_imei "$NR_IMEI")
+				[ -z "$_other_owner" ] || [ "$_other_owner" = "$_own_if" ] || NR_IMEI=""
+			fi
 			if [ -z "$NR_IMEI" ]; then
 				:
 			elif [ -z "$_old_imei" ]; then
@@ -2809,11 +2885,9 @@ if [ -n "$AMP_SEC" ] && [ -n "$NR_IMEI" ] && [ "$(_active_path)" = "$_POLL_AM" ]
 				uci -q set "5gmodem.$AMP_SEC.imei_changed=1"
 				uci -q commit 5gmodem
 			fi
-			_own_if=$(uci -q get "5gmodem.$AMP_SEC.network")
-			if [ -n "$NR_IMEI" ] && [ -n "$_own_if" ] \
+			if [ -n "$NR_IMEI" ] && [ -n "$_own_if" ] && [ -z "$_stamp_owner" ] \
 			   && [ "$(uci -q get "network.$_own_if.modem_path")" = "$_POLL_AM" ] \
-			   && [ "$(uci -q get "network.$_own_if.modem_imei")" != "$NR_IMEI" ]; then
-				logger -t 5gmodem "interface $_own_if was owned by IMEI $(uci -q get "network.$_own_if.modem_imei") - correcting to $NR_IMEI"
+			   && [ -z "$(uci -q get "network.$_own_if.modem_imei")" ]; then
 				note_foreign_uci network "poll: IMEI stamp"
 				uci -q set "network.$_own_if.modem_imei=$NR_IMEI"
 				uci -q commit network

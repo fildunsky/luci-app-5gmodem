@@ -100,7 +100,7 @@ function main() {
 	if (index(paths, route) < 0) respond(404, {});
 	// Legacy password-only sessions have no per-controller pairing.
 	let allowAt = s.id == null ? false : config.allow_at;
-	let output = run(substr(route, 5), data, s.owner, allowAt);
+	let output = run(substr(route, 5), data, s.owner, allowAt, s.id != null);
 	if (!fs.writefile(file, record)) respond(503, {});
 	respond(200, output);
 }

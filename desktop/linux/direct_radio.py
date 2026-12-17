@@ -159,8 +159,11 @@ class Radio:
         self.cid = self.handle = None
         self.owned = False
         self.imei = None
+        self.base_retry = 0
+        self.base_sample = None
         self.caps_retry = 0
         self.ussd = None
+        self.base_supported = False
         self.services_retry = 0
         self.card = None
 
@@ -209,6 +212,7 @@ class Radio:
         if self.mbim and self.ussd is None and monotonic() >= self.services_retry:
             self.services_retry = monotonic() + 60
             report = self.optional('--query-device-services')
+            self.base_supported = 'base-stations-info' in report
             for block in re.split(r"(?m)^\s*Service:\s*", report)[1:]:
                 if block.startswith("'ussd'"):
                     self.ussd = bool(re.search(r"\bussd\s*\(1\)", block))
@@ -220,6 +224,7 @@ class Radio:
 
     def read(self):
         ready_report = ''
+        sim_error = None
         if self.mbim:
             ready_report = self.cli('--query-subscriber-ready-status')
             ready = field(ready_report, 'Ready state')
@@ -232,11 +237,15 @@ class Radio:
                 # Match simwait.sh. A second empty slot or an unsupported UIM
                 # service is not evidence that the active SIM is absent.
                 status = self.optional('--uim-get-card-status')
+                if 'no-atr-received' in status.lower():
+                    sim_error = 'no-atr-received'
                 slots = re.findall(r"^[ \t]*Card state:([^\n]*)", status, re.M)
                 if slots and all(slot.strip() == "'absent'" for slot in slots):
                     sim = 'absent'
         info = registration(text, self.mbim)
         info['sim_state'] = sim
+        if sim_error:
+            info['sim_error'] = sim_error
         signal = ''
         if info['state'] == 'registered':
             signal = self.optional('--query-signal-state' if self.mbim else '--nas-get-signal-info')
@@ -258,6 +267,21 @@ class Radio:
                     info['signal'] = nas['signal'] if nas['signal'] is not None else info['signal']
         elif not self.mbim:
             apply_lte_measurements(info, info.get('serving_cell', {}))
+        if self.mbim and self.owned and info['state'] == 'registered':
+            self.has_ussd()
+        if self.mbim and self.owned and self.base_supported and info['mode'] in ('4G', '5G | 4G') and info['state'] == 'registered':
+            now = monotonic()
+            if now >= self.base_retry:
+                serving, others = parse_mbim_cells(self.optional('--ms-query-base-stations-info'))
+                self.base_retry = now + (12 if serving else 120)
+                self.base_sample = (serving, others) if serving else None
+            if self.base_sample:
+                serving, others = self.base_sample
+                info.update(serving_cell=serving.copy(), neighbors=others, band=band(serving.get('earfcn')))
+                apply_lte_measurements(info, serving)
+        else:
+            self.base_sample = None
+            self.base_retry = 0
         self.add_identity(info, ready_report)
         return info
 

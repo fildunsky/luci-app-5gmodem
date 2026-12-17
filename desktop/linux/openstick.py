@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 import ssl
+import sys
 from threading import RLock
 from time import monotonic, sleep, time
 
@@ -75,6 +76,9 @@ class Panel:
         self.device = self.peer_id()
 
     def peer_id(self):
+        if self.interface and sys.platform == "win32":
+            from windows_backend import link
+            return link(self.interface)["device"]
         if self.interface:
             return (Path("/sys/class/net") / self.interface / "device/../devnum").read_text().strip()
         return None
@@ -211,7 +215,7 @@ def peer_radio(data):
             row["pband"] = q["band"]
         if isinstance(q.get("neighbors"), list):
             row["neighbors"] = [
-                {**{k: str(c[k]) for k in ("band", "pci", "earfcn", "rsrp", "rsrq", "rssi")
+                {**{k: str(c[k]) for k in ("rat", "band", "pci", "earfcn", "rsrp", "rsrq", "rssi")
                     if type(c.get(k)) in (str, int, float)}, "serving": int(c.get("serving") in (True, 1, "1"))}
                 for c in q["neighbors"] if isinstance(c, dict)]
     for source, key in (("operator_code", "operator"), ("home_code", "home")):

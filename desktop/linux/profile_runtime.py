@@ -30,6 +30,7 @@ def _prepare(resources, busybox):
         # Debian's BusyBox awk may be built without log(), used in LTE RSSI.
         binary = which('awk') if tool == 'awk' else None
         (root / 'bin' / tool).symlink_to(binary or busybox)
+    (root / 'bin/sleep').symlink_to(busybox)
     (root / 'bin/busybox').write_text('#!/bin/sh\ncase "$1" in awk|sed|grep) exec "'+busybox+'" "$@";; esac\nexit 1\n')
     (root / 'bin/busybox').chmod(0o700)
     def adapt(text):
@@ -99,8 +100,42 @@ def measurement(command):
     }.get(command.upper(), command.removesuffix(';'))
 
 
+def cell_command(command, operation):
+    """Bound the installed driver's AT transport, independent of USB IDs and model names."""
+    if command == 'AT+CGMR' or re.fullmatch(
+            r'AT[+^*](?:LTE_LOCK|WCDMA_LOCK|NR5G_LOCK|EMMCHLCK|CELLLOCK|CELL)\?'
+            r'|AT\+QNWLOCK="common/(?:4g|lte)"', command, re.I):
+        return True
+    efs = r'AT\^EFS="/nv/item_files/modem/lte/rrc/csp/(?:earfcn|pci)_lock"'
+    if re.fullmatch(efs, command):
+        return True
+    if operation == 'get':
+        return False
+    if re.fullmatch(efs + r',(?:0|2,"[a-f0-9]{2},[a-f0-9]{2}"|4,"(?:[a-f0-9]{2},){3}[a-f0-9]{2}")', command):
+        return True
+    if command in ('AT+CFUN=0', 'AT+CFUN=4', 'AT+CFUN=1', 'AT+CFUN=1,1'):
+        return True
+    # In particular, never clear a 3G/NR lock or change save_ctrl.
+    if operation == 'off':
+        return bool(re.fullmatch(r'AT[+^]LTE_LOCK|AT\+QNWLOCK="common/(?:4g|lte)",0'
+                                 r'|AT\+EMMCHLCK=0|AT\^CELLLOCK=0|AT\*CELL=0', command, re.I))
+    if command == 'AT+EMMCHLCK=0':
+        return True
+    parts = operation.split()
+    ear = parts[1]
+    if parts[0] == 'arfcn':
+        return bool(re.fullmatch(
+            rf'AT\+QNWLOCK="common/lte",1,{ear},0|AT\+EMMCHLCK=1,7,0,{ear},,3'
+            rf'|AT\^CELLLOCK=1,"03",0,{ear}|AT\*CELL=1,3,[0-9]{{1,3}},{ear},0', command, re.I))
+    pci = parts[2]
+    return bool(re.fullmatch(
+        rf'AT[+^]LTE_LOCK={pci},{ear}|AT\+QNWLOCK=(?:"common/lte",2|"common/4g",1),{ear},{pci}'
+        rf'|AT\+EMMCHLCK=1,7,0,{ear},{pci},3|AT\^CELLLOCK=1,"03",1,{ear},{pci}'
+        rf'|AT\*CELL=2,3,0,{ear},{pci}', command, re.I))
+
+
 def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, resources=RES,
-                context=None, trace=None, proto="", owner="", product=""):
+                context=None, trace=None, proto="", owner="", product="", cell=None, expected=""):
     busybox = which('busybox')
     if not busybox or not valid(key):
         return {}
@@ -108,6 +143,12 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
     profile = handler(key, policy, bands, resources)
     if not profile or not (resources / ('modemband' if bands else 'modem') / profile).is_file():
         return {}
+    if cell is not None:
+        if not bands or trace is not None or not re.fullmatch(
+                r'get|off|arfcn [0-9]{1,5}|cell [0-9]{1,5} [0-9]{1,3}', cell):
+            raise ValueError('Invalid cell operation')
+        if cell.startswith('cell ') and int(cell.split()[2]) > 503:
+            return {}
     tree, fields = _prepare(resources, busybox)
     root = Path(tree.name)
     env = dict(PATH=str(root / 'bin'), LC_ALL='C', RES=str(root), VIDPID=key, MODEL=model,
@@ -115,6 +156,11 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
                MODE={'2G': 'GSM', '3G': 'UMTS', '4G': 'LTE', '4G+': 'LTE-A',
                      '5G': '5G NR', '5G | 4G': '5G NSA'}.get(mode, '-'),
                PROFILE_FAMILY=policy.get('family', ''), FIELDS=' '.join(fields))
+    if cell is not None:
+        if expected and not re.fullmatch(r'off|arfcn [0-9]{1,5}|cell [0-9]{1,5} [0-9]{1,3}', expected):
+            raise ValueError('Invalid expected lock')
+        env['CELL_EXPECTED'] = expected
+        env['CELL_REQUEST'] = cell
     for name in ('MODE_NUM', 'MODE', 'CSQ', 'CSQ_PER', 'COPS_MCC', 'COPS_MNC'):
         value = (context or {}).get(name)
         if value is not None and re.fullmatch(r'[0-9A-Za-z +.-]{1,16}', str(value)):
@@ -126,7 +172,7 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
         path = Path(work)
         (path / 'tmp/5gmodem').mkdir(parents=True)
         (path / 'framework').symlink_to(root / 'framework')
-        deadline = monotonic() + 10
+        deadline = monotonic() + (40 if cell is not None else 10)
         with Popen([busybox, 'ash', str(Path(__file__).with_name('profile-run.sh')),
                     'bands' if bands else 'metrics', profile], cwd=work, env=env, stdin=PIPE, stdout=PIPE,
                    stderr=DEVNULL, start_new_session=True, bufsize=0) as child:
@@ -142,6 +188,9 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
                         return {}
                     command = measurement(raw.decode('ascii').strip())
                     allowed = readable(command)
+                    if cell is not None:
+                        command = raw.decode('ascii').strip()
+                        allowed = cell_command(command, cell)
                     if trace is not None:
                         trace['commands' if allowed else 'blocked'].append(command)
                     reply = query(command) if allowed else None

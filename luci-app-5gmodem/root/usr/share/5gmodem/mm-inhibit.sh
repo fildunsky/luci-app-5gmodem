@@ -117,6 +117,25 @@ inhibit_pass() {
 	"$RES/mmneed.sh" grace >/dev/null 2>&1
 }
 
+_mm_profile_matches() {
+	local path="$1" iface="$2" imei="$3" sec="$4" stored flag
+	[ "$(uci -q get "$CFG.$sec.network")" = "$iface" ] || return 1
+	[ "$(uci -q get "network.$iface.proto")" = modemmanager ] || return 1
+	[ -n "$imei" ] || return 1
+	for stored in "$(uci -q get "network.$iface.modem_imei")" "$(uci -q get "$CFG.$sec.imei")"; do
+		[ -z "$stored" ] || [ "$stored" = "$imei" ] || return 1
+	done
+	stored=$(iface_for_imei "$imei")
+	[ -z "$stored" ] || [ "$stored" = "$iface" ] || return 1
+	stored=$(uci -q get "network.$iface.device")
+	[ -z "$stored" ] || mm_path_matches "$stored" "$path" || return 1
+	case "$(uci -q get "network.$iface.auto")" in ''|1|true|yes|on) ;; *) return 1 ;; esac
+	for flag in disabled modem_swapped modem_stale modem_parked; do
+		case "$(uci -q get "network.$iface.$flag")" in 1|true|yes|on) return 1 ;; esac
+	done
+	return 0
+}
+
 _mm_ifup_if_down() {
 	local _p _sec _mif _lk
 	_p="$1"
@@ -132,13 +151,24 @@ _mm_ifup_if_down() {
 		_w=0
 		while [ "$_w" -lt 300 ]; do
 			for J in $(mmcli -L 2>/dev/null | grep -oE '/Modem/[0-9]+' | grep -oE '[0-9]+$'); do
-				_jd=$(mmcli -m "$J" -K 2>/dev/null | sed -n 's/^modem\.generic\.device *: *//p')
-				[ "$(basename "$_jd" 2>/dev/null)" = "$_p" ] || continue
-				case "$(ifstatus "$_mif" 2>/dev/null)" in
-					*'"up": true'*|*'"pending": true'*) rm -f "$_lk"; exit 0 ;;
+				_report=$(mmcli -m "$J" -K 2>/dev/null) || continue
+				mm_path_matches "$(mmk_val "$_report" 'modem\.generic\.physdev')" "$_p" ||
+					mm_path_matches "$(mmk_val "$_report" 'modem\.generic\.device')" "$_p" || continue
+				case "$(mmk_val "$_report" 'modem\.generic\.state')" in
+					''|initializing|enabling|connecting|disconnecting) continue ;;
 				esac
-				case "$(mmcli -m "$J" -K 2>/dev/null | sed -n 's/^modem\.generic\.state *: *//p' | head -1)" in
-					initializing|enabling|connecting|disconnecting) continue ;;
+				_live=$(mmk_imei "$_report") || continue
+				if ! _mm_profile_matches "$_p" "$_mif" "$_live" "$_sec"; then
+					# Only autosetup may unpark a known profile. It rechecks MM.
+					_parked=$(uci -q get "$CFG.m_park_$_live.network")
+					if [ -n "$_parked" ] && [ "$(uci -q get "network.$_parked.modem_imei")" = "$_live" ] &&
+					   [ "$(uci -q get "network.$_parked.modem_swapped")" = 1 ]; then
+						"$RES/modemswitch.sh" autosetup "$_p" "$_live"
+					fi
+					rm -f "$_lk"; exit 0
+				fi
+				case "$(ifstatus "$_mif" 2>/dev/null)" in
+					*'"up": true'*|*'"pending": true'*|*'"autostart": false'*) rm -f "$_lk"; exit 0 ;;
 				esac
 				mm_ghost_bearer "$_mif" "$J"; [ $? = 1 ] || { rm -f "$_lk"; exit 0; }
 				case "$(ifstatus "$_mif" 2>/dev/null)" in
@@ -149,6 +179,7 @@ _mm_ifup_if_down() {
 				case "$(ifstatus "$_mif" 2>/dev/null)" in
 					*'"up": true'*|*'"pending": true'*) rm -f "$_lk"; exit 0 ;;
 				esac
+				_mm_profile_matches "$_p" "$_mif" "$_live" "$_sec" || { rm -f "$_lk"; exit 0; }
 				ifup "$_mif"
 				_c=0
 				while [ "$_c" -lt 90 ]; do

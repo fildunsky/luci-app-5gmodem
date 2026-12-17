@@ -1,0 +1,78 @@
+# Combined X20 lock on specific firmware only. The normal F2 frequency
+# preference uses four bytes. Do not mix the two layouts or adopt an
+# existing PCI lock without a matching channel.
+_dw_pair_fw() {
+	case "$_DW_PAIR_MODEL:$1" in
+		81d7:T77W968.F1.0.0.4.9.GC.012|81e4:T77W968.F2.0.0.0.5.GC.001) return 0 ;;
+	esac
+	return 1
+}
+
+_dw_fw() {
+	_dw_at AT+CGMR | tr -d '\r' | grep -E '^T77W968\.F[12]\.[A-Za-z0-9.]+$' | head -1
+}
+
+_dw_pair_state() {
+	local lo hi pci chan
+	_dw_old_ch=$(_dw_read earfcn_lock) || return 1
+	_dw_old_pci=$(_dw_read pci_lock) || return 1
+	if [ "$_dw_old_pci" = missing ]; then
+		if [ "$_dw_old_ch" = missing ]; then _dw_now=off; return 0; fi
+		[ "$_DW_PAIR_MODEL" = 81d7 ] || return 1
+	else
+		case "$_dw_old_pci" in "$_dw_old_ch",??,??) ;; *) return 1 ;; esac
+	fi
+	printf '%s\n' "$_dw_old_ch" | grep -Eq '^[0-9a-f]{2},[0-9a-f]{2}$' || return 1
+	chan=$((0x${_dw_old_ch%%,*} + 256 * 0x${_dw_old_ch#*,}))
+	_dw_channel "$chan" || return 1
+	_dw_now="arfcn $chan"
+	if [ "$_dw_old_pci" != missing ]; then
+		lo=${_dw_old_pci#*,*,}
+		printf '%s\n' "$lo" | grep -Eq '^[0-9a-f]{2},[0-9a-f]{2}$' || return 1
+		pci=$((0x${lo%%,*} + 256 * 0x${lo#*,}))
+		[ "$pci" -le 503 ] || return 1
+		_dw_now="cell $chan $pci"
+	fi
+}
+
+_dw_store() {
+	local value reply
+	case "$2" in
+		missing) value=0 ;;
+		??,??) value="2,\"$2\"" ;;
+		??,??,??,??) value="4,\"$2\"" ;;
+		*) return 1 ;;
+	esac
+	reply=$(_dw_at "AT^EFS=\"$_dw_dir/$1\",$value") || return 1
+	case "$reply" in *ERROR*) return 1 ;; esac
+	printf '%s\n' "$reply" | grep -qx OK && [ "$(_dw_read "$1")" = "$2" ]
+}
+
+_dw_pair_set() {
+	local _dw_old_ch _dw_old_pci _dw_now ch=missing pci=missing
+	_dw_pair_state || return 1
+	[ -z "$_dw_guard" ] || [ "$_dw_guard" = "$_dw_now" ] || return 1
+	case "$1" in
+		off) [ "$_dw_now" != off ] || return 1 ;;
+		cell|arfcn)
+			_dw_channel "$2" && [ "$2" -le 65535 ] || return 1
+			ch=$(printf '%02x,%02x' "$(($2 % 256))" "$(($2 / 256))")
+			if [ "$1" = cell ]; then
+				case "$3" in ''|*[!0-9]*|0?*|????*) return 1 ;; esac
+				[ "$3" -le 503 ] || return 1
+				pci="$ch,$(printf '%02x,%02x' "$(($3 % 256))" "$(($3 / 256))")"
+			fi ;;
+		*) return 1 ;;
+	esac
+	# On a partial write attempt to restore exactly the two validated items.
+	if [ "$ch" != "$_dw_old_ch" ] && ! _dw_store earfcn_lock "$ch"; then
+		_dw_store earfcn_lock "$_dw_old_ch" || logger -t 5gmodem 'X20 channel rollback failed'
+		return 1
+	fi
+	if [ "$pci" != "$_dw_old_pci" ] && ! _dw_store pci_lock "$pci"; then
+		_dw_store pci_lock "$_dw_old_pci" || logger -t 5gmodem 'X20 PCI rollback failed'
+		_dw_store earfcn_lock "$_dw_old_ch" || logger -t 5gmodem 'X20 channel rollback failed'
+		return 1
+	fi
+	return 0
+}

@@ -1,4 +1,4 @@
-"""SDX55 list limits, read-back and port readiness (#122)."""
+"""SDX55 long lists, read-back and port readiness (#122)."""
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +16,8 @@ def reply(selected):
 
 
 class LTE(unittest.TestCase):
-    def write(self, wanted, after, ok=True, before=reply('7'), reject=False, profile='05c690d5'):
+    def write(self, wanted, after, ok=True, before=reply('7'), reject=False, profile='05c690d5',
+              status='OK', write_rc=0, read_rc=0):
         script = r"""
         . "$RES/$PROFILE"
         _DEVICE=/dev/null
@@ -28,26 +29,27 @@ class LTE(unittest.TestCase):
                 'AT^BAND_PREF?')
                     if [ -f written ]; then
                         if [ -f delayed ]; then echo "$AFTER"; else touch delayed; echo "$BEFORE"; fi
-                    else echo "$BEFORE"; fi ;;
-                *) echo "$4" >>written; echo "$STATUS" ;;
+                    else echo "$BEFORE"; fi; return "$READ_RC" ;;
+                *) echo "$4" >>written; printf '%s' "$STATUS"; return "$WRITE_RC" ;;
             esac
         }
         setbands "$WANTED"
         """
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, RES=str(ROOT / 'modemband'), BEFORE=before, AFTER=after,
-                       WANTED=wanted, PROFILE=profile, STATUS='ERROR' if reject else 'OK')
+                       WANTED=wanted, PROFILE=profile, STATUS='ERROR' if reject else status,
+                       WRITE_RC=str(write_rc), READ_RC=str(read_rc))
             result = subprocess.run(['busybox', 'ash', '-c', script], env=env, cwd=tmp)
             self.assertEqual(result.returncode, 0 if ok else 1)
             trace = Path(tmp, 'written')
             return trace.read_text().splitlines() if trace.exists() else []
 
-    def test_limit_and_exclusions(self):
+    def test_long_lists(self):
         twenty = ALL.rsplit(' ', 2)[0]
         self.assertEqual(self.write(twenty, reply(twenty)),
                          ['AT^BAND_PREF=LTE,2,' + twenty.replace(' ', ',')])
         almost = ALL.rsplit(' ', 1)[0]
-        self.assertEqual(self.write(almost, reply(almost)), ['AT^BAND_PREF=LTE,1,71'])
+        self.assertEqual(self.write(almost, reply(almost)), ['AT^BAND_PREF=LTE,2,' + almost.replace(' ', ',')])
 
     def test_other_sdx55_accepts_long_standard_list_and_checks_it(self):
         cmd = ['AT^BAND_PREF=LTE,2,' + ALL.replace(' ', ',')]
@@ -56,20 +58,48 @@ class LTE(unittest.TestCase):
 
     def test_ignored_long_write(self):
         almost = ALL.rsplit(' ', 1)[0]
-        self.assertEqual(self.write(almost, reply('7'), ok=False), ['AT^BAND_PREF=LTE,1,71'])
+        self.assertEqual(self.write(almost, reply('7'), ok=False), ['AT^BAND_PREF=LTE,2,' + almost.replace(' ', ',')])
         self.assertEqual(self.write('default', reply('7'), ok=False),
-                         ['AT^BAND_PREF_EXT=LTE,2,' + ALL.replace(' ', ':')])
+                         ['AT^BAND_PREF=LTE,2,' + ALL.replace(' ', ',')])
 
-    def test_all_or_rejected_extension(self):
-        cmd = ['AT^BAND_PREF_EXT=LTE,2,' + ALL.replace(' ', ':')]
+    def test_all_or_rejected_write(self):
+        cmd = ['AT^BAND_PREF=LTE,2,' + ALL.replace(' ', ',')]
         self.assertEqual(self.write('default', reply(ALL)), cmd)
         self.assertEqual(self.write(ALL, reply('7'), ok=False, reject=True), cmd)
 
     def test_silent_ok_unknown_and_incomplete(self):
         self.assertEqual(self.write('3', reply('7'), ok=False), ['AT^BAND_PREF=LTE,2,3'])
-        self.assertEqual(self.write('3', reply('3')[:-2], ok=False), ['AT^BAND_PREF=LTE,2,3'])
+        self.assertEqual(self.write('3', reply('3').split('LTE, Disable')[0], ok=False), ['AT^BAND_PREF=LTE,2,3'])
         self.assertEqual(self.write('99', '', ok=False), [])
-        self.assertEqual(self.write('default', '', before=reply('7')[:-2], ok=False), [])
+        self.assertEqual(self.write('default', '', before=reply('7').split('LTE, Disable')[0], ok=False), [])
+
+    def test_stock_sms_tool(self):
+        def stock(bands):
+            return reply(bands).replace('LTE, ', ' LTE,').replace('\r\nOK', '')
+        cmd = ['AT^BAND_PREF=LTE,2,3']
+        for status in ('', '\r\n', 'OK'):
+            self.assertEqual(self.write('3', stock('3'), before=stock('7'), status=status), cmd)
+            self.assertEqual(self.write('3', stock('7'), before=stock('7'), status=status, ok=False), cmd)
+        self.assertEqual(self.write('3', stock('3'), status='', write_rc=1, ok=False), cmd)
+        self.assertEqual(self.write('3', stock('3'), status='', read_rc=1, ok=False), [])
+        self.assertEqual(self.write('3', stock('3'), reject=True, ok=False), cmd)
+        self.assertEqual(self.write('3', stock('3')+'\n+CME ERROR: 3', status='', ok=False), cmd)
+        self.assertEqual(self.write('3', stock('3 7'), status='', ok=False), cmd)
+        self.assertEqual(self.write('3', '', status='', ok=False), cmd)
+
+    def test_retest_without_ok(self):
+        bands = '1 2 3 4 5 7 8 12 13 14 17 18 19 20 25 26 28 29 30 32 34 38 39 40 41 42 46 48 66 71'
+        def stock(active):
+            disabled = ','.join(b for b in bands.split() if b not in active.split())
+            return (' LTE,Enable Bands :' + active.replace(' ', ',') + ',\r\n LTE,Disable Bands:' +
+                    disabled + (',' if disabled else '') + '\r\n NR5G,Enable Bands :78,')
+        previous = stock(bands)
+        for wanted in ('7', bands.rsplit(' ', 1)[0], 'default'):
+            actual = bands if wanted == 'default' else wanted
+            self.assertEqual(self.write(wanted, stock(actual), before=previous, status=''),
+                             ['AT^BAND_PREF=LTE,2,' + actual.replace(' ', ',')])
+            previous = stock(actual)
+        self.assertEqual(self.write('7 43', '', before=previous, ok=False), [])
 
     def test_cli_only_saves_confirmed_lte(self):
         src = (ROOT / 'bands.sh').read_text()
@@ -95,9 +125,12 @@ class LTE(unittest.TestCase):
         src = (ROOT / 'bands.sh').read_text()
         start = src.index('_band_wait_usb_at() {')
         script = src[start:src.index('\n}', start)+2].replace('/sys/bus/usb/devices', '.')
-        script = script.replace('. /usr/share/5gmodem/lib.sh;', ':;') + """
+        script = script.replace('. /usr/share/5gmodem/lib.sh;', ':;').replace(
+            '. /usr/share/5gmodem/quirks.sh', ':') + """
         _AMP=1-1 _AVIDPID=05c690d5
-        uci() { echo /dev/null; }
+        uci() { case "$*" in *.proto) echo modemmanager ;; *) echo /dev/null ;; esac; }
+pgrep() { return 1; }
+mm_at_allowed() { [ "$attempt" -gt 15 ]; }
         tty_usbpath() { echo "$PATH_SEEN"; }
         sleep() { echo "$NUM" >1-1/devnum; }
         _band_wait_usb_at /dev/missing

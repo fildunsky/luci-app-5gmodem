@@ -111,7 +111,7 @@ def parse_mbim_cells(report):
         rows = json.loads('[' + reply.stdout + ']')
         if not rows or rows[0]['serving'] != 1:
             return {}, []
-        serving = {key: int(rows[0][key]) for key in ('earfcn', 'pci')}
+        serving = {key: int(rows[0][key]) for key in ('earfcn', 'pci', 'id', 'tac') if key in rows[0]}
         # Only the first row belongs to the serving EARFCN and PCI pair.
         serving.update({key: float(rows[0][key]) for key in ('rsrp', 'rsrq', 'rssi') if rows[0].get(key)})
         intra = report.partition('Intrafrequency LTE Info')[2]
@@ -128,6 +128,18 @@ def parse_mbim_cells(report):
             neighbors.append(cell)
         return serving, sorted(neighbors, key=lambda x: (x['earfcn'], x['pci']))
     except (OSError, SubprocessError, KeyError, ValueError):
+        return {}, []
+
+
+def mbim_base_cells(port):
+    if not which('mbimcli') or proxy_transport(port) != 'mbim':
+        return {}, []
+    try:
+        reply = run(['mbimcli', '-p', '-d', '/dev/' + port, '--ms-query-base-stations-info'],
+                    capture_output=True, text=True, timeout=4, check=True, stdin=DEVNULL,
+                    env={**os.environ, 'LC_ALL': 'C'})
+        return parse_mbim_cells(reply.stdout)
+    except (OSError, SubprocessError):
         return {}, []
 
 
@@ -455,8 +467,11 @@ class ProfileProbes:
 
     def fill_cells(self, modem):
         key = None
-        if proxy_lte(modem):
-            key = (modem["id"], modem.get("primary_port") or "", modem.get("serving_cell", {}).get("id"))
+        native_mbim = bool(modem and modem.get('transport') == 'mm' and modem.get('control') == 'mbim' and modem.get('state') == 'connected'
+                           and modem.get('mode') in ('4G', '5G | 4G') and not proxy_lte(modem)
+                           and not modem.get('neighbors') and which('mbimcli'))
+        if native_mbim or proxy_lte(modem):
+            key = (modem["id"], modem.get("primary_port") or "", (modem.get("serving_cell") or {}).get("id"), native_mbim)
         now = monotonic()
         if self.cell_probe and self.cell_probe[1].done():
             probe_key, probe = self.cell_probe
@@ -472,13 +487,18 @@ class ProfileProbes:
             current = modem.setdefault("serving_cell", {})
             if now < refresh + 5 and not any(k in current and k in serving and current[k] != serving[k]
                                              for k in ('id', 'pci', 'earfcn')):
-                current.update(serving)
+                for field, value in serving.items():
+                    current.setdefault(field, value)
                 apply_lte_measurements(modem, serving)
-                modem["neighbors"] = neighbors
+                if neighbors:
+                    modem["neighbors"] = neighbors
+                if serving and not modem.get('band'):
+                    from radio_common import band
+                    modem['band'] = band(serving.get('earfcn'))
                 if now < refresh:
                     return
         if self.cell_probe is None:
-            self.cell_probe = key, self.cell_executor.submit(proxy_cells, key[1])
+            self.cell_probe = key, self.cell_executor.submit(mbim_base_cells if native_mbim else proxy_cells, key[1])
 
     def fill_profile(self, modem, manager):
         profile = key_for(modem)

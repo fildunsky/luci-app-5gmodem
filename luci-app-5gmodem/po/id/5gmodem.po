@@ -5978,6 +5978,9 @@ msgstr "Menyiapkan: membaca data rilis…"
 msgid "Lost contact with the router during the update."
 msgstr "Koneksi ke router terputus saat pembaruan."
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr "GitHub menolak permintaan API (403 atau 429). Repositori paket tidak tersedia. Coba lagi nanti."
+
 msgid "Could not reach GitHub"
 msgstr "Tidak dapat menghubungi GitHub"
 

@@ -138,6 +138,7 @@ export function radio(result, row) {
 		for (let c in slice(row.neighbors, 0, 64)) {
 			if (type(c) != 'object' || num(c.pci) == null) continue;
 			let cell = { serving: c.serving == 1 };
+			if (type(c.rat) == 'string') cell.rat = c.rat;
 			for (let k in ['pci','earfcn','rsrp','rsrq','rssi']) {
 				let n = num(c[k]);
 				if (n != null) cell[k] = n;

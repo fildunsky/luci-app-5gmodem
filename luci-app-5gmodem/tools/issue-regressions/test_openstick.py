@@ -45,6 +45,32 @@ class OpenStickResponses(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_paired_trial_rpc(self):
+        data = dict(modem=dict(present=True, cell_trials=True))
+        args = ('snapshot', '', '1-1', 'modem', 'usb0', '192.0.2.1', '192.0.2.2', '')
+        self.assertTrue(self.parse(data, *args, '0525:a4a2')['cell_trials'])
+        self.assertFalse(self.parse(data, *args)['cell_trials'])
+        tool = ['ucode', str(SHARE / 'usb-client.uc')]
+        subprocess.run(tool + ['native','celltrial'], input=json.dumps(data), text=True, check=True)
+        self.assertNotEqual(subprocess.run(tool + ['native','celltrial'],
+                            input='{"modem":{"present":true,"native_controls":true}}', text=True).returncode, 0)
+        report = 'done\n1/1\n1900 0 yes 1900 0 -89 2.4 50 - - 100'
+        self.assertEqual(subprocess.check_output(tool + ['value'], input=json.dumps(dict(value=report)),
+                                                 text=True), report)
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = (SHARE/'bands.sh').read_text().replace('/tmp/5gmodem',work).replace(
+                '/etc/5gmodem-private/usb/', work+'/').replace('/usr/share/5gmodem/',work+'/')
+            (root/'bands.sh').write_text(script)
+            (root/'m_1_1.json').write_text('{}')
+            bridge = root/'openstick.sh'
+            bridge.write_text('#!/bin/sh\necho "$@"\n')
+            bridge.chmod(0o700)
+            call = ['busybox','ash',str(root/'bands.sh'),'celltrial','scan','ping','keep','1900:0','for=1-1']
+            self.assertEqual(subprocess.check_output(call, text=True).strip(),
+                             '1-1 native celltrial scan ping keep 1900:0')
+            self.assertFalse((root/'trial-1-1').exists())
+
     def test_paired_snapshot_and_multipart_sms(self):
         data = dict(modem=dict(present=True, native_controls=True, at_supported=True),
                     measurements=dict(s1band='B3', battery='70', pmimo='2', iface='other', ipaddr='other'))

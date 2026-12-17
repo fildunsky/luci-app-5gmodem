@@ -126,7 +126,7 @@ getcelllock() {
 	_gc_k=$(_qnl_key)
 	[ "$_gc_k" = "none" ] && { echo "Unsupported"; return; }
 	_gc_v=$(_qnl_read "$_gc_k")
-	[ -n "$_gc_v" ] || { echo "off"; return; }
+	[ -n "$_gc_v" ] || { echo "Unsupported"; return; }
 	_gc_a=$(echo "$_gc_v" | cut -d, -f1)
 	case "$_gc_a" in
 		''|*[!0-9]*) echo "Unsupported"; return ;;
@@ -134,7 +134,7 @@ getcelllock() {
 	esac
 	_gc_ar=$(echo "$_gc_v" | cut -d, -f2)
 	_gc_pc=$(echo "$_gc_v" | cut -d, -f3)
-	case "$_gc_ar" in ''|*[!0-9]*) echo "off"; return ;; esac
+	case "$_gc_ar" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
 	if [ "$_gc_k" = "common/lte" ] && [ "$_gc_a" = "1" ]; then
 		echo "arfcn $_gc_ar"; return
 	fi

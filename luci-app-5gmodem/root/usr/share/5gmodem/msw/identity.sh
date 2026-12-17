@@ -73,11 +73,11 @@ swap_cleanup() {
 		uci -q commit "$CFG"
 		return 0
 	fi
-	[ "$_old" = "$_new" ] && return 0
+	[ "$3" = replacement ] || [ "$_old" != "$_new" ] || return 0
 
 	_vid_old=${_old%%:*}
 	_vid_new=${_new%%:*}
-	if [ "$_vid_old" = "$_vid_new" ]; then
+	if [ "$3" != replacement ] && [ "$_vid_old" = "$_vid_new" ]; then
 		logger -t 5gmodem "modem mode change on $1: $_old -> $_new (same vendor, keeping hardware properties)"
 		purge_path_caches "$1"
 		uci -q set "$CFG.$2.vidpid=$_new"
@@ -250,7 +250,18 @@ migrate_profile() {
 	logger -t 5gmodem "profile moved: $1 -> $2 (same modem in a different port)"
 }
 
+live_mm_imei() {
+	local idx report
+	idx=$(mm_index_for_path "$1") || return 1
+	[ -n "$idx" ] || return 1
+	report=$(mmcli -m "$idx" -K 2>/dev/null) || return 1
+	mm_path_matches "$(mmk_val "$report" 'modem\.generic\.physdev')" "$1" ||
+		mm_path_matches "$(mmk_val "$report" 'modem\.generic\.device')" "$1" || return 1
+	mmk_imei "$report"
+}
+
 ensure_section() {
+	local live="" old="" change=""
 	SEC=$(secname "$1")
 	if ! uci -q get "$CFG.$SEC" >/dev/null 2>&1 && ! usb_path_present "$1"; then
 		echo "$SEC"
@@ -262,7 +273,19 @@ ensure_section() {
 		uci -q set "$CFG.$SEC.product=$(modem_product "$1")"
 		uci -q set "$CFG.$SEC.vidpid=$(modem_vidpid "$1")"
 	else
-		swap_cleanup "$1" "$SEC"
+		case "$1" in
+			[0-9]*-[0-9]*)
+				old=$(uci -q get "$CFG.$SEC.imei")
+				if [ -n "$MM_RESTORE_IMEI" ] ||
+				   [ "$(uci -q get "network.$(uci -q get "$CFG.$SEC.network").proto")" = modemmanager ]; then
+					live=$(live_mm_imei "$1")
+					[ -z "$MM_RESTORE_IMEI" ] || [ "$live" = "$MM_RESTORE_IMEI" ] || return 1
+					if [ -n "$live" ] && [ -n "$old" ] && [ "$live" != "$old" ]; then
+						change=replacement
+					fi
+				fi ;;
+		esac
+		swap_cleanup "$1" "$SEC" "$change"
 	fi
 	[ -n "$(uci -q get "$CFG.$SEC.path")" ] || uci -q set "$CFG.$SEC.path=$1"
 	_es_ser=$(modem_serial "$1")
@@ -271,6 +294,10 @@ ensure_section() {
 
 	if [ -n "$_es_ser" ]; then
 		_es_sold=$(sec_by_serial "$_es_ser" "$SEC")
+		if [ -n "$live" ] && [ -n "$_es_sold" ]; then
+			old=$(uci -q get "$CFG.$_es_sold.imei")
+			[ -z "$old" ] || [ "$old" = "$live" ] || _es_sold=""
+		fi
 		if [ -n "$_es_sold" ]; then
 			_es_soldpath=$(uci -q get "$CFG.$_es_sold.path")
 			if [ -n "$_es_soldpath" ] && [ -e "/sys/bus/usb/devices/$_es_soldpath" ]; then
@@ -286,7 +313,8 @@ ensure_section() {
 		fi
 	fi
 
-	_es_imei=$(modem_imei "$1")
+	_es_imei=$live
+	[ -n "$_es_imei" ] || _es_imei=$(modem_imei "$1")
 	[ -n "$_es_imei" ] || _es_imei=$(uci -q get "$CFG.$SEC.imei" | tr -cd '0-9')
 	_es_previmei=$(uci -q get "$CFG.$SEC.imei" | tr -cd '0-9')
 	if [ -n "$_es_imei" ] && [ -n "$_es_previmei" ] && [ "$_es_imei" != "$_es_previmei" ]; then

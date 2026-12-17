@@ -162,6 +162,8 @@ function updErrText(e, fb, pk) {
 		return _('The package manager could not install the update.');
 	case 'version_mismatch':
 		return _('The package was installed, but the version did not change. The release file looks broken.');
+	case 'github_api_denied':
+		return _('GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later.');
 	case 'Could not reach GitHub':
 		return _('Could not reach GitHub');
 	}

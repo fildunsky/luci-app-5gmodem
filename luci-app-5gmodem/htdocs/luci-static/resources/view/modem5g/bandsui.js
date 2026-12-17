@@ -350,7 +350,7 @@ function applyMgmtMM(j) {
 		if (nrAt) { renderNrAt(j); }
 		render5gMode(null);
 		renderCaEnabled(null);
-		renderCellLock(j.celllock, j.earfcn_only);
+		applyCellPolicy(j);
 		renderCellLock5g(null);
 		render256qam(null);
 		renderUlca(null);
@@ -549,8 +549,8 @@ function render5gMode(state) {
 	}, _('Enable 5G')));
 }
 
-var _cellLockWritable = false;
-var _earfcnOnly = false;
+var _cellLockWritable = false, _trialWritable = false, _trialMask = false;
+var _earfcnOnly = false, _supportsBoth = false;
 // Only a modem reply can confirm the lock. UCI is a saved choice for recovery.
 var _cellLockState = null;
 
@@ -590,11 +590,13 @@ function lockCell(ear, pci) {
 		ui.addNotification(null, E('p', _('Cell EARFCN/PCI unknown yet - try again in a few seconds')), 'warning');
 		return;
 	}
+	if (!window.confirm(_('The modem may restart and interrupt the connection. Continue?'))) { return false; }
 	return _runBands([ 'setcelllock', 'cell', String(ear), String(pci) ],
 		_('Locking to cell EARFCN %s, PCI %s - the modem re-registers...').format(ear, pci));
 }
 
 function unlockCell() {
+	if (!_earfcnOnly && !window.confirm(_('The modem may restart and interrupt the connection. Continue?'))) { return false; }
 	if (_earfcnOnly && !window.confirm(_('Unlock') + ' · EARFCN\n' +
 		_('Fully restart the modem (CFUN=1,1)? It will reboot and re-enumerate on USB - this takes longer and the connection will drop for about a minute.'))) { return false; }
 	return _runBands([ 'setcelllock', 'off' ],
@@ -606,6 +608,7 @@ function renderCellLock(state, earfcnOnly) {
 	var _clp = String(state || '').split(' ');
 	_cellLockWritable = !!state && state !== 'Unsupported' && _clp[_clp.length - 1] !== 'readonly';
 	_cellLockState = state || null;
+	if (!_cellLockWritable) { _trialWritable = false; }
 	var row = document.getElementById('celllockn');
 	var cell = document.getElementById('celllock-cell');
 	if (!row || !cell) { return; }
@@ -851,7 +854,7 @@ function applyVendorJson(j) {
 		renderFg360Power(j.fg360 && !j.readonly);
 		render5gMode(j.mode5g);
 		renderCaEnabled(j.ca_enabled, j.ca_switch);
-		renderCellLock(j.celllock, j.earfcn_only);
+		applyCellPolicy(j);
 		renderCellLock5g(j.celllock5g);
 		render256qam(j.qam256);
 		renderUlca(j.ulca, j.ulca_saved);
@@ -1399,7 +1402,192 @@ function pollTick(firstDevice) {
 	Promise.resolve(loadBands()).catch(function() {}).then(function() { _bandsPollBusy = false; });
 }
 
+var trialPage = '', trialAt = 0, trialBusy = false, trialForm = null;
+
+function trialTargets(json, frequencyOnly) {
+	var values = [];
+	[ json ].concat(Array.isArray(json.neighbors) ? json.neighbors : []).forEach(function(c) {
+		if (!c || /^n[0-9]+$/i.test(c.band || '') || (c.rat && !/^(lte|4g)$/i.test(c.rat)) ||
+		    !/^(0|[1-9]\d{0,4})$/.test(String(c.earfcn))) { return; }
+		if (!frequencyOnly && (!/^\d{1,3}$/.test(String(c.pci)) || +c.pci > 503)) { return; }
+		var id = c.earfcn + ':' + (frequencyOnly ? '-' : +c.pci);
+		if (values.indexOf(id) < 0) { values.push(id); }
+	});
+	return values;
+}
+
+function trialAllowed(j) {
+	return !j.cell_writeonly && /^(off|cell [0-9]+ [0-9]+|arfcn [0-9]+)$/.test(j.celllock);
+}
+
+function applyCellPolicy(j) {
+	_supportsBoth = j.earfcn_only === 0;
+	renderCellLock(j.celllock, j.earfcn_only);
+	_trialMask = !j.readonly;
+	_trialWritable = _cellLockWritable && trialAllowed(j);
+}
+
+function trialRows(lines) {
+	return lines.map(function(s) { return s.split(' '); }).filter(function(v) {
+		return v.length === 11 && v.every(function(x, i) {
+			return i === 2 ? /^(yes|no)$/.test(x) : /^(-|-?\d{1,12}(\.\d+)?)$/.test(x);
+		});
+	});
+}
+
+function trialFlags(value) {
+	if (String(value || '').trim() === 'active') { return { active: true }; }
+	var m = /^(cell|arfcn|both)( mask)?$/.exec(String(value || '').trim());
+	return m && { both: m[1] === 'both', frequency: m[1] === 'arfcn', mask: !!m[2] };
+}
+
+var peerTrial = null;
+
+function trialTick(json) {
+	var box = document.getElementById('cell-trial');
+	var path = ctx.pagePath && ctx.pagePath();
+	if (!box || !path) { return; }
+	var peer = path + '|' + String(json.vidpid || '');
+	var supportsBoth = _supportsBoth, earfcnOnly = _earfcnOnly, trialMask = _trialMask, trialWritable = _trialWritable;
+	if (json.openstick) {
+		trialWritable = false;
+		if (json.cell_trials === true) {
+			if (!peerTrial || peerTrial.key !== peer) { peerTrial = { key: peer, next: 0 }; }
+			var probe = peerTrial;
+			if (Date.now() >= probe.next && !trialBusy) {
+				probe.next = Date.now() + 30000;
+				L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', [ 'celltrial', 'info' ]), null).then(function(res) {
+					if (probe !== peerTrial || ctx.pagePath() !== path) { return; }
+					probe.flags = res && res.code === 0 ? trialFlags(res.stdout) : null;
+					if (!probe.flags) { probe.next = Date.now() + 10000; }
+				});
+			}
+			if (probe.flags) {
+				supportsBoth = probe.flags.both; earfcnOnly = probe.flags.frequency;
+				trialMask = probe.flags.mask; trialWritable = !probe.flags.active;
+			}
+		} else { peerTrial = null; }
+	} else { peerTrial = null; }
+	var key = peer + '|' + !!json.openstick + '|' + supportsBoth + '|' + earfcnOnly + '|' + trialMask;
+	if (key !== trialPage || !box.contains(trialForm)) {
+		trialPage = key; trialAt = 0; trialBusy = false; trialForm = null;
+		box.textContent = '';
+	}
+	if (peerTrial && peerTrial.flags && peerTrial.flags.active) { trialBusy = true; }
+	if (!trialWritable && !trialBusy) { box.textContent = ''; trialForm = null; return; }
+	if (Date.now() < trialAt) { return; }
+	var targets = trialTargets(json, earfcnOnly);
+	if (!trialForm) {
+		var choice = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:.6em' });
+		var mode = E('select', {}, [
+			E('option', { value: 'scan' }, _('Compare LTE cells')),
+			E('option', { value: 'soft' }, _('Prefer with fallback')),
+			E('option', { value: 'hard' }, _('Hold until stopped'))
+		]);
+		var frequency = E('input', { type: 'checkbox' });
+		var speed = E('input', { type: 'checkbox' });
+		var sync = E('input', { type: 'checkbox' });
+		var report = E('div', { 'style': 'overflow-x:auto' });
+		var start = E('button', { type: 'button', 'class': 'btn cbi-button' }, _('Start'));
+		var stop = E('button', { type: 'button', 'class': 'btn cbi-button' }, _('Stop and restore'));
+		var form = trialForm = E('fieldset', { 'style': 'margin:.6em 0;min-width:0;display:grid;gap:.45em;grid-template-columns:minmax(0,1fr)' }, [
+			E('legend', {}, _('Compare LTE cells')), choice, mode,
+			E('label', { style: supportsBoth ? '' : 'display:none' }, [ frequency, ' ', _('Lock frequency') + ' · EARFCN' ]),
+			E('label', { style: trialMask ? '' : 'display:none' }, [ sync, ' ', _('Limit LTE to the target band') ]),
+			E('label', {}, [ speed, ' ', _('Speed test (about 6 MB per sample)') ]), start, stop, report
+		]);
+		box.appendChild(form);
+		function request(args) {
+			if (trialPage !== key || ctx.pagePath() !== path || form !== trialForm) { return; }
+			trialAt = Date.now() + 5000;
+			L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', [ 'celltrial' ].concat(args)), null).then(function(res) {
+				if (form !== trialForm || ctx.pagePath() !== path) { return; }
+				if (!res || res.code !== 0) {
+					report.textContent = _('Cell comparison unavailable');
+					return;
+				}
+				if (args[0] !== 'status') { request([ 'status' ]); return; }
+				var lines = String(res.stdout || '').trim().split('\n'), state = lines.shift();
+				var labels = {
+					idle: '', preparing: _('Preparing'), applying: _('Applying'), waiting: _('Waiting for registration'),
+					measuring: _('Measuring'), restoring: _('Restoring settings'), fallback: _('Fallback active'),
+					hard: _('Hold until stopped'), soft: _('Prefer with fallback'), done: _('Done'),
+					cancelled: _('Cancelled'), failed: _('Check the modem and release any existing lock first.'),
+					restore_failed: _('Check the cell lock and LTE bands manually.'),
+					interrupted: _('Check the cell lock and LTE bands manually.')
+				};
+				trialBusy = /^(preparing|applying|waiting|measuring|restoring|fallback|hard|soft)$/.test(state);
+				stop.style.display = trialBusy ? '' : 'none';
+				start.disabled = !trialWritable || trialBusy || !choice.children.length;
+				if (!trialBusy && peerTrial && peerTrial.flags && peerTrial.flags.active) { peerTrial = null; }
+				report.textContent = labels[state] || '';
+				var rows = trialRows(lines);
+				var progress = lines[0] && lines[0].match(/^([1-6])\/([1-6])$/);
+				if (progress && trialBusy) { report.appendChild(E('progress', { value: progress[1], max: progress[2] })); }
+				// Store only numeric samples. Never store subscriber or modem identifiers.
+				try {
+					var historyKey = '5gm-lte-samples-' + String(json.vidpid || '').replace(/[^a-f0-9:]/gi, '').slice(0, 9);
+					var saved = localStorage.getItem(historyKey) || '';
+					var history = trialRows(saved.split('\n'));
+					var seen = {};
+					rows = rows.concat(history).filter(function(row) {
+						var id = row.join(' ');
+						if (seen[id]) { return false; }
+						seen[id] = true; return true;
+					}).slice(0, 21);
+					var current = rows.map(function(row) { return row.join(' '); }).join('\n');
+					if (current !== saved) { localStorage.setItem(historyKey, current); }
+				} catch (e) {}
+				if (!rows.length) { return; }
+				var table = E('table', { 'style': 'white-space:nowrap;width:100%' });
+				function add(values) {
+					table.appendChild(E('tr', {}, values.map(function(value) {
+						return E('td', { 'style': 'padding:.25em' }, [ String(value) ]);
+					})));
+				}
+				add([ _('Time'), _('Target'), _('Serving cell'), 'RSRP', 'SINR', 'ms', '↓ Mbps', '↑ Mbps' ]);
+				rows.forEach(function(v) {
+					add([ new Date(+v[10]*1000).toLocaleString(), v[0] + '/' + v[1],
+						(v[2] === 'yes' ? '✓ ' : '× ') + v[3] + '/' + v[4] ].concat(v.slice(5, 10)));
+				});
+				report.appendChild(table);
+			});
+		}
+		start.onclick = function() {
+			var selected = Array.prototype.map.call(choice.querySelectorAll('input:checked'), function(n) { return n.value; });
+			if (supportsBoth && frequency.checked) {
+				selected = selected.map(function(v) { return v.split(':')[0] + ':-'; })
+					.filter(function(v, i, a) { return a.indexOf(v) === i; });
+			}
+			if (!selected.length || selected.length > (mode.value === 'scan' ? 6 : 1)) {
+				report.textContent = _('Choose one cell to hold or up to six to compare.'); return;
+			}
+			if (!window.confirm(_('The modem may restart several times. Keep a backup connection and do not power off during the test.') +
+				(mode.value === 'soft' ? '\n' + _('After 10 minutes without registration on the target, restore settings and retry once in an hour.') : '') +
+				(speed.checked ? '\nCloudflare · ' + _('Speed test (about 6 MB per sample)') : ''))) { return; }
+			request([ mode.value, speed.checked ? 'speed' : 'ping', sync.checked ? 'band' : 'keep' ].concat(selected));
+		};
+		stop.onclick = function() { request([ 'stop' ]); };
+		start.disabled = true;
+		stop.style.display = 'none';
+		form.poll = function(items) {
+			if (!trialBusy && choice.dataset.targets !== items.join(',')) {
+				var checked = Array.prototype.map.call(choice.querySelectorAll('input:checked'), function(n) { return n.value; });
+				choice.textContent = ''; choice.dataset.targets = items.join(',');
+				items.forEach(function(id) {
+					var input = E('input', { type: 'checkbox', value: id });
+					input.checked = checked.indexOf(id) >= 0;
+					choice.appendChild(E('label', {}, [ input, ' ', id.replace(':', ' / ') ]));
+				});
+			}
+			request([ 'status' ]);
+		};
+	}
+	trialForm.poll(targets);
+}
+
 function hwTick(json) {
+	trialTick(json);
 	_lastPoll = json;
 	bandFilterTick(json);
 	var hw = String(json.modem || '') + '|' + String(json.vidpid || '');

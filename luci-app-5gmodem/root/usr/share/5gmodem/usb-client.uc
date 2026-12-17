@@ -9,10 +9,18 @@ if (action == 'encode') {
 let data = json(fs.stdin);
 if (action == 'native') {
 	if (data.modem?.present !== true) exit(1);
-	if (data.modem.native_controls !== true) exit(3);
+	if (ARGV[1] == 'celltrial') {
+		if (data.modem.cell_trials !== true) exit(1);
+	} else if (data.modem.native_controls !== true) exit(3);
 	exit(0);
 }
 if (action == 'value') {
+	// Native band RPC does not expose remote cell lock operations.
+	let view = data.value?.bands ?? data.value;
+	if (type(view) == 'object') {
+		delete view.celllock;
+		delete view.celllock5g;
+	}
 	if (type(data.value) == 'string') print(data.value);
 	else if (type(data.value) == 'object') printf('%J\n', data.value);
 	else exit(1);

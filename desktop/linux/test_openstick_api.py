@@ -157,6 +157,58 @@ class BridgeTest(unittest.TestCase):
         return USBPanel('1-1', '1', '0525:a4a1', 'lo', '127.0.0.1', 'cdc_ncm')
 
     @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+    def test_paired_cell_trial_runs_on_server(self):
+        from web_peer import RouterSession
+        from unittest.mock import Mock
+        import luci_adapter
+        panel = self.tls_gadget()
+        self.modem['capabilities'].append('at')
+        self.modem['details']['imei'] = '000000000000000'
+        record = self.site.controllers.enroll(panel, self.site.usb.manage('issue')['code'])
+        client = Mock()
+        client.modem.return_value = {'id': panel.key}
+        client.features.provider.web.device.return_value.panel = panel
+        session = RouterSession(client, panel, record=record)
+        self.assertTrue(session.remote.data['modem']['cell_trials'])
+        def invoke(*args):
+            return session.exec('/usr/share/5gmodem/bands.sh', ['celltrial', *args, 'for='+panel.key])
+        with patch.object(self.adapter, 'profile_cell', return_value={'celllock':'off'}):
+            with patch('openstick_api.band_call', return_value={'enabled':[3]}):
+                self.assertEqual(invoke('info'), 'cell mask')
+        for bad in ['1900:504','for=other','1900:0;']:
+            with self.assertRaises(ValueError):
+                invoke('scan','ping','keep',bad)
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder/'lte-earfcn.tsv').symlink_to(luci_adapter.RES/'lte-earfcn.tsv')
+            script = (luci_adapter.RES/'cell-trial.sh').read_text().replace('sleep 1\n','sleep 0.001\n')
+            (folder/'cell-trial.sh').write_text(script.replace('latency=$(ping_ms)', 'latency=12'))
+            lock = ['off']
+            def rpc(key, req):
+                if req.startswith('apply '):
+                    op, expected = req[6:].split(' expected ')
+                    self.assertEqual(lock[-1], expected)
+                    lock.append(op)
+                    return op
+                return dict(identity='selected', lock=lock[-1], sample='1 1900 0 -88 12 test0 999999999')[req]
+            with patch.object(luci_adapter, 'RES', folder), patch.object(self.adapter, 'trial_rpc', side_effect=rpc):
+                self.assertEqual(invoke('scan','ping','keep','1900:0'), 'ok')
+                self.adapter.trials['000000000000000'][1].join(5)
+                session = RouterSession(client, panel, record=record)
+                report = invoke('status')
+                self.assertTrue(report.startswith('done'), report)
+                self.assertIn('yes 1900 0 -88 12 12', report)
+                self.assertEqual(lock, ['off','cell 1900 0','off'])
+                self.assertEqual(invoke('hard','ping','keep','1900:0'), 'ok')
+                session = RouterSession(client, panel, record=record)
+                self.assertEqual(invoke('info'), 'active')
+                self.assertEqual(invoke('stop'), 'ok')
+                self.adapter.trials['000000000000000'][1].join(5)
+                self.assertTrue(invoke('status').startswith('cancelled'))
+                self.assertEqual(lock[-1], 'off')
+        client.exec.assert_not_called()
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl required')
     def test_paired_native_adapter(self):
         from web_peer import RouterSession
         panel = self.tls_gadget()

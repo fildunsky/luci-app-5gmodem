@@ -104,10 +104,16 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  web:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/web.yml
+
   sign:
     name: Sign packages and feeds
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, web]
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' &&
+          (vars.PUBLISH_WEB != '1' || needs.web.result == 'success') }}
     runs-on: ubuntu-latest
     environment: package-signing
     steps:
@@ -118,8 +124,14 @@ jobs:
         with:
           pattern: luci-app-5gmodem-*
           path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: vars.PUBLISH_WEB == '1'
+        with:
+          name: web-portable
+          path: web-portable
       - name: Sign and verify packages
         env:
+          PUBLISH_WEB: ${{ vars.PUBLISH_WEB }}
           APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
           OPKG_SIGN_KEY: ${{ secrets.OPKG_SIGN_KEY }}
           OPKG_PUBLIC_KEY: ${{ vars.OPKG_PUBLIC_KEY }}
@@ -168,12 +180,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signed-release
-          path: signed/release
+          path: |
+            signed/release
+            signed/feed
           if-no-files-found: error
-      - name: Upload signed Pages content
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        with:
-          path: signed/feed
 
   deploy:
     name: Deploy signed package feeds
@@ -222,7 +232,13 @@ jobs:
             echo "::error::refusing to replace assets of an already published release"
             exit 1
           fi
-          gh release upload "$TAG" signed/* --clobber
+          gh release upload "$TAG" signed/release/* --clobber
+          gh release download "$TAG" --pattern 'notes-*.txt' --dir signed/release
+          gh release view "$TAG" --json body --jq .body | python3 .github/scripts/update-index.py "$TAG" signed
+      - name: Upload signed Pages content
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: signed/feed
 
   publish:
     name: Publish signed release

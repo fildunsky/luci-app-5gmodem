@@ -1,6 +1,8 @@
 """IPv4 on Linux devices. Never expose the browser UI on a wildcard address."""
 
-from fcntl import ioctl
+import sys
+if sys.platform != "win32":
+    from fcntl import ioctl
 from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
@@ -11,6 +13,9 @@ PRODUCT = "HandsomeMod Device"
 
 
 def ipv4(interface):
+    if sys.platform == "win32":
+        from windows_backend import link
+        return link(interface)["local"]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         def address(request):
             return str(IPv4Address(ioctl(sock, request, interface.encode().ljust(40, b"\0"))[20:24]))
@@ -69,7 +74,11 @@ def usb_socket(name, peer, timeout, port=80):
     sock = socket.socket()
     try:
         sock.settimeout(timeout)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode() + b"\0")
+        if sys.platform == "win32":
+            from windows_backend import bind
+            bind(sock, name, peer)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode() + b"\0")
         sock.connect((peer, port))
         return sock
     except OSError:

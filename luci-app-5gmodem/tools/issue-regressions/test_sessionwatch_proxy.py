@@ -160,12 +160,30 @@ cat "$RUN_DIR/events"
             self.assertEqual((result.returncode, result.stderr), (0, ''))
             self.assertEqual(result.stdout.splitlines(), ['call network.interface up {"interface":"modem"}'])
 
+    def test_heal_pause_tracks_only_active_cell_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            job = folder / 'trial-1-1'
+            job.mkdir()
+            (job / 'pid').write_text('123\n')
+            (folder/'123').mkdir()
+            (folder/'123/cmdline').write_bytes(b'/bin/sh\0/usr/share/5gmodem/cell-trial.sh\0openwrt\x001-1')
+            script = function('cell_trial_active', 'health.sh').replace('/tmp/5gmodem', work).replace('/proc/', work+'/')
+            for phase in ('preparing','applying','waiting','measuring','restoring','hard','soft','fallback'):
+                (job/'state').write_text(phase+'\n')
+                self.assertEqual(shell(script+'\ncell_trial_active 1-1 changing').returncode,
+                                 int(phase in ('hard','soft','fallback')))
+                self.assertEqual(shell(script+'\ncell_trial_active 1-2 changing').returncode, 1)
+            (job/'state').write_text('waiting\n')
+            (folder/'123/cmdline').write_bytes(b'other')
+            self.assertEqual(shell(script+'\ncell_trial_active 1-1 changing').returncode, 1)
+
     def test_internet_watchdog_rechecks_pending_after_a_failed_probe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'modem').write_text('down 3 0 100\n')
             heal = function('heal', 'health.sh').replace('/lib/netifd/proto/', '$HDIR/protos/')
-            source = heal + '\n' + function('iface_dialing', 'lib.sh') + r'''
+            source = function('cell_trial_active', 'health.sh') + '\n' + heal + '\n' + function('iface_dialing', 'lib.sh') + r'''
 fg360_native() { return 1; }
 sec_for_iface_h() { echo m_1_1; }
 heal_cap() { echo 1; }
@@ -240,11 +258,19 @@ _heal_reconnect modem
         self.assertEqual(result.stdout.splitlines(), ['down modem', 'down modem', 'iface_up modem'])
 
     def test_modemmanager_rechecks_netifd_after_checking_the_bearer(self):
-        source = function('_mm_ifup_if_down', 'mm-inhibit.sh') + r'''
-CFG=5gmodem
+        source = '\n'.join(function(name, 'lib.sh') for name in
+                           ('mm_path_matches', 'mmk_val', 'mmk_imei', 'iface_for_imei'))
+        source += '\n' + function('_mm_profile_matches', 'mm-inhibit.sh')
+        source += '\n' + function('_mm_ifup_if_down', 'mm-inhibit.sh') + r'''
+CFG=5gmodem RES=$RUN
 uci() {
 	case "$*" in
+		*.m_park_*.network) [ "$RACE" = swap ] && echo parked ;;
 		*.network) echo modem ;;
+		*parked.modem_imei) echo 123456789012345 ;;
+		*parked.modem_swapped) echo 1 ;;
+		*.modem_imei) [ "$RACE" = swap ] && echo 000000000000000 || echo 123456789012345 ;;
+		*.auto) [ "$RACE" = manual ] && echo 0 ;;
 		*.proto) echo modemmanager ;;
 	esac
 }
@@ -253,10 +279,11 @@ mmcli() {
 	else
 		echo 'modem.generic.device: /sys/test/1-1'
 		echo 'modem.generic.state: registered'
+		echo 'modem.3gpp.imei: 123456789012345'
 	fi
 }
 mm_ghost_bearer() {
-	[ "$RACE" = no ] || touch "$RUN/pending"
+	[ "$RACE" != yes ] || touch "$RUN/pending"
 	return 1
 }
 ifstatus() {
@@ -271,12 +298,21 @@ _mm_ifup_if_down 1-1
 wait
 [ ! -f "$RUN/1-1.ifup" ]
 '''
-        for race in ('yes', 'no'):
+        for race in ('yes', 'no', 'swap', 'manual'):
             with self.subTest(race=race), tempfile.TemporaryDirectory() as directory:
+                setup = Path(directory, 'modemswitch.sh')
+                setup.write_text('#!/bin/sh\necho "$@" > "$RUN/setup"\n')
+                setup.chmod(0o700)
                 result = shell(source, dict(os.environ, RUN=directory, RACE=race))
                 self.assertEqual((result.returncode, result.stderr), (0, ''))
                 root = Path(directory)
-                if race == 'yes':
+                if race in ('swap', 'manual'):
+                    self.assertFalse((root / 'up').exists())
+                    if race == 'swap':
+                        self.assertEqual((root / 'setup').read_text().strip(), 'autosetup 1-1 123456789012345')
+                    else:
+                        self.assertFalse((root / 'setup').exists())
+                elif race == 'yes':
                     self.assertTrue((root / 'pending').is_file())
                     self.assertFalse((root / 'up').exists())
                 else:

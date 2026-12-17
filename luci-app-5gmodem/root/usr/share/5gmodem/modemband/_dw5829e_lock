@@ -1,5 +1,6 @@
 # T77W968 F2 stores the preferred LTE downlink channel as a little-endian
-# uint32. Never write pci_lock, change the RAT, or modify the band mask.
+# uint32. Combined locks are separate and restricted to specific revisions.
+. "$RES/_dw_x20_pair"
 _CELLLOCK_EARFCN_ONLY=1
 _CELLLOCK_READBACK=1
 _dw_dir=/nv/item_files/modem/lte/rrc/csp
@@ -54,28 +55,38 @@ _dw_state() {
 }
 
 getcelllock() {
-	local state
+	local state fw _dw_now _dw_old_ch _dw_old_pci
 	case "$_bo_proto" in modemmanager|mbimp) [ -n "$MM_AT_PORT" ] || { echo Unsupported; return; } ;; esac
-	_dw_at AT+CGMR | grep -q 'T77W968\.F2\.' || { echo Unsupported; return; }
+	fw=$(_dw_fw)
+	if _dw_pair_fw "$fw" && _dw_pair_state; then echo "$_dw_now"; return; fi
+	case "$_DW_PAIR_MODEL:$fw" in 81d7:*|*:) echo Unsupported; return ;; *:T77W968.F2.*) ;; *) echo Unsupported; return ;; esac
 	state=$(_dw_state) || { echo Unsupported; return; }
 	echo "$state"
 }
 
 setcelllock() {
-	local current value reply
+	local current value reply fw
+	fw=$(_dw_fw)
+	if _dw_pair_fw "$fw"; then
+		case "$_DW_PAIR_MODEL:$1" in
+			81d7:*|*:cell) _dw_pair_set "$@"; return ;;
+			*:off) if [ "$(_dw_read pci_lock)" != missing ]; then _dw_pair_set "$@"; return; fi ;;
+		esac
+	fi
+	[ "$_DW_PAIR_MODEL" != 81d7 ] || return 1
 	case "$1" in
 		arfcn) _dw_channel "$2" || return 1 ;;
 		off) ;;
 		*) return 1 ;;
 	esac
-	_dw_at AT+CGMR | grep -q 'T77W968\.F2\.' || return 1
+	case "$fw" in T77W968.F2.*) ;; *) return 1 ;; esac
 	current=$(_dw_state) || return 1
+	[ "$(_dw_read pci_lock)" = missing ] || return 1
 	if [ "$1" = off ]; then
 		[ -z "$_dw_guard" ] || [ "$_dw_guard" = "$current" ] || return 1
 		case "$current" in "arfcn "*) ;; *) return 1 ;; esac
 		value=0
 	else
-		[ "$(_dw_read pci_lock)" = missing ] || return 1
 		value=$(printf '4,"%02x,%02x,%02x,00"' "$(($2 % 256))" "$(($2 / 256 % 256))" "$(($2 / 65536))")
 	fi
 	reply=$(_dw_at "AT^EFS=\"$_dw_dir/earfcn_lock\",$value") || return 1

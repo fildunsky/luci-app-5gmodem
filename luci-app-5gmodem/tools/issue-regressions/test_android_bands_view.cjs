@@ -56,7 +56,7 @@ const stick = { backend: 'router', openstick: true, hl_modes: '1' };
     mutil: { sortNetModes: modes => modes, bandTitle: () => '' }, _: s => s,
     E: (tag, attrs, label) => ({ attrs, label }), bandsStaticNote: false
   };
-  for (const fn of ['renderFg360Power', 'render5gMode', 'renderCaEnabled', 'renderCellLock',
+  for (const fn of ['renderFg360Power', 'render5gMode', 'renderCaEnabled', 'applyCellPolicy',
     'renderCellLock5g', 'render256qam', 'renderUlca', 'renderSplitNr', 'applyBandsReadOnly',
     'bandFilterAll', '_bandsRemember']) view[fn] = () => {};
   vm.runInNewContext(bands.slice(bands.indexOf('function buildBandButtonsNum('), bands.indexOf('function renderCaEnabled('))

@@ -101,6 +101,8 @@ class WebTelemetry:
             self.config = DEFAULTS.copy()
         except (ValueError, AttributeError, OSError):
             self.config = dict(DEFAULTS, enabled=False)
+        if runtime is None and os.name == 'nt':
+            runtime = Path(directory) / 'runtime'
         if runtime is None:
             runtime = os.getenv('RUNTIME_DIRECTORY') or os.getenv('XDG_RUNTIME_DIR')
             if runtime:
@@ -148,7 +150,7 @@ class WebTelemetry:
             try:
                 if not cfg['enabled']:
                     self.tele.previous = None
-                    if path.parent.is_symlink() or (path.parent.exists() and path.parent.stat().st_uid != os.geteuid()):
+                    if path.parent.is_symlink() or (path.parent.exists() and (os.name != 'nt' and path.parent.stat().st_uid != os.geteuid())):
                         raise PermissionError()
                     path.unlink(missing_ok=True)
                     return

@@ -1,0 +1,73 @@
+name: Build 5gmodem Web
+on:
+  push:
+    branches: [master, 'codex/web-*']
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/web.yml'
+      - '.github/scripts/sign-web.py'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openwrt/luci
+          ref: 4bfd1102236f7f737da4257ca7f6e56146fc80f6
+          path: vendor-luci
+          persist-credentials: false
+      - name: Package shared views and platform runtimes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gettext python3-cryptography
+          for target in linux windows-amd64 windows-arm64; do
+            /usr/bin/python3 desktop/portable/build.py out --target "$target" --luci-source vendor-luci
+          done
+          /usr/bin/python3 -m unittest discover -s desktop/linux -p test_web_update.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-portable
+          path: out/*.zip
+          if-no-files-found: error
+
+  smoke:
+    needs: package
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux}
+          - {runner: ubuntu-24.04-arm, target: linux}
+          - {runner: windows-2025, target: windows-amd64}
+          - {runner: windows-11-arm, target: windows-arm64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: web-portable
+          path: out
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gi gir1.2-glib-2.0 python3-cryptography
+          unzip -q out/*-linux.zip -d portable
+          /usr/bin/python3 desktop/portable/smoke.py portable/app
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "out/*-${{ matrix.target }}.zip" -DestinationPath portable
+          & ./portable/app/runtime/python.exe -X utf8 desktop/portable/smoke.py portable/app

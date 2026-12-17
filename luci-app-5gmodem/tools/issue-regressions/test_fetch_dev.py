@@ -32,6 +32,22 @@ class FetchDev(unittest.TestCase):
             log = (Path(d) / 'log').read_text() if (Path(d) / 'log').exists() else ''
             return r.stdout, log
 
+    def test_metadata_http_errors_are_separate_from_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = (f'D={d}; DEV=lo; CURL=1\n' + STUBS +
+                   function('_nf_wget', 'lib.sh') + '\n' + function('_nf_remaining', 'lib.sh') + '\n' +
+                   function('net_fetch', 'lib.sh') + r"""
+curl() { echo 'curl: (22) The requested URL returned error: 429' >&2; return 22; }
+wget() { [ "$1" = -O- ] && echo 'HTTP error 403' >&2; return 1; }
+net_fetch 6 https://example.invalid/releases '' '' check "$D/errors"
+""")
+            result = shell(src)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, '')
+            errors = (Path(d) / 'errors').read_text()
+            self.assertIn('error: 429', errors)
+            self.assertIn('HTTP error 403', errors)
+
     def test_picked_device_goes_first(self):
         out, log = self.run_fetch()
         self.assertEqual(out, 'bound')

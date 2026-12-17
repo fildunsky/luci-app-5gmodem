@@ -15,7 +15,7 @@ def request(port, action='status', ident=None, args=()):
     if not (WDM.fullmatch(port) or SERIAL.fullmatch(port)):
         raise NetworkError('Неизвестный управляющий порт.')
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(45 if action.startswith('ussd.') else
+        sock.settimeout(45 if action == 'cell' or action.startswith('ussd.') else
                         22 if action in ('bands', 'refreshbands', 'setall', 'setmode', 'inbox') else 1)
         sock.connect(str(ROOT / (port + '.sock')))
         sock.sendall(json.dumps([action, ident, args]).encode() + b'\n')

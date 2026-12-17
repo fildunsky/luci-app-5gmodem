@@ -5978,6 +5978,9 @@ msgstr "正在准备：读取发布信息…"
 msgid "Lost contact with the router during the update."
 msgstr "更新过程中与路由器的连接中断。"
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr "GitHub 拒绝了 API 请求（403 或 429）。软件源不可用，请稍后重试。"
+
 msgid "Could not reach GitHub"
 msgstr "无法连接 GitHub"
 

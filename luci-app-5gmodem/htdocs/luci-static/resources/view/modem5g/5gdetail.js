@@ -3293,6 +3293,7 @@ simDialog: baseclass.extend({
 					])
 				]),
 
+				E('div', { 'id': 'cell-trial' }),
 				E('div', { 'id': 'antports-block', 'style': 'display:none;margin-top:.6em' }, [
 					E('h4', { 'id': 'antports-title', 'style': 'margin:.2em 0 .4em 0' }, _('Antenna ports')),
 					E('table', { 'class': 'table', 'id': 'antports-table' }, [])

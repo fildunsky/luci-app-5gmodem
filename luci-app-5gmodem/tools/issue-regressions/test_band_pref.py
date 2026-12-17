@@ -131,7 +131,7 @@ printf 'supported=%s\\n' "$(getsupportedbands5gnsa)"
                 self.addCleanup(tmp.cleanup)
                 p = subprocess.run(['busybox', 'ash', '-c', script], text=True, capture_output=True,
                                    env=dict(PATH='/usr/bin:/bin', RES=str(PROFILES), PROFILE=profile,
-                                            STATE=tmp.name + '/written', REPLY=reply if complete else reply[:-2]))
+                                            STATE=tmp.name + '/written', REPLY=reply if complete else reply.split('LTE,Disable')[0]))
                 if complete:
                     self.assertEqual(p.returncode, 0)
                     self.assertEqual(p.stderr.splitlines(),

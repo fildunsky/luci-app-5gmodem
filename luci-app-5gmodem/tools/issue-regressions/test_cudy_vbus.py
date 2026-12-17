@@ -71,6 +71,13 @@ sleep() {
         self.assertTrue((self.driver / '11200000.usb').exists())
         self.assertFalse((self.root / 'tmp/5gmodem-vbus.lock').exists())
 
+    def test_tr3000_needs_real_supply(self):
+        for suffix in ('', '-ubootmod'):
+            self.board.write_text('cudy,tr3000-v1' + suffix)
+            self.assertEqual(self.run_button('hasusbpower')['method'], 'xhci-mtk')
+        self.supply.unlink()
+        self.assertFalse(self.run_button('usbvbus')['success'])
+
     def test_other_root_hotplug_blocks_the_cycle(self):
         self.assertEqual(self.run_button('hasusbpower')['method'], 'xhci-mtk')
         other = self.controller / 'usb1/1-1'

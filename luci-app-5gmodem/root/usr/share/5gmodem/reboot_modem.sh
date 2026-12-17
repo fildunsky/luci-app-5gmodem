@@ -79,7 +79,7 @@ XHCI_ID=11200000.usb
 _cudy_vbus() {
 	local ctrl bus dev entry vp
 	case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
-		cudy,wbr3000uax-v1|cudy,wbr3000uax-v1-ubootmod) ;;
+		cudy,tr3000-v1|cudy,tr3000-v1-ubootmod|cudy,wbr3000uax-v1|cudy,wbr3000uax-v1-ubootmod) ;;
 		*) return 1 ;;
 	esac
 	case "$1" in ''|*[!0-9-]*|*-*-*|-*|*-) return 1 ;; *-*) ;; *) return 1 ;; esac

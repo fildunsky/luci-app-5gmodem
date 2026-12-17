@@ -195,6 +195,10 @@ class SystemChecks:
             result[k] = [token(v) for v in radio[k][:160]] if isinstance(radio.get(k), list) else []
         for k in ('registration-state', 'packet-service-state', 'network-rejection-error'):
             result[k] = token(gpp.get(k))
+        if str(radio.get('primary-port')).startswith('tty') and 'cdc_mbim' in result['drivers']:
+            result['control_warning'] = 'MBIM driver present but ModemManager selected a serial port'
+        if result.get('state-failed-reason') in ('sim-missing', 'sim-error'):
+            result['sim_check'] = 'Check the active physical slot, adapter contacts and SIM response (ATR)'
         result['available'] = True
         result['bearers'] = []
         active = (modem.get('connection') or {}).get('bearer')

@@ -1,4 +1,4 @@
-# The only device transport available to these read-only profile calls is
+# The only device transport available to these profile calls is
 # the supervising process. File descriptors 3/4 carry one line per request.
 exec 3>&1 4<&0 5>result
 exec >/dev/null </dev/null
@@ -47,6 +47,30 @@ else
     . "$RES/$2"
     IFS=$saved_ifs
     _DEVICE=$DEVICE
+    if [ -n "$CELL_REQUEST" ]; then
+        [ "$_CELLLOCK_WRITEONLY" != 1 ] || exit 1
+        CELL_TRIAL_OWNER=1
+        if [ "$CELL_REQUEST" != get ]; then
+            before=$(getcelllock) || exit 1
+            case "$before" in off|cell\ *|arfcn\ *) ;; *) exit 1 ;; esac
+            [ -z "$CELL_EXPECTED" ] || [ "$before" = "$CELL_EXPECTED" ] || exit 1
+            set -- $CELL_REQUEST
+            setcelllock "$@" || exit 1
+        fi
+        value=$(getcelllock) || exit 1
+        [ "$value" != Unsupported ] || exit 1
+        [ "$CELL_REQUEST" = get ] || [ "$CELL_REQUEST" = "$value" ] || exit 1
+        emit celllock "$value"
+        if [ -n "$_DW_PAIR_MODEL" ] && {
+            ! _dw_pair_fw "$(_dw_fw)" || { [ "$_DW_PAIR_MODEL" = 81e4 ] && [ "${value%% *}" = arfcn ]; }
+        }; then
+            emit earfcn_only 1
+        elif [ -n "$_DW_PAIR_MODEL" ]; then
+            emit earfcn_only 0
+        fi
+        emit _complete 1
+        exit 0
+    fi
     if command -v bands_read_snapshot >/dev/null; then bands_read_snapshot; fi
     for suffix in '' 3g 2g 5gnsa 5gsa; do
         if [ "$suffix" = 3g ] && command -v bands3g_snapshot >/dev/null; then

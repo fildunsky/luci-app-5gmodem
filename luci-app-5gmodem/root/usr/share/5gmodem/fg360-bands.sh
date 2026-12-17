@@ -188,6 +188,17 @@ change_cell_lock() {
 		cell) wanted="1,$rat,0,$arfcn,$pci" ;;
 		*) return 1 ;;
 	esac
+	# LTE and NR share one slot. Never overwrite an NR or manual lock.
+	if [ "$CELL_TRIAL_OWNER" = 1 ]; then
+		local prior
+		reply=$(at 'AT+EMMCHLCK?') || return 1
+		prior=$(printf '%s\n' "$reply" | payload EMMCHLCK)
+		case "$state:$prior" in
+			cell:0|cell:0,*) ;;
+			off:1,7,0,*) [ "$(parse_lock "$prior" 7)" = "$CELL_TRIAL_EXPECTED" ] || return 1 ;;
+			*) return 1 ;;
+		esac
+	fi
 	AT_TCP_TIMEOUT=4 FG360_AT_LOCK_WAIT=0 "$vendor/fg360_control.sh" apply-cell "$endpoint" "AT+EMMCHLCK=$wanted" >/dev/null ||
 		{ echo 'cell lock write rejected'; return 1; }
 	reply=$(at 'AT+EMMCHLCK?') || { echo 'cell lock readback unavailable'; return 1; }

@@ -6290,6 +6290,9 @@ msgstr "Подготовка: читаем данные релиза…"
 msgid "Lost contact with the router during the update."
 msgstr "Во время обновления пропала связь с роутером."
 
+msgid "GitHub blocked the API request (403 or 429). The package feed is unavailable. Try again later."
+msgstr "GitHub отклонил запрос к API (403 или 429). Возможная причина — лимит запросов. Репозиторий пакетов недоступен. Повторите позже."
+
 msgid "Could not reach GitHub"
 msgstr "Не удалось связаться с GitHub"
 
@@ -8228,3 +8231,66 @@ msgstr "Модем отдаёт предпочтение этой частоте
 
 msgid "AT unavailable"
 msgstr "AT недоступен"
+
+msgid "After 10 minutes without registration on the target, restore settings and retry once in an hour."
+msgstr "Если за 10 минут модем не зарегистрируется на выбранной соте, исходные настройки восстановятся. Через час будет ещё одна попытка."
+
+msgid "Applying"
+msgstr "Применение настроек"
+
+msgid "Cancelled"
+msgstr "Отменено"
+
+msgid "Cell comparison unavailable"
+msgstr "Сравнение сот недоступно"
+
+msgid "Check the cell lock and LTE bands manually."
+msgstr "Проверьте фиксацию соты и диапазоны LTE вручную."
+
+msgid "Check the modem and release any existing lock first."
+msgstr "Проверьте модем и снимите действующую фиксацию."
+
+msgid "Choose one cell to hold or up to six to compare."
+msgstr "Для фиксации выберите одну соту, для сравнения — до шести."
+
+msgid "Compare LTE cells"
+msgstr "Сравнение сот LTE"
+
+msgid "Fallback active"
+msgstr "Действуют исходные настройки"
+
+msgid "Hold until stopped"
+msgstr "Удерживать до остановки"
+
+msgid "Limit LTE to the target band"
+msgstr "Разрешить только диапазон выбранной соты LTE"
+
+msgid "Measuring"
+msgstr "Замер"
+
+msgid "Prefer with fallback"
+msgstr "Предпочитать с автоматическим возвратом"
+
+msgid "Preparing"
+msgstr "Подготовка"
+
+msgid "Restoring settings"
+msgstr "Восстановление настроек"
+
+msgid "Speed test (about 6 MB per sample)"
+msgstr "Тест скорости (около 6 МБ на замер)"
+
+msgid "Start"
+msgstr "Начать"
+
+msgid "Stop and restore"
+msgstr "Остановить и вернуть настройки"
+
+msgid "The modem may restart and interrupt the connection. Continue?"
+msgstr "Модем может перезагрузиться, связь прервётся. Продолжить?"
+
+msgid "The modem may restart several times. Keep a backup connection and do not power off during the test."
+msgstr "Модем может несколько раз перезагрузиться. Подготовьте запасное подключение и не выключайте питание во время проверки."
+
+msgid "Waiting for registration"
+msgstr "Ожидание регистрации"

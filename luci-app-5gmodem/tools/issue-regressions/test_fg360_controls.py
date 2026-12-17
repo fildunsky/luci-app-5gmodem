@@ -90,10 +90,10 @@ esac
         target.write_text('#!/bin/sh\n' + content)
         target.chmod(0o755)
 
-    def run_control(self, *args, behavior=''):
+    def run_control(self, *args, behavior='', trial=''):
         return subprocess.run(['busybox', 'ash', str(self.entry), *args, 'for=ccci'],
                               capture_output=True, text=True, timeout=5,
-                              env=dict(os.environ, FIXTURE=str(self.root), BEHAVIOR=behavior,
+                              env=dict(os.environ, FIXTURE=str(self.root), BEHAVIOR=behavior, CELL_TRIAL_OWNER=trial,
                                        PATH=str(self.root) + ':' + os.environ['PATH']))
 
     def commands(self):
@@ -140,6 +140,14 @@ esac
                 result = self.run_control('setbands', '3', behavior=mode)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('reconnect', self.commands())
+
+    def test_lte_trial_preserves_existing_lock(self):
+        for state in ('1,11,0,640000,1007', '1,7,0,1800,2'):
+            (self.root / 'cell').write_text(state)
+            result = self.run_control('setcelllock', 'cell', '1300', '0', trial='1')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((self.root / 'cell').read_text(), state)
+        self.assertIn('AT+EMMCHLCK?', self.commands())
 
     def test_modes_and_cell_lock(self):
         self.assertEqual(self.run_control('setmode', '17').returncode, 0)

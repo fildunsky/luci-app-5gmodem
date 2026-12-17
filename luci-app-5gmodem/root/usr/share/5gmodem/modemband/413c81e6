@@ -4,3 +4,5 @@
 getinfo() {
 	echo "Dell DW5829e"
 }
+
+_DW_PAIR_MODEL=81e6

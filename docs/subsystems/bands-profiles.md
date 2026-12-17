@@ -43,7 +43,7 @@ Each file in `root/usr/share/5gmodem/modemband/` is a shell profile named `<vidp
 
 - Write is `AT^BAND_PREF=<RAT>,2,<list>` with the list unquoted. `enable=2` replaces that RAT's mask and survives reboot. Do not send a bare `AT^BAND_PREF` first: it resets the masks of all RATs to factory, so changing 4G turned all 5G bands back on (MV31-W, 2026-08-17). The quoted form is silently ignored.
 - `_bp_list` splits sections at RAT headers, strips leading whitespace and prefixes, and collects numeric continuation lines. The same parser serves LTE, NR5G and WCDMA enabled/supported lists. A line-based parser returned only n1 when `NR5G,Enable Bands :1,` wrapped onto the next line; with multiple sections on one line, greedy colon removal could report the disabled bands as enabled (issue #67). CR-only, CRLF and LF replies are accepted. These formatting failures reproduce offline; the affected user's exact raw byte layout is still unconfirmed.
-- Both Foxconn families use `_foxconn_band_pref`. One request reads the enabled and disabled lists. A reset requires both sections and a terminal OK, then writes only the selected RAT. Reusing the same port for a new modem cannot reuse a previous band list.
+- Both Foxconn families use `_foxconn_band_pref`. One request reads the enabled and disabled lists. A reset requires both sections and writes only the selected RAT. For SDX55 LTE, stock sms_tool consumes the final OK on both reads and writes. After a successful command exit, compare the complete enabled set with the requested set on a fresh read and check that the supported set has not changed. Reusing the same port for a new modem cannot reuse a previous band list.
 - 3G is mask style via `WCDMA` in the same command (list equals the module spec: 1,2,4,5,6,8,9,19).
 - Network mode `AT^SLMODE=1,<mask>`: 1=WCDMA, 2=LTE, 4=NR5G, 0=Auto (1,3 WCDMA+LTE, 1,6 LTE+NR5G, 1,7 all). T77W968 uses the same command with different numbers; do not share the encoding.
 - Cell lock `AT^LTE_LOCK=<pci>,<earfcn>`: PCI first, the reverse of our `cell <arfcn> <pci>` contract (FM350 takes ARFCN first). It takes effect only after `AT+CFUN=1,1`; until then the read says "Have not set cell lock before". Survives reboot. `AT^WCDMA_LOCK?` -> `(uarfcn,psc)`.
@@ -79,19 +79,74 @@ One module under 413c:81d7, 413c:81e0 (Dell) and 0489:e0b5/e0b4 (Foxconn); ident
 - `AT^DEBUG?` SCell blocks: `SNR:-20.0dB` is the firmware's "not measured" (seen next to RSRQ -9.9 dB), dropped by the parser. `AT^DEBUG?` has no SCell state, so telemetry counts a listed SCell as active.
 - AT under ModemManager drops the session on this module (gated in `bands.sh`).
 
-### DW5829e LTE carrier preference
+### Dell LTE channel preference and PCI lock
 
-The DW5829e profiles (413c:81e4 and 413c:81e6) use the four-byte little-endian
-`earfcn_lock` format reported on T77W968 F2. An existing two-byte item or
-unrecognized data blocks writes. The modem can return a plain ERROR for
-a missing item, so the first write is the actual test of firmware support.
-With ModemManager the control requires a dedicated AT port.
+The DW5829e profiles (413c:81e4 and 413c:81e6) retain the four-byte
+little-endian `earfcn_lock` format on T77W968 F2. The network can still
+assign another channel. With ModemManager, this requires working AT access.
 
-LuCI asks for confirmation because the preference persists and applying it
-restarts the modem. The driver requires an OK and reads the item back before
-saving the setting and requesting the restart. Readback confirms the preference
-only. The network can still assign another carrier. The driver leaves the
-band mask, RAT and PCI configuration alone. PCI locking can reduce aggregation.
+The shared `_dw_x20_pair` driver also supports a two-byte channel and a
+matching four-byte channel/PCI pair for these specific profiles.
+
+| USB ID | Firmware |
+| --- | --- |
+| 413c:81d7 | T77W968.F1.0.0.4.9.GC.012 |
+| 413c:81e4 | T77W968.F2.0.0.0.5.GC.001 |
+
+Both are experimental. A plain ERROR may mean an absent item. The driver
+rejects unknown layouts and checks the written values before restarting
+the modem. It attempts to restore both original items on a partial failure.
+Clear an existing four-byte preference before using the combined format.
+PCI locking may reduce carrier aggregation.
+
+### Comparing LTE cells
+
+OpenWrt and Linux Web share the Network page and `cell-trial.sh`.
+Use a backup connection. The modem may restart several times. Select up
+to six LTE candidates to compare, or one for either hold mode. Start with
+no manual lock. The initial serving cell is measured as a baseline when
+registered. A check mark requires the requested serving channel and PCI
+(or just the channel for frequency preference) and a data interface.
+The table shows actual observations even if the network chose differently.
+
+The optional LTE mask change requires a readable current selection that
+includes the target band. Other radio families remain selected. A scan
+restores the original selection between candidates. Stop requests recovery
+even after closing and reopening the page. A hard hold remains until
+stopped. A soft hold falls back after ten minutes continuously off target
+or without a data interface and makes one more attempt an hour later.
+A missing ping alone does not trigger a restart.
+
+On OpenWrt, the Internet watchdog defers recovery of that interface during
+a running comparison's setup, registration, measurements and restoration.
+A hold or fallback does not suspend normal recovery. For manual tests outside
+the comparison, record the interface's current recovery setting first.
+With backup access, use `/usr/share/5gmodem/health.sh setheal modem none`
+for the test, replacing `modem` with the interface name. Restore its previous
+value afterwards, using `''` for the inherited default. Manual overrides
+persist across reboots.
+
+The worker binds pings to the selected interface. The optional Cloudflare
+test attempts 5 MB down and 1 MB up per sample, including the baseline.
+Unavailable measurements remain blank or dashed. The browser keeps up to
+21 numeric rows per USB model locally. These rows include channel, PCI
+and time. Clear site data to erase browser history.
+
+The worker runs on the controller. Keep it powered and leave the Web
+service running throughout. After an interruption or failed restoration
+check both lock and bands manually. A replacement modem must never be
+used to restore another device's settings.
+
+Both platforms use the selected modem profile's LTE lock implementation.
+The profile must support reading the current lock back from the modem.
+Write-only commands, remembered settings and read-only reports cannot
+start a trial. A channel-only profile compares EARFCNs without claiming
+that a particular PCI was selected. Access to the band mask is optional.
+
+Linux needs managed AT access through ModemManager or the updated
+direct Fibocom service, with BusyBox installed for the shared profiles.
+The trial uses the current owner of the AT port. Direct
+MBIM/QMI signal measurements alone do not enable AT writes.
 
 ## Compal RXM-G1 (mmcli)
 
