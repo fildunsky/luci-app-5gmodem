@@ -14,7 +14,67 @@ getbands() {
 	_bp_read | _bp_list LTE Enable
 }
 
-setbands() { _bp_write LTE "$1"; }
+# SDX55 can acknowledge a long LTE,2 list without applying it. Never use
+# bare BAND_PREF to restore LTE: that resets WCDMA and NR as well.
+_LTE_VERIFIED_WRITE=1
+_SDX_LTE_SHORT_FORM=
+_sdx_lte_read() {
+	local reply
+	reply=$(_bp_command 'BAND_PREF?') || return 1
+	reply=$(printf '%s\n' "$reply" | tr '\r' '\n')
+	_bp_has_section LTE "$reply" Enable || return 1
+	_bp_has_section LTE "$reply" Disable || return 1
+	printf '%s\n' "$reply" | grep -q '^OK[[:space:]]*$' || return 1
+	printf '%s\n' "$reply"
+}
+
+_sdx_enabled() {
+	printf '%s\n' "$1" | _bp_list LTE Enable | tr ' ' '\n' | sort -nu | xargs
+}
+
+setbands() {
+	local reply supported wanted current band omit="" cmd response retry
+	unset _BP_REPLY
+	reply=$(_sdx_lte_read) || { sleep 1; reply=$(_sdx_lte_read) || return 1; }
+	supported=$(_bp_sup LTE "$reply")
+	[ -n "$supported" ] || return 1
+	if [ "$1" = default ]; then
+		wanted=$supported
+	else
+		case "$1" in ''|*[!0-9\ ]*) return 1 ;; esac
+		for band in $1; do
+			case " $supported " in *" $band "*) ;; *) return 1 ;; esac
+		done
+		wanted=$(printf '%s\n' "$1" | tr ' ' '\n' | sort -nu | xargs)
+	fi
+	[ -n "$wanted" ] || return 1
+	current=$(_sdx_enabled "$reply")
+	[ "$current" != "$wanted" ] || return 0
+	set -- $wanted
+	if [ -z "$_SDX_LTE_SHORT_FORM" ] || [ "$#" -le "$_SDX_LTE_SHORT_FORM" ]; then
+		cmd="BAND_PREF=LTE,2,$(echo "$wanted" | tr ' ' ',')"
+	else
+		for band in $supported; do
+			case " $wanted " in *" $band "*) ;; *) omit="$omit $band" ;; esac
+		done
+		set -- $omit
+		if [ "$#" -gt 0 ] && [ "$#" -le "$_SDX_LTE_SHORT_FORM" ]; then
+			cmd="BAND_PREF=LTE,1,$(echo "${omit# }" | tr ' ' ',')"
+		else
+			# MV31-W AT guide, section 15.48: one colon-separated argument.
+			cmd="BAND_PREF_EXT=LTE,2,$(echo "$wanted" | tr ' ' ':')"
+		fi
+	fi
+	response=$(_bp_command "$cmd") || return 1
+	case "$response" in ''|*ERROR*) return 1 ;; esac
+	for retry in 0 1 2; do
+		[ "$retry" = 0 ] || sleep 1
+		reply=$(_sdx_lte_read) || continue
+		[ "$(_sdx_enabled "$reply")" = "$wanted" ] && return 0
+	done
+	logger -t 5gmodem "SDX55: LTE band selection not confirmed"
+	return 1
+}
 
 getsupportedmodes() {
 	echo "0:Auto 1:3G 2:4G 3:3G+4G 6:4G+5G 7:3G+4G+5G"

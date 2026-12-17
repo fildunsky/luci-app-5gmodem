@@ -1,10 +1,11 @@
 _bp_list() {
 	tr '\r' '\n' | awk '
-		{ gsub(/[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/, "\n&"); print }
+		{ gsub(/[A-Za-z0-9_]+,[[:space:]]*(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/, "\n&"); print }
 	' | awk -v rat="$1" -v kind="$2" '
 		{
 			sub(/^[[:space:]]+/, "")
-			if ($0 ~ /^[A-Za-z0-9_]+,(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/) {
+			if ($0 ~ /^[A-Za-z0-9_]+,[[:space:]]*(Enable|Disable)[[:space:]]*Bands[[:space:]]*:/) {
+				sub(/,[[:space:]]+/, ",")
 				grab = index($0, rat ",") == 1 && (kind == "" || index($0, rat "," kind) == 1)
 				sub(/^[^:]*:[[:space:]]*/, "")
 			} else if ($0 !~ /^[0-9,[:space:]]*$/) grab = 0
@@ -40,7 +41,7 @@ bands_split_nr() {
 
 _bp_has_section() {
 	local kind="${3:-(Enable|Disable)}"
-	printf '%s\n' "$2" | grep -qE "(^|[^A-Za-z0-9_])$1,$kind[[:space:]]*Bands[[:space:]]*:"
+	printf '%s\n' "$2" | grep -qE "(^|[^A-Za-z0-9_])$1,[[:space:]]*$kind[[:space:]]*Bands[[:space:]]*:"
 }
 
 _bp_sup() {

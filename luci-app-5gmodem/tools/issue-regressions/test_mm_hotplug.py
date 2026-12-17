@@ -1,0 +1,95 @@
+"""Reusing a USB port must not start a previous modem's interface (#122)."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2] / 'root/usr/share/5gmodem'
+
+
+def function(file, name):
+    text = (ROOT / file).read_text()
+    start = text.index('\n' + name + '() {') + 1
+    return text[start:text.index('\n}', start) + 2]
+
+
+SCRIPT = '\n'.join(function('lib.sh', name) for name in ['mm_path_matches', 'iface_for_imei', 'imei_for_path', 'iface_owned_by'])
+SCRIPT += '\n' + '\n'.join(function('modemswitch.sh', name)
+                            for name in ['mm_index_for_path', 'mmk_val', 'mmk_imei', 'mm_hotplug'])
+SCRIPT = SCRIPT.replace('/sys/bus/usb/devices', '.') + r"""
+secname() { echo m_1_1; }
+iface_hw_mac() { echo 02:00:00:00:00:01; }
+sleep() {
+    [ "$REPLUG" != 1 ] || echo 4 >1-1/devnum
+    if [ "$1" = 2 ] && [ "$LATE" = 1 ]; then
+        LIVE=123456789012345
+        LATE=0
+    fi
+}
+mmcli() {
+    case "$1:$2" in
+        -L:) printf '/Modem/0\n/Modem/1\n' ;;
+        -m:0) echo 'modem.generic.device : /sys/usb/1-10'
+              echo 'modem.3gpp.imei : 000000000000000' ;;
+        -m:1) echo 'modem.generic.physdev : /sys/usb/1-1'
+              echo "modem.generic.equipment-identifier : $LIVE" ;;
+    esac
+}
+uci() {
+    case "$2" in
+        show) cat config ;;
+        get) awk -F"'" -v k="$3=" '$1==k { print $2 }' config ;;
+    esac
+}
+ubus() {
+    case "$3" in
+        status) printf '%s\n' "$PROTO" "$UP" "$PENDING" "$AUTO" ;;
+        up) echo "${2##*.}" ;;
+    esac
+}
+jsonfilter() { cat; }
+ifup() { echo "unexpected network reload"; }
+mm_hotplug 1-1 90d5 003
+:
+"""
+
+
+class Hotplug(unittest.TestCase):
+    def starts(self, overrides=None, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            node = Path(tmp, '1-1')
+            node.mkdir()
+            for field, value in dict(idVendor='05c6', idProduct='90d5', devnum='3').items():
+                (node / field).write_text(value + '\n')
+            env = dict(os.environ, LIVE='123456789012345', UP='false', PENDING='false', AUTO='true', PROTO='modemmanager')
+            current = dict(modem_imei=env['LIVE'], modem_mac='02:00:00:00:00:01',
+                           modem_path='1-1', device='/sys/usb/1-1', proto='modemmanager')
+            current.update(overrides or {})
+            config = {'modem': dict(current, modem_imei='000000000000000'), 'modem2': current}
+            Path(tmp, 'config').write_text("5gmodem.m_1_1.imei='000000000000000'\n" + ''.join(f"network.{i}.{k}='{v}'\n"
+                for i, data in config.items() for k, v in data.items()))
+            env.update(options)
+            return subprocess.check_output(['busybox', 'ash', '-c', SCRIPT],
+                                           cwd=tmp, env=env, text=True).splitlines()
+
+    def test_only_live_owner(self):
+        self.assertEqual(self.starts(), ['modem2'])
+        for key, value in dict(auto='0', disabled='1', modem_swapped='1', modem_stale='1',
+                               modem_parked='1', device='/sys/usb/2-1', proto='qmi', modem_imei='').items():
+            with self.subTest(key=key):
+                self.assertEqual(self.starts({key: value}), [])
+
+    def test_cached_identity_and_shared_mac_do_not_grant_ownership(self):
+        self.assertEqual(self.starts(LIVE=''), [])
+        self.assertEqual(self.starts(LIVE='', LATE='1'), ['modem2'])
+        self.assertEqual(self.starts(dict(modem_imei='000000000000000')), [])
+
+    def test_skip_active_or_stale(self):
+        for opts in (dict(UP='true'), dict(PENDING='true'), dict(REPLUG='1'),
+                     dict(AUTO='false'), dict(PROTO='qmi')):
+            self.assertEqual(self.starts(**opts), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

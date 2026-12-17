@@ -243,7 +243,53 @@ _autoapn_ip4() {
 	return 1
 }
 
+# A USB path is shared by successive devices. Use the live MM identity, never
+# the last IMEI stored for that port. Leave new devices to normal autosetup.
+mm_hotplug() {
+	local path="$1" pid="$2" event="$3" node num elapsed=0 idx snapshot imei="" iface dev state flag
+	case "$path" in ''|*[!0-9.-]*|.*) return ;; esac
+	case "$pid" in 90d5|90d6) ;; *) return ;; esac
+	node="/sys/bus/usb/devices/$path"
+	read -r num < "$node/devnum" || return
+	[ -z "$event" ] || [ "$event" -eq "$num" ] || return
+	sleep 5
+	while [ "$elapsed" -lt 180 ]; do
+		[ "$(cat "$node/devnum")" = "$num" ] || return
+		[ "$(cat "$node/idVendor")" = 05c6 ] && [ "$(cat "$node/idProduct")" = "$pid" ] || return
+		idx=$(mm_index_for_path "$path")
+		if [ -n "$idx" ]; then
+			snapshot=$(mmcli -m "$idx" -K 2>/dev/null)
+			if mm_path_matches "$(mmk_val "$snapshot" 'modem\.generic\.physdev')" "$path" ||
+			   mm_path_matches "$(mmk_val "$snapshot" 'modem\.generic\.device')" "$path"; then
+				imei=$(mmk_imei "$snapshot")
+				[ -z "$imei" ] || break
+			fi
+		fi
+		sleep 2
+		elapsed=$((elapsed + 2))
+	done
+	[ -n "$imei" ] || return
+	iface=$(iface_for_imei "$imei")
+	[ -n "$iface" ] || return
+	[ "$(uci -q get "network.$iface.proto")" = modemmanager ] || return
+	dev=$(uci -q get "network.$iface.device")
+	mm_path_matches "$dev" "$path" || return
+	case "$(uci -q get "network.$iface.auto")" in ''|1|true|yes|on) ;; *) return ;; esac
+	for flag in disabled modem_swapped modem_stale modem_parked; do
+		case "$(uci -q get "network.$iface.$flag")" in 1|true|yes|on) return ;; esac
+	done
+	state=$(ubus call "network.interface.$iface" status 2>/dev/null) || return
+	[ "$(printf '%s' "$state" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' -e '@.autostart')" = "$(printf 'modemmanager\nfalse\nfalse\ntrue')" ] || return
+	[ "$(cat "$node/devnum")" = "$num" ] || return
+	[ "$(uci -q get "network.$iface.modem_imei")" = "$imei" ] || return
+	# ifup reloads the network, including unrelated profiles.
+	ubus call "network.interface.$iface" up
+}
+
 case "$1" in
+mmhotplug)
+	mm_hotplug "$2" "$3" "$4"
+	;;
 active)
 	active_path
 	;;

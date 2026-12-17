@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Foxconn band and network mode regressions for issues #67 and #105."""
+"""Offline Foxconn band and network mode regressions for issues #67, #105 and #122."""
 import os
 from pathlib import Path
 import subprocess
@@ -116,16 +116,22 @@ printf 'supported=%s\\n' "$(getsupportedbands5gnsa)"
             exec 3>&2
             sms_tool() {
                 case "$4" in
-                    *BAND_PREF\?) printf '%s\n' "$REPLY" ;;
+                    *BAND_PREF\?)
+                        if [ -f "$STATE" ]; then
+                            echo "$REPLY" | sed 's/Enable Bands:3, LTE,Disable Bands:1,7,/Enable Bands:1,3,7, LTE,Disable Bands:/'
+                        else printf '%s\n' "$REPLY"; fi ;;
+                    *BAND_PREF=LTE,*) touch "$STATE"; echo "$4" >&3; echo OK ;;
                     *) echo "$4" >&3; echo OK ;;
                 esac
             }
             setbands default && setbands3g default && setbands5gnsa default
             """
             for complete in (True, False):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
                 p = subprocess.run(['busybox', 'ash', '-c', script], text=True, capture_output=True,
                                    env=dict(PATH='/usr/bin:/bin', RES=str(PROFILES), PROFILE=profile,
-                                            REPLY=reply if complete else reply[:-2]))
+                                            STATE=tmp.name + '/written', REPLY=reply if complete else reply[:-2]))
                 if complete:
                     self.assertEqual(p.returncode, 0)
                     self.assertEqual(p.stderr.splitlines(),

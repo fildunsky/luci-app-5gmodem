@@ -1651,9 +1651,39 @@ if [ -n "$_AMP" ]; then
 	fi
 fi
 
+# After a reset the USB device may exist before its serial nodes. Retry
+# discovery only, never a write, and never borrow another modem's port.
+_band_wait_usb_at() {
+	local node="/sys/bus/usb/devices/$_AMP" num port attempt
+	read -r num < "$node/devnum" || return 1
+	[ "$(cat "$node/idVendor")$(cat "$node/idProduct")" = "$_AVIDPID" ] || return 1
+	port="$1"
+	for attempt in 0 1 2 3 4 5; do
+		if [ "$attempt" != 0 ]; then
+			sleep 1
+			port=$(uci -q get "5gmodem.$_bs_sec.at_port")
+			[ -c "$port" ] || port=$(/usr/share/5gmodem/registry.sh path "$_AMP" | jsonfilter -e '@.at_port')
+		fi
+		[ "$(cat "$node/devnum")" = "$num" ] || return 1
+		[ -c "$port" ] || continue
+		[ "$( . /usr/share/5gmodem/lib.sh; tty_usbpath "$port")" = "$_AMP" ] || continue
+		printf '%s\n' "$port"
+		return 0
+	done
+	return 1
+}
+
 if [ -n "$_PROFILE_LOADED$_band_pending" ]; then
 	_ATP=$(printf '%s' "$_AREG" | jsonfilter -e '@.at_port' 2>/dev/null)
 	[ -n "$_ATP" ] || _ATP="$_bs_at"
+	if [ "$_LTE_VERIFIED_WRITE" = 1 ] && [ -n "$_bs_am" ] &&
+	   { [ "$1" = setbands ] || [ -n "$_SA_LTE" ]; }; then
+		case "$_AMP" in
+			[0-9]*-[0-9]*)
+				_ATP=$(_band_wait_usb_at "$_ATP") || { echo '{"error":"port not found"}'; exit 1; }
+				;;
+		esac
+	fi
 	if [ -z "$_ATP" ] && [ "$(printf '%s' "$_AREG" | jsonfilter -e '@.active' 2>/dev/null)" = "true" ]; then
 		_ATP=$(uci -q get 5gmodem.@5gmodem[0].at_port)
 		[ -n "$_ATP" ] || _ATP=$(/usr/share/5gmodem/detect.sh 2>/dev/null)
@@ -2112,7 +2142,19 @@ case $1 in
 		getbandsext
 		;;
 	"setbands")
-		[ -n "$2" ] && { _persist_bands "" "$2"; _bands_set_bg band setbands "$2"; }
+		if [ "$_LTE_VERIFIED_WRITE" = 1 ]; then
+			# Report the verified result to CLI callers as well as setall.
+			_sdx_write() {
+				setbands "$1" || return 1
+				_persist_bands "" "$1"
+				_sdx_confirmed=1
+			}
+			_sdx_confirmed=
+			_band_write _sdx_write "$2"
+			[ "$_sdx_confirmed" = 1 ] || { echo "LTE selection not confirmed"; exit 1; }
+		else
+			[ -n "$2" ] && { _persist_bands "" "$2"; _bands_set_bg band setbands "$2"; }
+		fi
 		;;
 	"setall")
 		_sa_norm() { echo "$1" | sed 's/:[^ ,]*//g' | tr ' ,' '\n\n' | grep -E '^[0-9]+$' | sort -n | uniq | tr '\n' ' ' | sed 's/ *$//'; }
@@ -2137,7 +2179,9 @@ case $1 in
 			case "$_so_out" in
 				*Unsupported*) _sa_fail_add "$1" unsupported ""; return 1 ;;
 			esac
-			if [ "$_so_rc" != 0 ] && _sa_same "$1" "$3"; then
+			if [ "$_so_rc" != 0 ] &&
+			   ! { [ "$1" = lte ] && [ "$_LTE_VERIFIED_WRITE" = 1 ]; } &&
+			   _sa_same "$1" "$3"; then
 				_SA_OKJ="${_SA_OKJ}${_SA_OKJ:+,}\"$1\""
 				return 1
 			fi
