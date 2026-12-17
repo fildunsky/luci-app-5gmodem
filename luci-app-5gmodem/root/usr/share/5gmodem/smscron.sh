@@ -2,12 +2,41 @@
 
 CRON=/etc/crontabs/root
 MARK=5gmodem-sms-notify
-RES=/usr/share/5gmodem
+COMMAND="/etc/init.d/$MARK enable && /etc/init.d/$MARK restart"
 
-_strip_ours() {
-	[ -f "$CRON" ] || { : > "$CRON"; return; }
-	grep -v "$MARK" "$CRON" 2>/dev/null | grep -v '^[[:space:]]*$' > "$CRON.tmp" 2>/dev/null
-	mv "$CRON.tmp" "$CRON" 2>/dev/null
+# Match the entire line we generate, including the schedule and both actions.
+_schedule() {
+	awk -v command="$COMMAND" -v action="$1" -v hours="$2" '
+	{
+		h = substr($2, 3)
+		if (h ~ /^[0-9]+$/ && h+0 >= 1 && h+0 <= 24 &&
+		    $0 == ("1 */" h " * * * " command)) {
+			if (action == "status") { print h; exit }
+			next
+		}
+		if (action != "status") print
+	}
+	END { if (action == "on") print "1 */" hours " * * * " command }
+	' "$3"
+}
+
+_update_schedule() {
+	src="$CRON"
+	[ -f "$src" ] || src=/dev/null
+	if [ "$1" != on ]; then
+		current=$(_schedule status "" "$src") || return 1
+		[ -n "$current" ] || return 0
+	fi
+	tmp=$(mktemp "$CRON.XXXXXX") || return 1
+	if { [ "$src" = /dev/null ] || cp -p "$src" "$tmp"; } &&
+	   _schedule "$1" "$2" "$src" > "$tmp" && mv "$tmp" "$CRON"; then
+		if [ "$1" = on ] || /etc/init.d/cron running >/dev/null 2>&1; then
+			/etc/init.d/cron restart >/dev/null 2>&1
+		fi
+		return 0
+	fi
+	rm -f "$tmp"
+	return 1
 }
 
 case "$1" in
@@ -18,28 +47,27 @@ on)
 	esac
 	[ "$H" -ge 1 ] && [ "$H" -le 24 ] || { echo '{"error":"interval out of range"}'; exit 2; }
 
-	_strip_ours
-	printf '1 */%s * * * /etc/init.d/%s enable && /etc/init.d/%s restart\n' \
-		"$H" "$MARK" "$MARK" >> "$CRON"
-	/etc/init.d/cron restart >/dev/null 2>&1
+	_update_schedule on "$H" || exit 1
 	/etc/init.d/"$MARK" enable >/dev/null 2>&1
 	/etc/init.d/"$MARK" start >/dev/null 2>&1
 	logger -t 5gmodem "smscron: SMS notifier restart scheduled every ${H}h"
 	echo '{"result":"ok","every":'"$H"'}'
 	;;
-off)
-	_strip_ours
-	/etc/init.d/cron restart >/dev/null 2>&1
+off|cleanup)
+	_update_schedule "$1" "" || exit 1
+	[ "$1" = cleanup ] && exit 0
 	/etc/init.d/"$MARK" stop >/dev/null 2>&1
 	/etc/init.d/"$MARK" disable >/dev/null 2>&1
 	logger -t 5gmodem "smscron: SMS notifier schedule removed"
 	echo '{"result":"ok"}'
 	;;
 status)
-	_ours=$(grep "$MARK" "$CRON" 2>/dev/null | head -1)
-	_every=$(printf '%s' "$_ours" | sed -n 's|^1 \*/\([0-9]*\) .*|\1|p')
+	_every=""
+	if [ -f "$CRON" ]; then
+		_every=$(_schedule status "" "$CRON") || exit 1
+	fi
 	printf '{"enabled":%s,"every":"%s"}\n' \
-		"$([ -n "$_ours" ] && echo 1 || echo 0)" "$_every"
+		"$([ -n "$_every" ] && echo 1 || echo 0)" "$_every"
 	;;
 *)
 	echo '{"error":"usage: on <hours> | off | status"}'

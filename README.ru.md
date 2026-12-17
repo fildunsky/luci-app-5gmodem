@@ -127,7 +127,7 @@ Full включает ModemManager и пакеты QMI/MBIM. Lite подходи
 
 Для обычного обновления достаточно повторить команду установки своей редакции. **Перед удалением проверьте независимый доступ к роутеру**, например по кабелю через LAN. Обе редакции устанавливают обработчики netifd для `fibocom`, `qmiraw` и `mbimp`. Без них модем может не подключиться повторно, даже если настройки сети сохранились.
 
-1. Скопируйте с роутера на компьютер `/etc/config/5gmodem`, `/etc/config/network`, `/etc/config/firewall`, а также каталоги `/etc/5gmodem/` и `/etc/5gmodem-private/`, если они есть. Сохраните и данные из нестандартных путей. Проверьте копию и никому её не передавайте.
+1. Скопируйте с роутера на компьютер `/etc/config/5gmodem`, `/etc/config/network`, `/etc/config/dhcp`, `/etc/config/firewall`, а также каталоги `/etc/5gmodem/` и `/etc/5gmodem-private/`, если они есть. Сохраните и данные из нестандартных путей. Проверьте копию и никому её не передавайте.
 2. Проверьте план удаления командой `apk del --simulate luci-app-5gmodem` или `opkg --noaction remove luci-app-5gmodem`. Для Lite укажите `luci-app-5gmodem-lite`. Остановитесь, если в списке есть пакеты, от которых зависит связь. Не используйте принудительное удаление и очистку зависимостей.
 3. Выполните только команду для своей системы и редакции.
 
@@ -136,10 +136,13 @@ Full включает ModemManager и пакеты QMI/MBIM. Lite подходи
 | 25.12 | `apk del luci-app-5gmodem` | `apk del luci-app-5gmodem-lite` |
 | 24.10 | `opkg remove luci-app-5gmodem` | `opkg remove luci-app-5gmodem-lite` |
 
+После удаления в `/etc/config/dhcp` могут остаться исключения dnsmasq для защиты от DNS rebinding. Перед изменением списка `rebind_domain` сравните его с резервной копией. Часть исключений могла существовать до установки 5gmodem.
+
 В системе могут остаться интерфейсы, их привязки к зонам файрвола, ключи и записи репозитория. Эти команды только показывают, что осталось.
 
 ```sh
 uci -q show network | grep -E '\.(proto|modem_path)='
+uci -q get 'dhcp.@dnsmasq[0].rebind_domain'
 uci -q show firewall | grep -E '\.(name|network)='
 if command -v apk >/dev/null; then
   grep -hF 'fildunsky.github.io/luci-app-5gmodem/apk' /etc/apk/repositories /etc/apk/repositories.d/*.list 2>/dev/null

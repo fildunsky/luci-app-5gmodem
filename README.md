@@ -127,7 +127,7 @@ Full includes ModemManager and the QMI/MBIM packages. Lite is for devices with l
 
 For a routine update, run the installation command for the same edition. **Before removal, test an independent way back in**, such as a wired LAN connection. Both editions supply the `fibocom`, `qmiraw` and `mbimp` netifd handlers. A modem using one of these may fail to reconnect after removal, even with its network configuration intact.
 
-1. Back up `/etc/config/5gmodem`, `/etc/config/network`, `/etc/config/firewall` and the existing directories `/etc/5gmodem/` and `/etc/5gmodem-private/` off the router. Include any custom data paths. Keep the backup private and check that you can read it.
+1. Back up `/etc/config/5gmodem`, `/etc/config/network`, `/etc/config/dhcp`, `/etc/config/firewall` and the existing directories `/etc/5gmodem/` and `/etc/5gmodem-private/` off the router. Include any custom data paths. Keep the backup private and check that you can read it.
 2. Preview the transaction with `apk del --simulate luci-app-5gmodem` or `opkg --noaction remove luci-app-5gmodem`. For Lite, use `luci-app-5gmodem-lite`. Stop if the plan includes packages required for connectivity. Avoid forced removal or dependency cleanup.
 3. Run only the matching command below.
 
@@ -136,10 +136,13 @@ For a routine update, run the installation command for the same edition. **Befor
 | 25.12 | `apk del luci-app-5gmodem` | `apk del luci-app-5gmodem-lite` |
 | 24.10 | `opkg remove luci-app-5gmodem` | `opkg remove luci-app-5gmodem-lite` |
 
+Removal can leave DNS rebind exceptions in `/etc/config/dhcp`. Compare the `rebind_domain` entries with your backup before changing them. Some may predate 5gmodem.
+
 The package manager can leave network interfaces, firewall zone memberships, keys and feed entries in place. These read-only commands show what remains.
 
 ```sh
 uci -q show network | grep -E '\.(proto|modem_path)='
+uci -q get 'dhcp.@dnsmasq[0].rebind_domain'
 uci -q show firewall | grep -E '\.(name|network)='
 if command -v apk >/dev/null; then
   grep -hF 'fildunsky.github.io/luci-app-5gmodem/apk' /etc/apk/repositories /etc/apk/repositories.d/*.list 2>/dev/null
