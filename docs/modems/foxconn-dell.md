@@ -38,6 +38,15 @@ Shared by the USB wrapper `modem/usb/0489e0f0` and the PCIe/MHI wrapper `modem/p
 - **Model and firmware:** take the first meaningful line only. Echo is on from the factory and `+CREG=2`/`+CEREG=2` URCs arrive in the middle of a read (the MV31 name once became `Thales AT MV31-W AT +CREG: 0 +CEREG: 0`). Lines starting with `AT`, `+` or `^` are not data.
 - **Data protocol from sysfs**, not by grepping `/sys/kernel/debug/usb/devices` (debugfs is not mounted on some builds). On the PCIe wrapper the path is not a USB path; the wrapper sets the protocol itself.
 
+## DW5829e temperature
+
+On T77W968.F2.0.0.1.0.VF.001 only, cold TSENS values may lose their decimal
+point. The fallback parser compares the reading with PA. Borderline cases
+require a cold sample from the same USB path within 60 seconds and a second
+AT reading. An incomplete retry preserves the high reading. Other sensors
+still participate in the maximum. These estimates cannot establish the true
+chip temperature without an independent measurement.
+
 ## DW5821e / T77W968 (`413c81d7`)
 
 ### Metric sources

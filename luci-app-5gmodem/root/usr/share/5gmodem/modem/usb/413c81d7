@@ -17,33 +17,41 @@ else
 	_temp_fw=""
 	case "$VIDPID" in
 		usb/413c81e4|usb/413c81e6)
-			_temp_fw=$(sms_tool -d "$DEVICE" at "AT+CGMR" | awk '
-				{ sub(/^[[:space:]]*\+CGMR:[[:space:]]*/, "") }
-				$1 == "T77W968.F2.0.0.1.0.VF.001" { print $1; exit }')
+			_temp_revision() {
+				sms_tool -d "$DEVICE" at "AT+CGMR" | tr -d '\r' | awk '
+					{ sub(/^[[:space:]]*\+CGMR:[[:space:]]*/, "") }
+					$1 ~ /^T77W968[.]/ { print $1; exit }'
+			}
+			_temp_fw=$(_temp_revision)
+			if [ -z "$_temp_fw" ] && printf '%s\n' "$O" | grep -Eq 'TSENS: *[0-9][0-9]C'; then
+				_temp_fw=$(_temp_revision)
+			fi
+			[ "$_temp_fw" = T77W968.F2.0.0.1.0.VF.001 ] || _temp_fw=""
 			;;
 	esac
-	T=$(printf '%s\n' "$O" | awk -F: -v affected="$_temp_fw" '
-		/^[[:space:]]*(PA|TSENS|XO|MODEM)[A-Z_0-9]*:/ {
-			sensor = $1; v = $2
-			gsub(/[[:space:]]/, "", sensor)
-			sub(/^[[:space:]]*/, "", v)
-			sub(/[[:space:]]*C?[[:space:]]*$/, "", v)
-			if (v ~ /^-?[0-9]+(\.[0-9]+)?$/) values[sensor] = v
-		}
-		END {
-			has_pa = ("PA" in values)
-			if (has_pa) pa = values["PA"] + 0
-			for (sensor in values) {
-				v = values[sensor] + 0
-				# This firmware sometimes omits the decimal point below 10 C.
-				# Require a cold PA reading within two degrees of the scaled TSENS.
-				if (affected && has_pa && pa >= 0 && pa < 10 && sensor == "TSENS" \
-				    && values[sensor] ~ /^[0-9][0-9]$/ && v >= 50 \
-				    && v/10 - pa <= 2 && pa - v/10 <= 2) v /= 10
-				if (!seen || v > max) { max = v; seen = 1 }
-			}
-			if (seen) print max
-		}')
+	_temp_at=0; _temp_last=""; _temp_now=0
+	if [ -n "$_temp_fw" ] && [ -n "$STATIC_CACHE" ]; then
+		_temp_now=$(cut -d. -f1 /proc/uptime)
+		if [ -s "${STATIC_CACHE}_tsens" ]; then
+			read -r _temp_at _temp_last < "${STATIC_CACHE}_tsens"
+		fi
+	fi
+	_fox_temp() {
+		awk -F: -v affected="$_temp_fw" -v previous="$_temp_last" \
+			-v age="$((_temp_now - _temp_at))" -v retry="$1" -v first="$2" \
+			-f "$RES/modem/_foxconn_temp.awk"
+	}
+	T=$(printf '%s\n' "$O" | _fox_temp 0 "")
+	if [ "${T%% *}" = retry ]; then
+		_first=${T#* }
+		_again=$(sms_tool -d "$DEVICE" at "at^temp?" | tr -d '\r')
+		T=$(printf '%s\n' "$_again" | _fox_temp 1 "$_first")
+		[ -n "$T" ] || T="$_first"
+	fi
+	if [ -n "$_temp_fw" ] && [ -n "$STATIC_CACHE" ] && [ -n "$T" ]; then
+		printf '%s %s\n' "$_temp_now" "$T" > "${STATIC_CACHE}_tsens.$$" &&
+			mv "${STATIC_CACHE}_tsens.$$" "${STATIC_CACHE}_tsens"
+	fi
 	[ -n "$T" ] && TEMP="$T &deg;C"
 fi
 

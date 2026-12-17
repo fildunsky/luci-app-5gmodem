@@ -7931,3 +7931,12 @@ msgstr "GPS 開啟時無法使用"
 
 msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
 msgstr "使用部分版本的 Compal 韌體時，開啟 GPS 後，數據機會停止回報發射功率和各天線的訊號強度。"
+
+msgid "Lock frequency"
+msgstr "鎖定頻率"
+
+msgid "Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot."
+msgstr "優先使用 LTE EARFCN %s 而不鎖定 PCI？重新啟動後仍會保留此設定。"
+
+msgid "The modem prefers this LTE frequency. The network may still select another channel."
+msgstr "數據機優先使用此 LTE 頻率。網路仍可選擇其他頻道。"

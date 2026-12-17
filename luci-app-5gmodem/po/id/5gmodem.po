@@ -7931,3 +7931,12 @@ msgstr "Tidak tersedia saat GPS aktif"
 
 msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
 msgstr "Pada beberapa versi firmware Compal, modem berhenti melaporkan daya pancar dan tingkat sinyal tiap antena saat GPS aktif."
+
+msgid "Lock frequency"
+msgstr "Kunci frekuensi"
+
+msgid "Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot."
+msgstr "Utamakan LTE EARFCN %s tanpa mengunci PCI? Pengaturan tetap tersimpan setelah modem dimulai ulang."
+
+msgid "The modem prefers this LTE frequency. The network may still select another channel."
+msgstr "Modem mengutamakan frekuensi LTE ini. Jaringan masih dapat memilih kanal lain."

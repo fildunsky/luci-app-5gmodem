@@ -7931,3 +7931,12 @@ msgstr "GPS 使用中は取得できません"
 
 msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
 msgstr "Compal の一部のファームウェアでは、GPS をオンにすると送信電力とアンテナごとの信号レベルを取得できなくなります。"
+
+msgid "Lock frequency"
+msgstr "周波数を固定"
+
+msgid "Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot."
+msgstr "PCI を固定せずに LTE EARFCN %s を優先しますか？再起動後も設定は保持されます。"
+
+msgid "The modem prefers this LTE frequency. The network may still select another channel."
+msgstr "モデムはこの LTE 周波数を優先します。ネットワークが別のチャネルを選択する場合があります。"

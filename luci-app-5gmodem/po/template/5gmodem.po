@@ -2327,3 +2327,12 @@ msgstr ""
 
 msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
 msgstr ""
+
+msgid "Lock frequency"
+msgstr ""
+
+msgid "Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot."
+msgstr ""
+
+msgid "The modem prefers this LTE frequency. The network may still select another channel."
+msgstr ""

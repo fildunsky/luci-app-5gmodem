@@ -1,4 +1,5 @@
 . $RES/_foxconn_t77w968
+. "$RES/_dw5829e_lock"
 
 getinfo() {
 	echo "Dell DW5829e-eSIM"

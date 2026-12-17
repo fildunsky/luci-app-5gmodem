@@ -1,0 +1,84 @@
+# T77W968 F2 stores the preferred LTE downlink channel as a little-endian
+# uint32. Never write pci_lock, change the RAT, or modify the band mask.
+_CELLLOCK_EARFCN_ONLY=1
+_CELLLOCK_READBACK=1
+_dw_dir=/nv/item_files/modem/lte/rrc/csp
+
+_dw_at() {
+	AT_QUERY_RAW=1 at_query "$_DEVICE" "$1" 5 3
+}
+
+_dw_channel() {
+	case "$1" in ''|*[!0-9]*|0?*|??????*) return 1 ;; esac
+	awk -v n="$1" -v bands=" $_DEFAULT_LTE_BANDS " '
+		n+0 >= $1 && n+0 <= $2 && index(bands, " " $3 " ") { found=1 }
+		END { exit !found }
+	' "$RES/../lte-earfcn.tsv"
+}
+
+_dw_read() {
+	local file reply
+	file="$_dw_dir/$1"
+	reply=$(_dw_at "AT^EFS=\"$file\"") || return 1
+	# A missing item can give plain ERROR. Timeouts, CME errors, unexpected
+	# lengths and other paths must never count as a successful read.
+	printf '%s\n' "$reply" | awk -v file="$file" '
+		{ gsub(/[[:space:]"]/, "") }
+		$0 == "ERROR" { missing=1; next }
+		/ERROR/ { bad=1 }
+		$0 == "OK" { ok=1 }
+		/^\^EFS:/ {
+			if (++seen > 1 || index($0, "^EFS:" file ",") != 1) bad=1
+			data=substr($0, length(file)+7)
+			sub(/,$/, "", data)
+		}
+		END {
+			if (bad) exit 1
+			if (missing && !seen && !ok) { print "missing"; exit }
+			if (!ok || missing || !seen) exit 1
+			print tolower(data)
+		}'
+}
+
+_dw_state() {
+	local data n
+	data=$(_dw_read earfcn_lock) || return 1
+	case "$data" in
+		missing) echo off ;;
+		[0-9a-f][0-9a-f],[0-9a-f][0-9a-f],[0-9a-f][0-9a-f],00)
+			n=$(printf '%d' "0x$(echo "$data" | awk -F, '{print $3 $2 $1}')") || return 1
+			_dw_channel "$n" || return 1
+			echo "arfcn $n" ;;
+		*) return 1 ;;
+	esac
+}
+
+getcelllock() {
+	local state
+	case "$_bo_proto" in modemmanager|mbimp) [ -n "$MM_AT_PORT" ] || { echo Unsupported; return; } ;; esac
+	_dw_at AT+CGMR | grep -q 'T77W968\.F2\.' || { echo Unsupported; return; }
+	state=$(_dw_state) || { echo Unsupported; return; }
+	echo "$state"
+}
+
+setcelllock() {
+	local current value reply
+	case "$1" in
+		arfcn) _dw_channel "$2" || return 1 ;;
+		off) ;;
+		*) return 1 ;;
+	esac
+	_dw_at AT+CGMR | grep -q 'T77W968\.F2\.' || return 1
+	current=$(_dw_state) || return 1
+	if [ "$1" = off ]; then
+		[ -z "$_dw_guard" ] || [ "$_dw_guard" = "$current" ] || return 1
+		case "$current" in "arfcn "*) ;; *) return 1 ;; esac
+		value=0
+	else
+		[ "$(_dw_read pci_lock)" = missing ] || return 1
+		value=$(printf '4,"%02x,%02x,%02x,00"' "$(($2 % 256))" "$(($2 / 256 % 256))" "$(($2 / 65536))")
+	fi
+	reply=$(_dw_at "AT^EFS=\"$_dw_dir/earfcn_lock\",$value") || return 1
+	case "$reply" in *ERROR*) return 1 ;; esac
+	printf '%s\n' "$reply" | grep -qx 'OK' || return 1
+}

@@ -615,6 +615,7 @@ _celllock_write() {
 			logger -t 5gmodem "celllock: modem did not confirm the requested lock"
 			# The radio can be temporarily unavailable after an accepted write.
 			# Allow recovery, but never save the request as an active lock.
+			[ "$_CELLLOCK_EARFCN_ONLY" != 1 ] || return 1
 			case "$actual" in ''|Unsupported) return 0 ;; *) return 1 ;; esac
 		fi
 	fi
@@ -1777,6 +1778,10 @@ if [ "$1" = "celllockrelease" ]; then
 	esac
 	[ "$_CELLLOCK_WRITEONLY" = "1" ] && { echo "writeonly"; exit 0; }
 	[ -n "$_PROFILE_LOADED" ] || { echo "Unsupported"; exit 0; }
+	if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ]; then
+		# The watchdog must not erase a later, manually changed preference.
+		_dw_guard=$(uci -q get "5gmodem.$_clg_sec.celllock")
+	fi
 	set -- setcelllock off
 fi
 
@@ -2287,8 +2292,15 @@ case $1 in
 		   && command -v getbands5gnsa >/dev/null 2>&1; then
 			case "$_mi_modes" in *5g*) _mi_nrat=1 ;; esac
 		fi
-		printf '{"source":"mmcli","nrat":%s,"allowedmode":"%s","preferredmode":"%s","currentmode":"%s","modes":[%s],"sup3g":[%s],"cur3g":[%s],"sup4g":[%s],"cur4g":[%s],"sup5g":[%s],"cur5g":[%s],"other":[%s]}\n' \
-			"$_mi_nrat" \
+		_mi_lock=""
+		if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ] && [ "$_PORT_OK" = 1 ] && [ -n "$MM_AT_PORT" ]; then
+			_mi_state=$(_celllock_effective)
+			case "$_mi_state" in
+				off|arfcn\ *) _mi_lock=$(printf '"earfcn_only":1,"celllock":"%s",' "$_mi_state") ;;
+			esac
+		fi
+		printf '{"source":"mmcli",%s"nrat":%s,"allowedmode":"%s","preferredmode":"%s","currentmode":"%s","modes":[%s],"sup3g":[%s],"cur3g":[%s],"sup4g":[%s],"cur4g":[%s],"sup5g":[%s],"cur5g":[%s],"other":[%s]}\n' \
+			"$_mi_lock" "$_mi_nrat" \
 			"$(uci -q get "network.$_mi_if.allowedmode")" \
 			"$(uci -q get "network.$_mi_if.preferredmode")" \
 			"$_mi_curmode" \
@@ -2561,6 +2573,15 @@ case $1 in
 		[ -n "$2" ] && _bands_set_bg reconnect set5gmode "$2"
 		;;
 	"setcelllock")
+		if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ]; then
+			[ -z "$_MM_AT_STATIC$_NOAT_STATIC" ] && [ "$_PORT_OK" = 1 ] || exit 1
+			case "$_bo_proto" in modemmanager|mbimp) [ -n "$MM_AT_PORT" ] || exit 1 ;; esac
+			_celllock_write "$2" "$3" "$4" || exit 1
+			# EFS changes take effect at boot. Let USB hotplug reconnect.
+			_reset=$(AT_QUERY_RAW=1 at_query "$_DEVICE" "AT+CFUN=1,1" 5 3) || exit 1
+			case "$_reset" in *ERROR*) exit 1 ;; esac
+			exit 0
+		fi
 		if [ -n "$2" ]; then
 			( BANDS_ACTIVE_MODEM="$_bs_am"
 			  # Some profiles always cycle CFUN, even when the lock was rejected.
@@ -2602,6 +2623,7 @@ case $1 in
 		if [ "$_PORT_OK" = "1" ]; then CL=$(_celllock_effective); else CL=$(_celllock_remembered); fi
 		if [ "x$CL" != "xUnsupported" ]; then
 			json_add_string celllock "$CL"
+			[ "$_CELLLOCK_EARFCN_ONLY" != 1 ] || json_add_int earfcn_only 1
 		fi
 		G5=$(_live_or_unsupported get5gmode)
 		if [ "x$G5" != "xUnsupported" ]; then

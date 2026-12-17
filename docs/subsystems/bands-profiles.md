@@ -79,6 +79,20 @@ One module under 413c:81d7, 413c:81e0 (Dell) and 0489:e0b5/e0b4 (Foxconn); ident
 - `AT^DEBUG?` SCell blocks: `SNR:-20.0dB` is the firmware's "not measured" (seen next to RSRQ -9.9 dB), dropped by the parser. `AT^DEBUG?` has no SCell state, so telemetry counts a listed SCell as active.
 - AT under ModemManager drops the session on this module (gated in `bands.sh`).
 
+### DW5829e LTE carrier preference
+
+The DW5829e profiles (413c:81e4 and 413c:81e6) use the four-byte little-endian
+`earfcn_lock` format reported on T77W968 F2. An existing two-byte item or
+unrecognized data blocks writes. The modem can return a plain ERROR for
+a missing item, so the first write is the actual test of firmware support.
+With ModemManager the control requires a dedicated AT port.
+
+LuCI asks for confirmation because the preference persists and applying it
+restarts the modem. The driver requires an OK and reads the item back before
+saving the setting and requesting the restart. Readback confirms the preference
+only. The network can still assign another carrier. The driver leaves the
+band mask, RAT and PCI configuration alone. PCI locking can reduce aggregation.
+
 ## Compal RXM-G1 (mmcli)
 
 05c6:90d6 custom firmware ("Tri Cascade Inc. VOS_5G", revision contains RXMG1); 05c6:9063 is the factory composition (SG500M2-X, firmware `RXMG1.20.00.326.73`) with no AT ports at all.

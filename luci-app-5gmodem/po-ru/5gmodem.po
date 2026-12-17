@@ -8216,3 +8216,12 @@ msgstr "Недоступно при включённом GPS"
 
 msgid "Some Compal firmware versions stop reporting transmit power and per-antenna signal levels while GPS is on."
 msgstr "На некоторых прошивках Compal при включённом GPS модем перестаёт сообщать мощность передатчика и уровни сигнала по антеннам."
+
+msgid "Lock frequency"
+msgstr "Закрепить частоту"
+
+msgid "Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot."
+msgstr "Выбрать приоритетную частоту LTE EARFCN %s без привязки к PCI? Настройка сохранится после перезагрузки."
+
+msgid "The modem prefers this LTE frequency. The network may still select another channel."
+msgstr "Модем отдаёт предпочтение этой частоте LTE. Сеть может перевести его на другой канал."

@@ -94,6 +94,28 @@ const button = (n, initial, now) => ({
   await l.tick();
   assert.equal(l.lockedCell(), null);
 
+  const dell = page();
+  dell.renderCellLock('off', true);
+  dell.window.confirm = () => false;
+  assert.equal(dell.lockCell(3152, 0), false);
+  assert.equal(dell.writes.length, 0);
+  dell.window.confirm = message => message.includes('3152');
+  assert.equal(dell.lockCell(3152, 0), true);
+  await flush();
+  assert.deepEqual(dell.writes, [['setcelllock', 'arfcn', '3152', 'for=1-1']]);
+  dell.reply = 'arfcn 3152';
+  await dell.tick();
+  assert.equal(dell.lockedCell().pci, null);
+  assert.equal(dell._nbSame(dell.lockedCell(), 3152, 499), true);
+  dell._bandsAfterBusy = false;
+  assert.equal(dell.unlockCell(), false);
+  dell.window.confirm = () => true;
+  dell.unlockCell();
+  await flush();
+  assert.deepEqual(dell.writes[1], ['setcelllock', 'off', 'for=1-1']);
+  dell.renderCellLock(null);
+  assert.equal(dell._earfcnOnly, false);
+
   const mismatch = page();
   mismatch.renderCellLock('off');
   mismatch.lockCell(1500, 123);

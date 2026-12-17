@@ -548,9 +548,9 @@ function nbLockNote(json) {
 		E('button', {
 			'class': 'btn cbi-button cbi-button-negative',
 			'style': 'padding:1px 9px',
-			'title': lk.saved ? _('Reset cell lock') : _('Locked to this cell. Click to unlock'),
+			'title': lk.pci == null ? _('Unlock') : lk.saved ? _('Reset cell lock') : _('Locked to this cell. Click to unlock'),
 			'click': function(ev) { ev.preventDefault(); bandsui.unlockCell(); }
-		}, [ _('Unlock cell') ])
+		}, [ lk.pci == null ? _('Unlock') : _('Unlock cell') ])
 	];
 	if (off) {
 		kids.push(E('div', { 'class': 'tg-nb-lockwarn' }, [
@@ -562,7 +562,8 @@ function nbLockNote(json) {
 
 function nbLockCell(td, c, serving) {
 	var ear = c.earfcn, pci = c.pci;
-	var ok = c.rat !== 'nr' && ear && ear !== '-' && pci != null && pci !== '' && pci !== '-';
+	var frequency = bandsui.earfcnOnly && bandsui.earfcnOnly();
+	var ok = c.rat !== 'nr' && ear != null && ear !== '' && ear !== '-' && (frequency || (pci != null && pci !== '' && pci !== '-'));
 	var lk = bandsui.lockedCell && bandsui.lockedCell();
 	var here = ok && lk && !lk.saved && _nbSame(lk, ear, pci);
 	var can = ok && bandsui.cellLockWritable && bandsui.cellLockWritable();
@@ -570,18 +571,18 @@ function nbLockCell(td, c, serving) {
 		if (td.getAttribute('data-lk')) { td.removeAttribute('data-lk'); dom.content(td, ''); }
 		return;
 	}
-	var key = ear + ':' + pci + (here ? ':on' : '');
+	var key = ear + ':' + pci + (frequency ? ':freq' : '') + (here ? ':on' : '');
 	if (td.getAttribute('data-lk') === key) { return; }
 	td.setAttribute('data-lk', key);
 	var btn = E('button', {
 		'class': 'btn cbi-button ' + (here ? 'cbi-button-negative' : 'cbi-button-action'),
 		'style': 'padding:1px 9px;display:inline-flex;align-items:center;justify-content:center;gap:.35em;white-space:nowrap',
-		'title': here ? _('Locked to this cell. Click to unlock')
+		'title': frequency ? (here ? _('Unlock') : _('Lock frequency')) + ' · EARFCN ' + ear : here ? _('Locked to this cell. Click to unlock')
 			: _('Lock to this cell (EARFCN %s, PCI %s)').format(ear, pci),
 		'click': function(ev) { ev.preventDefault(); if (here) { bandsui.unlockCell(); } else { bandsui.lockCell(ear, pci); } }
 	});
 	btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none"><rect x="5" y="11" width="14" height="10" rx="1"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
-	btn.appendChild(E('span', {}, [ here ? _('Unlock cell') : _('Lock cell') ]));
+	btn.appendChild(E('span', {}, [ frequency ? (here ? _('Unlock') : _('Lock frequency')) : here ? _('Unlock cell') : _('Lock cell') ]));
 	dom.content(td, btn);
 }
 

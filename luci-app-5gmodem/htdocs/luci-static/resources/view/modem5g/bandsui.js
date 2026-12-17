@@ -223,14 +223,12 @@ function warmRenderBands() {
 		return;
 	}
 	try {
-		if (c.t === 'mm') { applyMgmtMM(c.j); }
-		else if (c.t === 'vendor') {
-			// A browser snapshot cannot confirm that a lock survived a reboot.
-			if (/^(cell|arfcn) /.test(c.j.celllock || '') && !/ (readonly|remembered)$/.test(c.j.celllock)) {
-				c.j.celllock += ' remembered';
-			}
-			applyVendorJson(c.j);
+		// A browser snapshot cannot confirm that a lock survived a reboot.
+		if (/^(cell|arfcn) /.test(c.j.celllock || '') && !/ (readonly|remembered)$/.test(c.j.celllock)) {
+			c.j.celllock += ' remembered';
 		}
+		if (c.t === 'mm') { applyMgmtMM(c.j); }
+		else if (c.t === 'vendor') { applyVendorJson(c.j); }
 	} catch (e) {}
 }
 function _bandsRemember(t, j) {
@@ -352,7 +350,7 @@ function applyMgmtMM(j) {
 		if (nrAt) { renderNrAt(j); }
 		render5gMode(null);
 		renderCaEnabled(null);
-		renderCellLock(null);
+		renderCellLock(j.celllock, j.earfcn_only);
 		renderCellLock5g(null);
 		render256qam(null);
 		renderUlca(null);
@@ -552,6 +550,7 @@ function render5gMode(state) {
 }
 
 var _cellLockWritable = false;
+var _earfcnOnly = false;
 // Only a modem reply can confirm the lock. UCI is a saved choice for recovery.
 var _cellLockState = null;
 
@@ -578,6 +577,15 @@ function lockedCell() {
 }
 
 function lockCell(ear, pci) {
+	if (_earfcnOnly) {
+		if (!/^\d{1,5}$/.test(String(ear))) {
+			ui.addNotification(null, E('p', _('Serving cell is unknown yet - try again in a few seconds')), 'warning');
+			return false;
+		}
+		if (!window.confirm(_('Prefer LTE EARFCN %s without locking PCI? The setting persists after reboot.').format(ear) + '\n' +
+			_('Fully restart the modem (CFUN=1,1)? It will reboot and re-enumerate on USB - this takes longer and the connection will drop for about a minute.'))) { return false; }
+		return _runBands([ 'setcelllock', 'arfcn', String(ear) ], _('Lock frequency') + ' · EARFCN ' + ear);
+	}
 	if (!ear || ear === '-' || pci == null || pci === '' || pci === '-') {
 		ui.addNotification(null, E('p', _('Cell EARFCN/PCI unknown yet - try again in a few seconds')), 'warning');
 		return;
@@ -587,11 +595,14 @@ function lockCell(ear, pci) {
 }
 
 function unlockCell() {
+	if (_earfcnOnly && !window.confirm(_('Unlock') + ' · EARFCN\n' +
+		_('Fully restart the modem (CFUN=1,1)? It will reboot and re-enumerate on USB - this takes longer and the connection will drop for about a minute.'))) { return false; }
 	return _runBands([ 'setcelllock', 'off' ],
 		_('Removing the lock - the modem restarts, connection drops for a while...'));
 }
 
-function renderCellLock(state) {
+function renderCellLock(state, earfcnOnly) {
+	_earfcnOnly = !!earfcnOnly;
 	var _clp = String(state || '').split(' ');
 	_cellLockWritable = !!state && state !== 'Unsupported' && _clp[_clp.length - 1] !== 'readonly';
 	_cellLockState = state || null;
@@ -600,7 +611,7 @@ function renderCellLock(state) {
 	if (!row || !cell) { return; }
 	if (!state || state === 'Unsupported') { row.style.display = 'none'; return; }
 	row.style.display = '';
-	if (ctx.sameRender(cell, 'lock|' + state)) { return; }
+	if (ctx.sameRender(cell, 'lock|' + state + '|' + _earfcnOnly)) { return; }
 	cell.innerHTML = '';
 
 	var parts = String(state).split(' ');
@@ -638,11 +649,13 @@ function renderCellLock(state) {
 		cell.appendChild(E('button', {
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, function() {
+				var origin = _applyKeyNow();
 				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'json' ].concat(_bandsFor())), '')
 					.then(function(out) {
+						if (origin !== _applyKeyNow()) { return; }
 						var m = {}; try { m = JSON.parse(out) || {}; } catch (e) {}
 						var ear = m.earfcn, pci = m.pci;
-						if (!ear || ear === '-' || pci == null || pci === '' || pci === '-') {
+						if (ear == null || ear === '' || ear === '-' || (!_earfcnOnly && (pci == null || pci === '' || pci === '-'))) {
 							ui.addNotification(null, E('p',
 								_('Serving cell is unknown yet - try again in a few seconds')), 'warning');
 							return;
@@ -650,7 +663,7 @@ function renderCellLock(state) {
 						lockCell(ear, pci);
 					});
 			})
-		}, [ _('Lock to current cell') ]));
+		}, [ _earfcnOnly ? _('Lock frequency') + ' · EARFCN' : _('Lock to current cell') ]));
 	}
 
 	if (locked) {
@@ -663,7 +676,7 @@ function renderCellLock(state) {
 
 	cell.appendChild(E('div', {
 		'style': 'opacity:.65; font-size:90%; margin-top:.3em'
-	}, _('Any cell from the Neighbour cells table can be locked with the lock button in its row.')));
+	}, _earfcnOnly ? _('The modem prefers this LTE frequency. The network may still select another channel.') : _('Any cell from the Neighbour cells table can be locked with the lock button in its row.')));
 	cell.appendChild(_cellLockCaNote());
 }
 
@@ -838,7 +851,7 @@ function applyVendorJson(j) {
 		renderFg360Power(j.fg360 && !j.readonly);
 		render5gMode(j.mode5g);
 		renderCaEnabled(j.ca_enabled, j.ca_switch);
-		renderCellLock(j.celllock);
+		renderCellLock(j.celllock, j.earfcn_only);
 		renderCellLock5g(j.celllock5g);
 		render256qam(j.qam256);
 		renderUlca(j.ulca, j.ulca_saved);
@@ -1291,7 +1304,7 @@ function _verifyRadio(request, verb, wanted, label) {
 			if (!current()) { return; }
 			var value = String(out || '').trim();
 			if (!mode && /^(off|cell [0-9]+ [0-9]+|arfcn [0-9]+)( (remembered|unlockable|readonly))?$/.test(value)) {
-				if (verb === 'getcelllock') { renderCellLock(value); }
+				if (verb === 'getcelllock') { renderCellLock(value, _earfcnOnly); }
 				else { renderCellLock5g(value); }
 				if (value === wanted || value === wanted + ' remembered' || value === wanted + ' unlockable') { return; }
 			}
@@ -1426,6 +1439,7 @@ return baseclass.extend({
 	switchToXmm: function(b) { return switchToXmm(b); },
 	buildBandButtons: function(s, c, p) { return buildBandButtons(s, c, p); },
 	renderCellLock: function(st) { return renderCellLock(st); },
+	earfcnOnly: function() { return _earfcnOnly; },
 	cellLockWritable: function() { return _cellLockWritable; },
 	lockCell: function(e, p) { return lockCell(e, p); },
 	unlockCell: function() { return unlockCell(); },
