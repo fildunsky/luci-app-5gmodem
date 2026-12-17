@@ -8,6 +8,78 @@ from test_runtime_audit import SHARE, function, shell
 
 
 class NetpriVisibility(unittest.TestCase):
+    def test_dynamic_dhcp_child_uses_modem_metric_in_watchdog_and_editor(self):
+        common = '\n'.join(function(name, 'lib.sh') for name in (
+            'uplink_policy_net', 'extra_uplink_nets', 'uplink_nets',
+        )) + '\n' + function('base_metric', 'health.sh') + r'''
+uci() {
+    case "$*" in
+        'show firewall') echo "firewall.@zone[1].name='wan'" ;;
+        '-q get firewall.@zone[1].network') echo "$MEMBERS" ;;
+    esac
+}
+ucinet_has() { case " $CONFIG " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+ucinet_get() {
+    case "$1.$2" in
+        wifi.metric) echo 100 ;;
+        modem.metric) echo 110 ;;
+        modem_4.metric) ucinet_has "$1" && echo 120 ;;
+        modem.defaultroute) echo "$DEFAULT" ;;
+    esac
+}
+ip() { echo 'default via 192.0.2.1 dev wwan0 metric 110'; }
+ubus() { echo dump; }
+jsonfilter() {
+    cat >/dev/null
+    case "$2" in
+        '@.interface[@.l3_device="wwan0"].interface') printf '%s\n' $CANDIDATES ;;
+        '@.interface[@.interface="modem_4"].route[@.mask=0].target') echo 0.0.0.0 ;;
+    esac
+}
+'''
+        for script in ('health.sh', 'netpri.sh'):
+            source = common + function('wan_nets', script) + r'''
+for net in $(wan_nets); do printf '%s=%s ' "$net" "$(base_metric "$net")"; done
+'''
+            for members, candidates, config, default, expected in (
+                ('wifi modem modem', 'modem modem_4', 'modem', '1', 'wifi=100 modem=110'),
+                ('wifi modem_6', '', 'modem', '1', 'wifi=100 modem=110'),
+                ('wifi modem modem_6', '', 'modem modem_6', '1', 'wifi=100 modem=110 modem_6=0'),
+                ('wifi modem_4 modem_6 modem', 'modem_4 modem', 'modem', '1', 'wifi=100 modem=110'),
+                ('wifi', 'modem_4', 'modem', '1', 'wifi=100 modem=110'),
+                ('wifi', 'modem_4', 'modem', '0', 'wifi=100'),
+                ('wifi modem', 'modem modem_4', 'modem modem_4', '1', 'wifi=100 modem=110 modem_4=120'),
+            ):
+                with self.subTest(script=script, members=members, config=config, default=default):
+                    result = shell(source, dict(os.environ, MEMBERS=members, CANDIDATES=candidates,
+                                                CONFIG=config, DEFAULT=default))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(result.stdout.strip(), expected)
+
+    def test_dynamic_ipv6_child_applies_parent_metric_to_both_default_routes(self):
+        source = '\n'.join(function(name, script) for name, script in (
+            ('uplink_policy_net', 'lib.sh'), ('base_metric', 'health.sh'),
+            ('_move_defaults', 'health.sh'),
+        )) + r'''
+ucinet_has() { [ "$1" = modem ]; }
+ucinet_get() { [ "$1.$2" != modem.metric ] || echo 110; }
+ip() {
+    case "$*" in
+        '-4 route show default') echo 'default via 192.0.2.1 dev wwan0' ;;
+        '-6 route show default') echo 'default via fe80::1 dev wwan0 metric 1024' ;;
+    esac
+}
+route_add_default() { echo "$1 $2 $3 $4"; RAD_METRIC=$3; }
+net=$(uplink_policy_net modem_6)
+_move_defaults wwan0 "$(base_metric "$net")" "$net"
+'''
+        result = shell(source)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(result.stdout.splitlines(), [
+            '-4 wwan0 110 192.0.2.1', '-6 wwan0 110 fe80::1',
+        ])
+
     def test_extra_uplinks_follow_netifd_route_ownership(self):
         source = function('extra_uplink_nets', 'lib.sh') + r'''
 ip() { echo 'default via 192.0.2.1 dev br-test metric 1000'; }

@@ -2296,6 +2296,33 @@ route_add_default() {
 	return 1
 }
 
+# netifd can put the default on a dynamic DHCP child of a modem.
+# Keep the route ownership check on the child, but apply the parent's
+# UCI policy. A separately configured network ending in _4/_6 is its own.
+uplink_policy_net() {
+	case "$1" in
+		*_4|*_6)
+			if ! ucinet_has "$1" && ucinet_has "${1%_*}"; then
+				printf '%s' "${1%_*}"
+				return
+			fi ;;
+	esac
+	printf '%s' "$1"
+}
+
+# Both the watchdog and the priority editor need one entry per policy.
+uplink_nets() {
+	local zone members="" nets="" n
+	zone=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\\.\\([^.]*\\)\\.name='wan'\$/\\1/p" | head -1)
+	[ -z "$zone" ] || members=$(uci -q get "firewall.$zone.network")
+	for n in $members $(extra_uplink_nets "$members"); do
+		case "$n" in *_4|*_6) n=$(uplink_policy_net "$n") ;; esac
+		case " $nets " in *" $n "*) continue ;; esac
+		nets="${nets:+$nets }$n"
+	done
+	printf '%s\n' "$nets"
+}
+
 extra_uplink_nets() {
 	_eu_wan=" $1 "
 	_eu_dump=$(ubus call network.interface dump 2>/dev/null)
@@ -2317,6 +2344,7 @@ extra_uplink_nets() {
 					"@.interface[@.interface=\"$_eu_if\"].route[@.mask=0].target" 2>/dev/null \
 					| grep -qx '0\.0\.0\.0' || continue
 			fi
+			case "$_eu_if" in *_4|*_6) _eu_if=$(uplink_policy_net "$_eu_if") ;; esac
 			case "$_eu_wan" in *" $_eu_if "*) _eu_owner=""; break ;; esac
 			case "$(ucinet_get "$_eu_if" defaultroute)" in 0|off|false|no) continue ;; esac
 			[ -n "$_eu_owner" ] || _eu_owner="$_eu_if"

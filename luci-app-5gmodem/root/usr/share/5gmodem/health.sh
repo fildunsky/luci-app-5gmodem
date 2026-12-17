@@ -47,9 +47,7 @@ fw_zone_check() {
 wan_nets() {
 	if [ -z "$_WANNETS_DONE" ]; then
 		_WANNETS_DONE=1
-		_z=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name='wan'\$/\1/p" | head -1)
-		[ -n "$_z" ] && _WANNETS=$(uci -q get "firewall.$_z.network")
-		_WANNETS="$_WANNETS $(extra_uplink_nets "$_WANNETS" | tr '\n' ' ')"
+		_WANNETS=$(uplink_nets)
 	fi
 	printf '%s\n' "$_WANNETS"
 }

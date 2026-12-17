@@ -915,7 +915,7 @@ function injectStyle() {
 }
 
 return baseclass.extend({
-	API: 40212,
+	API: 40213,
 	// Resolves to the rendered form node (no wrapper); the caller adds its own collapsible block.
 	storageIsSimOnly: function(port) {
 		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh',

@@ -3,10 +3,7 @@
 _NP_WN=""; _NP_WN_DONE=""
 wan_nets() {
 	[ -n "$_NP_WN_DONE" ] && { printf '%s\n' "$_NP_WN"; return; }
-	z=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name='wan'\$/\1/p" | head -1)
-	_wn=""
-	[ -n "$z" ] && _wn=$(uci -q get "firewall.$z.network")
-	printf '%s %s\n' "$_wn" "$(extra_uplink_nets "$_wn" | tr '\n' ' ')"
+	uplink_nets
 }
 # list reads the uplink set twice; routes do not change there, so scan once
 wan_nets_cache() { _NP_WN=$(wan_nets); _NP_WN_DONE=1; }
