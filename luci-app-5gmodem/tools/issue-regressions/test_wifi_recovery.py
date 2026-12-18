@@ -17,6 +17,7 @@ class WifiRecovery(unittest.TestCase):
             '_heal_cmd', '_heal_start', '_heal_reconnect', 'heal', 'judge',
             'base_metric', 'enforce', '_rt4_args', '_watchdog_round'
         )).replace('/tmp/5gmodem/', '$HDIR/.') + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
+access_round() { :; }
 round() { :; }
 CFG=5gmodem
 H_HEALWIFI=1 H_HEAL=0 H_FO=1 H_OKN=2 PEN=1000 HEAL_MAX=6 HEAL_COOLDOWN=300

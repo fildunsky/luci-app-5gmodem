@@ -7946,3 +7946,12 @@ msgstr "Modem mengutamakan frekuensi LTE ini. Jaringan masih dapat memilih kanal
 
 msgid "AT unavailable"
 msgstr "AT tidak tersedia"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "Utamakan akses internet penuh saat daftar izin aktif"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "Tetap gunakan koneksi terbatas jika tidak ada koneksi tanpa batasan."
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "Akses internet terbatas. Daftar izin mungkin aktif."

@@ -8,7 +8,7 @@ var NBIN = '/usr/share/5gmodem/netpri.sh';
 var PBIN = '/usr/share/5gmodem/stapark.sh';
 
 return baseclass.extend({
-	API: 40215,
+	API: 40216,
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(fs.exec_direct(HBIN, [ 'getconf' ]), '{}'),
@@ -51,6 +51,7 @@ return baseclass.extend({
 		var wTgt  = new ui.DynamicList((c.targets || '77.88.8.8 1.1.1.1').split(/ +/)
 			.filter(function(t) { return t; }), null, { id: 'hw-tgt' });
 		var wFo   = cb(String(c.failover) === '1', 'hw-fo');
+		var wFull = cb(String(c.prefer_full) !== '0', 'hw-prefer-full');
 		var wFb   = new ui.Dropdown(c.failback === 'demote' ? 'demote' : 'restore', {
 			'restore': _('Return its priority'),
 			'demote':  _('Keep it last')
@@ -101,6 +102,8 @@ return baseclass.extend({
 			row(_('Successes before up'), wOk.render())
 		]);
 		var grpFb = E('div', {}, [
+			row(_('Prefer full internet access when allowlists are active'), wFull.render(),
+				_('Keep using the restricted connection if no unrestricted connection is available.')),
 			row(_('When a link recovers'), wFb.render())
 		].concat(wMan ? [ row(_('Use only manually'), wMan.render(),
 			_('A link marked here never receives traffic automatically - to use it, make it first by clicking its card. Handy for a backup like Wi-Fi to your phone.')) ] : []));
@@ -173,6 +176,7 @@ return baseclass.extend({
 			}).filter(function(t) { return t; }).join(' ');
 			return fs.exec(HBIN, [ 'setconf',
 				'enabled=' + (wEn.isChecked() ? '1' : '0'),
+				'prefer_full=' + (wFull.isChecked() ? '1' : '0'),
 				'failover=' + (wFo.isChecked() ? '1' : '0'),
 				'healing=' + (healSel.length ? (wHeal.isChecked() ? '1' : '0') : (String(c.healing) === '1' ? '1' : '0')),
 				'heal_wifi=' + (hasWifi ? (wWifi.isChecked() ? '1' : '0') : (String(c.heal_wifi) === '1' ? '1' : '0')),

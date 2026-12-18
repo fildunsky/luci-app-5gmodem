@@ -20,6 +20,7 @@ H_RTGT=$(conf restricted_targets)
 H_FAILN=$(conf fail_n);  case "$H_FAILN" in ''|*[!0-9]*) H_FAILN=3 ;; esac
 H_OKN=$(conf ok_n);      case "$H_OKN" in ''|*[!0-9]*) H_OKN=5 ;; esac
 H_FO=$(conf failover)
+H_PREFER_FULL=$(conf prefer_full); [ "$H_PREFER_FULL" = 0 ] || H_PREFER_FULL=1
 H_FB=$(conf failback); [ "$H_FB" = "demote" ] || H_FB="restore"
 H_PG=$(conf proxy_guard); [ "$H_PG" = "0" ] || H_PG=1
 H_HEAL=$(conf healing); [ "$H_HEAL" = "0" ] || H_HEAL=1
@@ -313,6 +314,99 @@ round() {
 	done
 }
 
+# Separate from reachability: no result here can mark a link down or start healing.
+_access_http() {
+	local response rc=0
+	response=$(curl -q -4 -s -I --noproxy '*' --interface "if!$1" -m 3 -o /dev/null \
+		-w '%{http_code}:%{time_namelookup}' "$2" 2>/dev/null) || rc=$?
+	case "$rc:${response%%:*}" in
+		0:204) [ "$3" = google ] && { echo ok; return; } ;;
+		0:200) [ "$3" != google ] && { echo ok; return; } ;;
+		0:301|0:302) case "$3" in local|cloud) echo ok; return ;; esac ;;
+		7:*|28:*|52:*|56:*)
+			# A timeout before resolution is ambiguous. Never count DNS,
+			# certificate, interface or unexpected HTTP errors as blocking.
+			[ "$3" = cloud ] && { echo blocked; return; }
+			case "${response#*:}" in ''|0|0.000000) ;; *) echo blocked; return ;; esac ;;
+	esac
+	echo unknown
+}
+
+_access_sample() {
+	local prefix="$HDIR/.check_$1" cloud google github domestic pids
+	# Normally one tiny request suffices. Only fan out on failure.
+	cloud=$(_access_http "$2" https://1.1.1.1/ cloud)
+	if [ "$cloud" = ok ]; then echo full; return; fi
+	_access_http "$2" https://www.google.com/generate_204 google > "$prefix.g" & pids=$!
+	_access_http "$2" https://github.com/robots.txt github > "$prefix.h" & pids="$pids $!"
+	_access_http "$2" https://ya.ru/ local > "$prefix.y" & pids="$pids $!"
+	wait $pids
+	read -r google < "$prefix.g"
+	read -r github < "$prefix.h"
+	read -r domestic < "$prefix.y"
+	rm -f "$prefix.g" "$prefix.h" "$prefix.y"
+	if [ "$google" = ok ] || [ "$github" = ok ]; then
+		echo full
+	elif [ "$cloud:$google:$github:$domestic" = blocked:blocked:blocked:ok ]; then
+		echo limited
+	else
+		echo unknown
+	fi
+}
+
+_access_update() {
+	local file="$HDIR/.access_$1" status=unknown pending=- last=0 device since sample
+	if [ -f "$file" ]; then
+		read -r status pending last device since _ < "$file"
+		if [ "$device" != "$2" ] || [ "$since" != "$3" ]; then
+			status=unknown; pending=-
+		elif [ $(($4 - last)) -lt 60 ]; then
+			return 0
+		fi
+	fi
+	sample=$(_access_sample "$1" "$2")
+	if [ "$sample" = unknown ] || [ "$sample" = "$status" ]; then
+		pending=-
+	elif [ "$sample" = "$pending" ]; then
+		status=$sample; pending=-
+	else
+		pending=$sample
+	fi
+	printf '%s %s %s %s %s %s\n' "$status" "$pending" "$4" "$2" "$3" "$sample" > "$file.tmp" &&
+		mv "$file.tmp" "$file"
+}
+
+access_round() {
+	local names="" name state fails since dev now pids="" file manual selected
+	if [ "$H_FO" = 1 ] && [ "$H_PREFER_FULL" = 1 ] && [ -n "$H_RTGT" ] && command -v curl >/dev/null 2>&1; then
+		manual=$(conf manual); selected=$(conf manual_selected)
+		for name in $(wan_nets); do
+			[ -f "$HDIR/$name" ] || continue
+			read -r state _ _ _ _ < "$HDIR/$name" || continue
+			[ "$state" = up ] || continue
+			uplink_manual_blocked "$name" "$selected" "$manual" && continue
+			names="$names $name"
+		done
+	fi
+	set -- $names
+	[ "$#" -ge 2 ] || names=""
+	for file in "$HDIR"/.access_*; do
+		[ -f "$file" ] || continue
+		case "$names " in *" ${file##*/.access_} "*) ;; *) rm -f "$file" ;; esac
+	done
+	[ -n "$names" ] || return 0
+	now=$(uptime_s)
+	for name in $names; do
+		read -r state fails _ _ since < "$HDIR/$name" || continue
+		[ "$fails" = 0 ] || continue
+		dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
+		[ -n "$dev" ] || continue
+		( exec 9>&-; _access_update "$name" "$dev" "$since" "$now" ) </dev/null >/dev/null 2>&1 &
+		pids="$pids $!"
+	done
+	[ -z "$pids" ] || wait $pids
+}
+
 PEN=1000
 
 base_metric() {
@@ -435,7 +529,9 @@ enforce() {
 	# re-read metrics: netpri set/order may have committed new ones while the
 	# probes ran, and the round's snapshot would move the routes back
 	ucinet_snapshot
-	local selected devices="" name dev
+	local selected devices="" name dev best_full="" limited="" access metric
+	local last_full="" candidate="" chosen="" sample failures
+	[ ! -f "$HDIR/.chosen_full" ] || read -r last_full < "$HDIR/.chosen_full"
 	selected=$(uci -q get "$CFG.health.manual_selected")
 	H_MAN=$(uci -q get "$CFG.health.manual")
 	# Pass the same route policy to Wi-Fi recovery, including manual exclusions
@@ -444,14 +540,28 @@ enforce() {
 	_e_anyup=""; _e_cnt=0; _e_dead=""
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
-		read -r _e_st _ _ _ _ < "$_e_f" || continue
+		read -r _e_st failures _ _ _ < "$_e_f" || continue
 		name=${_e_f##*/}
 		uplink_manual_blocked "$name" "$selected" "$H_MAN" && continue
 		_e_cnt=$((_e_cnt + 1))
 		[ "$_e_st" = up ] && _e_anyup=1
-		[ -n "$H_MAN" ] || continue
-		dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
-		[ -z "$dev" ] || devices="$devices $dev"
+		if [ -n "$H_MAN" ]; then
+			dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
+			[ -z "$dev" ] || devices="$devices $dev"
+		fi
+		[ "$H_FO" = 1 ] && [ "$H_PREFER_FULL" = 1 ] && [ "$_e_st" = up ] || continue
+		[ -f "$HDIR/.access_$name" ] && read -r access _ _ _ _ sample < "$HDIR/.access_$name" || continue
+		case "$access" in
+			limited) limited="$limited $name"; continue ;;
+			full)
+				# Keep an existing preference during inconclusive checks, but
+				# never start a switch on an old successful probe.
+				[ "$name" = "$last_full" ] || [ "$sample:$failures" = full:0 ] || continue ;;
+			*) continue ;;
+		esac
+		[ ! -f "$_e_f.demoted" ] || [ "$name" = "$selected" ] || continue
+		metric=$(base_metric "$name")
+		if [ -z "$best_full" ] || [ "$metric" -lt "$best_full" ]; then best_full=$metric; candidate=$name; fi
 	done
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
@@ -494,9 +604,21 @@ enforce() {
 		if [ "$_e_st" = up ] && { [ -z "$_e_best_up" ] || [ "$_e_target" -lt "$_e_best_up" ]; }; then
 			_e_best_up=$_e_target
 		fi
+		# Temporary routing preference only. Keep the link up, its DNS, the
+		# configured order and the Wi-Fi recovery priorities unchanged.
+		if [ -n "$best_full" ] && [ "$_e_if" != "$selected" ] && [ "$_e_target" -le "$best_full" ]; then
+			case "$limited " in *" $_e_if "*) _e_target=$((best_full + 1)); chosen=$candidate ;; esac
+		fi
 		_ensure_defaults "$_e_dev" "$_e_target" "$_e_if"
 		_move_defaults "$_e_dev" "$_e_target" "$_e_if"
 	done
+	if [ "$chosen" != "$last_full" ]; then
+		if [ -n "$chosen" ]; then
+			printf '%s\n' "$chosen" > "$HDIR/.chosen_full"
+		else
+			rm -f "$HDIR/.chosen_full"
+		fi
+	fi
 	[ -n "$_e_anyup" ] && _dns_demote "$_e_dead"
 	uplink_notify health
 }
@@ -1132,6 +1254,8 @@ _watchdog_round() {
 	standby_active && return 0
 	round
 	standby_active && return 0
+	access_round
+	standby_active && return 0
 	enforce
 	[ "$1" != heal ] || _heal_cmd heal "$_e_best_up" "$_e_selected"
 }
@@ -1192,8 +1316,8 @@ getconf)
 	# and the settings form (which saves everything it shows) used to write that 0 back for good
 	_gc_en=$(conf enabled); [ "$_gc_en" = 1 ] || _gc_en=0
 	_gc_sup=0; [ "$(uci -q get "$CFG.@5gmodem[0].widget_netpri")" = "0" ] && _gc_sup=1
-	printf '{"enabled":%s,"suppressed":%s,"interval":%s,"targets":"%s","fail_n":%s,"ok_n":%s,"failover":%s,"failback":"%s","healing":%s,"heal_wifi":%s,"sta_park":%s,"manual":"%s","proxy_guard":%s,"lock_release":%s,"power_script":"%s","heal":{%s}}\n' \
-		"$_gc_en" "$_gc_sup" "$H_INT" "$H_TGT" "$H_FAILN" "$H_OKN" "${H_FO:-0}" "$H_FB" "${H_HEAL:-0}" "${H_HEALWIFI:-0}" "$H_STAPARK" "$H_MAN" "$H_PG" "$H_LR" "$H_PSCRIPT" "${_gc_heal#,}"
+	printf '{"enabled":%s,"suppressed":%s,"interval":%s,"targets":"%s","fail_n":%s,"ok_n":%s,"failover":%s,"prefer_full":%s,"failback":"%s","healing":%s,"heal_wifi":%s,"sta_park":%s,"manual":"%s","proxy_guard":%s,"lock_release":%s,"power_script":"%s","heal":{%s}}\n' \
+		"$_gc_en" "$_gc_sup" "$H_INT" "$H_TGT" "$H_FAILN" "$H_OKN" "${H_FO:-0}" "$H_PREFER_FULL" "$H_FB" "${H_HEAL:-0}" "${H_HEALWIFI:-0}" "$H_STAPARK" "$H_MAN" "$H_PG" "$H_LR" "$H_PSCRIPT" "${_gc_heal#,}"
 	;;
 setheal)
 	case "$3" in ''|none|ifup|reboot|power) ;; *) echo '{"error":"bad level"}'; exit 1 ;; esac
@@ -1213,7 +1337,7 @@ setconf)
 		_sc_k="${_sc%%=*}"; _sc_v="${_sc#*=}"
 		case "$_sc_k" in
 			# each value is checked: getconf prints them as raw JSON, and targets end up as ping arguments
-			enabled|failover|healing|heal_wifi|sta_park|proxy_guard|lock_release)
+			enabled|failover|prefer_full|healing|heal_wifi|sta_park|proxy_guard|lock_release)
 				case "$_sc_v" in 0|1) uci -q set "$CFG.health.$_sc_k=$_sc_v" ;; *) echo '{"error":"bad value"}'; exit 1 ;; esac ;;
 			interval|fail_n|ok_n|heal_cooldown)
 				case "$_sc_v" in ''|*[!0-9]*) echo '{"error":"bad value"}'; exit 1 ;; esac

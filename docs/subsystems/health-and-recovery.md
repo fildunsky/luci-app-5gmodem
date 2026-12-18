@@ -17,6 +17,32 @@ The kernel switches traffic only when a link loses its route (ifdown, USB drop, 
 - **Proxy check (`probe_proxy`).** If every direct probe failed but the internet works through the local proxy (clash), at least one link is alive and the direct probes are being cut by the firewall (a VPN killswitch). In that case hardware healing is not allowed, even for a single link. The check is expensive (curl), so it runs only when no link has a live verdict. `-k` is deliberate: the probe needs reachability, not a valid certificate on a bare IP.
 - Default targets are `77.88.8.8 1.1.1.1`. 8.8.8.8 is unreachable in some regions, and the Yandex address also stays reachable on operators that use whitelists.
 
+### Prefer full access during allowlist restrictions
+
+With failover enabled, `health.prefer_full` defaults to 1, including on upgrades.
+With curl, restricted-network detection and at least two eligible healthy
+uplinks, `access_round` compares access independently of `probe_dev` at most
+once a minute per link. A normal ping can succeed even on a restricted network.
+
+Each link starts with a direct HTTPS HEAD to 1.1.1.1. If needed, Google
+generate_204, GitHub robots.txt and ya.ru are checked concurrently. Requests
+use IPv4, verified TLS, a three-second timeout and an explicit device binding.
+An expected external response indicates full access. A positive local response
+and three external transport failures indicate possible restrictions. DNS errors,
+certificate errors and unexpected responses alone do not prove blocking.
+
+Two consecutive matching samples confirm a change in either direction.
+Inconclusive samples interrupt confirmation without triggering recovery.
+Only confirmed restricted links get a yellow dot. This is a heuristic, not a
+guarantee that every service is accessible. With just one eligible link the
+extra checks stop and comparison state is cleared.
+
+The restricted default route moves temporarily behind the best eligible
+full-access route. The link stays up and retains its DNS, configured priority
+and recovery policy. Manual-only links require explicit selection.
+When no ordinary candidate remains, the configured order applies again. Setting
+`prefer_full=0` keeps the original routing behavior.
+
 ### curl interface if-prefix
 
 `curl --interface "if!<dev>"` must keep the `if!` prefix. Without it, curl treats the argument as either a device name or an address. If binding to the device fails, curl silently binds to the device's IP, and the packet leaves through **another** route with only our source address. Behind NAT that succeeds, so a dead link got an "up" verdict. In a field case (Aug 2026), a cable WAN got a DHCP address without a gateway and had no default route, but the watchdog still reported it as up. `if!` means device only. The same applies to the curl probe in `mm-inhibit.sh: _restore_stolen`.

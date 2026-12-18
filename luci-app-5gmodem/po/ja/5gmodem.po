@@ -7946,3 +7946,12 @@ msgstr "モデムはこの LTE 周波数を優先します。ネットワーク�
 
 msgid "AT unavailable"
 msgstr "AT は利用できません"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "許可リストが有効なときは制限のないインターネット接続を優先する"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "制限のない回線が利用できない場合は、制限付きの回線を使い続けます。"
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "インターネットへのアクセスが制限されています。許可リストが有効な可能性があります。"

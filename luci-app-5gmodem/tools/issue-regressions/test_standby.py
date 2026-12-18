@@ -47,6 +47,7 @@ _heal_reconnect wwan
             function('_heal_cmd', 'health.sh'),
             function('_watchdog_round', 'health.sh'),
             r'''
+access_round() { :; }
 round() { echo probe; [ "$PAUSE" != 1 ] || : > "$FLAG"; }
 enforce() { echo enforce; }
 heal() { echo heal; }

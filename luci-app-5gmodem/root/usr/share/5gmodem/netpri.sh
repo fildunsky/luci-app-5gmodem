@@ -1085,6 +1085,12 @@ list)
 					continue
 				fi
 				_np_h=",\"health\":\"$_np_hst\",\"hms\":${_np_hms:-0}"
+				if [ "$_np_hst" = up ] && [ "$_HEALTH_FO" = 1 ] &&
+				   [ -f "/tmp/5gmodem/health/.access_$n" ] &&
+				   read -r _np_access _ < "/tmp/5gmodem/health/.access_$n" &&
+				   [ "$_np_access" = limited ]; then
+					_np_h="$_np_h,\"limited\":true"
+				fi
 				if [ -f "/tmp/5gmodem/health/$n.heal" ] \
 				   && read -r _np_hstep _np_hlast _np_hn 2>/dev/null < "/tmp/5gmodem/health/$n.heal"; then
 					_np_hk=modem

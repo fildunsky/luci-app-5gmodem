@@ -1415,8 +1415,9 @@ function buildBar(list, redraw) {
 				}, [
 					o.health ? E('span', {
 						'class': 'netpri-svcdot netpri-health ' +
-							(o.health === 'up' ? 'on' : (o.health === 'down' || o.health === 'gone' ? 'off' : 'unknown')),
-						'title': (o.health === 'up') ? _('Internet is working (%s ms)').format(o.hms)
+							(o.health === 'up' ? (o.limited ? 'limited' : 'on') : (o.health === 'down' || o.health === 'gone' ? 'off' : 'unknown')),
+						'title': (o.health === 'up' && o.limited) ? _('Limited internet access. An allowlist may be active.')
+						       : (o.health === 'up') ? _('Internet is working (%s ms)').format(o.hms)
 						       : (o.health === 'down') ? _('No internet on this link')
 						       : (o.health === 'gone') ? _('Device is gone')
 						       : _('Checking…')
@@ -1550,7 +1551,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40215,
+	API: 40216,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},

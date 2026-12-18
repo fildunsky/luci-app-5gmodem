@@ -7946,3 +7946,12 @@ msgstr "调制解调器优先使用此 LTE 频率。网络仍可选择其他信�
 
 msgid "AT unavailable"
 msgstr "AT 不可用"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "启用白名单时优先使用可完整访问互联网的连接"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "如果没有可用的无限制连接，将继续使用受限连接。"
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "互联网访问受限，可能已启用白名单。"

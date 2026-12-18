@@ -7946,3 +7946,12 @@ msgstr "數據機優先使用此 LTE 頻率。網路仍可選擇其他頻道。"
 
 msgid "AT unavailable"
 msgstr "AT 無法使用"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "啟用允許清單時優先使用可完整存取網際網路的連線"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "若沒有可用的無限制連線，將繼續使用受限連線。"
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "網際網路存取受限，可能已啟用允許清單。"

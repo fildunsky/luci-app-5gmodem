@@ -2342,3 +2342,12 @@ msgstr ""
 
 msgid "AT unavailable"
 msgstr ""
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr ""
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr ""
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr ""

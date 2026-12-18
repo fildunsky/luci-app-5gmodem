@@ -8294,3 +8294,12 @@ msgstr "Модем может несколько раз перезагрузит
 
 msgid "Waiting for registration"
 msgstr "Ожидание регистрации"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "Предпочитать полноценный интернет при действии белых списков"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "Если других рабочих каналов нет, подключение с ограниченным доступом продолжит использоваться."
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "Ограниченный доступ в интернет. Возможно, действуют белые списки."

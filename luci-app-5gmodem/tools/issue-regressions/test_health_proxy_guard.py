@@ -22,6 +22,7 @@ class ProxyGuardTests(unittest.TestCase):
     echo continue
 }
 standby_active() { return 1; }
+access_round() { :; }
 round() { echo round; }
 enforce() { echo routes; }
 fg360_native() { return 1; }

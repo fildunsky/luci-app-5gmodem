@@ -7946,3 +7946,12 @@ msgstr "Modem ưu tiên tần số LTE này. Mạng vẫn có thể chọn kênh
 
 msgid "AT unavailable"
 msgstr "AT không khả dụng"
+
+msgid "Prefer full internet access when allowlists are active"
+msgstr "Ưu tiên truy cập Internet đầy đủ khi áp dụng danh sách cho phép"
+
+msgid "Keep using the restricted connection if no unrestricted connection is available."
+msgstr "Tiếp tục sử dụng kết nối bị hạn chế nếu không có kết nối nào không bị hạn chế."
+
+msgid "Limited internet access. An allowlist may be active."
+msgstr "Truy cập Internet bị hạn chế. Có thể danh sách cho phép đang được áp dụng."

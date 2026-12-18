@@ -382,6 +382,7 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 	margin-left: .4em; flex: 0 0 auto; vertical-align: middle;
 	transition: background .3s, box-shadow .3s; }
 .netpri-svcdot.on  { background: #2ea043; box-shadow: 0 0 5px 1px rgba(46,160,67,.9); }
+.netpri-svcdot.limited { background: #eab308; box-shadow: 0 0 5px 1px rgba(234,179,8,.85); }
 .netpri-svcdot.off { background: #e5484d; box-shadow: 0 0 5px 1px rgba(229,72,77,.85); }
 .netpribar .netpri-btn.netpri-status,
 .netpribar .netpri-btn.netpri-ssclash { align-items: flex-end; text-align: right; }
