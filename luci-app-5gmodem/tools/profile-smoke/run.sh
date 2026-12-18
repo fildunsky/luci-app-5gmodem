@@ -204,6 +204,10 @@ for k in $KIND; do
 			[ -f "$prof" ] || continue
 			name=${prof##*/}
 			want "$name" || continue
+			# Parser helpers run under awk, never as shell modem profiles.
+			case "$name" in
+				*.awk) "$BB" awk -f "$prof" </dev/null || exit 1; continue ;;
+			esac
 			run_profile modem "$prof" "$name"
 		done
 	else
