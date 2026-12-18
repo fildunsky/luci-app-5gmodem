@@ -517,7 +517,8 @@ uci() { :; }
         self.request("status", None, 401, Cookie="")
         self.request("gps", {"action": "off"}, 403, Origin="http://example.invalid")
         self.request("gps", {"action": "off"}, 403, **{"X-CSRF-Token": ""})
-        self.request("network-mode", {"mode": "bridge"}, 404)
+        self.request("network-mode", {}, 400)
+        self.request("network-mode", {"mode": "invalid"}, 400)
         self.assertEqual(self.bus.calls, [])
         self.request("logout", {})
         self.request("status", None, 401)
@@ -720,3 +721,30 @@ uci() { :; }
             self.request("sms/send", message, 400)
             send.assert_called_once()
         self.assertFalse(self.adapter.features.outbox.due())
+
+    def test_network_mode_and_bridge_helpers(self):
+        import net_mode
+        from tempfile import TemporaryDirectory
+        self.login()
+        with patch("openstick_api.Thread") as thread_cls:
+            res = self.request("network-mode", {"mode": "bridge"})
+            self.assertEqual(res, {"ok": True, "mode": "bridge"})
+            thread_cls.assert_called_once()
+            self.request("network-mode", {"mode": "bridge"}, 403, **{"X-CSRF-Token": ""})
+        from pathlib import Path
+        with TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "config.json"
+            dns = Path(tmp) / "dnsmasq.conf"
+            conf.write_text('{"mode":"bridge"}')
+            dns.write_text("dhcp-range=192.0.2.2,192.0.2.2,255.255.255.252,300s\ndhcp-option=option:router,192.0.2.1\n")
+            with patch.object(net_mode, "CONF_PATH", conf), patch.object(net_mode, "DNSMASQ_CONF", dns):
+                self.assertEqual(net_mode.active_bridge_gateway(), "192.0.2.1")
+                self.assertEqual(net_mode.active_bridge_peer(), "192.0.2.2")
+                self.assertEqual(self.site.bridge.allowed_origins(), {"http://192.0.2.1"})
+                self.assertEqual(self.site.bridge.allowed_clients(), {"192.0.2.2"})
+        with patch("openstick_api.band_call") as band_call:
+            self.assertEqual(self.request("bands", {"bands": ["eutran-3", "utran-1"]}), {"ok": True})
+            band_call.assert_called_once_with(self.modem, "setall", ["lte=3", "3g=1"])
+        with patch.object(self.adapter.features, "mm_gps_setup") as gps_setup:
+            self.assertEqual(self.request("gps", {"enabled": True}), {"ok": True, "enabled": True})
+            gps_setup.assert_called_once()

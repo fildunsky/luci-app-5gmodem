@@ -483,10 +483,19 @@ browser session.
 
 The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
 `/api/radio`, `/api/bands`, `/api/gps`, `/api/sms`, `/api/sms/outgoing`,
-`/api/sms/send`, `/api/sms/delete` and `/api/ussd`. Availability depends on
+`/api/sms/send`, `/api/sms/delete`, `/api/ussd` and `/api/network-mode`. Availability depends on
 the selected hardware and ModemManager capabilities. Multiple local MM
 modems prevent automatic selection. The API uses separate cookies and CSRF
 tokens. A Web password change closes both kinds of session.
+
+When `/etc/openstick-bridge/config.json` is present, `--openstick-api` also
+applies the saved IPv4/IPv6 IP Passthrough (`bridge`) or `nat` configuration
+via `desktop/linux/net_mode.py`, exposes `network_mode`, `usb_profile` and
+`usb0_stats` in `/api/status`, and serves `POST /api/network-mode` (`mode`,
+`usb_profile`, `reconnect`). In `bridge` mode, `web.py` accepts the leased
+passthrough client IP on `usb0` and the active bridge gateway `Host`/`Origin`
+while keeping the socket bound to `usb0`. `POST /api/gps` also accepts
+`{"enabled": true|false}` and `POST /api/bands` accepts `{"bands": [...]}`.
 
 On supported LTE devices, `/api/status` includes `qmi.rx_chains` with
 one-based receiver numbers, RSRP and optional RSSI in dBm. The API reports

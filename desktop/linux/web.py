@@ -16,7 +16,7 @@ from secrets import token_urlsafe
 import socket
 from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from luci_host import (CSP as DESKTOP_CSP, Handler, LuCIHost, MENU, REQUEST_ERRORS, VIEW_ROOT, checkout, output,
                        PAGES as LUCI_PAGES, russian_catalog, split_command)
@@ -373,6 +373,17 @@ class Website:
 
 
 class WebHandler(Handler):
+    def path_inside(self):
+        host = self.server.host
+        req_host = self.headers.get("Host")
+        allowed = {urlsplit(host.origin).netloc}
+        if host.bridge is not None:
+            allowed |= {urlsplit(o).netloc for o in host.bridge.allowed_origins()}
+        if req_host not in allowed:
+            return None
+        path = unquote(urlsplit(self.path).path)
+        return path[len(host.prefix):] if path.startswith(host.prefix + "/") else None
+
     def reply(self, status, data=b"", content_type="text/plain;charset=utf-8", asset=False, zipped=False, *, cookie=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -444,7 +455,11 @@ class WebHandler(Handler):
     def do_POST(self):
         host = self.server.host
         path = self.path_inside()
-        if not path or self.headers.get("Origin") != host.origin:
+        origin = self.headers.get("Origin")
+        allowed = {host.origin}
+        if path and path.startswith("/api/") and host.bridge is not None:
+            allowed |= host.bridge.allowed_origins()
+        if not path or origin not in allowed:
             return self.reply(403)
         session = None
         try:
@@ -657,7 +672,9 @@ class WebServer(ThreadingHTTPServer):
         super().server_close()
 
     def verify_request(self, request, client_address):
-        return self.network is None or IPv4Address(client_address[0]) in self.network
+        if self.network is None or IPv4Address(client_address[0]) in self.network:
+            return True
+        return self.host.bridge is not None and client_address[0] in self.host.bridge.allowed_clients()
 
     def process_request(self, request, client_address):
         request.settimeout(12)
@@ -717,6 +734,9 @@ def main():
         desktop = None if args.on_stick else DesktopBackend(panel)
     try:
         site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
+        if args.openstick_api and Path("/etc/openstick-bridge/config.json").is_file():
+            import net_mode
+            net_mode.apply_current(bounce=False)
         with WebServer(site, args.port, interface) as server:
             url = site.origin + "/"
             if tray:
