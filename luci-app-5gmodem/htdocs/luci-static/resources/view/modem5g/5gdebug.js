@@ -267,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40213, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40214, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1412,6 +1412,7 @@ return view.extend({
 
 		var mIfName = uci.get('5gmodem', '@5gmodem[0]', 'network') || 'modem';
 		var mIfExists = !!uci.get('network', mIfName);
+		var nativeTelstra = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'telstra';
 		var nativeMipc = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'mipc';
 
 		var mSec = (function() {
@@ -1438,7 +1439,7 @@ return view.extend({
 
 
 		o = s.taboption('apn', ListDropdown, '_apn_mode', _('APN selection'));
-		o.value('auto', _('Automatic (by operator)'));
+		if (!nativeTelstra) { o.value('auto', _('Automatic (by operator)')); }
 		o.value('manual', _('Manual'));
 		o.default = 'auto';
 		o.rmempty = false;
@@ -1451,6 +1452,7 @@ return view.extend({
 			if (nativeMipc) { uci.set('network', mIfName, 'auto_conf', value === 'manual' ? '0' : '1'); }
 		};
 		o.load = function() {
+			if (nativeTelstra) { return 'manual'; }
 			if (nativeMipc) { return uci.get('network', mIfName, 'auto_conf') === '0' ? 'manual' : 'auto'; }
 			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 			if (!p) { return 'auto'; }
@@ -1460,6 +1462,7 @@ return view.extend({
 		o.remove = function() {};
 
 		var apnIsManual = function() {
+			if (nativeTelstra) { return true; }
 			if (nativeMipc) { return uci.get('network', mIfName, 'auto_conf') === '0'; }
 			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 			if (!p) { return false; }
@@ -1470,10 +1473,10 @@ return view.extend({
 			_('APN for the modem interface. Auto-filled from the detected operator; you can change it. Leave empty for the provider default.'));
 		o.placeholder = 'internet';
 		o.rmempty = true;
-		if (nativeMipc) {
+		if (nativeMipc || nativeTelstra) {
 			o.validate = function(section_id, value) {
 				var v = String(value || '').trim();
-				return (!v || (v.length <= 100 && /^[A-Za-z0-9._-]+$/.test(v) && !/(^|\.)(ims|xcap|mms|sos|emergency)(\.|$)/i.test(v)))
+				return (!v || (v.length <= (nativeTelstra ? 63 : 100) && /^[A-Za-z0-9._-]+$/.test(v) && !/(^|\.)(ims|xcap|mms|sos|emergency)(\.|$)/i.test(v)))
 					|| _('Invalid APN provided');
 			};
 		}
@@ -1496,7 +1499,7 @@ return view.extend({
 			}
 		};
 		o.load = function(section_id) {
-			if (nativeMipc) { return uci.get('network', mIfName, 'apn') || ''; }
+			if (nativeMipc || nativeTelstra) { return uci.get('network', mIfName, 'apn') || ''; }
 			var self = this;
 			window.setTimeout(function() {
 				L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/netpri.sh',
@@ -1676,7 +1679,7 @@ return view.extend({
 		o.load = function() { return uci.get('network', mIfName, 'password') || ''; };
 		}
 
-		if (activeKind === 'fg360' && activePath === 'ccci') {
+		if (!nativeTelstra && activeKind === 'fg360' && activePath === 'ccci') {
 			o = s.taboption('apn', form.DummyValue, '_fg360_sim_pin', _('SIM PIN'));
 			o.renderWidget = function() {
 				var script = '/usr/share/5gmodem/fg360-sim.sh';
@@ -1893,6 +1896,7 @@ return view.extend({
 			var ifn = uci.get('5gmodem', sc, 'network')
 			       || uci.get('5gmodem', '@5gmodem[0]', 'network');
 			if (!ifn) { return; }
+			if (nativeTelstra) { uci.set('network', ifn, 'roaming', v); return; }
 			uci.set('network', ifn, 'allow_roaming', v);
 			return fs.exec('/usr/share/5gmodem/setopt.sh',
 				[ 'roaming', String(p), v ]).catch(function() {});
@@ -1916,7 +1920,7 @@ return view.extend({
 			var sc = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 			var ifn = uci.get('5gmodem', sc, 'network')
 			       || uci.get('5gmodem', '@5gmodem[0]', 'network');
-			return (ifn && uci.get('network', ifn, 'allow_roaming') === '1') ? '1' : '0';
+			return (ifn && uci.get('network', ifn, nativeTelstra ? 'roaming' : 'allow_roaming') === '1') ? '1' : '0';
 		};
 		o.remove = function() {};
 		}
@@ -2036,7 +2040,7 @@ return view.extend({
 		};
 		}
 
-		if (!activeIsHilink) {
+		if (!activeIsHilink && !nativeTelstra) {
 		o = s.taboption('apn', ListDropdown, '_pdptype', _('IP type'),
 			_('IP type for the modem interface. IPv4 is the default: on most networks/modems a dual-stack (IPv4/IPv6) context registers but never gets an address, while IPv4 gets one immediately. Switch to "IPv4 and IPv6" only if you need IPv6 and the modem supports it.'));
 		o.value('ipv4', _('IPv4 only (recommended)'));
@@ -2198,7 +2202,7 @@ return view.extend({
 					if (_hd && out.proto) { _hd.proto.textContent = mutil.protoLabel(out.proto); _hd.proto.style.display = ''; }
 					if (_hd && out.iface) { _hd.ifName = out.iface; setHeadTech(); }
 					if (profilesView) { profilesView.loadProfiles(); }
-				} else if (out.result === 'existing' && out.proto === 'mipc') {
+				} else if (out.result === 'existing' && (out.proto === 'mipc' || out.proto === 'telstra')) {
 					if (_hd) { _hd.proto.textContent = mutil.protoLabel(out.proto); _hd.proto.style.display = ''; }
 					if (profilesView) { profilesView.loadProfiles(); }
 				} else {

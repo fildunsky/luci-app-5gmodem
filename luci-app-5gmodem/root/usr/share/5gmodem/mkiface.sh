@@ -213,7 +213,8 @@ AMP=${MODEM_PATH:-$(uci -q get 5gmodem.@5gmodem[0].active_modem)}
 if [ -n "$AMP" ] && fg360_native "$AMP"; then
 	IF=$(fg360_native_iface "$AMP")
 	[ -n "$IF" ] || { json error mipc ""; exit 1; }
-	json existing mipc "$(fg360_native_netdev "$IF")"
+	_fg_proto=mipc; fg360_telstra && _fg_proto=telstra
+	json existing "$_fg_proto" "$(fg360_native_netdev "$IF")"
 	exit 0
 fi
 

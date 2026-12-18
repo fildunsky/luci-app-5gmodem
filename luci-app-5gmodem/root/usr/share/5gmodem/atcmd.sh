@@ -27,6 +27,7 @@ if [ "$PORT" = ccci ] && fg360_native "$PORT"; then
 	case "$TMO" in ''|*[!0-9]*) TMO=10 ;; esac
 	[ "$TMO" -le 40 ] 2>/dev/null || TMO=40
 	CMD="AT${CMD#??}"
+	if fg360_telstra; then CMD="$canonical"; fi
 	fg360_at "$CMD" normal "$TMO" 5
 	exit $?
 fi

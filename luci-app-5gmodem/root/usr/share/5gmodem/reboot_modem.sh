@@ -351,6 +351,14 @@ if [ "$_rb_am" = ccci ]; then
 			echo '{"success":false,"error":"Mobile data is disabled or the MIPC interface is missing"}'
 			exit 0
 		fi
+		if fg360_telstra; then
+			if [ "$(ubus call telstra-cell reconnect | jsonfilter -e '@.ok')" = true ]; then
+				echo '{"success":true,"mode":"mipc-reconnect"}'
+			else
+				echo '{"success":false,"error":"MIPC reconnect failed"}'
+			fi
+			exit 0
+		fi
 		if /usr/share/fg360-modem/fg360_control.sh reconnect-data 127.0.0.1:17171 "$_rb_native_iface" >/dev/null 2>&1; then
 			echo '{"success":true,"mode":"mipc-reconnect"}'
 		else

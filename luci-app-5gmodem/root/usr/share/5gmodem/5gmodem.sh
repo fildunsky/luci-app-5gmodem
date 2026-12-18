@@ -284,7 +284,7 @@ serve_cache() {
 	case "$_sc_al" in
 		*[\&\|\\]*) _sc_al=$(printf '%s' "$_sc_al" | sed 's/[&|\\]/\\&/g') ;;
 	esac
-	sed -e "s/\"age\":\"[0-9]*\"/\"age\":\"$_a\"/" \
+	sed -e "s/\"age\":[[:space:]]*\"[0-9]*\"/\"age\":\"$_a\"/" \
 		-e "s|^\"alias\":\".*\",$|\"alias\":\"$_sc_al\",|" \
 		"$CACHE" 2>/dev/null || cat "$CACHE"
 }
@@ -404,13 +404,32 @@ if fg360_native "$_POLL_AM"; then
 	fi
 	_fg_iface=$(fg360_native_iface)
 	_fg_netdev=$(fg360_native_netdev "$_fg_iface")
-	if FG360_STATUS_LIBRARY=1 /usr/bin/lua "$RES/fg360-status.lua" "$_fg_iface" "$_fg_netdev" "$(_fg360_csq)" > "$CACHE.p$$" 2>/dev/null \
+	_fg_snapshot() {
+		if fg360_telstra; then
+			local csq ip6 status rat key pct
+			csq=$(_fg360_csq)
+			ip6=$(ubus call network.interface.wan_6 status | jsonfilter -e '@["ipv6-address"][0].address')
+			status=$(ubus -t 35 call telstra-cell status) || return 1
+			# Use the same quality scale as the other modem profiles.
+			rat=LTE; key=lte
+			if [ "$(jsonfilter -s "$status" -e '@.network.act')" = 11 ]; then
+				rat=NR; key=nr
+			fi
+			pct=$(sig_percent "$rat" "$(jsonfilter -s "$status" -e "@.$key.rsrp")" \
+				"$(jsonfilter -s "$status" -e "@.$key.rsrq")" "$(jsonfilter -s "$status" -e "@.$key.sinr")")
+			printf '%s\n' "$status" | ucode "$RES/fg360-telstra.uc" "$_fg_netdev" "$csq" "$ip6" "$pct"
+		else
+			FG360_STATUS_LIBRARY=1 /usr/bin/lua "$RES/fg360-status.lua" "$_fg_iface" "$_fg_netdev" "$(_fg360_csq)"
+		fi
+	}
+	if _fg_snapshot > "$CACHE.p$$" 2>/dev/null \
 	   && [ "$(jsonfilter -i "$CACHE.p$$" -e '@.backend' 2>/dev/null)" = fg360 ]; then
 		mv "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP"
 		_fg_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
 		[ -z "$_fg_iface" ] || [ -z "$_fg_operator" ] || operator_clean "$_fg_operator" > "/tmp/5gmodem/op_$_fg_iface" 2>/dev/null
 		serve_cache 0
 	else
+		rm -f "$CACHE.p$$"
 		printf '{"backend":"fg360","path":"ccci","onbus":"1","modem":"Fibocom FG360","error":"Modem status unavailable"}\n'
 	fi
 	exit 0

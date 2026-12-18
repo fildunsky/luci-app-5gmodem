@@ -204,13 +204,26 @@ mtk_soc_modem() {
 	[ -S /dev/socket/rild-atci ] || { [ ! -d /dev/socket ] && [ -c /dev/ttyC0 ]; }
 }
 
+# The Telstra port owns wan via netifd and serializes MIPC in its wrappers.
+# Do not probe a generic CCCI modem or fall back to a different WAN.
+fg360_telstra() {
+	[ "${1-ccci}" = ccci ] && [ -d /sys/kernel/ccci ] &&
+		[ -r /lib/netifd/proto/telstra.sh ] && [ -x /usr/libexec/rpcd/telstra-cell ] &&
+		[ "$(uci -q get network.wan.proto)" = telstra ]
+}
+
 fg360_native() {
+	fg360_telstra "${1-ccci}" && return 0
 	[ "${1-ccci}" = ccci ] && [ -d /sys/kernel/ccci ] &&
 		[ -x /usr/bin/mipc_wan_cli ] && [ -r /lib/netifd/proto/mipc.sh ] &&
 		grep -Fq 'FG360_STATUS_LIBRARY' /usr/libexec/fg360-mea-webui/fg360_api.lua 2>/dev/null
 }
 
 fg360_at() {
+	if fg360_telstra; then
+		TELSTRA_WAIT="${3:-8}" /usr/sbin/telstra-at "$1"
+		return $?
+	fi
 	local helper=/usr/share/fg360-modem
 	AT_TCP_TIMEOUT="${3:-8}" FG360_MODEM_LOCK_WAIT="${4:-8}" \
 		"$helper/fg360_modem_lock.sh" --priority "${2:-normal}" -- \
@@ -220,7 +233,7 @@ fg360_at() {
 fg360_native_iface() {
 	local iface
 	fg360_native "${1-ccci}" || return 1
-	if [ "$(uci -q get network.wan.proto)" = mipc ]; then
+	if fg360_telstra || [ "$(uci -q get network.wan.proto)" = mipc ]; then
 		echo wan
 		return 0
 	fi
@@ -232,7 +245,11 @@ fg360_native_iface() {
 fg360_native_netdev() {
 	local dev
 	case "$1" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
-	fg360_native && [ "$(uci -q get "network.$1.proto")" = mipc ] || return 1
+	if fg360_telstra; then
+		[ "$1" = wan ] || return 1
+	else
+		fg360_native && [ "$(uci -q get "network.$1.proto")" = mipc ] || return 1
+	fi
 	dev=$(ubus call "network.interface.$1" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
 	case "$dev" in ccmni[0-9]*) ;; *) return 1 ;; esac
 	case "${dev#ccmni}" in *[!0-9]*) return 1 ;; esac

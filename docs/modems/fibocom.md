@@ -24,6 +24,51 @@ The 2cb7:0104 and 2cb7:0a05 profiles pick the network-card protocol from the dri
 
 Support uses the vendor firmware's integrated CCCI modem, existing MIPC interface and FG360 WebUI status API. The firmware provides the MIPC netifd handler, `mipc_wan_cli` and the FG360 Lua status library. The app reads available LTE and 5G metrics, carriers, neighbouring cells and SMS through these services. The Receive chains table shows a level in dBm for each RX chain and the position of the physical antenna switch. RSRQ is available for the serving cell. The Modem card shows the number returned by `AT+CNUM` for a ready SIM. The app verifies the ICCID in the same read and caches the result for that SIM. The modem temperature opens a panel with up to 12 readings.
 
+### Telstra 5G Modem 2 port (OpenWrt 25.12, Linux 6.12)
+
+The [Telstra port](https://github.com/dpusta/telstra-5g-modem-2/tree/main/openwrt612)
+uses its own netifd protocol. Detection requires CCCI, the `telstra.sh` protocol,
+the executable `telstra-cell` rpcd plugin and `network.wan.proto=telstra`.
+The existing mobile interface is adopted even before it has an IP. The port
+owns dialling and recovery. The Ethernet socket is `wanb`, and the dynamic
+`wan_6` follows the mobile interface in Internet priorities. The original
+MIPC and Lua path remains available on vendor firmware.
+
+Start with Lite on this custom kernel. Full declares dependencies on USB
+kernel packages unrelated to the built-in modem. Check package availability
+on the target before installing. The adapter uses LuCI's ucode and fs module.
+
+The Network page reads `ubus call telstra-cell status`. The port reports
+carrier widths but does not identify each LTE secondary carrier. The adapter
+does not guess missing PCI values. AT queries use the port's read-only
+`telstra-at` wrapper and its shared lock. The port does not expose the vendor
+SMS, SIM PIN or GNSS services through this interface.
+
+Network modes use `telstra-cell set_mode` and are checked with `AT+ERAT?`.
+Manual LTE selection needs both the `telstra-bands` wrapper and its binary.
+The offered set comes from `band_mask_all` or the initial live mask, which
+may already be restricted. With automatic band selection active, the list
+is read-only. Disable it in the port's Cellular page before editing LTE.
+The other three mask fields are preserved byte for byte. The full response
+to `AT+EPBSEH?` must match before saving and requesting a reconnect.
+
+For the first hardware test, use wired LAN and keep a second way to get online.
+Check the following locally before editing any settings. The outputs may contain
+addresses and cell data.
+
+```sh
+uci -q get network.wan.proto
+ubus -v list telstra-cell
+ubus call telstra-cell status
+telstra-at 'AT+ERAT?' 'AT+EPBSEH?'
+/usr/share/5gmodem/listmodems.sh --refresh
+/usr/share/5gmodem/bands.sh mgmtjson for=ccci
+```
+
+Compare the two dashboards, test a reconnect, then check one LTE change
+and restore the original selection. Verify the other masks, preferred mode,
+IPv6 child and Ethernet access again after reboot.
+
 ## Protocol `fibocom`
 
 ### Overview

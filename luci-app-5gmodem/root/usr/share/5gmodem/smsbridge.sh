@@ -36,6 +36,7 @@ _active_is_fg360_sms() {
 _fg360_sms_call() {
 	local lock=/usr/share/fg360-modem/fg360_modem_lock.sh
 	local adapter="$RES/fg360-sms.lua"
+	fg360_telstra && return 1
 	[ -x "$lock" ] && [ -r "$adapter" ] && command -v lua >/dev/null 2>&1 || {
 		echo '{"error":"FG360 SMS service is unavailable"}'
 		return 1

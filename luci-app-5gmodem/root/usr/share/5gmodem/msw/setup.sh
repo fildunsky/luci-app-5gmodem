@@ -1,7 +1,8 @@
 setup_fg360_native() {
-	local profile="$CFG.$(secname "$1")" active iface model
+	local profile="$CFG.$(secname "$1")" active iface model proto
 	iface=$(fg360_native_iface "$1")
 	model=$(soc_modem_model "$1")
+	proto=mipc; fg360_telstra && proto=telstra
 	uci -q set "$profile=modem"
 	uci -q set "$profile.path=$1"
 	uci -q set "$profile.model=$model"
@@ -13,7 +14,7 @@ setup_fg360_native() {
 	uci -q delete "$profile.data_at_port"
 	if [ -n "$iface" ]; then
 		uci -q set "$profile.network=$iface"
-		uci -q set "$profile.iface_proto=mipc"
+		uci -q set "$profile.iface_proto=$proto"
 	else
 		uci -q delete "$profile.network"
 		uci -q delete "$profile.iface_proto"
@@ -29,7 +30,7 @@ setup_fg360_native() {
 		uci -q delete "$CFG.@5gmodem[0].device"
 		if [ -n "$iface" ]; then
 			uci -q set "$CFG.@5gmodem[0].network=$iface"
-			uci -q set "$CFG.@5gmodem[0].iface_proto=mipc"
+			uci -q set "$CFG.@5gmodem[0].iface_proto=$proto"
 		else
 			uci -q delete "$CFG.@5gmodem[0].network"
 			uci -q delete "$CFG.@5gmodem[0].iface_proto"

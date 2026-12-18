@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from test_runtime_audit import SHARE, shell
+from test_runtime_audit import SHARE, function, shell
 
 
 class Fg360Registration(unittest.TestCase):
@@ -19,11 +19,12 @@ class Fg360Registration(unittest.TestCase):
         self.write('/lib/netifd/proto/mipc.sh')
         self.api = self.write('/usr/libexec/fg360-mea-webui/fg360_api.lua', 'FG360_STATUS_LIBRARY')
 
-        for name in ('lib.sh', 'listmodems.sh', 'msw/setup.sh', 'msw/iface.sh', 'mkiface.sh'):
+        for name in ('lib.sh', 'atcmd.sh', 'listmodems.sh', 'msw/setup.sh', 'msw/iface.sh', 'mkiface.sh'):
             source = (SHARE / name).read_text()
             source = source.replace('/dev/null', '@DEV_NULL@')
             for path in ('/usr/share/5gmodem', '/usr/libexec/fg360-mea-webui', '/usr/bin/mipc_wan_cli',
-                         '/lib/netifd/proto/mipc.sh', '/tmp/5gmodem', '/sys', '/dev'):
+                         '/lib/netifd/proto/mipc.sh', '/lib/netifd/proto/telstra.sh',
+                         '/usr/libexec/rpcd/telstra-cell', '/usr/sbin/telstra-at', '/tmp/5gmodem', '/sys', '/dev'):
                 source = source.replace(path, str(self.root) + path)
             self.write('/usr/share/5gmodem/' + name, source.replace('@DEV_NULL@', '/dev/null'))
 
@@ -99,3 +100,59 @@ setup_one_modem ccci && ensure_iface ccci m_ccci && iface_for_path ccci
         self.assertEqual(json.loads(result.stdout),
                          dict(result='existing', iface='wan', proto='mipc', device='ccmni3'))
         self.assertFalse((self.root / 'writes').exists())
+
+    def test_telstra_keeps_its_own_wan_and_never_takes_over_ethernet(self):
+        self.api.unlink()
+        self.write('/lib/netifd/proto/telstra.sh')
+        listing = '\nset -- --refresh; . "$RES/listmodems.sh"'
+        self.assertEqual(json.loads(self.run_device(listing, proto='telstra').stdout), [])
+        self.write('/usr/libexec/rpcd/telstra-cell', '/usr/sbin/telstra-at', executable=True)
+        self.assertEqual(json.loads(self.run_device(listing, proto='dhcp').stdout), [])
+        for link in ('up', 'down'):
+            modem, = json.loads(self.run_device(listing, link, 'telstra').stdout)
+            self.assertEqual(modem['backend'], 'fg360')
+            self.assertEqual(modem['net'], ['ccmni3'] if link == 'up' else [])
+        result = self.run_device('\nset -- modem auto; . "$RES/mkiface.sh"', proto='telstra', MODEM_PATH='ccci')
+        self.assertEqual(json.loads(result.stdout),
+                         dict(result='existing', iface='wan', proto='telstra', device='ccmni3'))
+        self.assertFalse((self.root / 'writes').exists())
+        result = self.run_device('''
+. "$RES/lib.sh"
+. "$RES/msw/setup.sh"
+. "$RES/msw/iface.sh"
+setup_one_modem ccci && ensure_iface ccci m_ccci && iface_for_path ccci
+''', proto='telstra')
+        self.assertEqual(result.stdout.strip(), 'wan')
+        commands = (self.root / 'writes').read_text().splitlines()
+        self.assertIn('-q set 5gmodem.m_ccci.iface_proto=telstra', commands)
+        self.assertTrue(all('5gmodem' in c for c in commands), commands)
+
+    def test_telstra_at_uses_only_the_read_only_wrapper(self):
+        self.write('/lib/netifd/proto/telstra.sh')
+        self.write('/usr/libexec/rpcd/telstra-cell', executable=True)
+        self.write('/usr/sbin/telstra-at', '''#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = "AT+CSQ" ] || exit 3
+echo '+CSQ: 21,99'
+''', executable=True)
+        script = '\nset -- ccci "$COMMAND"; . "$RES/atcmd.sh"'
+        result = self.run_device(script, proto='telstra', COMMAND='at+csq')
+        self.assertEqual(result.stdout.strip(), '+CSQ: 21,99')
+        for command in ('AT+CFUN=4', 'AT+CSQ;AT'):
+            self.assertNotEqual(self.run_device(script, proto='telstra', COMMAND=command).returncode, 0)
+
+    def test_telstra_routes_keep_wired_and_mobile_separate(self):
+        source = '\n'.join(function(name, 'netpri.sh') for name in
+                           ('ms_map_build', 'modem_section', 'is_modem', 'iface_type'))
+        result = self.run_device(source + '''
+. "$RES/lib.sh"
+_uci5g_dump() { echo "5gmodem.m_ccci.network='wan'"; }
+uci5g_get() { echo wan; }
+ifup_state() { echo eth0; }
+_is_wifi_cfg() { return 1; }
+ucinet_has() { [ "$1" = wan ] || [ "$1" = wanb ]; }
+ms_map_build
+iface_type wan
+iface_type wanb
+uplink_policy_net wan_6
+''', proto='telstra')
+        self.assertEqual(result.stdout.splitlines(), ['modem', 'wan', 'wan'])
