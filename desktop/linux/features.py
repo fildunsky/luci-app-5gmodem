@@ -446,8 +446,53 @@ def mm_ussd(manager, modem, props, action, data):
             raise ValueError("Введите USSD-запрос или ответ до 182 символов.")
         args = GLib.Variant("(s)", (code,))
 
+    def _at_cancel():
+        if modem.get("primary_port") != "wwan0qmi0" or not Path("/dev/wwan0at0").exists():
+            return
+        try:
+            fd = os.open("/dev/wwan0at0", os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            try:
+                os.write(fd, b"AT+CUSD=2\r")
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+    def _ussd_notif():
+        try:
+            notif, = manager.call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "NetworkNotification")))
+            return str(notif or "").strip()
+        except GLib.Error:
+            return ""
+
     def request():
-        reply = manager.call(path, USSD, method, args, timeout=45000)
+        try:
+            reply = manager.call(path, USSD, method, args, timeout=45000)
+        except GLib.Error as exc:
+            if method == "Cancel":
+                _at_cancel()
+                return {"text": "", "reply": False}
+            if method == "Initiate" and "WrongState" in exc.message:
+                try:
+                    manager.call(path, USSD, "Cancel", None, timeout=8000)
+                except GLib.Error:
+                    _at_cancel()
+                    sleep(0.3)
+                try:
+                    reply = manager.call(path, USSD, method, args, timeout=45000)
+                except GLib.Error as exc2:
+                    if "Aborted" in exc2.message or "terminated by network" in exc2.message:
+                        notif = _ussd_notif()
+                        if notif:
+                            return {"text": notif, "reply": False}
+                    raise
+            elif "Aborted" in exc.message or "terminated by network" in exc.message:
+                notif = _ussd_notif()
+                if notif:
+                    return {"text": notif, "reply": False}
+                raise
+            else:
+                raise
         state, = manager.call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
         return {"text": reply[0] if reply else "", "reply": state == 3}
 

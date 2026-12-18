@@ -310,6 +310,46 @@ class Ussd(Operations):
             self.send()
         self.assertEqual(self.trace, [])
 
+    def test_aborted_single_shot_ussd_reads_network_notification(self):
+        def call(path, interface, method, args=None, **kwargs):
+            if method == "Initiate":
+                raise GLib.Error("Aborted: USSD terminated by network")
+            if method == "Get" and args and args.unpack() == (USSD, "NetworkNotification"):
+                return ("Balance: 100",)
+            return (1,)
+
+        with patch.object(self.manager, "call", side_effect=call):
+            self.assertEqual(self.send(), {"text": "Balance: 100", "reply": False})
+
+    def test_wrong_state_cancels_stale_session_and_retries_once(self):
+        calls = []
+
+        def call(path, interface, method, args=None, **kwargs):
+            calls.append(method)
+            if method == "Initiate" and calls.count("Initiate") == 1:
+                raise GLib.Error("WrongState")
+            if method == "Initiate":
+                return ("Recovered",)
+            if method == "Get":
+                return (1,)
+            return ()
+
+        with patch.object(self.manager, "call", side_effect=call):
+            self.assertEqual(self.send(), {"text": "Recovered", "reply": False})
+        self.assertEqual(calls, ["Initiate", "Cancel", "Initiate", "Get"])
+
+    def test_cancel_error_returns_idle(self):
+        def call(path, interface, method, args=None, **kwargs):
+            if method == "Cancel":
+                raise GLib.Error("Failed")
+            return ()
+
+        with patch.object(self.manager, "call", side_effect=call):
+            self.assertEqual(
+                self.adapter.call_device("ussd.cancel", {}, self.modem),
+                {"text": "", "reply": False},
+            )
+
 
 class Messages(Operations):
     def setUp(self):
