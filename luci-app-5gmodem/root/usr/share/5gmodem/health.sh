@@ -438,6 +438,9 @@ enforce() {
 	local selected devices="" name dev
 	selected=$(uci -q get "$CFG.health.manual_selected")
 	H_MAN=$(uci -q get "$CFG.health.manual")
+	# Pass the same route policy to Wi-Fi recovery, including manual exclusions
+	# and persistent failback penalties. Ignore temporary penalties on dead links.
+	_e_best_up=""; _e_selected="$selected"
 	_e_anyup=""; _e_cnt=0; _e_dead=""
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
@@ -487,6 +490,9 @@ enforce() {
 				[ "$_e_st" = up ] && _dns_restore "$_e_if"
 			fi
 			_e_target=$_e_base
+		fi
+		if [ "$_e_st" = up ] && { [ -z "$_e_best_up" ] || [ "$_e_target" -lt "$_e_best_up" ]; }; then
+			_e_best_up=$_e_target
 		fi
 		_ensure_defaults "$_e_dev" "$_e_target" "$_e_if"
 		_move_defaults "$_e_dev" "$_e_target" "$_e_if"
@@ -566,7 +572,7 @@ _heal_reconnect() {
 
 heal() {
 	[ "$H_HEAL" = "1" ] || [ "$H_HEALWIFI" = "1" ] || return 0
-	local native_iface
+	local native_iface best_up="$1" selected="$2" priority
 	fg360_native && native_iface=$(fg360_native_iface)
 	_h_cnt=0; _h_anyup=""
 	for _h_f in "$HDIR"/*; do
@@ -618,6 +624,19 @@ heal() {
 		read -r _h_st _ _ _ _h_since < "$_h_f" || continue
 		if [ "$H_HEALWIFI" = "1" ] && is_wifi_iface "$_h_if"; then
 			case "$_h_st" in down|gone) ;; *) continue ;; esac
+			uplink_manual_blocked "$_h_if" "$selected" "$H_MAN" && continue
+			if [ -n "$best_up" ]; then
+				priority=$(base_metric "$_h_if")
+				if [ "$H_FO" = 1 ] && [ -f "$_h_f.demoted" ] && [ "$_h_if" != "$selected" ]; then
+					priority=$((priority + PEN))
+				fi
+				# Leave lower/equal priority stations to wpa_supplicant. Clear
+				# old escalation so a later outage starts with a soft reconnect.
+				if [ "$priority" -ge "$best_up" ]; then
+					[ ! -f "$_h_f.heal" ] || rm -f "$_h_f.heal"
+					continue
+				fi
+			fi
 			_h_auto=$(printf '%s' "$_HDUMP" | jsonfilter \
 				-e "@.interface[@.interface=\"$_h_if\"].autostart" 2>/dev/null)
 			[ "$_h_auto" = "false" ] && continue
@@ -651,29 +670,47 @@ heal() {
 			case "$_h_step" in ''|*[!0-9]*) _h_step=0 ;; esac
 			case "$_h_last" in ''|*[!0-9]*) _h_last=0 ;; esac
 			case "$_h_n" in ''|*[!0-9]*) _h_n=0 ;; esac
-			[ "$_h_n" -lt "$HEAL_MAX" ] || continue
 			_h_now=$(uptime_s)
-			[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
-			_h_n=$((_h_n + 1))
+			# As long as any uplink works, retry only this station. Count zero
+			# marks a soft retry, with its own cooldown and no outage budget used.
+			if [ -n "$_h_anyup" ]; then
+				if [ "$_h_n" -gt 0 ]; then
+					# Discard escalation left by an earlier outage or older watchdog.
+					_h_step=1; _h_n=0
+					printf '1 %s 0\n' "$_h_last" > "$HDIR/$_h_if.heal"
+				fi
+				[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
+				_h_attempt="station only"
+			else
+				[ "$_h_n" -lt "$HEAL_MAX" ] || continue
+				if [ "$_h_n" -eq 0 ] && [ "$_h_step" -gt 0 ]; then
+					# The last working path just failed. Start with a soft step now.
+					_h_step=0
+				else
+					[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
+				fi
+				_h_n=$((_h_n + 1))
+				_h_attempt="$_h_n/$HEAL_MAX"
+			fi
 			if [ "$_h_step" -lt 1 ] && [ "$_h_st" = down ]; then
 				_h_next=1
-				_ev "healing $_h_if: reconnecting Wi-Fi ($_h_n/$HEAL_MAX)"
+				_ev "healing $_h_if: reconnecting Wi-Fi ($_h_attempt)"
 				_heal_start _heal_reconnect "$_h_if"
-			elif [ "$_h_step" -lt 2 ]; then
+			elif [ -n "$_h_anyup" ] || [ "$_h_step" -lt 2 ]; then
 				_h_next=2
 				_h_sta=$(printf '%s' "$_HDUMP" | jsonfilter \
 					-e "@.interface[@.interface=\"$_h_if\"].device" 2>/dev/null | head -1)
 				if [ -n "$_h_sta" ]; then
-					_ev "healing $_h_if: reconnecting station $_h_sta ($_h_n/$HEAL_MAX)"
+					_ev "healing $_h_if: reconnecting station $_h_sta ($_h_attempt)"
 					( exec 9>&-
 					  _heal_cmd ubus call "wpa_supplicant.$_h_sta" control '{"command":"REASSOCIATE"}' \
 					    || _heal_cmd iw dev "$_h_sta" disconnect
 					  sleep 6; _heal_cmd iface_up "$_h_if" ) >/dev/null 2>&1 </dev/null &
 				else
-					_ev "healing $_h_if: station unknown, reconnecting the interface ($_h_n/$HEAL_MAX)"
+					_ev "healing $_h_if: station unknown, reconnecting the interface ($_h_attempt)"
 					_heal_start _heal_reconnect "$_h_if"
 				fi
-			elif [ "$_h_step" -lt 3 ] || [ -n "$_h_anyup" ] || [ -n "$_h_multi" ]; then
+			elif [ "$_h_step" -lt 3 ] || [ -n "$_h_multi" ]; then
 				_h_next=3
 				_h_radio=$(wifi_radio_for "$_h_if")
 				if [ -n "$_h_radio" ]; then
@@ -1096,7 +1133,7 @@ _watchdog_round() {
 	round
 	standby_active && return 0
 	enforce
-	[ "$1" != heal ] || _heal_cmd heal
+	[ "$1" != heal ] || _heal_cmd heal "$_e_best_up" "$_e_selected"
 }
 
 case "$1" in

@@ -1394,7 +1394,7 @@ function buildBar(list, redraw) {
 					                          : _('%dm').format(Math.round(o.healfor / 60));
 				}
 				return [
-					E('span', { 'class': 'netpri-sub' }, [ stepName + ' (' + o.healn + '/' + o.healmax + ')' ]),
+					E('span', { 'class': 'netpri-sub' }, [ stepName + (o.healn ? ' (' + o.healn + '/' + o.healmax + ')' : '') ]),
 					E('span', { 'class': 'netpri-name' }, [ o.iface ]),
 					E('span', { 'class': 'netpri-ip' }, [
 						E('span', { 'class': 'netpri-svcdot netpri-health off', 'title': _('No internet on this link') }),
@@ -1550,7 +1550,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40214,
+	API: 40215,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
