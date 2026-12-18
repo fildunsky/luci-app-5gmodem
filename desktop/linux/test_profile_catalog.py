@@ -15,6 +15,7 @@ from connection import NetworkError
 from direct_link import Device, Owner
 from profile_audit import profiles
 from profile_catalog import RES, handler, resolve, shell_functions, stage_profiles, valid
+from profile_runtime import run_profile
 from usb_rules import read_layout
 
 CAT = RES / 'modem'
@@ -68,7 +69,7 @@ fi
 
 class Catalog(unittest.TestCase):
     def test_all_handlers_registered_and_every_reference_exists(self):
-        names = set('''metrics bands variants base_variant gps mm_gsv mm_wwan_nas web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
+        names = set('''metrics bands variants exact_vendor base_variant gps mm_gsv mm_wwan_nas web web_debug web_radio label generic_label xmm_switch fcc carrier_note usbmode_fix repair fibocom mm_at mm_only slots sms_if cnmi ussd esim
             esim_reset prefer probe family recovery_probe band_via band_access band_fallback band_recovery nas_access mode_via
             usb_at usb_mode usb_bands usb_sms driver newid coldplug data adb debug_ports tether web_login web_account
             PROFILE_USB_CONFIG_COUNT PROFILE_USB_BOOT_CONFIG PROFILE_USB_MBIM_CONFIG PROFILE_QMI_AT_CONFIG
@@ -184,6 +185,52 @@ class Catalog(unittest.TestCase):
 
 @unittest.skipUnless(which('busybox'), 'OpenWrt shell required')
 class SharedCases(unittest.TestCase):
+    def test_zte_0016_requires_an_exact_model(self):
+        key = 'usb/19d20016'
+        for model in ('', 'ZTE LTE Modem', 'MF286D', 'MF286R', 'MF286A1', 'Other MF286', 'MF289'):
+            with self.subTest(model=model):
+                self.assertIsNone(handler(key, resolve(key, model, 'MF286A'), True))
+                self.assertIsNone(select(key, model, 'MF286A')[0])
+                self.assertIsNone(select(key, product=model)[0])
+        self.assertIsNone(handler(key, resolve(key, 'MF286D', product='MF286'), True))
+        for port in ('busy', 'denied', 'unlocked'):
+            self.assertEqual(select(key, 'MF286', port=port), (None, []))
+
+    def test_zte_band_masks_and_legacy_board_selection(self):
+        key = 'usb/19d20016'
+        script = '\n'.join(shell_functions(BANDS, ('bandstohex',))) + '''
+RES=$ROOT/modemband
+cat() { echo "$BOARD"; }
+sms_tool() { echo "$*"; }
+. "$RES/$FILE"
+_DEVICE=/dev/ttyUSB7
+getinfo
+getsupportedbands
+setbands "1 3 7"
+setbands default
+'''
+        for model, supported in [('MF286', '1 3 7 8 20 28'), ('MF286A', '1 2 3 5 7 8 20 38'),
+                                 ('MF289F', '1 3 7 8 20 28 32 38')]:
+            with self.subTest(model=model):
+                name = 'ZTE ' + model
+                file, calls = select(key, '+CGMM: "' + name + '"')
+                self.assertEqual(file, '19d20016' + model)
+                self.assertEqual(calls, ['AT+CGMM'])
+                self.assertEqual(select(key, product=name), (file, []))
+                queries = []
+                def query(command):
+                    queries.append(command)
+                    return '+ZNLOCKBAND: 45,0'
+                result = run_profile(key, query, model=name, bands=True)
+                self.assertEqual(queries, ['at+znlockband?'])
+                self.assertEqual(result['supported'], supported)
+                self.assertEqual(result['enabled'].strip(), '1 3 7')
+                mask = sum(1 << (int(b) - 1) for b in supported.split())
+                for profile, board in ((file, 'zte,mf286d'), ('19d21432', 'zte,' + model.lower())):
+                    self.assertEqual(ash(script, FILE=profile, BOARD=board).splitlines(), [
+                        name, supported, '-d /dev/ttyUSB7 at at+znlockband=1,0,45,0',
+                        f'-d /dev/ttyUSB7 at at+znlockband=1,0,{mask:x},0'])
+
     def test_every_regional_sibling_uses_its_own_handler(self):
         for line in (CAT / 'catalog.tsv').read_text().splitlines():
             if 'variants=' not in line or line.startswith('#'):

@@ -25,7 +25,11 @@ function applies(rule,    i,j,n,m,terms,pair,opt,ok) {
     }
     return 1
 }
-function choose(s,    i,n,v,tag,base,score,best,rank,ties,shorts,bases) {
+function choose(s,    i,n,v,tag,base,score,best,rank,ties,shorts,bases,identity) {
+    if ("exact_vendor" in fields) {
+        identity = model != "" ? model : product
+        sub(/^CGMM/, "", identity)
+    }
     n = split(s, v, ",")
     for (i = 1; i <= n; i++) {
         base = v[i]
@@ -37,10 +41,16 @@ function choose(s,    i,n,v,tag,base,score,best,rank,ties,shorts,bases) {
         tag = clean(v[i])
         base = bases[i]
         score = 0
+        # Shared USB IDs can include unrelated devices. Never infer an
+        # exact variant from a suffix, revision or partial model.
+        if ("exact_vendor" in fields) {
+            if (identity != tag && identity != (clean(fields["exact_vendor"]) tag)) continue
+            score = 400
+        }
         # A normalized full name can also be another model's short name
         # (EM12-G and EM12G-MSFT). Keep the literal spelling decisive,
         # but let an ambiguous EM12G descriptor fall through to CGMM/CGMR.
-        if (suffix(model,tag) && (!(tag in shorts) || index(toupper(ENVIRON["CAT_MODEL"]),toupper(v[i])))) score = 400
+        else if (suffix(model,tag) && (!(tag in shorts) || index(toupper(ENVIRON["CAT_MODEL"]),toupper(v[i])))) score = 400
         else if (suffix(product,tag) && (!(tag in shorts) || index(toupper(ENVIRON["CAT_PRODUCT"]),toupper(v[i])))) score = 300
         else if (index(firmware,tag) == 1 && (suffix(model,base) || suffix(product,base))) score = 200
         else if (suffix(model,tag)) score = 100

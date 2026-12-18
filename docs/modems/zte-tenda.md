@@ -10,6 +10,7 @@ ZTE sticks and Mi-Fi devices (MF79 family, MF8xx, Tenda MF6) without AT ports ar
 | 19d2:0558, 19d2:0536 (debug) | Olax MT80 (ZXIC ZX297520), CD-ROM 19d2:0548 | `hilink.sh` `zte_metrics_json`, bands `modemband/19d20581` | `reqproc/proc_get` with `nv_*` fields; AT on the first two vendor ports in debug |
 | 19d2:0581 (debug) | ZTE GW510-U (ZX297520V3, OEM clone of MF79U; hardware `GW510U-MB_B`) | `hilink.sh` `zte_metrics_json` plus AT (`+ZEMSCIQ`, `+ZSINR`, `+ZRSSI`, `+CGACT?`), bands `modemband/19d20581` | `reqproc/proc_get` (login needed for versions and levels); radio data over AT, WAN address over ADB |
 | 19d2:* with the Tenda API (Tenda MF6) | Tenda Mi-Fi | `hilink.sh` `tenda_metrics_json` | `goform/getModules?modules=deviceInfo,connectStatus,batteryInfo,networkConfig` |
+| 19d2:0016 | MF286, MF286A, MF289F | `modemband/19d20016<model>` | LTE band control via `AT+ZNLOCKBAND` on the selected AT port. Requires an exact USB product or `AT+CGMM` model match. |
 | 19d2:1485 | MF286D, MF289F | `modem/usb/19d21485` | `at+zrssi;+zcellinfo?;+zcainfo?`, `ati`, `AT+GMR` |
 | 19d2:1489 | MF286R (ASR) | `modem/usb/19d21489` | `at+zrssi;+zcellinfo?;+zcainfo?`, `AT*MRD_IMEI?`, `AT*ICCID?` |
 | 19d2:1432 | MF286, MF286A, MF287+ | `modem/usb/19d21432` | `at+zrssi;+zcellinfo?;+zcainfo?`; in QMI mode the carriers come from `uqmi --get-lte-cphy-ca-info` (`+ZCAINFO` shows one secondary at most) |

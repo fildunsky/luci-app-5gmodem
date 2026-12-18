@@ -1,0 +1,8 @@
+_DEVICE=""
+_DEFAULT_LTE_BANDS="1 2 3 5 7 8 20 38"
+
+getinfo() {
+	echo "ZTE MF286A"
+}
+
+. "$RES/_zte_common"

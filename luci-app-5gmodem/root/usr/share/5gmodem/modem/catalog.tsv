@@ -122,6 +122,7 @@ usb/15081001	-	metrics=usb/15081001
 usb/15a9002d	-	web=net,yota
 usb/15a9003a	-	web=net,yota
 usb/16907588	-	metrics=usb/16907588
+usb/19d20016	-	variants=MF286,MF286A,MF289F exact_vendor=ZTE
 usb/19d20167	-	metrics=usb/19d20167
 usb/19d20189	-	metrics=usb/19d20189
 usb/19d20536	-	bands=19d20536 web=hybrid,zte web_debug=ready driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1

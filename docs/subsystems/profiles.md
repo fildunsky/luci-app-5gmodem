@@ -47,6 +47,9 @@ the installed copies when the catalog changes.
   remains available through `bands`. Use `base_variant` when the unsuffixed file
   belongs to one specific region, as on RM500U-CNV. Only catalog literals
   select variant files.
+- `exact_vendor=ZTE` restricts variant matching to a full normalized model
+  with an optional vendor prefix. An explicit model takes precedence over
+  the USB product. Firmware and suffix matching are disabled for this row.
 - OpenWrt performs extra AT identification only for unresolved variants after the
   port and owner checks. A failed query leaves those controls unavailable.
   The Linux adapter uses identity data already reported by the owner.

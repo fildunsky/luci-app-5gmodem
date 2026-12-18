@@ -1,20 +1,6 @@
-_DEVICE=""   # порт задаёт bands.sh (uci at_port / detect.sh); в профиле НЕ прибиваем — на мультимодеме это порт другого модема
-_DEFAULT_LTE_BANDS="1 3 7 8 20 28"
-_NAME="ZTE MF286"
-
-case $(cat /tmp/sysinfo/board_name) in
-"zte,mf286a")
-	_DEFAULT_LTE_BANDS="1 2 3 5 7 8 20 38"
-	_NAME="ZTE MF286A"
-	;;
-"zte,mf289f")
-	_DEFAULT_LTE_BANDS="1 3 7 8 20 28 32 38"
-	_NAME="ZTE MF289F"
-	;;
+# Keep the original board-based selection for this USB composition.
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+	zte,mf286a) . "$RES/19d20016MF286A" ;;
+	zte,mf289f) . "$RES/19d20016MF289F" ;;
+	*)          . "$RES/19d20016MF286" ;;
 esac
-
-getinfo() {
-	echo "$_NAME"
-}
-
-. $RES/_zte_common
