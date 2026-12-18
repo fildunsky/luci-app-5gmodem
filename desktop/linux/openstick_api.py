@@ -21,7 +21,7 @@ from telemetry import number, reported_mode
 COOKIE = "openstick_session"
 COOKIE_ATTRS = "; Path=/api/; HttpOnly; SameSite=Strict"
 READ = {"status", "gps", "sms", "sms/outgoing"}
-WRITE = {"radio", "bands", "gps", "sms/send", "sms/delete", "ussd", "at"}
+WRITE = {"radio", "bands", "gps", "sms/send", "sms/delete", "ussd", "at", "sim/refresh"}
 AT_QUERIES = {"AT", "ATI", "AT+CSQ", "AT+COPS?", "AT+CREG?", "AT+CEREG?", "AT+CGMR"}
 
 
@@ -191,6 +191,11 @@ class OpenStickAPI:
             if not (self.pairing and write and endpoint == "native-bands") and endpoint not in (WRITE if write else READ):
                 return 404, {}, None
             self.host.activity = session["last"] = now
+
+        if write and endpoint == "sim/refresh":
+            import openstick_sim
+            ok, result = openstick_sim.refresh_sim()
+            return (200 if ok else 400), result, None
 
         adapter = self.host.desktop.adapter
         with adapter.device_lock:

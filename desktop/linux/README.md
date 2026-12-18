@@ -483,10 +483,15 @@ browser session.
 
 The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
 `/api/radio`, `/api/bands`, `/api/gps`, `/api/sms`, `/api/sms/outgoing`,
-`/api/sms/send`, `/api/sms/delete` and `/api/ussd`. Availability depends on
+`/api/sms/send`, `/api/sms/delete`, `/api/ussd` and `/api/sim/refresh`. Availability depends on
 the selected hardware and ModemManager capabilities. Multiple local MM
 modems prevent automatic selection. The API uses separate cookies and CSRF
-tokens. A Web password change closes both kinds of session.
+tokens. A Web password change closes both kinds of session. On Qualcomm SoC
+sticks exposing `/dev/wwan0qmi0` (whose SIM trays lack a physical card-detect
+pin), `--openstick-api` also runs `openstick_sim.sim_hotplug_loop` to detect
+hot-inserted or swapped cards via UIM power cycling and `EF_ICCID` checks,
+and `POST /api/sim/refresh` triggers the same reinitialization manually even
+when ModemManager currently exposes no SIM or modem.
 
 On supported LTE devices, `/api/status` includes `qmi.rx_chains` with
 one-based receiver numbers, RSRP and optional RSSI in dBm. The API reports

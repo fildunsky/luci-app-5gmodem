@@ -720,3 +720,18 @@ uci() { :; }
             self.request("sms/send", message, 400)
             send.assert_called_once()
         self.assertFalse(self.adapter.features.outbox.due())
+
+    def test_sim_refresh_endpoint_and_qmi_parsers(self):
+        import openstick_sim
+        self.login()
+        self.adapter.snapshots = ([], monotonic())
+        with patch("openstick_sim.refresh_sim", return_value=(True, {"ok": True, "error": ""})) as refresh:
+            self.assertEqual(self.request("sim/refresh", {}), {"ok": True, "error": ""})
+            refresh.assert_called_once()
+        self.request("sim/refresh", {}, 403, **{"X-CSRF-Token": ""})
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._run", return_value=(0, "Card state: 'present'\nApplication state: 'ready'\n", "")):
+            self.assertEqual(openstick_sim.read_uim_card_status(), ("present", "ready"))
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._run", return_value=(0, "SW1: '0x90' SW2: '0x00'\nRead result:\n\t89:00:00:00:00:00:00:00:00:01\n", "")):
+            self.assertEqual(openstick_sim.read_live_sim_iccid(), (True, "89:00:00:00:00:00:00:00:00:01"))
