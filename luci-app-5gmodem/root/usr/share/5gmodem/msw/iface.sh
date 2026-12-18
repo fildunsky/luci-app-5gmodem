@@ -253,6 +253,17 @@ fix_iface_proto() {
 		esac
 	fi
 	[ "$_fp_pr" = "$_fp_want" ] && return
+	# After a composition change, rebuild both the protocol and its owner.
+	# A WDM number alone is not evidence that the interface belongs to this USB path.
+	case "$_fp_drv:$_fp_pr" in
+		cdc_mbim:qmi|cdc_mbim:qmiraw|qmi_wwan*:mbim|qmi_wwan*:mbimp)
+			if [ -n "$(profile_get "$_fp_vp" usb_dial)" ]; then
+				[ "$(uci -q get "network.$_fp_if.modem_path")" = "$_fp_amp" ] || return
+				MKIFACE_AUTOFALLBACK=1 MODEM_PATH="$_fp_amp" \
+					/usr/share/5gmodem/mkiface.sh "$_fp_if" auto >/dev/null 2>&1
+				return
+			fi ;;
+	esac
 	case "$_fp_pr" in
 		mbim|qmi) ;;
 		*) return ;;

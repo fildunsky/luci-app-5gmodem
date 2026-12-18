@@ -267,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40216, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40217, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1295,6 +1295,11 @@ return view.extend({
 			var m = (f.name || '').match(/^([a-z0-9]+)\.js$/);
 			if (m) { protoAvail[m[1]] = true; }
 		});
+		var usbDial = /^usb_dial=(mbim|qmi)$/m.exec(String(res[8] || ''));
+		if (usbDial) {
+			var incompatible = usbDial[1] === 'mbim' ? [ 'qmi', 'qmiraw' ] : [ 'mbim', 'mbimp' ];
+			incompatible.forEach(function(p) { protoAvail[p] = false; });
+		}
 		var wdmDriver = String(res[7] || '').trim();
 		if (wdmDriver !== 'cdc_mbim' && uci.get('5gmodem', '@5gmodem[0]', 'iface_proto') !== 'mbimp') {
 			protoAvail['mbimp'] = false;
@@ -1392,14 +1397,15 @@ return view.extend({
 		[ 'fibocom', 'mbim', 'mbimp', 'qmi', 'qmiraw', 'ncm', 'xmm', 'atc', 'wwan', '3g', 'modemmanager' ].forEach(function(p) {
 			if (protoAvail[p]) { o.value(p, protoLabels[p]); }
 		});
-		if (!protoAvail['mbim'] && !protoAvail['modemmanager']) {
+		if (!usbDial && !protoAvail['mbim'] && !protoAvail['modemmanager']) {
 			o.value('mbim', protoLabels['mbim']);
 			o.value('modemmanager', protoLabels['modemmanager']);
 		}
 		o.default = 'auto';
 		o.rmempty = false;
 		o.onchange = function(ev, section_id, value) {
-			if (!mutil.isMMProto(value)) { return; }
+			// On composition-aware modems mkiface changes ownership after validation.
+			if (usbDial || !mutil.isMMProto(value)) { return; }
 			var f = this.map.lookupOption('_mm_exclude', section_id);
 			var el = f && f[0] && f[0].getUIElement(section_id);
 			if (el && el.getValue() === '1') {
@@ -2198,6 +2204,12 @@ return view.extend({
 				var out = {};
 				try { out = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
 				if (out.result == 'created') {
+					if (usbDial && mopt && mopt[0]) {
+						var ownerFlag = mutil.isMMProto(out.proto) ? '0' : '1';
+						_instLast._mm_exclude = ownerFlag;
+						var ownerEl = mopt[0].getUIElement(sid);
+						if (ownerEl) { ownerEl.setValue(ownerFlag); }
+					}
 					ui.addNotification(null, E('p', [ _('Interface "%s" created (%s), bringing it up…').format(out.iface, mutil.protoLabel(out.proto)) ]), 'info');
 					if (_hd && out.proto) { _hd.proto.textContent = mutil.protoLabel(out.proto); _hd.proto.style.display = ''; }
 					if (_hd && out.iface) { _hd.ifName = out.iface; setHeadTech(); }

@@ -1249,7 +1249,7 @@ uiprofile)
 			[ ! -f "/etc/5gmodem-private/panel/$_ui_sec.rejected" ] || echo web_rejected=1
 		fi
 	fi
-	profile_resolve "usb/${2%:*}${2#*:}" "$_ui_model" | grep -E '^(fibocom|web_debug|web_login)='
+	profile_resolve "usb/${2%:*}${2#*:}" "$_ui_model" | grep -E '^(fibocom|web_debug|web_login|usb_dial)='
 	:
 	;;
 

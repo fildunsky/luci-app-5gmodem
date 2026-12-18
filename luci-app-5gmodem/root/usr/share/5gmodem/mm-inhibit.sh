@@ -37,11 +37,14 @@ _mm_excluded() {
 # mm_recover_missing and _mm_fix_atonly listed all modems again for each modem
 # they looked at (on the 15 s loop, 3 -L and 4 -K for a single modem).
 _mm_map_refresh() {
-	local _mmi _mmd
+	local _mmi _mmd _list
 	_MM_MAP=""
-	for _mmi in $(mmcli -L 2>/dev/null | grep -oE '/Modem/[0-9]+' | grep -oE '[0-9]+$'); do
+	_MM_MAP_OK=""
+	_list=$(mmcli -L 2>/dev/null) || return 1
+	for _mmi in $(printf '%s\n' "$_list" | grep -oE '/Modem/[0-9]+' | grep -oE '[0-9]+$'); do
 		_mmd=$(mmcli -m "$_mmi" -K 2>/dev/null | sed -n 's/^modem\.generic\.device *: *//p')
-		[ -n "$_mmd" ] && _MM_MAP="$_MM_MAP $_mmi|$_mmd"
+		[ -n "$_mmd" ] || { [ "$1" = strict ] && return 1; continue; }
+		_MM_MAP="$_MM_MAP $_mmi|$_mmd"
 	done
 	_MM_MAP_OK=1
 }
@@ -53,6 +56,45 @@ _mm_index_of() {
 		_mmd="${_mme#*|}"
 		[ "${_mmd##*/}" = "$1" ] && { _MM_IDX="${_mme%%|*}"; return 0; }
 	done
+	return 1
+}
+
+_mm_hold() {
+	setsid mmcli --inhibit-device="$1" </dev/null >/dev/null 2>&1 &
+	echo $! > "$2"
+}
+
+# netifd can dial immediately on reload. Release only this modem before
+# changing the interface, without running recovery on unrelated devices.
+_mm_handoff() {
+	local path="$1" pf="$RUN/$1.pid" dev idx pid started=0 n=0
+	case "$path" in ''|*[!0-9.-]*) return 1 ;; esac
+	[ ! -f "$RUN/$path.pause" ] || return 1
+	_mm_map_refresh strict || return 1
+	if ! _mm_index_of "$path"; then
+		# The object can still be hidden while MM is probing its ports.
+		! _mm_probing "$path"
+		return
+	fi
+	idx="$_MM_IDX"
+	dev=$(readlink -f "/sys/bus/usb/devices/$path") || return 1
+	case " $_MM_MAP " in *" $idx|$dev "*) ;; *) return 1 ;; esac
+	pid=$(cat "$pf" 2>/dev/null)
+	if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+		_mm_hold "$dev" "$pf"
+		pid=$(cat "$pf")
+		started=1
+	fi
+	while [ "$n" -lt 10 ]; do
+		sleep 1
+		kill -0 "$pid" 2>/dev/null || break
+		_mm_map_refresh strict && ! _mm_index_of "$path" && ! _mm_probing "$path" && return 0
+		n=$((n + 1))
+	done
+	if [ "$started" = 1 ] && [ "$(cat "$pf" 2>/dev/null)" = "$pid" ]; then
+		kill "$pid" 2>/dev/null
+		rm -f "$pf"
+	fi
 	return 1
 }
 
@@ -95,8 +137,7 @@ inhibit_pass() {
 			kill "$(cat "$pf" 2>/dev/null)" 2>/dev/null
 			rm -f "$pf"
 		fi
-		setsid mmcli --inhibit-device="$DEV" >/dev/null 2>&1 &
-		echo $! > "$pf"
+		_mm_hold "$DEV" "$pf"
 		: > "$RUN/$PATHID.stolen"
 	done
 	for pf in "$RUN"/*.pid; do
@@ -325,6 +366,11 @@ mm_recover_missing() {
 			[ -f "/sys/bus/usb/devices/$_rp/idVendor" ] && \
 				_sw_vp="$(cat "/sys/bus/usb/devices/$_rp/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_rp/idProduct" 2>/dev/null)"
 			_sw_profile=$(profile_resolve "usb/${_sw_vp%:*}${_sw_vp#*:}" "" "" "$_sw_pro" mm) || continue
+			# Keep a preferred MM composition under MM even during slow enumeration.
+			if [ "$(profile_field "$_sw_profile" prefer)" = modemmanager ] &&
+			   [ "$(profile_field "$_sw_profile" usb_dial)" = "$_sw_pro" ] && [ -n "$_sw_pro" ]; then
+				continue
+			fi
 			if [ "$(profile_field "$_sw_profile" mm_only)" = 1 ]; then
 				if [ ! -f "$RUN/$_rb_key.mmonly" ]; then
 					: > "$RUN/$_rb_key.mmonly" 2>/dev/null
@@ -490,6 +536,7 @@ set-exclude)
 		inhibit_pass
 	fi
 	;;
+handoff) _mm_handoff "$2" ;;
 once)  inhibit_pass; mm_recover_missing ;;
 pause)   [ -n "$2" ] && { mkdir -p "$RUN"; : > "$RUN/$2.pause"; pf="$RUN/$2.pid"; [ -f "$pf" ] && { kill "$(cat "$pf" 2>/dev/null)" 2>/dev/null; rm -f "$pf"; }; } ;;
 resume)  [ -n "$2" ] && rm -f "$RUN/$2.pause" ;;

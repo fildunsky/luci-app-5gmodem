@@ -151,9 +151,10 @@ usb/1bc71060	-	metrics=usb/1bc71060 bands=1bc71060
 usb/1bc71061	-	metrics=usb/1bc71061 bands=1bc71061
 usb/1bc71062	-	metrics=usb/1bc71062 bands=1bc71062
 usb/1bc71063	-	metrics=usb/1bc71063 bands=1bc71063
-usb/1bc71070	-	metrics=usb/1bc71070 bands=1bc71070 slots=qmi
+usb/1bc71070	-	metrics=usb/1bc71070 bands=1bc71070 slots=qmi usb_dial=qmi
 usb/1bc71070	proto=qmi	prefer=qmiraw
-usb/1bc71071	-	metrics=usb/1bc71071 bands=1bc71071
+usb/1bc71071	-	metrics=usb/1bc71071 bands=1bc71071 usb_dial=mbim
+usb/1bc71071	proto=mbim	prefer=modemmanager
 usb/1bc71072	-	metrics=usb/1bc71072 bands=1bc71072
 usb/1bc71073	-	metrics=usb/1bc71073 bands=1bc71073
 usb/1bc71074	-	metrics=usb/1bc71074 bands=1bc71074

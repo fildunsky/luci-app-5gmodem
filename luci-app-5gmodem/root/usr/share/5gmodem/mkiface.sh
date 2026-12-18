@@ -471,11 +471,27 @@ if [ -n "$AMP" ] && [ -e "/sys/bus/pci/devices/${AMP##*/}" ]; then
 	fi
 fi
 
+_mki_vp=""
+[ -n "$AMP" ] && [ -f "/sys/bus/usb/devices/$AMP/idVendor" ] && \
+	_mki_vp="$(cat "/sys/bus/usb/devices/$AMP/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$AMP/idProduct" 2>/dev/null)"
+_mki_dial=""
+[ -n "$_mki_vp" ] && _mki_dial=$(profile_get "$_mki_vp" usb_dial)
+if [ -n "$_mki_dial" ]; then
+	# A registry entry can outlive USB re-enumeration. Never use a neighbour's WDM.
+	WANTWDM=""
+	for _w in /sys/bus/usb/devices/"$AMP":*/usbmisc/cdc-wdm*; do
+		[ -e "$_w" ] && [ -c "/dev/${_w##*/}" ] || continue
+		WANTWDM="/dev/${_w##*/}"
+		break
+	done
+	[ -n "$WANTWDM" ] || { json nomodem "$REQ" ""; exit 1; }
+fi
+
 DEV=""; DRV=""
 if [ -n "$WANTWDM" ] && [ -c "$WANTWDM" ]; then
 	DEV="$WANTWDM"
 	DRV=$(basename "$(readlink -f "/sys/class/usbmisc/$(basename "$WANTWDM")/device/driver" 2>/dev/null)")
-else
+elif [ -z "$_mki_dial" ]; then
 	for wdm in /dev/cdc-wdm*; do
 		[ -c "$wdm" ] || continue
 		DEV="$wdm"
@@ -486,10 +502,31 @@ fi
 
 . /usr/share/5gmodem/iscompal.sh
 
+_mk_dial_matches() {
+	case "$_mki_dial:$1" in
+		mbim:qmi|mbim:qmiraw|mbim:qmip|qmi:mbim|qmi:mbimp) return 1 ;;
+	esac
+	return 0
+}
+
+if [ -n "$_mki_dial" ]; then
+	case "$_mki_dial:$DRV" in
+		mbim:cdc_mbim|qmi:qmi_wwan|qmi:qmi_wwan_[qfs]) ;;
+		*) json nomodem "$REQ" ""; exit 1 ;;
+	esac
+	if ! _mk_dial_matches "$REQ"; then
+		json "USB $_mki_vp ($DRV) requires $_mki_dial or ModemManager" "$REQ" "$DEV"
+		exit 1
+	fi
+fi
+
 case "$REQ" in
 	auto|"")
 		_mki_saved=$(uci -q get "5gmodem.$MSEC.iface_proto" 2>/dev/null)
 		[ "$USERARG" = user ] && _mki_saved=""
+		if [ -n "$_mki_dial" ] && ! _mk_dial_matches "$_mki_saved"; then
+			_mki_saved=""
+		fi
 		if [ -n "$_mki_saved" ] && [ "$_mki_saved" != "auto" ] \
 		   && [ -f "/lib/netifd/proto/$_mki_saved.sh" ]; then
 			PROTO="$_mki_saved"
@@ -516,9 +553,6 @@ case "$REQ" in
 				[ -f /lib/netifd/proto/qmiraw.sh ] && PROTO="qmiraw"
 				logger -t 5gmodem "mkiface: PCIe $AMP - QMI over generic MHI: proto=$PROTO" ;;
 		esac
-		_mki_vp=""
-		[ -n "$AMP" ] && [ -f "/sys/bus/usb/devices/$AMP/idVendor" ] && \
-			_mki_vp="$(cat "/sys/bus/usb/devices/$AMP/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$AMP/idProduct" 2>/dev/null)"
 		_mki_cat=""
 		if [ "$PROTO" = "qmi" ]; then
 			case "$_mki_vp" in 05c6:*) _mki_cat=$(_mk_atport) ;; esac
@@ -577,6 +611,16 @@ case "$REQ" in
 	*) PROTO="$REQ" ;;
 esac
 
+if [ -n "$_mki_dial" ] && proto_in direct "$PROTO"; then
+	[ -f "/lib/netifd/proto/$PROTO.sh" ] || { json "missing netifd handler" "$PROTO" "$DEV"; exit 1; }
+	MMEXCLARG=1
+	if pidof ModemManager >/dev/null 2>&1 &&
+	   ! /usr/share/5gmodem/mm-inhibit.sh handoff "$AMP" 7>&- 8>&- 9>&-; then
+		json "ModemManager has not released the control port" "$PROTO" "$DEV"
+		exit 1
+	fi
+fi
+
 _MM_WANT=0
 if [ "$PROTO" = "mbimp" ]; then
 	_mki_wdrv=$(basename "$(readlink -f "/sys/class/usbmisc/$(basename "${DEV:-none}")/device/driver" 2>/dev/null)" 2>/dev/null)
@@ -596,6 +640,8 @@ if [ "$_MM_WANT" = "1" ]; then
 	elif [ "$PROTO" = "modemmanager" ] && ! mmcli -L 2>/dev/null | grep -q "/Modem/"; then
 		mm_restart_safe
 	fi
+elif [ -n "$_mki_dial" ] && proto_in direct "$PROTO"; then
+	: # The target was handed off above. Keep MM running for other devices.
 elif proto_in direct "$PROTO" || uci show network 2>/dev/null | grep -qE "\.proto='($(proto_re direct))'"; then
 	/etc/init.d/modemmanager stop >/dev/null 2>&1
 	/etc/init.d/modemmanager disable >/dev/null 2>&1
@@ -707,6 +753,28 @@ fi
 uci set "network.$IF.metric=${OLDMETRIC:-$(_def_metric)}"
 uci commit network
 
+_mk_set_owner() {
+	if proto_in mm "$PROTO"; then
+		uci -q set "5gmodem.$MSEC.mm_exclude=0"
+	else
+		case "$MMEXCLARG" in
+			0|1) uci -q set "5gmodem.$MSEC.mm_exclude=$MMEXCLARG" ;;
+			*)   uci -q set "5gmodem.$MSEC.mm_exclude=1" ;;
+		esac
+	fi
+	uci -q commit 5gmodem
+	if proto_in mm "$PROTO" && [ -n "$AMP" ]; then
+		_mki_ipf="/var/run/5gmodem-mm-inhibit/$AMP.pid"
+		[ -f "$_mki_ipf" ] && { kill "$(cat "$_mki_ipf" 2>/dev/null)" 2>/dev/null; rm -f "$_mki_ipf"; }
+	fi
+	_mki_owner_set=1
+}
+
+_mki_owner_set=""
+if [ -n "$_mki_dial" ] && [ -n "$MSEC" ] && uci -q get "5gmodem.$MSEC" >/dev/null 2>&1; then
+	_mk_set_owner
+fi
+
 # netifd holds the old section in memory; see docs/subsystems/interfaces.md#netifd-reload-after-recreate
 ubus call network reload >/dev/null 2>&1
 
@@ -779,19 +847,7 @@ if [ -n "$DEV" ] && command -v qmicli >/dev/null 2>&1 && is_compal "$AMP" "$DEV"
 fi
 
 if [ -n "$MSEC" ]; then
-	if proto_in mm "$PROTO"; then
-		uci -q set "5gmodem.$MSEC.mm_exclude=0"
-	else
-		case "$MMEXCLARG" in
-			0|1) uci -q set "5gmodem.$MSEC.mm_exclude=$MMEXCLARG" ;;
-			*)   uci -q set "5gmodem.$MSEC.mm_exclude=1" ;;
-		esac
-	fi
-	uci -q commit 5gmodem
-	if proto_in mm "$PROTO" && [ -n "$AMP" ]; then
-		_mki_ipf="/var/run/5gmodem-mm-inhibit/$AMP.pid"
-		[ -f "$_mki_ipf" ] && { kill "$(cat "$_mki_ipf" 2>/dev/null)" 2>/dev/null; rm -f "$_mki_ipf"; }
-	fi
+	[ -n "$_mki_owner_set" ] || _mk_set_owner
 	/usr/share/5gmodem/mm-inhibit.sh once >/dev/null 2>&1 7>&- 8>&- 9>&- &
 fi
 

@@ -6,7 +6,8 @@ The metric profiles for Telit modules. Telit uses its own `#`-prefixed command s
 
 | USB ID | Module | Profile file |
 |---|---|---|
-| 1bc7:1070 | FN990A28 / FN990Axx | `1bc71070` |
+| 1bc7:1070 | FN990A28 / FN990Axx (QMI) | `1bc71070` |
+| 1bc7:1071 | FN990A28 / FN990Axx (MBIM) | `1bc71071` → `1bc71070` |
 | 1bc7:1040 | LM960A18 / LN940-CP | `1bc71040` |
 | 1bc7:1900 | LN940 (QMI/MBIM) | `1bc71900` |
 | 1bc7:1901 | LN940 | `1bc71901` |
@@ -71,7 +72,20 @@ Only a plausible model token is accepted (`L[MN][0-9]{3,4}...`), not "the first 
 - The serving cell, which set 1 also contains, is skipped and added first from the profile's own fields (`#MONI=0` has no PCI).
 - Parsing happens in shell, not awk, so it can use the dispatcher's `channeltoband`. The first version built JSON in awk and split it on commas, which JSON itself contains.
 
-## FN990A28 (`1bc71070`)
+## FN990A28 (`1bc71070`, `1bc71071`)
+
+### USB data connection
+
+Read the composition with `AT#USBCFG?`. The [FN990 AT reference, p. 117](https://atoma.spb.ru/sites/default/files/documents/telit_fn990_family_at_command_reference_guide_r0.pdf#page=117) lists four persistent settings. Writing this setting resets the modem. Selecting a dialer in 5gmodem leaves it unchanged.
+
+| Setting | USB product | Data function | OpenWrt automatic selection for a new interface |
+|---|---|---|---|
+| 0 | 1072 | RNDIS | Outside the MBIM/QMI profiles |
+| 1 | 1070 | RmNet, `qmi_wwan` | QMI raw IP when installed, otherwise QMI |
+| 2 | 1071 | MBIM, `cdc_mbim` | ModemManager when installed, otherwise MBIM |
+| 3 | 1073 | ECM | Outside the MBIM/QMI profiles |
+
+The two USB interfaces bound to `cdc_mbim` carry control and data for one connection. QMI telemetry over MBIM does not provide a native QMI data port. Keep a working ModemManager connection. To investigate a failed direct dial, compare the USB ID and driver with the selected protocol, then capture the netifd log during the attempt. Redact SIM and subscriber details before sharing logs.
 
 ### Why AT only
 
