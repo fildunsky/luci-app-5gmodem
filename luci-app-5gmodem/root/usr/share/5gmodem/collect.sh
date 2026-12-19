@@ -6,9 +6,7 @@ RES="/usr/share/5gmodem"
 
 ESIM_READONLY=1
 export ESIM_READONLY
-OUT="/tmp/5gmodem/diag.txt"
-LOCK="/tmp/5gmodem/diag.lock"
-STEP="/tmp/5gmodem/diag.step"
+STEP=/dev/null
 
 SESS="/tmp/5gmodem/.diag-sess.$$"
 export SESS
@@ -2186,41 +2184,88 @@ ANON_EOF
 }
 _anon() {
 	_an_f="/tmp/5gmodem/.diag-anon.$$"
-	_anon_rules > "$_an_f" 2>/dev/null
-	sed -E -f "$_an_f"
+	_anon_rules > "$_an_f" 2>/dev/null && [ -s "$_an_f" ] && sed -E -f "$_an_f"
+	_an_rc=$?
 	rm -f "$_an_f"
+	return "$_an_rc"
 }
 _filter() { if [ -n "$ANON" ]; then _proto_names | _anon; else _proto_names; fi; }
 
-ANON=""; [ "$2" = anon ] && ANON=1
-export ANON
+_valid_id() {
+	case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
+	[ "${#1}" = 32 ]
+}
 
-case "$1" in
-start)
-	if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK" 2>/dev/null)" 2>/dev/null; then
-		echo '{"state":"running"}'; exit 0
+# Check and stream the same open file even if another start replaces it.
+_ready() {
+	local header
+	IFS= read -r header || return 1
+	[ "$header" = "5gmodem-report $JOB $MODE" ] || return 1
+	if [ "$1" = download ]; then
+		printf '%s\n' "$header"
+		cat
 	fi
-	rm -f "$OUT"; echo "0/9 start" > "$STEP"
-	( report 2>&1 | tr -d '\000' | _filter > "$OUT"; rm -f "$LOCK" ) >/dev/null 2>&1 </dev/null &
-	echo $! > "$LOCK"
-	echo '{"state":"running"}'
+}
+
+umask 077
+DIR=/tmp/5gmodem/reports
+case "$1" in
+run)
+	ANON=""
+	case "$2" in anon) ANON=1 ;; full|"") ;; *) exit 1 ;; esac
+	export ANON
+	report | _filter
+	exit $?
+	;;
+start)
+	MODE=$2
+	case "$MODE" in anon|full) ;; *) exit 1 ;; esac
+	ANON=""; [ "$MODE" = anon ] && ANON=1
+	export ANON
+	mkdir -p "$DIR" || exit 1
+	exec 9>"$DIR/lock"
+	flock -n 9 || { echo '{"state":"busy"}'; exit 0; }
+	JOB=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+	_valid_id "$JOB" || exit 1
+	STEP="$DIR/$JOB.$MODE.step"
+	rm -f "$DIR"/*.step "$DIR/ready" "$DIR/partial" /tmp/5gmodem/diag.txt || exit 1
+	echo "0/9 start" > "$STEP" || exit 1
+	(
+		# Only the supervising shell holds the lock, not the modem tools.
+		trap 'rm -f "$STEP" "$DIR/partial"' EXIT
+		{
+			printf '5gmodem-report %s %s\n' "$JOB" "$MODE" &&
+			report 2>&1 | tr -d '\000' | _filter
+		} 9>&- > "$DIR/partial" || exit 1
+		[ "$(tail -n 1 "$DIR/partial")" = '===== end of report =====' ] || exit 1
+		mv "$DIR/partial" "$DIR/ready"
+	) >/dev/null 2>&1 </dev/null &
+	exec 9>&-
+	printf '{"state":"running","id":"%s","mode":"%s"}\n' "$JOB" "$MODE"
 	# see docs/subsystems/diagnostics.md#background-collection
 	sleep 1
 	;;
-status)
-	if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK" 2>/dev/null)" 2>/dev/null; then
-		printf '{"state":"running","progress":"%s"}\n' "$(cat "$STEP" 2>/dev/null)"
-	elif [ -s "$OUT" ]; then
-		printf '{"state":"done","size":"%s"}\n' "$(wc -c < "$OUT" | tr -d ' ')"
+status|download)
+	JOB=$2 MODE=$3
+	_valid_id "$JOB" || exit 1
+	case "$MODE" in anon|full) ;; *) exit 1 ;; esac
+	STEP="$DIR/$JOB.$MODE.step"
+	if [ "$1" = download ]; then
+		_ready download 2>/dev/null < "$DIR/ready"
+		exit $?
+	fi
+	# Read progress first so completion between checks cannot look like idle.
+	progress=$(cat "$STEP" 2>/dev/null)
+	if _ready status 2>/dev/null < "$DIR/ready"; then
+		printf '{"state":"done","id":"%s","mode":"%s"}\n' "$JOB" "$MODE"
+	elif [ -n "$progress" ] || [ -f "$STEP" ]; then
+		printf '{"state":"running","id":"%s","mode":"%s","progress":"%s"}\n' "$JOB" "$MODE" "$progress"
 	else
 		echo '{"state":"idle"}'
 	fi
 	;;
-run)
-	report | _filter
-	;;
 *)
-	echo "usage: collect.sh start [anon]|status|run [anon]"
+	echo "usage: collect.sh start anon|full, status|download ID anon|full, run [anon]" >&2
+	exit 1
 	;;
 esac
-exit 0

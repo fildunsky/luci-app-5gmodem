@@ -75,7 +75,6 @@
 				"/tmp/5gmodem/atcmmds.tar.gz": [ "read" ],
 				"/tmp/5gmodem/update.json": [ "read" ],
 				"/tmp/5gmodem/listmodems.cache": [ "read" ],
-				"/tmp/5gmodem/diag.txt": [ "read" ],
 				"/etc/5gmodem/modem/atcmmds.user": [ "read" ],
 				"/etc/5gmodem/modem/atcmmds": [ "list" ],
 				"/etc/5gmodem/modem/atcmmds/*": [ "read" ],

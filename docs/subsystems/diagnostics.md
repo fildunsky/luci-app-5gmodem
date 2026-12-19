@@ -15,10 +15,16 @@ watchdog state files, uci, sysfs) and add as few new port accesses as possible.
 
 ### Background collection
 
-`collect.sh start` returns immediately and runs `report` in a background subshell; the UI polls
-`collect.sh status` (`{"state":"running|done|idle","progress":"N/9 key"}`). `collect.sh run` prints
-the report synchronously (useful over SSH: `/usr/share/5gmodem/collect.sh run > /tmp/diag.txt`,
-which works when LuCI itself is dead). Output goes to `/tmp/5gmodem/diag.txt`.
+LuCI starts a report with `collect.sh start anon` or `collect.sh start full`. The response
+contains a new ID and the selected mode. LuCI polls `collect.sh status ID MODE` and uses
+`collect.sh download ID MODE` only after a matching `done`. The worker publishes the
+finished, filtered report by atomic rename. The first line holds the ID and mode.
+Download checks that line on the same descriptor it streams. LuCI verifies and strips
+the line before saving. A new collection supersedes the last report. A stale request
+must fail without returning another report. There is no direct file download ACL.
+
+For SSH, `collect.sh run` still prints a full report synchronously and `collect.sh run anon`
+applies the masking filter. Neither command writes to the LuCI progress file.
 
 - A full collection takes tens of seconds to minutes (one AT command on a silent port costs ~6 s),
   while rpcd kills a call at 30 s. A synchronous call would show "XHR error" while the work goes on.
@@ -28,8 +34,8 @@ which works when LuCI itself is dead). Output goes to `/tmp/5gmodem/diag.txt`.
 - `sleep 1` before returning from `start`: rpcd sometimes loses the reply of a call that exits
   instantly while it has a freshly spawned background child (the browser gets an XHR error every
   other time). The short sleep makes it reliable.
-- `$LOCK` holds the PID; a second `start` while one runs returns `running` instead of starting a
-  second collection (there is only one AT port).
+- A nonblocking lock serializes background collections on the shared modem port.
+  A concurrent start returns `busy` without disclosing or reusing the active ID.
 - `tr -d '\000'`: `/proc/device-tree/model` and `dmesg` contain NUL bytes that turn the report into a
   "binary file" for grep and viewers.
 - The progress file holds a step number and a Latin key (`5/9 sim`), not a phrase. The frontend

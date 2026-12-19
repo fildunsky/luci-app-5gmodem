@@ -919,31 +919,46 @@ return view.extend({
 			ui.showModal(_('Diagnostic report'), [ msg,
 				E('div', { 'class': 'tg-mbar tg-modem-progress' }, E('div', { 'class': 'tg-mbar-t' }, barFill)) ]);
 
-			var poll = function(tries) {
-				return fs.exec('/usr/share/5gmodem/collect.sh', [ 'status' ]).then(function(res) {
-					var st = {}; try { st = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
+			var mode = anonymous ? 'anon' : 'full';
+			var bin = '/usr/share/5gmodem/collect.sh';
+			var failed = function() { throw new Error(_('Collecting logs failed')); };
+			var state = function(res) {
+				if (!res || res.code !== 0 || !res.stdout) { failed(); }
+				return JSON.parse(res.stdout);
+			};
+			var poll = function(id, tries) {
+				return fs.exec(bin, [ 'status', id, mode ]).then(function(res) {
+					var st = state(res);
+					if (st.id !== id || st.mode !== mode) { failed(); }
 					if (st.state === 'running') {
 						if (tries > 180) { throw new Error(_('Timed out')); }
 						msg.textContent = _('Collecting logs…') + ' ' + collectStepText(st.progress);
 						var pm = String(st.progress || '').match(/^(\d+)\/(\d+)/);
 						if (pm && +pm[2] > 0) { barFill.style.width = Math.max(3, Math.round(100 * pm[1] / pm[2])) + '%'; }
 						return new Promise(function(resolve) {
-							window.setTimeout(function() { resolve(poll(tries + 1)); }, 2000);
+							window.setTimeout(function() { resolve(poll(id, tries + 1)); }, 2000);
 						});
 					}
-					if (st.state !== 'done') { throw new Error(_('Collecting logs failed')); }
-					return fs.read_direct('/tmp/5gmodem/diag.txt', 'blob');
+					if (st.state !== 'done') { failed(); }
+					return fs.exec_direct(bin, [ 'download', id, mode ], 'text').then(function(text) {
+						var header = '5gmodem-report ' + id + ' ' + mode + '\n';
+						if (typeof text !== 'string' || text.indexOf(header) !== 0 || !/\n===== end of report =====\n?$/.test(text)) { failed(); }
+						return new Blob([ text.slice(header.length) ], { type: 'text/plain;charset=utf-8' });
+					});
 				});
 			};
 
 			var download = L.env.desktop
-				? fs.exec_direct('/usr/share/5gmodem/collect.sh', [ 'linux', 'report', anonymous ? 'anon' : 'full' ]).then(function(text) {
-					if (!text) { throw new Error(_('Collecting logs failed')); }
+				? fs.exec_direct(bin, [ 'linux', 'report', mode ]).then(function(text) {
+					if (!text) { failed(); }
 					return new Blob([ text ], { type: 'text/plain;charset=utf-8' });
 				})
-				: fs.exec('/usr/share/5gmodem/collect.sh', anonBox.checked ? [ 'start', 'anon' ] : [ 'start' ]).then(function() {
-				return poll(0);
-			});
+				: fs.exec(bin, [ 'start', mode ]).then(function(res) {
+					var st = state(res);
+					if (st.state === 'busy') { throw new Error(_('The modem port is busy, try again in a minute')); }
+					if (st.state !== 'running' || st.mode !== mode || typeof st.id !== 'string' || !/^[0-9a-f]{32}$/.test(st.id)) { failed(); }
+					return poll(st.id, 0);
+				});
 			return download.then(function(blob) {
 				var d = new Date();
 				var stamp = d.getFullYear()
