@@ -513,7 +513,11 @@ returns 404 and host routes, addresses and firewall rules are never modified.
 Before changing network state, `net_mode.py` validates required tools, the
 selected modem's active connected bearer and interface names, checks `nft` rules,
 and rolls back addresses, default routes, `sysctl` values, `dnsmasq.conf` and
-`nftables` tables if any step fails. In `bridge` mode, `web.py` accepts the
+`nftables` tables if any step fails. If the carrier address changes while
+`bridge` is active, switching to `nat` preserves the live cellular link and
+cleans up stale bridge `dnsmasq` and `nftables` state, while re-applying
+`bridge` updates the saved baseline once the cellular interface holds the new
+address. In `bridge` mode, `web.py` accepts the
 leased passthrough client IP on `usb0` and the active bridge gateway `Host`/`Origin`
 while keeping the socket bound to `usb0`.
 

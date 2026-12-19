@@ -393,8 +393,14 @@ def _resolve_wwan_connection(cfg: dict[str, Any], wwan_iface: str) -> str:
     if rc == 0 and out:
         for line in out.splitlines():
             uuid, _, dev = line.partition(":")
-            if dev.strip() == wwan_iface and uuid.strip():
-                return uuid.strip()
+            uuid, dev = uuid.strip(), dev.strip()
+            if not uuid or not dev:
+                continue
+            if dev == wwan_iface:
+                return uuid
+            rc_ip, ip_if, _ = run(["nmcli", "-g", "GENERAL.IP-IFACE", "device", "show", dev], timeout=3)
+            if rc_ip == 0 and ip_if.strip() == wwan_iface:
+                return uuid
     return ""
 
 
@@ -680,7 +686,11 @@ def _preflight(cfg, target):
 
 def _nat(cfg, snap):
     wwan = snap["wwan_iface"]
-    rules = f"""table inet aistick_guard {{}}
+    rules = f"""table inet aistick_bridge {{}}
+delete table inet aistick_bridge
+table ip aistick_bridge_nat {{}}
+delete table ip aistick_bridge_nat
+table inet aistick_guard {{}}
 delete table inet aistick_guard
 table inet aistick_guard {{
     chain input {{
@@ -690,8 +700,20 @@ table inet aistick_guard {{
 }}
 """
     checked(["nft", "--check", "-f", "-"], stdin_text=rules)
+    stop_bridge_dnsmasq()
     ensure_nm_usb(snap, "shared", cfg["mgmt_ip"])
     apply_nft(rules)
+    DNSMASQ_CONF.unlink(missing_ok=True)
+    DNSMASQ_LEASES.unlink(missing_ok=True)
+
+
+def _restore_base_for_usb(old, wwan, usb, carrier):
+    restore = dict(old)
+    if old.get("usb_iface") != usb:
+        return None
+    if old.get("wwan_iface") != wwan or old.get("carrier") != carrier:
+        restore["links"] = [link for link in old.get("links", []) if link.get("dev") == usb]
+    return restore
 
 
 def _transition(cfg, target, persist):
@@ -706,27 +728,48 @@ def _transition(cfg, target, persist):
         if cfg.get("ipv6_passthrough") and bearer.get("ipv6", {}).get("gateway"):
             keys.extend([f"net.ipv6.conf.{dev}.forwarding", f"net.ipv6.conf.{dev}.proxy_ndp"])
     base = RUN_DIR / "before-bridge.json"
-    old = json.loads(base.read_text()) if base.is_file() else None
+    old_raw = base.read_text() if base.is_file() else None
+    old = json.loads(old_raw) if old_raw is not None else None
     snap = _snapshot_state(wwan, usb, keys)
-    if old and (old["wwan_iface"], old["usb_iface"], old["nm"]["uuid"]) != (wwan, usb, snap["nm"]["uuid"]):
-        raise ValueError("Interface or USB profile changed since bridge activation")
-    if old and old["carrier"] != bearer["ipv4"]["address"]:
-        raise ValueError("Carrier address changed; reconnect in NAT before enabling passthrough")
-    if not old and not any(a.split("/")[0] == bearer["ipv4"]["address"]
-                           for a in addresses(wwan, "-4")):
-        raise ValueError("Bearer address does not match the cellular interface")
+    carrier = bearer["ipv4"]["address"]
+    same_usb = bool(old and old["usb_iface"] == usb and old["nm"]["uuid"] == snap["nm"]["uuid"])
+    changed_carrier = bool(old and (old["wwan_iface"] != wwan or old["carrier"] != carrier))
+    if mode == "bridge":
+        if old and not same_usb:
+            raise ValueError("Interface or USB profile changed since bridge activation")
+        if (not old or changed_carrier) and not any(a.split("/")[0] == carrier for a in addresses(wwan, "-4")):
+            raise ValueError("Bearer address does not match the cellular interface")
     try:
         if mode == "bridge":
-            if not old:
-                snap["carrier"] = bearer["ipv4"]["address"]
+            if not old or changed_carrier:
+                if changed_carrier:
+                    for link in old["links"]:
+                        if link["dev"] == usb:
+                            restore_link(link)
+                saved = dict(snap)
+                saved["carrier"] = carrier
+                if old:
+                    saved["nm"] = old["nm"]
+                    saved["sysctls"] = old["sysctls"]
+                    saved["links"] = (
+                        [link for link in old["links"] if link["dev"] == usb]
+                        + [link for link in snap["links"] if link["dev"] == wwan]
+                    )
                 tmp = base.with_suffix(".tmp")
-                tmp.write_text(json.dumps(snap))
+                tmp.write_text(json.dumps(saved))
                 tmp.replace(base)
             _bridge(cfg, snap, bearer)
         else:
             if old:
-                _restore_state(old)
+                restore = _restore_base_for_usb(old, wwan, usb, carrier) if same_usb else None
+                if restore is not None:
+                    _restore_state(restore)
             _nat(cfg, _snapshot_state(wwan, usb, keys) if old else snap)
+            if not any(a.split("/")[0] == carrier for a in addresses(wwan, "-4")):
+                v4 = bearer["ipv4"]
+                checked(["ip", "-4", "addr", "replace", f"{carrier}/{v4['prefix']}", "dev", wwan])
+                checked(["ip", "-4", "route", "replace", f"{v4['gateway']}/32", "dev", wwan])
+                checked(["ip", "-4", "route", "replace", "default", "via", v4["gateway"], "dev", wwan])
         if persist:
             save_config(cfg)
         if mode == "nat":
@@ -736,8 +779,12 @@ def _transition(cfg, target, persist):
             _restore_state(snap)
         except Exception as rollback:
             raise RuntimeError(f"{exc}. {rollback}") from exc
-        if not old:
+        if old_raw is None:
             base.unlink(missing_ok=True)
+        else:
+            tmp = base.with_suffix(".tmp")
+            tmp.write_text(old_raw)
+            tmp.replace(base)
         raise
     return {"ok": True, "mode": mode}
 
