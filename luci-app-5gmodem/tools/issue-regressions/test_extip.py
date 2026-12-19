@@ -49,6 +49,16 @@ wget() { _fetch_fake "$@"; }
         self.assertEqual((res.returncode, res.stderr), (0, ''))
         return json.loads(res.stdout)
 
+    def test_missing_iface_never_borrows_default_cache(self):
+        self.stub += 'ifstatus() { return 1; }\njsonfilter() { return 1; }\n'
+        default = self.run_ip('now')
+        self.assertEqual(default['ip'], self.env['FAKE4'])
+        calls = (self.root / 'calls').read_text()
+        for op in ('get', 'now'):
+            self.assertEqual(self.run_ip(op, 'missing_usb'), {'enabled': 1})
+        self.assertEqual((self.root / 'calls').read_text(), calls)
+        self.assertEqual(self.run_ip('get')['ip'], default['ip'])
+
     def test_defaults_and_speedtest(self):
         for wget in (False, True):
             with self.subTest(wget=wget):

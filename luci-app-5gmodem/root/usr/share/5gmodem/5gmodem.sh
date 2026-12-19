@@ -374,6 +374,49 @@ if [ "$1" = "hist" ]; then
 	exit 0
 fi
 
+_resolve_missing_path() {
+	_sh_mark=/tmp/5gmodem/selfresolve
+	_sh_now=$(cut -d. -f1 /proc/uptime)
+	_sh_last=$(cat "$_sh_mark" 2>/dev/null); case "$_sh_last" in ''|*[!0-9]*) _sh_last=0 ;; esac
+	if [ -n "$_POLL_AM" ] && [ "$((_sh_now - _sh_last))" -ge 60 ]; then
+		local paths
+		paths=$("$RES/listmodems.sh" | jsonfilter -e '@[*].path' 2>/dev/null)
+		printf '%s' "$_sh_now" > "$_sh_mark" 2>/dev/null
+		[ -n "$paths" ] && ! printf '%s\n' "$paths" | grep -qxF "$_POLL_AM" || return 0
+		logger -t 5gmodem "active modem \"$_POLL_AM\" is missing from the list - re-evaluating (resolve)"
+		( unset _AT_LOCK_HELD; exec 7>&- 8>&- 9>&-; "$RES/modemswitch.sh" resolve >/dev/null 2>&1 & ) </dev/null
+	fi
+}
+
+_missing_usb_modem() {
+	local node="/sys/bus/usb/devices/$1" file cls seen=""
+	[ -d /sys/bus/usb/devices ] || return 1
+	[ -e "$node" ] || return 0
+	# A storage device, hub or HID can reuse a registered modem port.
+	# Keep composite devices and devices still enumerating eligible.
+	for file in "$node":*/bInterfaceClass; do
+		[ -r "$file" ] || return 1
+		read -r cls < "$file" || return 1
+		case "$cls" in 03|08|09) seen=1 ;; *) return 1 ;; esac
+	done
+	[ -n "$seen" ]
+}
+
+# Saved USB profiles can outlive the hardware, including across boots.
+# Check before serving a cached snapshot or polling a configured MM interface.
+case "$_POLL_AM" in
+	*[!0-9.-]*) ;;
+	[0-9]*-[0-9]*)
+		if _missing_usb_modem "$_POLL_AM"; then
+			if [ "$1" != peek ] && [ "$_POLL_AM" = "$_ACT_AM" ]; then
+				_resolve_missing_path
+			fi
+			printf '{"error":"Device not found","onbus":"0","path":"%s"}\n' "$_POLL_AM"
+			exit 0
+		fi
+		;;
+esac
+
 if [ "$1" = "peek" ]; then
 	if [ -n "$_openstick_net" ]; then
 		_peer_node=/sys/bus/usb/devices/$_POLL_AM
@@ -842,15 +885,7 @@ if [ -z "$DEVICE$_LT4220_QMI$_LT4220_MM_QMI" ]; then
 	if [ -z "$_LT4220_MBIM" ] && [ "$(uci -q get "network.$_amp0_if.proto" 2>/dev/null)" != modemmanager ] \
 	   && ! { [ "$_hl_noat" = "1" ] && [ "$(_active_onbus)" = 1 ]; } \
 	   && ! mm_owns_path "$_POLL_AM"; then
-		_sh_mark=/tmp/5gmodem/selfresolve
-		_sh_now=$(cut -d. -f1 /proc/uptime)
-		_sh_last=$(cat "$_sh_mark" 2>/dev/null); case "$_sh_last" in ''|*[!0-9]*) _sh_last=0 ;; esac
-		if [ -n "$_POLL_AM" ] && [ "$((_sh_now - _sh_last))" -ge 60 ] \
-		   && ! "$RES/listmodems.sh" | jsonfilter -e '@[*].path' 2>/dev/null | grep -qxF "$_POLL_AM"; then
-			printf '%s' "$_sh_now" > "$_sh_mark" 2>/dev/null
-			logger -t 5gmodem "active modem \"$_POLL_AM\" is missing from the list - re-evaluating (resolve)"
-			( unset _AT_LOCK_HELD; exec 7>&- 8>&- 9>&-; "$RES/modemswitch.sh" resolve >/dev/null 2>&1 & ) </dev/null
-		fi
+		_resolve_missing_path
 		_age=$(_snapshot_age)
 		[ -n "$_age" ] && [ "$_age" -lt 30 ] && { serve_cache "$_age"; exit 0; }
 		if [ "$(_active_onbus)" = 1 ] && [ -n "$_POLL_AM" ] \

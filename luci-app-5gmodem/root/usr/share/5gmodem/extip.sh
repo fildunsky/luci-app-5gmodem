@@ -39,6 +39,8 @@ _rkey() {
 
 _setscope() {
 	DEV=$(_devof "$1")
+	# Only an unscoped request may fall back to the default route.
+	[ -z "$1" ] || [ -n "$DEV" ] || return 1
 	[ -n "$DEV" ] && [ "$DEV" = "$(_defdev)" ] && DEV=""
 	if [ -n "$DEV" ]; then
 		_sfx=$(printf '%s' "$DEV" | tr -c 'A-Za-z0-9_.-' '_')
@@ -144,7 +146,7 @@ get)
 		echo '{"enabled":0}'
 		exit 0
 	fi
-	_setscope "$2"
+	_setscope "$2" || { echo '{"enabled":1}'; exit 0; }
 	TTL=$(_u extip_ttl); case "$TTL" in ''|*[!0-9]*) TTL="$TTL_DEFAULT" ;; esac
 	[ "$TTL" -ge 30 ] 2>/dev/null || TTL="$TTL_DEFAULT"
 	OLD=$(cat "$CACHE" 2>/dev/null)
@@ -162,7 +164,7 @@ get)
 	;;
 now)
 	_enabled || { echo '{"enabled":0}'; exit 0; }
-	_setscope "$2"
+	_setscope "$2" || { echo '{"enabled":1}'; exit 0; }
 	_refresh
 	cat "$CACHE" 2>/dev/null || echo '{"enabled":1}'
 	echo
