@@ -133,7 +133,7 @@ class Session(LuCIHost):
 class Website:
     static = LuCIHost.static
 
-    def __init__(self, source, address, panel=None, desktop=None, *, openstick_api=False):
+    def __init__(self, source, address, panel=None, desktop=None, *, openstick_api=False, openstick_netmode=False):
         self.activity = monotonic()
         self.source = source
         self.address = address
@@ -160,7 +160,7 @@ class Website:
             if not desktop or panel:
                 raise ValueError("The OpenStick API needs the local Linux modem provider")
             from openstick_api import OpenStickAPI
-            self.bridge = OpenStickAPI(self)
+            self.bridge = OpenStickAPI(self, netmode=openstick_netmode)
 
     def export(self, *, discover=False, scheduled=True):
         cfg = self.telemetry.config
@@ -699,6 +699,8 @@ def main():
     parser.add_argument("--port", type=int, default=8088)
     parser.add_argument("--openstick-api", action="store_true",
                         help="Serve the OpenWrt OpenStick client from one local ModemManager modem")
+    parser.add_argument("--openstick-netmode", action="store_true",
+                        help="Allow IP passthrough, NAT and USB profile changes via /api/network-mode")
     parser.add_argument("--luci-source")
     parser.add_argument("--open", action="store_true", help="Launch the local browser")
     if os.name == "nt":
@@ -709,6 +711,8 @@ def main():
         import windows_tray
         if windows_tray.existing():
             return
+    if args.openstick_netmode and not args.openstick_api:
+        parser.error("--openstick-netmode requires --openstick-api")
     if args.openstick_api and (args.on_stick or args.openstick):
         parser.error("--openstick-api needs a local modem, not an OpenStick panel")
     address, interface, panel = "127.0.0.1", None, None
@@ -733,8 +737,8 @@ def main():
     else:
         desktop = None if args.on_stick else DesktopBackend(panel)
     try:
-        site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
-        if args.openstick_api and Path("/etc/openstick-bridge/config.json").is_file():
+        site = Website(source, address, panel, desktop, openstick_api=args.openstick_api, openstick_netmode=args.openstick_netmode)
+        if args.openstick_netmode and Path("/etc/openstick-bridge/config.json").is_file():
             import net_mode
             net_mode.apply_current(bounce=False)
         with WebServer(site, args.port, interface) as server:

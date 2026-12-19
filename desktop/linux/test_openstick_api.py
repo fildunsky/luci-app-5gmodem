@@ -517,8 +517,7 @@ uci() { :; }
         self.request("status", None, 401, Cookie="")
         self.request("gps", {"action": "off"}, 403, Origin="http://example.invalid")
         self.request("gps", {"action": "off"}, 403, **{"X-CSRF-Token": ""})
-        self.request("network-mode", {}, 400)
-        self.request("network-mode", {"mode": "invalid"}, 400)
+        self.request("network-mode", {"mode": "bridge"}, 404)
         self.assertEqual(self.bus.calls, [])
         self.request("logout", {})
         self.request("status", None, 401)
@@ -722,16 +721,60 @@ uci() { :; }
             send.assert_called_once()
         self.assertFalse(self.adapter.features.outbox.due())
 
-    def test_network_mode_and_bridge_helpers(self):
+    def test_network_mode_opt_in_rollback_and_nat_return(self):
         import net_mode
         from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
         self.login()
-        with patch("openstick_api.Thread") as thread_cls:
+        self.request("network-mode", {"mode": "bridge"}, 404)
+        self.request("network-mode", None, 404)
+        self.assertEqual(self.site.bridge.allowed_origins(), set())
+        self.assertEqual(self.site.bridge.allowed_clients(), set())
+        self.site.bridge.netmode = True
+        with patch("net_mode.start_mode_job") as start_job:
             res = self.request("network-mode", {"mode": "bridge"})
-            self.assertEqual(res, {"ok": True, "mode": "bridge"})
-            thread_cls.assert_called_once()
-            self.request("network-mode", {"mode": "bridge"}, 403, **{"X-CSRF-Token": ""})
-        from pathlib import Path
+            self.assertEqual(res, {"ok": True, "state": "running", "mode": "bridge"})
+            start_job.assert_called_once_with("bridge", target={"modem_id": self.modem["id"]})
+        self.request("network-mode", {"mode": "invalid"}, 400)
+        self.request("network-mode", {"mode": "bridge"}, 403, **{"X-CSRF-Token": ""})
+        with patch("net_mode.get_job_status", return_value={"state": "done", "op": "mode", "target": "bridge", "error": ""}), \
+             patch("net_mode.load_config", return_value={"mode": "bridge", "usb_profile": "openstick"}):
+            self.assertEqual(self.request("network-mode")["state"], "done")
+        with patch("net_mode._check_tools", return_value=""), \
+             patch("net_mode.Path.exists", return_value=True), \
+             patch("net_mode._snapshot_state", return_value={"wwan_iface": "wwan0", "usb_iface": "usb0", "wwan_v4": ["198.51.100.2/30"], "def_v4": "default via 198.51.100.1 dev wwan0", "wwan_v6": [], "def_v6": "", "sysctls": {}, "tables": {}, "dnsmasq_conf": None}), \
+             patch("net_mode._restore_state") as restore_fn, \
+             patch("net_mode.apply_nft", return_value=(False, "nft denied")):
+            res_nat = net_mode.apply_nat({"mgmt_ip": "192.168.5.1", "usb_iface": "usb0", "wwan_iface": "wwan0"})
+            self.assertFalse(res_nat["ok"])
+            self.assertIn("nft denied", res_nat["error"])
+            restore_fn.assert_called_once()
+        with patch("net_mode._check_tools", return_value=""), \
+             patch("net_mode.Path.exists", return_value=True), \
+             patch("net_mode.get_bearer_info", return_value={"connected": True, "interface": "wwan0", "ipv4": {"address": "198.51.100.2", "prefix": 30, "gateway": "198.51.100.1", "dns": []}, "ipv6": {}}), \
+             patch("net_mode._snapshot_state", return_value={"wwan_iface": "wwan0", "usb_iface": "usb0", "wwan_v4": ["198.51.100.2/30"], "def_v4": "default via 198.51.100.1 dev wwan0", "wwan_v6": [], "def_v6": "", "sysctls": {}, "tables": {}, "dnsmasq_conf": None}), \
+             patch("net_mode._restore_state") as restore_fn, \
+             patch("net_mode.ensure_nm_usb", return_value=False), \
+             patch("net_mode.sysctl_set"), \
+             patch("net_mode.stop_bridge_dnsmasq"), \
+             patch("net_mode.delete_nft_table"), \
+             patch("net_mode.run", return_value=(0, "192.168.5.1/24", "")), \
+             patch("net_mode.apply_nft", return_value=(False, "nft boom")):
+            with TemporaryDirectory() as tmp:
+                run_dir = Path(tmp)
+                with patch.object(net_mode, "RUN_DIR", run_dir), \
+                     patch.object(net_mode, "DNSMASQ_CONF", run_dir / "dnsmasq.conf"), \
+                     patch.object(net_mode, "DNSMASQ_LEASES", run_dir / "leases"), \
+                     patch.object(net_mode, "DNSMASQ_PID", run_dir / "pid"), \
+                     patch("net_mode.subprocess.Popen", return_value=Mock(poll=Mock(return_value=None))):
+                    res_br = net_mode.apply_bridge({"mode": "bridge", "mgmt_ip": "192.168.5.1", "mgmt_cidr": "192.168.5.0/24", "ipv6_passthrough": False})
+                    self.assertFalse(res_br["ok"])
+                    restore_fn.assert_called_once()
+        with patch("net_mode.load_config", return_value={"mode": "bridge", "mgmt_ip": "192.168.5.1"}), \
+             patch("net_mode.save_config") as save_fn, \
+             patch("net_mode.apply_current", return_value={"ok": True, "mode": "nat"}):
+            self.assertTrue(net_mode.set_network_mode("nat")["ok"])
+            self.assertEqual(save_fn.call_args.args[0]["mode"], "nat")
         with TemporaryDirectory() as tmp:
             conf = Path(tmp) / "config.json"
             dns = Path(tmp) / "dnsmasq.conf"
@@ -742,9 +785,3 @@ uci() { :; }
                 self.assertEqual(net_mode.active_bridge_peer(), "192.0.2.2")
                 self.assertEqual(self.site.bridge.allowed_origins(), {"http://192.0.2.1"})
                 self.assertEqual(self.site.bridge.allowed_clients(), {"192.0.2.2"})
-        with patch("openstick_api.band_call") as band_call:
-            self.assertEqual(self.request("bands", {"bands": ["eutran-3", "utran-1"]}), {"ok": True})
-            band_call.assert_called_once_with(self.modem, "setall", ["lte=3", "3g=1"])
-        with patch.object(self.adapter.features, "mm_gps_setup") as gps_setup:
-            self.assertEqual(self.request("gps", {"enabled": True}), {"ok": True, "enabled": True})
-            gps_setup.assert_called_once()

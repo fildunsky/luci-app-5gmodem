@@ -12,8 +12,56 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
+
+_JOB_LOCK = threading.Lock()
+_JOB_STATE: dict[str, Any] = {"state": "idle", "op": "", "target": "", "error": ""}
+
+
+def get_job_status() -> dict[str, Any]:
+    with _JOB_LOCK:
+        return dict(_JOB_STATE)
+
+
+def _set_job(state: str, op: str = "", target: str = "", error: str = "") -> None:
+    with _JOB_LOCK:
+        _JOB_STATE.update(state=state, op=op, target=target, error=error)
+
+
+def start_mode_job(mode: str, target: dict[str, Any] | None = None) -> None:
+    _set_job("running", op="mode", target=mode, error="")
+
+    def _run() -> None:
+        time.sleep(0.3)
+        try:
+            res = set_network_mode(mode, target=target)
+            if res.get("ok"):
+                _set_job("done", op="mode", target=mode, error="")
+            else:
+                _set_job("error", op="mode", target=mode, error=str(res.get("error") or "failed"))
+        except Exception as exc:
+            _set_job("error", op="mode", target=mode, error=str(exc))
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def start_usb_profile_job(profile: str) -> None:
+    _set_job("running", op="usb_profile", target=profile, error="")
+
+    def _run() -> None:
+        time.sleep(0.3)
+        try:
+            res = apply_usb_profile(profile, restart_service=True)
+            if res.get("ok"):
+                _set_job("done", op="usb_profile", target=profile, error="")
+            else:
+                _set_job("error", op="usb_profile", target=profile, error=str(res.get("error") or "failed"))
+        except Exception as exc:
+            _set_job("error", op="usb_profile", target=profile, error=str(exc))
+
+    threading.Thread(target=_run, daemon=True).start()
 
 CONF_DIR = Path("/etc/openstick-bridge")
 CONF_PATH = CONF_DIR / "config.json"
@@ -277,30 +325,125 @@ def bounce_usb0() -> None:
     )
 
 
-def apply_nat(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
+def _check_tools(tools: tuple[str, ...]) -> str:
+    for tool in tools:
+        if tool.startswith("/"):
+            if not Path(tool).exists():
+                return f"Missing required tool: {tool}"
+        elif not shutil.which(tool):
+            return f"Missing required tool: {tool}"
+    return ""
+
+
+def _read_sysctl(key: str) -> str:
+    rc, out, _ = run(["sysctl", "-n", key], timeout=4)
+    return out.strip() if rc == 0 else ""
+
+
+def _snapshot_state(wwan_iface: str, usb_iface: str, sysctl_keys: list[str]) -> dict[str, Any]:
+    _, wwan_v4, _ = run(["ip", "-4", "-o", "addr", "show", "dev", wwan_iface], timeout=4)
+    _, def_v4, _ = run(["ip", "-4", "route", "show", "default"], timeout=4)
+    _, wwan_v6, _ = run(["ip", "-6", "-o", "addr", "show", "dev", wwan_iface, "scope", "global"], timeout=4)
+    _, def_v6, _ = run(["ip", "-6", "route", "show", "default"], timeout=4)
+    sysctls = {k: _read_sysctl(k) for k in sysctl_keys}
+    tables = {}
+    for family, name in (("inet", "aistick_guard"), ("inet", "aistick_bridge"), ("ip", "aistick_bridge_nat")):
+        rc, out, _ = run(["nft", "list", "table", family, name], timeout=4)
+        tables[(family, name)] = out if rc == 0 else ""
+    old_conf = DNSMASQ_CONF.read_text() if DNSMASQ_CONF.is_file() else None
+    return {
+        "wwan_iface": wwan_iface,
+        "usb_iface": usb_iface,
+        "wwan_v4": [m.group(1) for m in re.finditer(r"\binet\s+(\S+)", wwan_v4)],
+        "def_v4": def_v4.strip(),
+        "wwan_v6": [m.group(1) for m in re.finditer(r"\binet6\s+(\S+)", wwan_v6)],
+        "def_v6": def_v6.strip(),
+        "sysctls": sysctls,
+        "tables": tables,
+        "dnsmasq_conf": old_conf,
+    }
+
+
+def _restore_state(snap: dict[str, Any]) -> None:
+    wwan = snap["wwan_iface"]
+    for cidr in snap["wwan_v4"]:
+        run(["ip", "-4", "addr", "replace", cidr, "dev", wwan], timeout=5)
+    for line in snap["def_v4"].splitlines():
+        if line.strip():
+            run(["ip", "-4", "route", "replace", *line.split()], timeout=5)
+    for cidr in snap["wwan_v6"]:
+        run(["ip", "-6", "addr", "replace", cidr, "dev", wwan], timeout=5)
+    for line in snap["def_v6"].splitlines():
+        if line.strip():
+            run(["ip", "-6", "route", "replace", *line.split()], timeout=5)
+    for key, val in snap["sysctls"].items():
+        if val:
+            sysctl_set(key, val)
+    for (family, name), content in snap["tables"].items():
+        delete_nft_table(name, family)
+        if content:
+            apply_nft(content)
+    if snap["dnsmasq_conf"] is None:
+        stop_bridge_dnsmasq()
+        DNSMASQ_CONF.unlink(missing_ok=True)
+    else:
+        DNSMASQ_CONF.write_text(snap["dnsmasq_conf"])
+
+
+def _resolve_wwan_connection(cfg: dict[str, Any], wwan_iface: str) -> str:
+    explicit = str(cfg.get("connection") or "").strip()
+    if explicit:
+        return explicit
+    rc, out, _ = run(["nmcli", "-t", "-f", "UUID,DEVICE", "connection", "show", "--active"], timeout=5)
+    if rc == 0 and out:
+        for line in out.splitlines():
+            uuid, _, dev = line.partition(":")
+            if dev.strip() == wwan_iface and uuid.strip():
+                return uuid.strip()
+    return ""
+
+
+def apply_nat(cfg: dict[str, Any], bounce: bool = False, target: dict[str, Any] | None = None) -> dict[str, Any]:
+    missing = _check_tools(("ip", "nft", "nmcli"))
+    if missing:
+        return {"ok": False, "mode": "nat", "error": missing}
+    usb_iface = str((target or {}).get("usb_iface") or cfg.get("usb_iface") or "usb0")
+    wwan_iface = str((target or {}).get("wwan_iface") or cfg.get("wwan_iface") or "wwan0")
+    if not Path(f"/sys/class/net/{usb_iface}").exists():
+        return {"ok": False, "mode": "nat", "error": f"Interface not found: {usb_iface}"}
+    if not Path(f"/sys/class/net/{wwan_iface}").exists():
+        return {"ok": False, "mode": "nat", "error": f"Interface not found: {wwan_iface}"}
+
+    snap = _snapshot_state(wwan_iface, usb_iface, [])
+    guard_nft = f"""table inet aistick_guard {{
+}}
+delete table inet aistick_guard
+table inet aistick_guard {{
+    chain input {{
+        type filter hook input priority filter - 5; policy accept;
+        iifname "{wwan_iface}" tcp dport {{ 22, 80 }} drop
+    }}
+}}
+"""
+    ok_nft, err_nft = apply_nft(guard_nft)
+    if not ok_nft:
+        _restore_state(snap)
+        return {"ok": False, "mode": "nat", "error": f"nft failed: {err_nft}"}
+
     stop_bridge_dnsmasq()
     delete_nft_table("aistick_bridge", "inet")
     delete_nft_table("aistick_bridge_nat", "ip")
-    run(["ip", "-6", "addr", "flush", "dev", "usb0", "scope", "global"], timeout=4)
-
-    # Guard wwan0 inbound SSH/HTTP even in NAT mode
-    guard_nft = """table inet aistick_guard {
-}
-delete table inet aistick_guard
-table inet aistick_guard {
-    chain input {
-        type filter hook input priority filter - 5; policy accept;
-        iifname "wwan0" tcp dport { 22, 80 } drop
-    }
-}
-"""
-    apply_nft(guard_nft)
+    run(["ip", "-6", "addr", "flush", "dev", usb_iface, "scope", "global"], timeout=4)
 
     changed = ensure_nm_usb("shared", cfg["mgmt_ip"])
-    # Restore wwan0 address if previously flushed in bridge mode
-    rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", "wwan0"], timeout=4)
+    rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", wwan_iface], timeout=4)
     if rc == 0 and not out.strip():
-        run(["nmcli", "connection", "up", "lte"], timeout=15)
+        conn = _resolve_wwan_connection(cfg, wwan_iface)
+        if conn:
+            rc_up, out_up, err_up = run(["nmcli", "connection", "up", conn], timeout=15)
+            if rc_up != 0:
+                _restore_state(snap)
+                return {"ok": False, "mode": "nat", "error": (err_up or out_up).strip() or "Failed to restore cellular link"}
     if bounce and not changed:
         bounce_usb0()
     return {"ok": True, "mode": "nat"}
@@ -324,69 +467,77 @@ def _mm_json(args: list[str], timeout: float = 8.0) -> dict[str, Any]:
         return {}
 
 
-def _find_modem_id() -> str | None:
+def _find_modem_id(modem_id: str = "") -> str | None:
+    if modem_id:
+        path = modem_id.removeprefix("mm:").strip()
+        if re.fullmatch(r"/org/freedesktop/ModemManager1/Modem/\d+", path):
+            return path.rsplit("/", 1)[-1]
+        if path.isdigit():
+            return path
+        return None
     rc, out, _ = run(["mmcli", "-L", "-J"], timeout=5.0)
     if rc == 0 and out:
         try:
             items = json.loads(out).get("modem-list") or []
-            if items:
+            if len(items) == 1:
                 return str(items[0]).rsplit("/", 1)[-1]
+            return None
         except (json.JSONDecodeError, ValueError):
             pass
-    rc, out, _ = run(["mmcli", "-L"], timeout=5.0)
-    if rc == 0:
-        m = re.search(r"/Modem/(\d+)", out)
-        if m:
-            return m.group(1)
     return None
 
 
-def get_bearer_info(bearer_path: str | None = None) -> dict[str, Any]:
-    if not bearer_path:
-        mid = _find_modem_id()
+def get_bearer_info(bearer_path: str | None = None, modem_id: str = "") -> dict[str, Any]:
+    candidates: list[str] = []
+    if bearer_path:
+        candidates = [str(bearer_path)]
+    else:
+        mid = _find_modem_id(modem_id)
         if not mid:
             return {}
         mdata = _mm_json(["-m", mid])
         bearers = ((mdata.get("modem") or {}).get("generic") or {}).get("bearers") or []
-        if not bearers:
-            return {}
-        bearer_path = bearers[0]
-    bid = str(bearer_path).rsplit("/", 1)[-1]
-    if not bid.isdigit():
-        return {}
-    raw = _mm_json(["-b", bid])
-    b = raw.get("bearer") or {}
-    if not isinstance(b, dict):
-        return {}
-    status = b.get("status") or {}
-    props = b.get("properties") or {}
-    stats = b.get("stats") or {}
-    v4 = b.get("ipv4-config") or {}
-    v6 = b.get("ipv6-config") or {}
-    return {
-        "id": bid,
-        "path": str(bearer_path),
-        "connected": _mm_clean(status.get("connected")).lower() == "yes",
-        "interface": _mm_clean(status.get("interface")) or "wwan0",
-        "apn": _mm_clean(props.get("apn")),
-        "ip_type": _mm_clean(props.get("ip-type")),
-        "start_date": _mm_clean(stats.get("start-date")),
-        "duration": int(stats["duration"]) if str(stats.get("duration", "")).isdigit() else 0,
-        "rx_bytes": int(stats["bytes-rx"]) if str(stats.get("bytes-rx", "")).isdigit() else 0,
-        "tx_bytes": int(stats["bytes-tx"]) if str(stats.get("bytes-tx", "")).isdigit() else 0,
-        "ipv4": {
-            "address": _mm_clean(v4.get("address")),
-            "prefix": int(v4["prefix"]) if str(v4.get("prefix", "")).isdigit() else 30,
-            "gateway": _mm_clean(v4.get("gateway")),
-            "dns": [_mm_clean(d) for d in (v4.get("dns") or []) if _mm_clean(d)],
-        },
-        "ipv6": {
-            "address": _mm_clean(v6.get("address")),
-            "prefix": int(v6["prefix"]) if str(v6.get("prefix", "")).isdigit() else 64,
-            "gateway": _mm_clean(v6.get("gateway")),
-            "dns": [_mm_clean(d) for d in (v6.get("dns") or []) if _mm_clean(d)],
-        },
-    }
+        candidates = [str(b) for b in bearers]
+    for candidate in candidates:
+        bid = candidate.rsplit("/", 1)[-1]
+        if not bid.isdigit():
+            continue
+        raw = _mm_json(["-b", bid])
+        b = raw.get("bearer") or {}
+        if not isinstance(b, dict):
+            continue
+        status = b.get("status") or {}
+        if _mm_clean(status.get("connected")).lower() != "yes":
+            continue
+        props = b.get("properties") or {}
+        stats = b.get("stats") or {}
+        v4 = b.get("ipv4-config") or {}
+        v6 = b.get("ipv6-config") or {}
+        return {
+            "id": bid,
+            "path": candidate,
+            "connected": True,
+            "interface": _mm_clean(status.get("interface")) or "wwan0",
+            "apn": _mm_clean(props.get("apn")),
+            "ip_type": _mm_clean(props.get("ip-type")),
+            "start_date": _mm_clean(stats.get("start-date")),
+            "duration": int(stats["duration"]) if str(stats.get("duration", "")).isdigit() else 0,
+            "rx_bytes": int(stats["bytes-rx"]) if str(stats.get("bytes-rx", "")).isdigit() else 0,
+            "tx_bytes": int(stats["bytes-tx"]) if str(stats.get("bytes-tx", "")).isdigit() else 0,
+            "ipv4": {
+                "address": _mm_clean(v4.get("address")),
+                "prefix": int(v4["prefix"]) if str(v4.get("prefix", "")).isdigit() else 30,
+                "gateway": _mm_clean(v4.get("gateway")),
+                "dns": [_mm_clean(d) for d in (v4.get("dns") or []) if _mm_clean(d)],
+            },
+            "ipv6": {
+                "address": _mm_clean(v6.get("address")),
+                "prefix": int(v6["prefix"]) if str(v6.get("prefix", "")).isdigit() else 64,
+                "gateway": _mm_clean(v6.get("gateway")),
+                "dns": [_mm_clean(d) for d in (v6.get("dns") or []) if _mm_clean(d)],
+            },
+        }
+    return {}
 
 
 def active_bridge_gateway() -> str:
@@ -424,44 +575,109 @@ def usb0_stats(dev: str = "usb0") -> dict[str, int]:
     return {"rx_bytes": _read("rx_bytes"), "tx_bytes": _read("tx_bytes")}
 
 
-def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
+def apply_bridge(cfg: dict[str, Any], bounce: bool = False, target: dict[str, Any] | None = None) -> dict[str, Any]:
+    missing = _check_tools(("ip", "nft", "/usr/sbin/dnsmasq", "nmcli"))
+    if missing:
+        return {"ok": False, "mode": "bridge", "error": missing}
+    modem_id = str((target or {}).get("modem_id") or cfg.get("modem_id") or "")
+    usb_iface = str((target or {}).get("usb_iface") or cfg.get("usb_iface") or "usb0")
+    lan_iface = str((target or {}).get("lan_iface") or cfg.get("lan_iface") or "").strip()
+    if not Path(f"/sys/class/net/{usb_iface}").exists():
+        return {"ok": False, "mode": "bridge", "error": f"Interface not found: {usb_iface}"}
     RUN_DIR.mkdir(parents=True, exist_ok=True)
-    bearer = get_bearer_info()
+    bearer = get_bearer_info(modem_id=modem_id)
     v4 = bearer.get("ipv4") or {}
     v6 = bearer.get("ipv6") or {}
     v4_addr = v4.get("address") or ""
     v4_gw = v4.get("gateway") or ""
     v4_prefix = int(v4.get("prefix") or 30)
     v4_dns = v4.get("dns") or []
+    wwan_iface = str(bearer.get("interface") or cfg.get("wwan_iface") or "")
 
-    if not bearer.get("connected") or not v4_addr or not v4_gw:
-        # Fallback: keep management IP reachable until bearer comes up
+    if not bearer.get("connected") or not v4_addr or not v4_gw or not wwan_iface:
         ensure_nm_usb("manual", cfg["mgmt_ip"])
         return {"ok": False, "mode": "bridge", "error": "Cellular bearer not ready"}
+    if not Path(f"/sys/class/net/{wwan_iface}").exists():
+        return {"ok": False, "mode": "bridge", "error": f"Interface not found: {wwan_iface}"}
+
+    sysctl_keys = [
+        "net.ipv4.ip_forward",
+        f"net.ipv4.conf.{usb_iface}.proxy_arp",
+        "net.ipv4.conf.all.rp_filter",
+        "net.ipv4.conf.default.rp_filter",
+        f"net.ipv4.conf.{usb_iface}.rp_filter",
+        f"net.ipv4.conf.{wwan_iface}.rp_filter",
+        "net.ipv6.conf.all.forwarding",
+        f"net.ipv6.conf.{wwan_iface}.proxy_ndp",
+        f"net.ipv6.conf.{usb_iface}.proxy_ndp",
+    ]
+    snap = _snapshot_state(wwan_iface, usb_iface, sysctl_keys)
+
+    lan_ok = bool(lan_iface and Path(f"/sys/class/net/{lan_iface}").exists())
+    lan_fwd = (
+        f'        iifname "{lan_iface}" oifname "{wwan_iface}" accept\n'
+        f'        iifname "{wwan_iface}" oifname "{lan_iface}" ct state established,related accept\n'
+        if lan_ok else ""
+    )
+    snat_srcs = f"{cfg['mgmt_ip']}, 192.168.4.0/24" if lan_ok else cfg["mgmt_ip"]
+    nft_rules = f"""table inet aistick_bridge {{
+}}
+delete table inet aistick_bridge
+table ip aistick_bridge_nat {{
+}}
+delete table ip aistick_bridge_nat
+table inet aistick_bridge {{
+    chain input {{
+        type filter hook input priority filter; policy accept;
+        iifname "{wwan_iface}" tcp dport {{ 22, 80 }} drop
+    }}
+
+    chain forward {{
+        type filter hook forward priority filter; policy accept;
+        iifname "{usb_iface}" oifname "{wwan_iface}" accept
+        iifname "{wwan_iface}" oifname "{usb_iface}" accept
+{lan_fwd}    }}
+}}
+table ip aistick_bridge_nat {{
+    chain prerouting {{
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname "{usb_iface}" ip daddr {v4_gw} tcp dport 80 dnat to {cfg['mgmt_ip']}:80
+    }}
+
+    chain postrouting {{
+        type nat hook postrouting priority srcnat; policy accept;
+        iifname "{usb_iface}" oifname "{wwan_iface}" accept
+        oifname "{wwan_iface}" ip saddr {{ {snat_srcs} }} snat to {v4_addr}
+    }}
+}}
+"""
+    rc_chk, _, err_chk = run(["nft", "--check", "-f", "-"], stdin_text=nft_rules, timeout=6)
+    if rc_chk != 0:
+        return {"ok": False, "mode": "bridge", "error": f"nft check failed: {err_chk.strip()}"}
 
     delete_nft_table("aistick_guard")
     ensure_nm_usb("manual", cfg["mgmt_ip"])
 
-    # Ensure sysctls for IP Passthrough + NDP Proxy
     sysctl_set("net.ipv4.ip_forward", "1")
-    sysctl_set("net.ipv4.conf.usb0.proxy_arp", "1")
+    sysctl_set(f"net.ipv4.conf.{usb_iface}.proxy_arp", "1")
     sysctl_set("net.ipv4.conf.all.rp_filter", "0")
     sysctl_set("net.ipv4.conf.default.rp_filter", "0")
-    sysctl_set("net.ipv4.conf.usb0.rp_filter", "0")
-    sysctl_set("net.ipv4.conf.wwan0.rp_filter", "0")
+    sysctl_set(f"net.ipv4.conf.{usb_iface}.rp_filter", "0")
+    sysctl_set(f"net.ipv4.conf.{wwan_iface}.rp_filter", "0")
     sysctl_set("net.ipv6.conf.all.forwarding", "1")
-    sysctl_set("net.ipv6.conf.wwan0.proxy_ndp", "1")
-    sysctl_set("net.ipv6.conf.usb0.proxy_ndp", "1")
+    sysctl_set(f"net.ipv6.conf.{wwan_iface}.proxy_ndp", "1")
+    sysctl_set(f"net.ipv6.conf.{usb_iface}.proxy_ndp", "1")
 
     mgmt_ip = cfg["mgmt_ip"]
     mgmt_cidr = cfg["mgmt_cidr"]
 
-    # Ensure mgmt_ip/24 stays on usb0
-    rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", "usb0"], timeout=4)
+    rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", usb_iface], timeout=4)
     if f"{mgmt_ip}/24" not in out:
-        run(["ip", "-4", "addr", "add", f"{mgmt_ip}/24", "dev", "usb0"], timeout=5)
+        rc_a, _, err_a = run(["ip", "-4", "addr", "add", f"{mgmt_ip}/24", "dev", usb_iface], timeout=5)
+        if rc_a != 0:
+            _restore_state(snap)
+            return {"ok": False, "mode": "bridge", "error": err_a.strip() or f"Failed to configure {usb_iface}"}
 
-    # Build dnsmasq config first before altering wwan0
     netmask, _ = compute_dhcp_netmask(v4_addr, v4_prefix, v4_gw)
     dns_str = ",".join(v4_dns[:2]) if v4_dns else mgmt_ip
     v6_addr = v6.get("address") or ""
@@ -479,7 +695,7 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
                 v6_usb_ip = v6_net.network_address + 2
             v6_start = v6_net.network_address + 0x100
             v6_end = v6_net.network_address + 0x1FF
-            run(["ip", "-6", "addr", "replace", f"{v6_usb_ip}/{v6_prefix}", "dev", "usb0"], timeout=4)
+            run(["ip", "-6", "addr", "replace", f"{v6_usb_ip}/{v6_prefix}", "dev", usb_iface], timeout=4)
             v6_ra_lines = [
                 "enable-ra",
                 f"dhcp-range={v6_start},{v6_end},slaac,{v6_prefix},300s",
@@ -492,7 +708,7 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
             v6_ra_lines = []
 
     conf_lines = [
-        "interface=usb0",
+        f"interface={usb_iface}",
         "except-interface=lo",
         "bind-interfaces",
         "port=53",
@@ -500,12 +716,11 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
         "no-hosts",
         *(f"server={d}" for d in (v4_dns[:2] or ["77.88.8.8", "1.1.1.1"])),
         "dhcp-authoritative",
-        f"shared-network=usb0,{v4_addr}",
+        f"shared-network={usb_iface},{v4_addr}",
         f"dhcp-leasefile={DNSMASQ_LEASES}",
         f"dhcp-range={v4_addr},{v4_addr},{netmask},300s",
         f"dhcp-option=option:router,{v4_gw}",
         f"dhcp-option=option:dns-server,{dns_str}",
-        # RFC 3442 classless static routes: keep 192.168.5.0/24 on-link + default via carrier gw
         f"dhcp-option=121,{mgmt_cidr},0.0.0.0,0.0.0.0/0,{v4_gw}",
         f"dhcp-option=249,{mgmt_cidr},0.0.0.0,0.0.0.0/0,{v4_gw}",
         *v6_ra_lines,
@@ -514,10 +729,10 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
     old_conf = DNSMASQ_CONF.read_text() if DNSMASQ_CONF.is_file() else ""
     cur_ifidx = ""
     try:
-        cur_ifidx = Path("/sys/class/net/usb0/ifindex").read_text().strip()
+        cur_ifidx = Path(f"/sys/class/net/{usb_iface}/ifindex").read_text().strip()
     except OSError:
         pass
-    ifidx_file = RUN_DIR / "usb0.ifindex"
+    ifidx_file = RUN_DIR / f"{usb_iface}.ifindex"
     old_ifidx = ifidx_file.read_text().strip() if ifidx_file.is_file() else ""
     dnsmasq_running = False
     if DNSMASQ_PID.is_file():
@@ -535,6 +750,7 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
             ifidx_file.write_text(cur_ifidx)
         rc_t, _, err_t = run(["/usr/sbin/dnsmasq", "--test", f"--conf-file={DNSMASQ_CONF}"], timeout=5)
         if rc_t != 0:
+            _restore_state(snap)
             return {"ok": False, "mode": "bridge", "error": f"dnsmasq config invalid: {err_t.strip()}"}
         proc_d = subprocess.Popen(
             [
@@ -549,67 +765,39 @@ def apply_bridge(cfg: dict[str, Any], bounce: bool = False) -> dict[str, Any]:
         )
         time.sleep(0.3)
         if proc_d.poll() not in (None, 0):
+            _restore_state(snap)
             return {"ok": False, "mode": "bridge", "error": f"dnsmasq exited with {proc_d.returncode}"}
 
-    # Flush carrier IPv4 from wwan0 so stick does not intercept inbound packets for OpenWrt
-    run(["ip", "-4", "addr", "flush", "dev", "wwan0"], timeout=5)
-    run(["ip", "-4", "route", "replace", f"{v4_gw}/32", "dev", "wwan0"], timeout=5)
-    run(["ip", "-4", "route", "replace", "default", "via", v4_gw, "dev", "wwan0", "src", mgmt_ip], timeout=5)
-    run(["ip", "-4", "route", "replace", f"{v4_addr}/32", "dev", "usb0"], timeout=5)
+    ok_nft, err_nft = apply_nft(nft_rules)
+    if not ok_nft:
+        _restore_state(snap)
+        return {"ok": False, "mode": "bridge", "error": f"nft failed: {err_nft}"}
 
-    # IPv6 passthrough setup (keep stick's own v6_addr/128 on wwan0, route /64 prefix to usb0)
+    for cmd in (
+        ["ip", "-4", "addr", "flush", "dev", wwan_iface],
+        ["ip", "-4", "route", "replace", f"{v4_gw}/32", "dev", wwan_iface],
+        ["ip", "-4", "route", "replace", "default", "via", v4_gw, "dev", wwan_iface, "src", mgmt_ip],
+        ["ip", "-4", "route", "replace", f"{v4_addr}/32", "dev", usb_iface],
+    ):
+        rc_c, _, err_c = run(cmd, timeout=5)
+        if rc_c != 0:
+            _restore_state(snap)
+            return {"ok": False, "mode": "bridge", "error": err_c.strip() or f"Command failed: {' '.join(cmd)}"}
+
     if v6_net is not None:
-        rc6, out6, _ = run(["ip", "-6", "-o", "addr", "show", "dev", "wwan0", "scope", "global"], timeout=4)
+        _, out6, _ = run(["ip", "-6", "-o", "addr", "show", "dev", wwan_iface, "scope", "global"], timeout=4)
         for line in out6.splitlines():
             parts = line.split()
             if "inet6" in parts:
                 idx = parts.index("inet6")
                 cur_cidr = parts[idx + 1]
                 if cur_cidr != f"{v6_addr}/128":
-                    run(["ip", "-6", "addr", "del", cur_cidr, "dev", "wwan0"], timeout=4)
-        run(["ip", "-6", "addr", "replace", f"{v6_addr}/128", "dev", "wwan0"], timeout=4)
-        run(["ip", "-6", "route", "del", str(v6_net), "dev", "wwan0"], timeout=4)
-        run(["ip", "-6", "route", "replace", f"{v6_gw}/128", "dev", "wwan0"], timeout=4)
-        run(["ip", "-6", "route", "replace", "default", "via", v6_gw, "dev", "wwan0", "src", v6_addr], timeout=4)
-        run(["ip", "-6", "route", "replace", str(v6_net), "dev", "usb0", "metric", "100"], timeout=4)
-
-    # nftables rules: no NAT for usb0, SNAT for stick & wlan0, dnat gw:80 -> mgmt_ip:80
-    nft_rules = f"""table inet aistick_bridge {{
-}}
-delete table inet aistick_bridge
-table ip aistick_bridge_nat {{
-}}
-delete table ip aistick_bridge_nat
-table inet aistick_bridge {{
-    chain input {{
-        type filter hook input priority filter; policy accept;
-        iifname "wwan0" tcp dport {{ 22, 80 }} drop
-    }}
-
-    chain forward {{
-        type filter hook forward priority filter; policy accept;
-        iifname "usb0" oifname "wwan0" accept
-        iifname "wwan0" oifname "usb0" accept
-        iifname "wlan0" oifname "wwan0" accept
-        iifname "wwan0" oifname "wlan0" ct state established,related accept
-    }}
-}}
-table ip aistick_bridge_nat {{
-    chain prerouting {{
-        type nat hook prerouting priority dstnat; policy accept;
-        iifname "usb0" ip daddr {v4_gw} tcp dport 80 dnat to {mgmt_ip}:80
-    }}
-
-    chain postrouting {{
-        type nat hook postrouting priority srcnat; policy accept;
-        iifname "usb0" oifname "wwan0" accept
-        oifname "wwan0" ip saddr {{ {mgmt_ip}, 192.168.4.0/24 }} snat to {v4_addr}
-    }}
-}}
-"""
-    ok_nft, err_nft = apply_nft(nft_rules)
-    if not ok_nft:
-        return {"ok": False, "mode": "bridge", "error": f"nft failed: {err_nft}"}
+                    run(["ip", "-6", "addr", "del", cur_cidr, "dev", wwan_iface], timeout=4)
+        run(["ip", "-6", "addr", "replace", f"{v6_addr}/128", "dev", wwan_iface], timeout=4)
+        run(["ip", "-6", "route", "del", str(v6_net), "dev", wwan_iface], timeout=4)
+        run(["ip", "-6", "route", "replace", f"{v6_gw}/128", "dev", wwan_iface], timeout=4)
+        run(["ip", "-6", "route", "replace", "default", "via", v6_gw, "dev", wwan_iface, "src", v6_addr], timeout=4)
+        run(["ip", "-6", "route", "replace", str(v6_net), "dev", usb_iface, "metric", "100"], timeout=4)
 
     if bounce:
         bounce_usb0()
@@ -621,24 +809,29 @@ table ip aistick_bridge_nat {{
     }
 
 
-def apply_current(bounce: bool = False) -> dict[str, Any]:
+def apply_current(bounce: bool = False, target: dict[str, Any] | None = None) -> dict[str, Any]:
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     with open(LOCK_PATH, "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         cfg = load_config()
         if cfg.get("mode") == "bridge":
-            return apply_bridge(cfg, bounce=bounce)
-        return apply_nat(cfg, bounce=bounce)
+            return apply_bridge(cfg, bounce=bounce, target=target)
+        return apply_nat(cfg, bounce=bounce, target=target)
 
 
-def set_network_mode(mode: str) -> dict[str, Any]:
+def set_network_mode(mode: str, target: dict[str, Any] | None = None) -> dict[str, Any]:
     if mode not in ("bridge", "nat"):
         return {"ok": False, "error": "Invalid mode"}
     cfg = load_config()
-    changed = cfg.get("mode") != mode
+    old_mode = cfg.get("mode", "nat")
+    changed = old_mode != mode
     cfg["mode"] = mode
     save_config(cfg)
-    return apply_current(bounce=changed)
+    res = apply_current(bounce=changed, target=target)
+    if not res.get("ok"):
+        cfg["mode"] = old_mode
+        save_config(cfg)
+    return res
 
 
 def apply_usb_profile(profile: str, restart_service: bool = True) -> dict[str, Any]:

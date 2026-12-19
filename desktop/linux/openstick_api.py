@@ -5,8 +5,7 @@ from http.cookies import CookieError, SimpleCookie
 import re
 from secrets import token_urlsafe
 from subprocess import SubprocessError
-from threading import Thread
-from time import monotonic, sleep
+from time import monotonic
 
 from features import GPS_NMEA, GPS_RAW, valid_fix
 from luci_adapter import metrics, modem_path
@@ -137,12 +136,15 @@ def sms_id(modem, row):
 
 class OpenStickAPI:
     """The USB client has no device selector. Never follow a browser's active tab."""
-    def __init__(self, host, pairing=None):
+    def __init__(self, host, pairing=None, *, netmode=False):
         self.pairing = pairing
         self.host = host
+        self.netmode = bool(netmode and pairing is None)
         self.sessions = {}
 
     def allowed_origins(self):
+        if not self.netmode:
+            return set()
         try:
             import net_mode
             gw = net_mode.active_bridge_gateway()
@@ -151,6 +153,8 @@ class OpenStickAPI:
             return set()
 
     def allowed_clients(self):
+        if not self.netmode:
+            return set()
         try:
             import net_mode
             peer = net_mode.active_bridge_peer()
@@ -205,30 +209,17 @@ class OpenStickAPI:
                 return 200, {"ok": True}, f"{COOKIE}=; Max-Age=0{COOKIE_ATTRS}"
             if self.pairing and write and endpoint not in ("bands", "radio", "at", "native-bands"):
                 return 404, {}, None
-            if not (self.pairing and write and endpoint == "native-bands") and endpoint not in (WRITE if write else READ):
+            if endpoint == "network-mode" and not self.netmode:
+                return 404, {}, None
+            allowed = WRITE if write else READ | ({"network-mode"} if self.netmode else set())
+            if not (self.pairing and write and endpoint == "native-bands") and endpoint not in allowed:
                 return 404, {}, None
             self.host.activity = session["last"] = now
 
-        if write and endpoint == "network-mode":
+        if not write and endpoint == "network-mode":
             import net_mode
-            if data.get("reconnect"):
-                rc, out, err = net_mode.run(["nmcli", "connection", "up", "lte"], timeout=20.0)
-                if rc == 0:
-                    net_mode.apply_current(bounce=False)
-                return (200 if rc == 0 else 400), {"ok": rc == 0, "error": (err or out).strip()}, None
-            if "mode" in data:
-                mode = str(data["mode"])
-                if mode not in ("nat", "bridge"):
-                    return 400, {"error": "Unsupported mode"}, None
-                Thread(target=lambda: (sleep(0.3), net_mode.set_network_mode(mode)), daemon=True).start()
-                return 200, {"ok": True, "mode": mode}, None
-            if "usb_profile" in data:
-                prof = str(data["usb_profile"])
-                if prof not in ("openstick", "gadget"):
-                    return 400, {"error": "Unsupported usb_profile"}, None
-                Thread(target=lambda: (sleep(0.3), net_mode.apply_usb_profile(prof, restart_service=True)), daemon=True).start()
-                return 200, {"ok": True, "usb_profile": prof}, None
-            return 400, {"error": "Unsupported parameters"}, None
+            cfg = net_mode.load_config()
+            return 200, {**net_mode.get_job_status(), "mode": cfg.get("mode", "nat"), "usb_profile": cfg.get("usb_profile", "openstick")}, None
 
         adapter = self.host.desktop.adapter
         with adapter.device_lock:
@@ -279,7 +270,7 @@ class OpenStickAPI:
             elif endpoint == "native-bands":
                 return 409, {}, None
             else:
-                result = self.dispatch(adapter, modem, endpoint, data, paired=self.pairing is not None)
+                result = self.dispatch(adapter, modem, endpoint, data, paired=self.pairing is not None, netmode=self.netmode)
             if endpoint == "status" and self.pairing and adapter.trial_key(modem):
                 result["modem"]["cell_trials"] = True
         if endpoint in ("sms/send", "sms/delete"):
@@ -287,7 +278,7 @@ class OpenStickAPI:
         return 200, result, None
 
     @staticmethod
-    def dispatch(adapter, modem, endpoint, data, *, paired=False):
+    def dispatch(adapter, modem, endpoint, data, *, paired=False, netmode=False):
         features = adapter.features
         path = modem["id"].removeprefix("mm:")
         if endpoint == "status":
@@ -296,16 +287,43 @@ class OpenStickAPI:
             except (OSError, SubprocessError):
                 radio = dict(current="", modes=[], available=[], selected=[])
             res = status(modem, radio)
-            try:
-                import net_mode
-                if net_mode.CONF_PATH.is_file():
-                    cfg = net_mode.load_config()
-                    res["network_mode"] = cfg.get("mode", "nat")
-                    res["usb_profile"] = cfg.get("usb_profile", "openstick")
-                    res["usb0_stats"] = net_mode.usb0_stats("usb0")
-            except Exception:
-                pass
+            if netmode:
+                try:
+                    import net_mode
+                    if net_mode.CONF_PATH.is_file():
+                        cfg = net_mode.load_config()
+                        res["network_mode"] = cfg.get("mode", "nat")
+                        res["usb_profile"] = cfg.get("usb_profile", "openstick")
+                        res["usb0_stats"] = net_mode.usb0_stats(str(cfg.get("usb_iface") or "usb0"))
+                except Exception:
+                    pass
             return res
+        if endpoint == "network-mode":
+            import net_mode
+            target = {"modem_id": modem["id"]}
+            if data.get("reconnect"):
+                bearer = net_mode.get_bearer_info(modem_id=modem["id"])
+                wwan = str(bearer.get("interface") or "")
+                conn = net_mode._resolve_wwan_connection(net_mode.load_config(), wwan) if wwan else ""
+                if not conn:
+                    return {"ok": False, "error": "Active cellular connection not found"}
+                rc, out, err = net_mode.run(["nmcli", "connection", "up", conn], timeout=20.0)
+                if rc == 0:
+                    net_mode.apply_current(bounce=False, target=target)
+                return {"ok": rc == 0, "error": (err or out).strip()}
+            if "mode" in data:
+                mode = str(data["mode"])
+                if mode not in ("nat", "bridge"):
+                    raise ValueError("Unsupported mode")
+                net_mode.start_mode_job(mode, target=target)
+                return {"ok": True, "state": "running", "mode": mode}
+            if "usb_profile" in data:
+                prof = str(data["usb_profile"])
+                if prof not in ("openstick", "gadget"):
+                    raise ValueError("Unsupported usb_profile")
+                net_mode.start_usb_profile_job(prof)
+                return {"ok": True, "state": "running", "usb_profile": prof}
+            raise ValueError("Unsupported parameters")
 
         manager, path, item, objects = features.managed(modem["id"])
         device = item[MODEM].get("DeviceIdentifier")
@@ -323,27 +341,12 @@ class OpenStickAPI:
         if endpoint == "gps":
             if data is None:
                 return gps_status(features, modem, manager, path, item)
-            if "enabled" in data:
-                action = "on" if data.get("enabled") else "off"
-            else:
-                action = data.get("action")
+            action = data.get("action")
             if action not in ("on", "off"):
                 raise ValueError("Invalid GPS action")
             features.mm_gps_setup(manager, path, item, action)
             return dict(ok=True, enabled=action == "on")
         if endpoint == "bands":
-            if isinstance(data, dict) and "bands" in data and isinstance(data["bands"], list):
-                lte_nums = [b.removeprefix("eutran-") for b in data["bands"] if isinstance(b, str) and b.startswith("eutran-")]
-                u3g_nums = [b.removeprefix("utran-") for b in data["bands"] if isinstance(b, str) and b.startswith("utran-")]
-                args = []
-                if lte_nums:
-                    args.append("lte=" + " ".join(lte_nums))
-                if u3g_nums:
-                    args.append("3g=" + " ".join(u3g_nums))
-                if not args:
-                    raise ValueError("Invalid band selection")
-                band_call(modem, "setall", args)
-                return {"ok": True}
             if not data or data.keys() - {"lte", "3g"} or any(not isinstance(v, str) for v in data.values()):
                 raise ValueError("Invalid band selection")
             band_call(modem, "setall", [k + "=" + v for k, v in data.items()])
