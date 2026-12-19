@@ -720,3 +720,51 @@ uci() { :; }
             self.request("sms/send", message, 400)
             send.assert_called_once()
         self.assertFalse(self.adapter.features.outbox.due())
+
+    def test_sim_refresh_endpoint_and_multi_modem_safety(self):
+        import openstick_sim
+        self.login()
+        self.request("sim/refresh", {}, 403, **{"X-CSRF-Token": ""})
+        self.adapter.snapshots = ([self.modem, dict(self.modem, id="mm:/org/freedesktop/ModemManager1/Modem/1")], monotonic())
+        self.request("sim/refresh", {}, 409)
+        self.assertIsNone(self.site.bridge.sim_target())
+        self.adapter.snapshots = ([self.modem], monotonic())
+        target = openstick_sim.target_from_modem(dict(self.modem, control="qmi", primary_port="cdc-wdm2", active_slot=2))
+        self.assertEqual((target["modem_index"], target["qmi_dev"], target["slot"]), ("0", "/dev/cdc-wdm2", 2))
+        with patch("openstick_sim._mm_json", return_value={"modem":{"generic":{"primary-port":"cdc-wdm2", "primary-sim-slot":"2", "state":"registered"}}}), patch("openstick_sim.resolve_connection", return_value="test-conn-uuid"), \
+             patch("openstick_sim.power_cycle_uim", return_value=(False, "power off failed")) as pwr, \
+             patch("openstick_sim._run") as run_cmd:
+            ok, result = openstick_sim.refresh_sim(target)
+            self.assertEqual((ok, result["ok"]), (False, False))
+            self.assertIn("power off failed", result["error"])
+            pwr.assert_called_once_with("/dev/cdc-wdm2", 2)
+            run_cmd.assert_not_called()
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._run", return_value=(0, "Slot [1]:\n\tCard state: 'absent'\nSlot [2]:\n\tCard state: 'present'\n\tApplication state: 'ready'\n", "")):
+            self.assertEqual(openstick_sim.read_uim_card_status("/dev/cdc-wdm2", 2), ("ok", "present", "ready"))
+        state = {"known_present": True, "known_iccid": "AA:BB", "absent_attempts": 0}
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._mm_json", return_value={"modem": {"generic": {"primary-port": "cdc-wdm2", "primary-sim-slot": "2", "state": "connected", "sim": "/org/freedesktop/ModemManager1/Sim/1"}}}), \
+             patch("openstick_sim.read_live_sim_iccid", return_value=("error", "")), \
+             patch("openstick_sim.reinit_modem_for_sim") as reinit:
+            openstick_sim.sim_hotplug_step(target, state)
+            reinit.assert_not_called()
+        absent_state = {"known_present": False, "known_iccid": "", "absent_attempts": 0}
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._mm_json", return_value={"modem": {"generic": {"primary-port": "cdc-wdm2", "primary-sim-slot": "2", "state": "failed", "state-failed-reason": "sim-missing", "sim": ""}}}), \
+             patch("openstick_sim.read_uim_card_status", return_value=("ok", "absent", "")), \
+             patch("openstick_sim.power_cycle_uim", return_value=(True, "")) as pwr:
+            for _ in range(5):
+                openstick_sim.sim_hotplug_step(target, absent_state, max_absent_retries=2)
+            self.assertEqual(pwr.call_count, 2)
+        with patch("openstick_sim.Path.exists", return_value=True), \
+             patch("openstick_sim._mm_json", return_value={"modem": {"generic": {"primary-port": "cdc-wdm2", "primary-sim-slot": "2", "state": "locked", "unlock-required": "sim-pin", "sim": "/org/freedesktop/ModemManager1/Sim/1"}}}), \
+             patch("openstick_sim.power_cycle_uim") as pwr, \
+             patch("openstick_sim.reinit_modem_for_sim") as reinit:
+            openstick_sim.sim_hotplug_step(target, state)
+            pwr.assert_not_called()
+            reinit.assert_not_called()
+        with patch("openstick_sim.target_from_modem", return_value=target), \
+             patch("openstick_sim.refresh_sim", return_value=(True, {"ok": True, "error": ""})) as refresh:
+            self.assertEqual(self.request("sim/refresh", {}), {"ok": True, "error": ""})
+            refresh.assert_called_once_with(target)

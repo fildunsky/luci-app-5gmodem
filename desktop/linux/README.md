@@ -483,10 +483,17 @@ browser session.
 
 The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
 `/api/radio`, `/api/bands`, `/api/gps`, `/api/sms`, `/api/sms/outgoing`,
-`/api/sms/send`, `/api/sms/delete` and `/api/ussd`. Availability depends on
+`/api/sms/send`, `/api/sms/delete`, `/api/ussd` and `/api/sim/refresh`. Availability depends on
 the selected hardware and ModemManager capabilities. Multiple local MM
 modems prevent automatic selection. The API uses separate cookies and CSRF
-tokens. A Web password change closes both kinds of session.
+tokens. A Web password change closes both kinds of session. On single-modem
+QMI setups, `--openstick-api` runs `openstick_sim.sim_hotplug_loop` scoped to
+that modem's `primary_port`, active SIM slot and connection UUID without
+restarting `ModemManager`. It skips PIN-locked modems and transient `qmicli`
+errors, bounds retries while a SIM stays absent, and omits ICCID values from
+logs. `POST /api/sim/refresh` runs the same scoped operation (returning 409
+when zero or multiple local modems are present, and failing if UIM power
+cycling fails).
 
 On supported LTE devices, `/api/status` includes `qmi.rx_chains` with
 one-based receiver numbers, RSRP and optional RSSI in dBm. The API reports
