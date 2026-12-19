@@ -172,6 +172,57 @@
             }
             request('status');
         }
+        if (!device && (await access).netmode) {
+            const card = add(layout, 'section', '', 'web-update');
+            add(card, 'strong', 'Режим сети USB');
+            const fields = add(card, 'div', '', 'web-fields');
+            const row = add(fields, 'label', 'Режим');
+            const select = add(row, 'select');
+            for (const [value, title] of [['nat', 'Маршрутизатор (NAT)'], ['bridge', 'Мост (IP Passthrough)']]) {
+                const option = add(select, 'option', title);
+                option.value = value;
+            }
+            const message = add(fields, 'small', 'Загрузка режима…');
+            message.setAttribute('role', 'status');
+            const button = add(fields, 'button', 'Применить');
+            button.type = 'button';
+            button.disabled = true;
+            let active = '', busy = false, initial = true;
+            const label = mode => mode === 'bridge' ? 'Мост (IP Passthrough)' : 'Маршрутизатор (NAT)';
+            const sync = () => {
+                select.disabled = busy || !active;
+                button.disabled = busy || !active || select.value === active;
+            };
+            select.onchange = sync;
+            async function request(mode) {
+                busy = true;
+                sync();
+                try {
+                    const reply = await post('/network-mode', mode ? {token, mode} : {token});
+                    if (reply.status === 401) return expired();
+                    if (!reply.ok) throw new Error();
+                    const state = await reply.json();
+                    busy = state.state === 'running';
+                    if (!busy && state.mode) active = state.mode;
+                    if (initial && active) {
+                        select.value = active;
+                        initial = false;
+                    }
+                    message.textContent = busy
+                        ? 'Применяется ' + label(state.target || state.mode) + '…'
+                        : state.state === 'error' && state.error
+                            ? 'Ошибка: ' + state.error
+                            : 'Активный режим: ' + label(active) + '. При смене режима подключение по USB может кратковременно обновиться.';
+                    if (busy) setTimeout(() => { if (card.isConnected) request(); }, 700);
+                } catch (_) {
+                    busy = false;
+                    message.textContent = 'Не удалось получить или применить режим сети.';
+                }
+                sync();
+            }
+            button.onclick = () => request(select.value);
+            request();
+        }
         const alignmentLink = sections.querySelector('[data-web-page="align"]');
         const rank = () => ui.rank(config.netpri_rank);
         const animator = ui.animate(rank);
