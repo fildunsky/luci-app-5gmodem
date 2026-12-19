@@ -446,10 +446,43 @@ def mm_ussd(manager, modem, props, action, data):
             raise ValueError("Введите USSD-запрос или ответ до 182 символов.")
         args = GLib.Variant("(s)", (code,))
 
-    def request():
-        reply = manager.call(path, USSD, method, args, timeout=45000)
+    def _fresh_notif(events, drain):
+        for attempt in range(10):
+            drain()
+            for changed in reversed(events):
+                text = str(changed.get("NetworkNotification") or "").strip()
+                if text:
+                    return text
+            if attempt < 9:
+                sleep(0.02)
+        return ""
+
+    def _run_watched(retry):
+        with manager.watch_properties(path, USSD) as (events, drain):
+            try:
+                reply = manager.call(path, USSD, method, args, timeout=45000)
+            except GLib.Error as exc:
+                if retry and method == "Initiate" and "WrongState" in exc.message:
+                    return None
+                if "Aborted" in exc.message or "terminated by network" in exc.message:
+                    notif = _fresh_notif(events, drain)
+                    if notif:
+                        return {"text": notif, "reply": False}
+                raise
         state, = manager.call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
         return {"text": reply[0] if reply else "", "reply": state == 3}
+
+    def request():
+        if method == "Cancel":
+            manager.call(path, USSD, method, None, timeout=45000)
+            state, = manager.call(path, PROPS, "Get", GLib.Variant("(ss)", (USSD, "State")))
+            return {"text": "", "reply": state == 3}
+        # Never resend an accepted request when a later State read fails.
+        result = _run_watched(True)
+        if result is None:
+            manager.call(path, USSD, "Cancel", None, timeout=8000)
+            return _run_watched(False)
+        return result
 
     # MMModemMode is a different bitmask from MMModemAccessTechnology.
     third = (1 << 2, 0)
