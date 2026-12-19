@@ -262,7 +262,7 @@ def apply_nft(rules):
 
 
 NM_FIELDS = ("ipv4.method", "ipv4.addresses", "ipv4.never-default", "ipv6.method")
-TABLES = ("inet aistick_guard", "inet aistick_bridge", "ip aistick_bridge_nat")
+TABLES = ("inet openstick_guard", "inet openstick_bridge", "ip openstick_bridge_nat")
 
 
 def nm_state(dev):
@@ -536,13 +536,13 @@ def _bridge(cfg, snap, bearer):
     v4_addr, v4_gw = v4["address"], v4["gateway"]
     v4_prefix, v4_dns = v4.get("prefix", 30), v4.get("dns", [])
     snat_srcs = cfg["mgmt_ip"]
-    nft_rules = f"""table inet aistick_bridge {{
+    nft_rules = f"""table inet openstick_bridge {{
 }}
-delete table inet aistick_bridge
-table ip aistick_bridge_nat {{
+delete table inet openstick_bridge
+table ip openstick_bridge_nat {{
 }}
-delete table ip aistick_bridge_nat
-table inet aistick_bridge {{
+delete table ip openstick_bridge_nat
+table inet openstick_bridge {{
     chain input {{
         type filter hook input priority filter; policy accept;
         iifname "{wwan_iface}" tcp dport {{ 22, 80 }} drop
@@ -554,7 +554,7 @@ table inet aistick_bridge {{
         iifname "{wwan_iface}" oifname "{usb_iface}" accept
     }}
 }}
-table ip aistick_bridge_nat {{
+table ip openstick_bridge_nat {{
     chain prerouting {{
         type nat hook prerouting priority dstnat; policy accept;
         iifname "{usb_iface}" ip daddr {v4_gw} tcp dport 80 dnat to {cfg['mgmt_ip']}:80
@@ -686,13 +686,13 @@ def _preflight(cfg, target):
 
 def _nat(cfg, snap):
     wwan = snap["wwan_iface"]
-    rules = f"""table inet aistick_bridge {{}}
-delete table inet aistick_bridge
-table ip aistick_bridge_nat {{}}
-delete table ip aistick_bridge_nat
-table inet aistick_guard {{}}
-delete table inet aistick_guard
-table inet aistick_guard {{
+    rules = f"""table inet openstick_bridge {{}}
+delete table inet openstick_bridge
+table ip openstick_bridge_nat {{}}
+delete table ip openstick_bridge_nat
+table inet openstick_guard {{}}
+delete table inet openstick_guard
+table inet openstick_guard {{
     chain input {{
         type filter hook input priority filter - 5; policy accept;
         iifname "{wwan}" tcp dport {{ 22, 80 }} drop

@@ -850,8 +850,8 @@ uci() { :; }
                 self.assertEqual(restore_fn.call_args.args[0]["links"], [old_usb_link])
                 stop_dns.assert_called_once()
                 rules = apply_nft_fn.call_args.args[0]
-                self.assertIn("delete table inet aistick_bridge", rules)
-                self.assertIn("delete table ip aistick_bridge_nat", rules)
+                self.assertIn("delete table inet openstick_bridge", rules)
+                self.assertIn("delete table ip openstick_bridge_nat", rules)
                 self.assertIn(unittest.mock.call(["ip", "-4", "addr", "replace", "198.51.100.2/30", "dev", "wwan0"]), checked_fn.call_args_list)
                 self.assertIn(unittest.mock.call(["ip", "-4", "route", "replace", "default", "via", "198.51.100.1", "dev", "wwan0"]), checked_fn.call_args_list)
                 self.assertFalse(base.exists())
