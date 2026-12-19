@@ -723,9 +723,12 @@ def _transition(cfg, target, persist):
     bearer, wwan, usb = _preflight(cfg, target)
     keys = [f"net.ipv4.conf.{usb}.proxy_arp", "net.ipv4.conf.all.rp_filter",
             f"net.ipv4.conf.{usb}.rp_filter", f"net.ipv4.conf.{wwan}.rp_filter"]
+    v6_enabled = bool(cfg.get("ipv6_passthrough") and bearer.get("ipv6", {}).get("gateway"))
+    if v6_enabled:
+        keys.append("net.ipv6.conf.all.forwarding")
     for dev in (wwan, usb):
         keys.append(f"net.ipv4.conf.{dev}.forwarding")
-        if cfg.get("ipv6_passthrough") and bearer.get("ipv6", {}).get("gateway"):
+        if v6_enabled:
             keys.extend([f"net.ipv6.conf.{dev}.forwarding", f"net.ipv6.conf.{dev}.proxy_ndp"])
     base = RUN_DIR / "before-bridge.json"
     old_raw = base.read_text() if base.is_file() else None

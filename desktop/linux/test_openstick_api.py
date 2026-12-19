@@ -905,3 +905,13 @@ uci() { :; }
             (0, "wwan0\n", ""),
         ]):
             self.assertEqual(net_mode._resolve_wwan_connection({}, "wwan0"), "11111111-1111-1111-1111-111111111111")
+        v6_bearer = dict(bearer, ipv6={"gateway": "2001:db8::1"})
+        with TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch("net_mode._preflight", return_value=(v6_bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap) as snap_fn, \
+                 patch("net_mode.addresses", return_value=["198.51.100.2/30"]), \
+                 patch("net_mode._bridge"):
+                self.assertEqual(net_mode._transition(dict(cfg_bridge, ipv6_passthrough=True), None, False), {"ok": True, "mode": "bridge"})
+                self.assertIn("net.ipv6.conf.all.forwarding", snap_fn.call_args.args[2])
