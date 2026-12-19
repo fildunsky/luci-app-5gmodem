@@ -1,5 +1,6 @@
 """Linux modem provider. The desktop UI consumes snapshots, without D-Bus names."""
 
+from contextlib import contextmanager
 import json
 from math import isfinite
 from pathlib import Path
@@ -217,6 +218,38 @@ class ModemManager:
     def properties(self, path, interface):
         props, = self.call(path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (interface,)))
         return props
+
+    @contextmanager
+    def watch_properties(self, path, interface):
+        if self.bus is None:
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        events = []
+        context = GLib.MainContext.new()
+        context.push_thread_default()
+
+        def on_signal(_conn, _sender, _obj, _iface, _sig, params):
+            try:
+                iface_name, changed, _invalidated = params.unpack()
+            except (AttributeError, ValueError):
+                return
+            if iface_name == interface and isinstance(changed, dict):
+                events.append(changed)
+
+        sub_id = self.bus.signal_subscribe(
+            BUS_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+            path, interface, Gio.DBusSignalFlags.NONE, on_signal,
+        )
+
+        def drain():
+            while context.iteration(False):
+                pass
+
+        try:
+            yield events, drain
+        finally:
+            drain()
+            self.bus.signal_unsubscribe(sub_id)
+            context.pop_thread_default()
 
     def messages(self, objects, interfaces):
         # GetManagedObjects can expose just the paths in Messaging.Messages.

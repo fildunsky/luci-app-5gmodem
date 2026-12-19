@@ -1,5 +1,6 @@
 """Synthetic MM objects and NM profiles. No real modem, messages or uplinks."""
 from base64 import b64decode
+from contextlib import contextmanager
 from pathlib import Path
 from subprocess import CalledProcessError
 from tempfile import TemporaryDirectory
@@ -81,6 +82,15 @@ class Operations(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.manager = ModemManager()
+        self.ussd_events = []
+
+        @contextmanager
+        def watch_properties(path, interface):
+            events = []
+            self.ussd_events.append(events)
+            yield events, lambda: None
+
+        self.manager.watch_properties = watch_properties
         self.props = dict(PrimaryPort=PORT, DeviceIdentifier="synthetic", Sim=SIM, State=11,
                           CurrentModes=CURRENT, SupportedModes=[CURRENT, THIRD], AccessTechnologies=LTE)
         self.sim = dict(SimIdentifier="0" * 20, Imsi="0" * 15)
@@ -310,16 +320,32 @@ class Ussd(Operations):
             self.send()
         self.assertEqual(self.trace, [])
 
-    def test_aborted_single_shot_ussd_reads_network_notification(self):
+    def test_aborted_ussd_ignores_stale_network_notification(self):
         def call(path, interface, method, args=None, **kwargs):
             if method == "Initiate":
                 raise GLib.Error("Aborted: USSD terminated by network")
             if method == "Get" and args and args.unpack() == (USSD, "NetworkNotification"):
-                return ("Balance: 100",)
+                return ("Old balance: 50",)
+            return (1,)
+
+        with patch.object(self.manager, "call", side_effect=call):
+            with self.assertRaisesRegex(GLib.Error, "Aborted"):
+                self.send()
+
+    def test_aborted_ussd_returns_repeated_fresh_network_notification(self):
+        calls = []
+
+        def call(path, interface, method, args=None, **kwargs):
+            calls.append(method)
+            if method == "Initiate":
+                self.ussd_events[-1].append({"NetworkNotification": "Balance: 100"})
+                raise GLib.Error("Aborted: USSD terminated by network")
             return (1,)
 
         with patch.object(self.manager, "call", side_effect=call):
             self.assertEqual(self.send(), {"text": "Balance: 100", "reply": False})
+            self.assertEqual(self.send(), {"text": "Balance: 100", "reply": False})
+        self.assertEqual(calls, ["Initiate", "Initiate"])
 
     def test_wrong_state_cancels_stale_session_and_retries_once(self):
         calls = []
@@ -338,17 +364,15 @@ class Ussd(Operations):
             self.assertEqual(self.send(), {"text": "Recovered", "reply": False})
         self.assertEqual(calls, ["Initiate", "Cancel", "Initiate", "Get"])
 
-    def test_cancel_error_returns_idle(self):
+    def test_cancel_error_propagates(self):
         def call(path, interface, method, args=None, **kwargs):
             if method == "Cancel":
                 raise GLib.Error("Failed")
             return ()
 
         with patch.object(self.manager, "call", side_effect=call):
-            self.assertEqual(
-                self.adapter.call_device("ussd.cancel", {}, self.modem),
-                {"text": "", "reply": False},
-            )
+            with self.assertRaisesRegex(GLib.Error, "Failed"):
+                self.adapter.call_device("ussd.cancel", {}, self.modem)
 
 
 class Messages(Operations):
