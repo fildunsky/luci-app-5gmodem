@@ -717,9 +717,9 @@ def main():
         desktop = None if args.on_stick else DesktopBackend(panel)
     try:
         site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
-        if args.openstick_api and Path("/dev/wwan0qmi0").exists():
+        if args.openstick_api and site.bridge is not None:
             import openstick_sim
-            Thread(target=openstick_sim.sim_hotplug_loop, daemon=True).start()
+            Thread(target=openstick_sim.sim_hotplug_loop, args=(site.bridge.sim_target,), daemon=True).start()
         with WebServer(site, args.port, interface) as server:
             url = site.origin + "/"
             if tray:

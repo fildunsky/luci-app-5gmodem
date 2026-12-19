@@ -141,6 +141,19 @@ class OpenStickAPI:
         self.host = host
         self.sessions = {}
 
+    def sim_target(self):
+        import openstick_sim
+        adapter = self.host.desktop.adapter
+        with adapter.device_lock:
+            devices, stamp = adapter.snapshots
+            modems = [m for m in devices if m["transport"] == "mm"]
+            if monotonic() - stamp > 30 or len(modems) != 1:
+                return None
+            modem = modems[0]
+            if modem.get("control") != "qmi":
+                return None
+            return openstick_sim.target_from_modem(modem)
+
     def request(self, endpoint, data, headers):
         write = data is not None
         with self.host.lock:
@@ -191,11 +204,6 @@ class OpenStickAPI:
             if not (self.pairing and write and endpoint == "native-bands") and endpoint not in (WRITE if write else READ):
                 return 404, {}, None
             self.host.activity = session["last"] = now
-
-        if write and endpoint == "sim/refresh":
-            import openstick_sim
-            ok, result = openstick_sim.refresh_sim()
-            return (200 if ok else 400), result, None
 
         adapter = self.host.desktop.adapter
         with adapter.device_lock:
@@ -263,6 +271,15 @@ class OpenStickAPI:
             except (OSError, SubprocessError):
                 radio = dict(current="", modes=[], available=[], selected=[])
             return status(modem, radio)
+        if endpoint == "sim/refresh":
+            import openstick_sim
+            target = openstick_sim.target_from_modem(modem)
+            if not target:
+                raise ValueError("Selected modem has no QMI control port")
+            ok, result = openstick_sim.refresh_sim(target)
+            if not ok:
+                raise ValueError(result.get("error") or "SIM refresh failed")
+            return result
 
         manager, path, item, objects = features.managed(modem["id"])
         device = item[MODEM].get("DeviceIdentifier")

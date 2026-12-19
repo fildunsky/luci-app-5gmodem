@@ -1,4 +1,4 @@
-"""SIM hot-insert / hot-swap watcher and manual SIM refresh for OpenStick."""
+"""Per-modem SIM hot-insert/hot-swap watcher and refresh for OpenStick."""
 from __future__ import annotations
 
 import json
@@ -9,8 +9,17 @@ import threading
 import time
 from typing import Any
 
-QMI_DEV = "/dev/wwan0qmi0"
-_SIM_OP_LOCK = threading.Lock()
+_LOCKS_GUARD = threading.Lock()
+_MODEM_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _modem_lock(modem_id: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        lock = _MODEM_LOCKS.get(modem_id)
+        if lock is None:
+            lock = threading.Lock()
+            _MODEM_LOCKS[modem_id] = lock
+        return lock
 
 
 def _run(args: list[str], timeout: float = 12.0) -> tuple[int, str, str]:
@@ -39,185 +48,311 @@ def _mm_json(args: list[str], timeout: float = 6.0) -> dict[str, Any]:
         return {}
 
 
-def _find_modem_id() -> str | None:
-    rc, out, _ = _run(["mmcli", "-L", "-J"], timeout=5.0)
-    if rc == 0 and out:
+def modem_index(modem_id: str) -> str:
+    path = modem_id.removeprefix("mm:").strip()
+    if re.fullmatch(r"/org/freedesktop/ModemManager1/Modem/\d+", path):
+        return path.rsplit("/", 1)[-1]
+    if path.isdigit():
+        return path
+    return ""
+
+
+def qmi_device(primary_port: str) -> str:
+    name = (primary_port or "").strip()
+    if not name or "/" in name or ".." in name:
+        return ""
+    return f"/dev/{name}"
+
+
+def resolve_slot(mid: str, hint: Any = None) -> int:
+    try:
+        slot = int(hint)
+        if slot >= 1:
+            return slot
+    except (TypeError, ValueError):
+        pass
+    if mid:
+        mdata = _mm_json(["-m", mid], timeout=6.0)
+        generic = (mdata.get("modem") or {}).get("generic") or {}
+        raw = generic.get("primary-sim-slot")
         try:
-            items = json.loads(out).get("modem-list") or []
-            if items:
-                return str(items[0]).rsplit("/", 1)[-1]
-        except (json.JSONDecodeError, ValueError):
+            slot = int(raw)
+            if slot >= 1:
+                return slot
+        except (TypeError, ValueError):
             pass
-    rc, out, _ = _run(["mmcli", "-L"], timeout=5.0)
-    if rc == 0:
-        m = re.search(r"/Modem/(\d+)", out)
-        if m:
-            return m.group(1)
-    return None
+    return 1
 
 
-def read_uim_card_status() -> tuple[str, str]:
-    if not Path(QMI_DEV).exists():
-        return "", ""
-    rc, out, _ = _run(["qmicli", "-p", "-d", QMI_DEV, "--uim-get-card-status"], timeout=4.0)
+def resolve_connection(target: dict[str, Any]) -> str:
+    conn = str(target.get("connection") or "").strip()
+    if conn:
+        return conn
+    port = str(target.get("primary_port") or "").strip()
+    if not port:
+        return ""
+    rc, out, _ = _run(["nmcli", "-t", "-f", "UUID,DEVICE", "connection", "show", "--active"], timeout=5.0)
     if rc != 0 or not out:
-        return "", ""
+        return ""
+    for line in out.splitlines():
+        uuid, _, dev = line.partition(":")
+        if dev.strip() == port and uuid.strip():
+            return uuid.strip()
+    return ""
+
+
+def target_from_modem(modem: dict[str, Any]) -> dict[str, Any] | None:
+    if not isinstance(modem, dict) or modem.get("transport") != "mm":
+        return None
+    modem_id = str(modem.get("id") or "")
+    mid = modem_index(modem_id)
+    primary_port = str(modem.get("primary_port") or "").strip()
+    qmi_dev = qmi_device(primary_port)
+    if not mid or not qmi_dev:
+        return None
+    conn = modem.get("connection") if isinstance(modem.get("connection"), dict) else {}
+    return {
+        "modem_id": modem_id,
+        "modem_index": mid,
+        "primary_port": primary_port,
+        "qmi_dev": qmi_dev,
+        "slot": resolve_slot(mid, modem.get("active_slot")),
+        "connection": str(conn.get("uuid") or conn.get("id") or "").strip(),
+    }
+
+
+def read_uim_card_status(qmi_dev: str, slot: int = 1) -> tuple[str, str, str]:
+    if not qmi_dev or not Path(qmi_dev).exists():
+        return "error", "", ""
+    rc, out, _ = _run(["qmicli", "-p", "-d", qmi_dev, "--uim-get-card-status"], timeout=4.0)
+    if rc != 0 or not out:
+        return "error", "", ""
+    block = out
+    m_slot = re.search(rf"Slot \[{slot}\]:(.*?)(?:\n\s*Slot \[|\Z)", out, re.S)
+    if m_slot:
+        block = m_slot.group(1)
     card = ""
     app = ""
-    m_c = re.search(r"Card state:\s*'([^']+)'", out)
+    m_c = re.search(r"Card state:\s*'([^']+)'", block)
     if m_c:
         card = m_c.group(1).strip().lower()
-    m_a = re.search(r"Application state:\s*'([^']+)'", out)
+    m_a = re.search(r"Application state:\s*'([^']+)'", block)
     if m_a:
         app = m_a.group(1).strip().lower()
-    return card, app
+    return ("ok" if card else "error"), card, app
 
 
-def read_live_sim_iccid() -> tuple[bool, str]:
-    if not Path(QMI_DEV).exists():
-        return False, ""
-    rc, out, _ = _run(
-        ["qmicli", "-p", "-d", QMI_DEV, "--uim-read-transparent=0x3F00,0x2FE2"],
+def read_live_sim_iccid(qmi_dev: str) -> tuple[str, str]:
+    if not qmi_dev or not Path(qmi_dev).exists():
+        return "error", ""
+    rc, out, err = _run(
+        ["qmicli", "-p", "-d", qmi_dev, "--uim-read-transparent=0x3F00,0x2FE2"],
         timeout=4.0,
     )
-    if rc != 0 or "SW1: '0x90'" not in out or "SW2: '0x00'" not in out:
-        return False, ""
+    if rc != 0 or not out:
+        combined = (err or out).lower()
+        if "absent" in combined or "not inserted" in combined or "no card" in combined:
+            return "absent", ""
+        return "error", ""
+    if "SW1: '0x90'" not in out or "SW2: '0x00'" not in out:
+        return "absent", ""
     m = re.search(r"Read result:\s*\n\s*([0-9A-Fa-f:]+)", out)
     if not m:
-        return False, ""
+        return "error", ""
     hx = m.group(1).strip().upper()
     if not hx or hx.replace(":", "").strip("F") == "":
-        return False, ""
-    return True, hx
+        return "absent", ""
+    return "ok", hx
 
 
-def power_cycle_uim() -> bool:
-    if not Path(QMI_DEV).exists():
-        return False
-    _run(["qmicli", "-p", "-d", QMI_DEV, "--uim-sim-power-off=1"], timeout=5.0)
+def power_cycle_uim(qmi_dev: str, slot: int) -> tuple[bool, str]:
+    if not qmi_dev or not Path(qmi_dev).exists():
+        return False, "QMI device unavailable"
+    if slot < 1:
+        return False, "Invalid SIM slot"
+    rc_off, out_off, err_off = _run(["qmicli", "-p", "-d", qmi_dev, f"--uim-sim-power-off={slot}"], timeout=5.0)
+    if rc_off != 0:
+        msg = (err_off or out_off).strip().lower()
+        if "already" not in msg and "powered down" not in msg and "no effect" not in msg:
+            return False, (err_off or out_off).strip() or "Failed to power off SIM slot"
     time.sleep(0.6)
-    rc, _, _ = _run(["qmicli", "-p", "-d", QMI_DEV, "--uim-sim-power-on=1"], timeout=5.0)
+    rc_on, out_on, err_on = _run(["qmicli", "-p", "-d", qmi_dev, f"--uim-sim-power-on={slot}"], timeout=5.0)
+    if rc_on != 0:
+        return False, (err_on or out_on).strip() or "Failed to power on SIM slot"
     time.sleep(1.5)
-    return rc == 0
+    return True, ""
 
 
-def _bring_up_lte_and_apply(apply_fn: Any) -> None:
+def classify_sim_state(generic: dict[str, Any]) -> str:
+    mm_state = _mm_clean(generic.get("state")).lower()
+    fail_reason = _mm_clean(generic.get("state-failed-reason")).lower()
+    sim_path = _mm_clean(generic.get("sim"))
+    unlock_required = _mm_clean(generic.get("unlock-required")).lower()
+    if mm_state in ("initializing", "enabling", "disabling"):
+        return "busy"
+    if mm_state == "locked" or unlock_required:
+        return "locked"
+    if (mm_state == "failed" and "sim" in fail_reason) or (mm_state == "failed" and not sim_path) or not sim_path:
+        return "absent"
+    return "active"
+
+
+def _bring_up_connection(mid: str, connection: str, apply_fn: Any) -> None:
     deadline = time.monotonic() + 28.0
     tried_up = False
     while time.monotonic() < deadline:
-        mid = _find_modem_id()
-        if mid:
-            mdata = _mm_json(["-m", mid], timeout=6.0)
-            generic = (mdata.get("modem") or {}).get("generic") or {}
-            state = _mm_clean(generic.get("state")).lower()
-            if state == "connected":
-                time.sleep(0.5)
-                if apply_fn is not None:
-                    try:
-                        apply_fn(bounce=True)
-                    except Exception:
-                        pass
-                return
-            if state == "registered" and not tried_up:
-                tried_up = True
-                _run(["nmcli", "connection", "up", "lte"], timeout=15.0)
-            elif state == "failed":
-                return
+        mdata = _mm_json(["-m", mid], timeout=6.0)
+        generic = (mdata.get("modem") or {}).get("generic") or {}
+        state = _mm_clean(generic.get("state")).lower()
+        if state == "connected":
+            time.sleep(0.5)
+            if apply_fn is not None:
+                try:
+                    apply_fn(bounce=True)
+                except Exception:
+                    pass
+            return
+        if state == "registered" and connection and not tried_up:
+            tried_up = True
+            _run(["nmcli", "connection", "up", connection], timeout=15.0)
+        elif state in ("failed", "locked"):
+            return
         time.sleep(1.5)
 
 
-def reinit_modem_for_sim(power_cycle: bool = True, apply_fn: Any = None, sync_wait: bool = False) -> tuple[bool, str]:
-    with _SIM_OP_LOCK:
+def reinit_modem_for_sim(
+    target: dict[str, Any],
+    power_cycle: bool = True,
+    apply_fn: Any = None,
+    sync_wait: bool = False,
+) -> tuple[bool, str]:
+    modem_id = str(target.get("modem_id") or "")
+    mid = str(target.get("modem_index") or modem_index(modem_id))
+    qmi_dev = str(target.get("qmi_dev") or qmi_device(str(target.get("primary_port") or "")))
+    slot = int(target.get("slot") or 1)
+    if not mid or not qmi_dev:
+        return False, "Modem target incomplete"
+    connection = resolve_connection(target)
+    with _modem_lock(modem_id or mid):
         if power_cycle:
-            power_cycle_uim()
-        rc, out, err = _run(["systemctl", "restart", "ModemManager"], timeout=20.0)
-    if rc == 0:
-        if sync_wait:
-            _bring_up_lte_and_apply(apply_fn)
-        elif apply_fn is not None:
-            threading.Thread(target=_bring_up_lte_and_apply, args=(apply_fn,), daemon=True).start()
-    return (rc == 0), (err or out).strip()
+            ok_pwr, err_pwr = power_cycle_uim(qmi_dev, slot)
+            if not ok_pwr:
+                return False, err_pwr
+        rc, out, err = _run(["mmcli", "-m", mid, "--reset"], timeout=20.0)
+    if rc != 0:
+        return False, (err or out).strip() or "Failed to reset modem"
+    if sync_wait:
+        _bring_up_connection(mid, connection, apply_fn)
+    elif apply_fn is not None or connection:
+        threading.Thread(
+            target=_bring_up_connection,
+            args=(mid, connection, apply_fn),
+            daemon=True,
+        ).start()
+    return True, ""
 
 
-def refresh_sim(apply_fn: Any = None) -> tuple[bool, dict[str, Any]]:
-    ok, msg = reinit_modem_for_sim(power_cycle=True, apply_fn=apply_fn, sync_wait=False)
+def refresh_sim(target: dict[str, Any], apply_fn: Any = None) -> tuple[bool, dict[str, Any]]:
+    ok, msg = reinit_modem_for_sim(target, power_cycle=True, apply_fn=apply_fn, sync_wait=False)
     return ok, {"ok": ok, "error": "" if ok else msg}
 
 
-def sim_hotplug_loop(apply_fn: Any = None) -> None:
-    time.sleep(12.0)
-    known_present: bool | None = None
-    known_iccid = ""
-    miss_streak = 0
+def sim_hotplug_step(
+    target: dict[str, Any],
+    state: dict[str, Any],
+    apply_fn: Any = None,
+    max_absent_retries: int = 3,
+) -> None:
+    modem_id = str(target.get("modem_id") or "")
+    mid = str(target.get("modem_index") or modem_index(modem_id))
+    qmi_dev = str(target.get("qmi_dev") or qmi_device(str(target.get("primary_port") or "")))
+    slot = int(target.get("slot") or 1)
+    if not mid or not qmi_dev or not Path(qmi_dev).exists():
+        return
+    if _modem_lock(modem_id or mid).locked():
+        return
 
+    mdata = _mm_json(["-m", mid], timeout=6.0)
+    generic = (mdata.get("modem") or {}).get("generic") or {}
+    if not generic:
+        return
+    kind = classify_sim_state(generic)
+    if kind in ("busy", "locked"):
+        return
+
+    if kind == "absent":
+        attempts = int(state.get("absent_attempts") or 0)
+        if attempts >= max_absent_retries:
+            return
+        st_card, card, _ = read_uim_card_status(qmi_dev, slot)
+        if st_card != "ok":
+            return
+        if card != "present":
+            state["absent_attempts"] = attempts + 1
+            with _modem_lock(modem_id or mid):
+                ok_pwr, _ = power_cycle_uim(qmi_dev, slot)
+            if not ok_pwr:
+                return
+            st_card, card, _ = read_uim_card_status(qmi_dev, slot)
+            if st_card != "ok":
+                return
+        if card == "present":
+            ic_status, live_ic = read_live_sim_iccid(qmi_dev)
+            if ic_status == "ok":
+                print("[sim-hotplug] SIM detected, reinitializing modem", flush=True)
+                ok, _ = reinit_modem_for_sim(target, power_cycle=False, apply_fn=apply_fn, sync_wait=True)
+                if ok:
+                    state["absent_attempts"] = 0
+                    state["known_present"] = True
+                    state["known_iccid"] = live_ic
+        else:
+            state["known_present"] = False
+            state["known_iccid"] = ""
+        return
+
+    state["absent_attempts"] = 0
+    ic_status, live_ic = read_live_sim_iccid(qmi_dev)
+    if ic_status == "ok":
+        known_iccid = str(state.get("known_iccid") or "")
+        if not state.get("known_present") or not known_iccid:
+            state["known_present"] = True
+            state["known_iccid"] = live_ic
+        elif live_ic != known_iccid:
+            print("[sim-hotplug] SIM card changed, reinitializing modem", flush=True)
+            ok, _ = reinit_modem_for_sim(target, power_cycle=True, apply_fn=apply_fn, sync_wait=True)
+            if ok:
+                ic2_status, ic2 = read_live_sim_iccid(qmi_dev)
+                state["known_present"] = ic2_status == "ok"
+                state["known_iccid"] = ic2 if ic2_status == "ok" else ""
+        return
+
+    if ic_status == "absent":
+        print("[sim-hotplug] Active SIM removed, reinitializing modem", flush=True)
+        reinit_modem_for_sim(target, power_cycle=True, apply_fn=apply_fn, sync_wait=True)
+        ic2_status, ic2 = read_live_sim_iccid(qmi_dev)
+        state["known_present"] = ic2_status == "ok"
+        state["known_iccid"] = ic2 if ic2_status == "ok" else ""
+
+
+def sim_hotplug_loop(
+    target_fn: Any,
+    apply_fn: Any = None,
+    max_absent_retries: int = 3,
+    poll_interval: float = 6.0,
+    startup_delay: float = 12.0,
+) -> None:
+    time.sleep(startup_delay)
+    states: dict[str, dict[str, Any]] = {}
     while True:
-        time.sleep(6.0)
-        if _SIM_OP_LOCK.locked() or not Path(QMI_DEV).exists():
-            continue
+        time.sleep(poll_interval)
         try:
-            mid = _find_modem_id()
-            mm_state = ""
-            fail_reason = ""
-            sim_path = ""
-            if mid:
-                mdata = _mm_json(["-m", mid], timeout=6.0)
-                generic = (mdata.get("modem") or {}).get("generic") or {}
-                mm_state = _mm_clean(generic.get("state")).lower()
-                fail_reason = _mm_clean(generic.get("state-failed-reason")).lower()
-                sim_path = _mm_clean(generic.get("sim"))
-
-            if mm_state in ("initializing", "enabling", "disabling"):
-                miss_streak = 0
+            target = target_fn() if callable(target_fn) else None
+            if not target:
                 continue
-
-            no_sim_in_mm = (
-                (not mid)
-                or (mm_state == "failed" and "sim" in fail_reason)
-                or (mm_state == "failed" and not sim_path)
-                or (not sim_path and mm_state != "locked")
-            )
-            if no_sim_in_mm:
-                miss_streak = 0
-                card, _ = read_uim_card_status()
-                if card != "present":
-                    with _SIM_OP_LOCK:
-                        power_cycle_uim()
-                    card, _ = read_uim_card_status()
-                ok_ic, live_ic = read_live_sim_iccid()
-                if card == "present" or ok_ic:
-                    print(f"[sim-hotplug] SIM detected (card={card}), restarting ModemManager", flush=True)
-                    ok, _ = reinit_modem_for_sim(power_cycle=False, apply_fn=apply_fn, sync_wait=True)
-                    if ok:
-                        _, live_ic2 = read_live_sim_iccid()
-                        known_present = True
-                        known_iccid = live_ic2 or live_ic
-                else:
-                    known_present = False
-                    known_iccid = ""
+            key = str(target.get("modem_id") or "")
+            if not key:
                 continue
-
-            ok_ic, live_ic = read_live_sim_iccid()
-            if ok_ic:
-                miss_streak = 0
-                if known_present is None or not known_iccid:
-                    known_present = True
-                    known_iccid = live_ic
-                elif live_ic != known_iccid:
-                    print(f"[sim-hotplug] SIM ICCID changed ({known_iccid} -> {live_ic}), reinitializing", flush=True)
-                    ok, _ = reinit_modem_for_sim(power_cycle=True, apply_fn=apply_fn, sync_wait=True)
-                    if ok:
-                        ok2, ic2 = read_live_sim_iccid()
-                        known_present = ok2
-                        known_iccid = ic2 if ok2 else ""
-                continue
-
-            miss_streak += 1
-            if miss_streak >= 2:
-                print("[sim-hotplug] Active SIM stopped responding, reinitializing ModemManager", flush=True)
-                reinit_modem_for_sim(power_cycle=True, apply_fn=apply_fn, sync_wait=True)
-                ok2, ic2 = read_live_sim_iccid()
-                known_present = ok2
-                known_iccid = ic2 if ok2 else ""
-                miss_streak = 0
+            state = states.setdefault(key, {"known_present": None, "known_iccid": "", "absent_attempts": 0})
+            sim_hotplug_step(target, state, apply_fn=apply_fn, max_absent_retries=max_absent_retries)
         except Exception as exc:
             print(f"[sim-hotplug] watcher error: {exc}", flush=True)
