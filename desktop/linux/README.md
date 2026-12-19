@@ -483,7 +483,7 @@ browser session.
 
 The router can use `/api/login`, `/api/session`, `/api/logout`, `/api/status`,
 `/api/radio`, `/api/bands`, `/api/gps`, `/api/sms`, `/api/sms/outgoing`,
-`/api/sms/send`, `/api/sms/delete`, `/api/ussd` and `/api/sim/refresh`. Availability depends on
+`/api/sms/send`, `/api/sms/delete`, `/api/ussd` `/api/sim/refresh` and `/api/network-mode`. Availability depends on
 the selected hardware and ModemManager capabilities. Multiple local MM
 modems prevent automatic selection. The API uses separate cookies and CSRF
 tokens. A Web password change closes both kinds of session. On single-modem
@@ -494,6 +494,28 @@ errors, bounds retries while a SIM stays absent, and omits ICCID values from
 logs. `POST /api/sim/refresh` runs the same scoped operation (returning 409
 when zero or multiple local modems are present, and failing if UIM power
 cycling fails).
+
+Enable network mode only on a dedicated Linux stick with an independent recovery
+console. It requires root, NetworkManager, ModemManager, iproute2, sysctl, nftables,
+dnsmasq and a USB management profile (`--lan usb0 --port 80`, default
+`192.168.5.1/24`). Another default uplink blocks the switch. Changing the gadget
+disconnects USB and requires a compatible gt service. A changed carrier address
+or USB profile can prevent restoring the saved routes. In this case restart the
+stick with network mode disabled and reconnect the original shared USB profile.
+
+When started explicitly with `--openstick-netmode` alongside `--openstick-api`
+(and `/etc/openstick-bridge/config.json` is present), `desktop/linux/net_mode.py`
+applies the saved IPv4/IPv6 IP Passthrough (`bridge`) or `nat` configuration,
+exposes `network_mode`, `usb_profile` and `usb0_stats` in `/api/status`, and
+enables `GET`/`POST /api/network-mode` (`mode`, `usb_profile`, `reconnect`, plus
+background job status on `GET`). Without `--openstick-netmode`, `/api/network-mode`
+returns 404 and host routes, addresses and firewall rules are never modified.
+Before changing network state, `net_mode.py` validates required tools, the
+selected modem's active connected bearer and interface names, checks `nft` rules,
+and rolls back addresses, default routes, `sysctl` values, `dnsmasq.conf` and
+`nftables` tables if any step fails. In `bridge` mode, `web.py` accepts the
+leased passthrough client IP on `usb0` and the active bridge gateway `Host`/`Origin`
+while keeping the socket bound to `usb0`.
 
 On supported LTE devices, `/api/status` includes `qmi.rx_chains` with
 one-based receiver numbers, RSRP and optional RSSI in dBm. The API reports

@@ -768,3 +768,33 @@ uci() { :; }
              patch("openstick_sim.refresh_sim", return_value=(True, {"ok": True, "error": ""})) as refresh:
             self.assertEqual(self.request("sim/refresh", {}), {"ok": True, "error": ""})
             refresh.assert_called_once_with(target)
+
+    def test_network_mode_opt_in_rollback_and_nat_return(self):
+        import net_mode
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        self.login()
+        self.request("network-mode", {"mode": "bridge"}, 404)
+        self.request("network-mode", None, 404)
+        self.assertEqual(self.site.bridge.allowed_origins(), set())
+        self.assertEqual(self.site.bridge.allowed_clients(), set())
+        self.site.bridge.netmode = True
+        with patch("net_mode.start_mode_job") as start_job:
+            res = self.request("network-mode", {"mode": "bridge"})
+            self.assertEqual(res, {"ok": True, "state": "running", "mode": "bridge"})
+            start_job.assert_called_once_with("bridge", target={"modem_id": self.modem["id"]})
+        self.request("network-mode", {"mode": "invalid"}, 400)
+        self.request("network-mode", {"mode": "bridge"}, 403, **{"X-CSRF-Token": ""})
+        with patch("net_mode.get_job_status", return_value={"state": "done", "op": "mode", "target": "bridge", "error": ""}), \
+             patch("net_mode.load_config", return_value={"mode": "bridge", "usb_profile": "openstick"}):
+            self.assertEqual(self.request("network-mode")["state"], "done")
+        with TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "config.json"
+            dns = Path(tmp) / "dnsmasq.conf"
+            conf.write_text('{"mode":"bridge"}')
+            dns.write_text("dhcp-range=192.0.2.2,192.0.2.2,255.255.255.252,300s\ndhcp-option=option:router,192.0.2.1\n")
+            with patch.object(net_mode, "CONF_PATH", conf), patch.object(net_mode, "DNSMASQ_CONF", dns):
+                self.assertEqual(net_mode.active_bridge_gateway(), "192.0.2.1")
+                self.assertEqual(net_mode.active_bridge_peer(), "192.0.2.2")
+                self.assertEqual(self.site.bridge.allowed_origins(), {"http://192.0.2.1"})
+                self.assertEqual(self.site.bridge.allowed_clients(), {"192.0.2.2"})

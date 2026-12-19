@@ -16,7 +16,7 @@ from secrets import token_urlsafe
 import socket
 from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from luci_host import (CSP as DESKTOP_CSP, Handler, LuCIHost, MENU, REQUEST_ERRORS, VIEW_ROOT, checkout, output,
                        PAGES as LUCI_PAGES, russian_catalog, split_command)
@@ -133,7 +133,7 @@ class Session(LuCIHost):
 class Website:
     static = LuCIHost.static
 
-    def __init__(self, source, address, panel=None, desktop=None, *, openstick_api=False):
+    def __init__(self, source, address, panel=None, desktop=None, *, openstick_api=False, openstick_netmode=False):
         self.activity = monotonic()
         self.source = source
         self.address = address
@@ -160,7 +160,7 @@ class Website:
             if not desktop or panel:
                 raise ValueError("The OpenStick API needs the local Linux modem provider")
             from openstick_api import OpenStickAPI
-            self.bridge = OpenStickAPI(self)
+            self.bridge = OpenStickAPI(self, netmode=openstick_netmode)
 
     def export(self, *, discover=False, scheduled=True):
         cfg = self.telemetry.config
@@ -373,6 +373,17 @@ class Website:
 
 
 class WebHandler(Handler):
+    def path_inside(self):
+        host = self.server.host
+        req_host = self.headers.get("Host")
+        allowed = {urlsplit(host.origin).netloc}
+        if host.bridge is not None:
+            allowed |= {urlsplit(o).netloc for o in host.bridge.allowed_origins()}
+        if req_host not in allowed:
+            return None
+        path = unquote(urlsplit(self.path).path)
+        return path[len(host.prefix):] if path.startswith(host.prefix + "/") else None
+
     def reply(self, status, data=b"", content_type="text/plain;charset=utf-8", asset=False, zipped=False, *, cookie=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -444,7 +455,11 @@ class WebHandler(Handler):
     def do_POST(self):
         host = self.server.host
         path = self.path_inside()
-        if not path or self.headers.get("Origin") != host.origin:
+        origin = self.headers.get("Origin")
+        allowed = {host.origin}
+        if path and path.startswith("/api/") and host.bridge is not None:
+            allowed |= host.bridge.allowed_origins()
+        if not path or origin not in allowed:
             return self.reply(403)
         session = None
         try:
@@ -657,7 +672,9 @@ class WebServer(ThreadingHTTPServer):
         super().server_close()
 
     def verify_request(self, request, client_address):
-        return self.network is None or IPv4Address(client_address[0]) in self.network
+        if self.network is None or IPv4Address(client_address[0]) in self.network:
+            return True
+        return self.host.bridge is not None and client_address[0] in self.host.bridge.allowed_clients()
 
     def process_request(self, request, client_address):
         request.settimeout(12)
@@ -682,6 +699,8 @@ def main():
     parser.add_argument("--port", type=int, default=8088)
     parser.add_argument("--openstick-api", action="store_true",
                         help="Serve the OpenWrt OpenStick client from one local ModemManager modem")
+    parser.add_argument("--openstick-netmode", action="store_true",
+                        help="Allow IP passthrough, NAT and USB profile changes via /api/network-mode")
     parser.add_argument("--luci-source")
     parser.add_argument("--open", action="store_true", help="Launch the local browser")
     if os.name == "nt":
@@ -692,6 +711,8 @@ def main():
         import windows_tray
         if windows_tray.existing():
             return
+    if args.openstick_netmode and not args.openstick_api:
+        parser.error("--openstick-netmode requires --openstick-api")
     if args.openstick_api and (args.on_stick or args.openstick):
         parser.error("--openstick-api needs a local modem, not an OpenStick panel")
     address, interface, panel = "127.0.0.1", None, None
@@ -705,6 +726,11 @@ def main():
         if not addr.ip.is_private or addr.ip.is_loopback or not addr.network.prefixlen:
             parser.error("Choose a private LAN interface")
         address = str(addr.ip)
+    if args.openstick_netmode:
+        import net_mode
+        cfg = net_mode.load_config()
+        if interface != cfg.get("usb_iface", "usb0") or address != cfg["mgmt_ip"] or args.port != 80:
+            parser.error("--openstick-netmode requires --lan on the configured USB address and --port 80")
     if args.openstick:
         panel = (str(args.openstick), stick_interface(args.openstick))
     source = checkout(args.luci_source)
@@ -716,10 +742,15 @@ def main():
     else:
         desktop = None if args.on_stick else DesktopBackend(panel)
     try:
-        site = Website(source, address, panel, desktop, openstick_api=args.openstick_api)
+        site = Website(source, address, panel, desktop, openstick_api=args.openstick_api, openstick_netmode=args.openstick_netmode)
+        if args.openstick_netmode and Path("/etc/openstick-bridge/config.json").is_file():
+            import net_mode
+            result = net_mode.apply_current()
+            if not result["ok"]:
+                print("OpenStick network setup deferred:", result["error"], flush=True)
         if args.openstick_api and site.bridge is not None:
             import openstick_sim
-            Thread(target=openstick_sim.sim_hotplug_loop, args=(site.bridge.sim_target,), daemon=True).start()
+            Thread(target=openstick_sim.sim_hotplug_loop, args=(site.bridge.sim_target, net_mode.apply_current if args.openstick_netmode else None), daemon=True).start()
         with WebServer(site, args.port, interface) as server:
             url = site.origin + "/"
             if tray:
