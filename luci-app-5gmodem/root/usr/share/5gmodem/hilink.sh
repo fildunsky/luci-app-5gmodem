@@ -1279,8 +1279,12 @@ ZC_EOF
 $_zxe
 ZX_EOF
 			case "$_zx_band" in ''|*[!0-9]*|0) _zx_band="" ;; esac
+			case "$(_zj "$_r" modem_main_state)" in
+				modem_sim_undetected|modem_sim_destroy|modem_destroy) _zx_nosim=1 ;;
+				*) _zx_nosim="" ;;
+			esac
 			if [ -n "$_zx_band" ]; then
-				case "$_ntype" in ''|*"No Service"*|*Limited*) _ntype="LTE" ;; esac
+				[ -n "$_zx_nosim" ] || case "$_ntype" in ''|*"No Service"*|*Limited*) _ntype="LTE" ;; esac
 				[ -n "$_zpband" ] || _zpband="B$_zx_band"
 				case "$_zx_ci" in ''|*[!0-9]*) ;; *)
 					[ "$_zx_ci" -gt 0 ] && { _cid="$_zx_ci"; _cid_hex=$(printf '%X' "$_zx_ci"); _zenb=$(( _zx_ci >> 8 )); } ;;
@@ -1290,15 +1294,17 @@ ZX_EOF
 				case "$_zx_arfcn" in ''|*[!0-9]*) ;; *) _zearfcn="$_zx_arfcn" ;; esac
 				case "$_zx_rsrp" in ''|*[!0-9]*) ;; *) [ "$_zx_rsrp" -gt 0 ] && [ "$_zx_rsrp" -le 97 ] && _rsrp=$(( _zx_rsrp - 141 )) ;; esac
 				case "$_zx_rsrq" in ''|*[!0-9]*) ;; *) [ "$_zx_rsrq" -le 34 ] && _rsrq=$(awk -v v="$_zx_rsrq" 'BEGIN { printf "%.1f", v / 2 - 20 }') ;; esac
-				case "$_zx_plmn" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9])
-					[ -n "$_mcc" ] || _mcc="${_zx_plmn%"${_zx_plmn#???}"}"
-					[ -n "$_mnc" ] || _mnc="${_zx_plmn#???}" ;;
-				esac
-				# network_provider may hold the bare PLMN ("25020"): resolve it to a name.
-				case "$_op" in *[!0-9]*) ;; *) _op="" ;; esac
-				if [ -z "$_op" ] && [ -n "$_mcc$_mnc" ]; then
-					_op=$(opname_pretty "$_mcc$_mnc" "")
-					_zob=$(opname_brand "$_imsi") && _op="$_zob"
+				if [ -z "$_zx_nosim" ]; then
+					case "$_zx_plmn" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9])
+						[ -n "$_mcc" ] || _mcc="${_zx_plmn%"${_zx_plmn#???}"}"
+						[ -n "$_mnc" ] || _mnc="${_zx_plmn#???}" ;;
+					esac
+					# network_provider may hold the bare PLMN ("25020"): resolve it to a name.
+					case "$_op" in *[!0-9]*) ;; *) _op="" ;; esac
+					if [ -z "$_op" ] && [ -n "$_mcc$_mnc" ]; then
+						_op=$(opname_pretty "$_mcc$_mnc" "")
+						_zob=$(opname_brand "$_imsi") && _op="$_zob"
+					fi
 				fi
 				# +ZSINR / +ZRSSI print values as integer,tenth pairs: "+ZSINR: 28,5,27,7,..." = 28.5 dB first.
 				if [ -n "$_zxold" ]; then
