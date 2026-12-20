@@ -62,7 +62,7 @@ def stage_profiles(target, *, udev=None):
     target.mkdir(parents=True, exist_ok=True)
     for name in ('modem', 'modemband'):
         copytree(RES / name, target / name, dirs_exist_ok=True)
-    for name in ('5gmodem.sh', 'bands.sh', 'cell-trial.sh', 'lib.sh', 'lte-earfcn.tsv', 'apn.list', 'providers.tsv',
+    for name in ('5gmodem.sh', 'bands.sh', 'cell-trial.sh', 'lib.sh', 'lte-earfcn.tsv', 'apn.list', 'operator-brands.list', 'providers.tsv',
                  'iscompal.sh', 'android-probe.sh', 'android-cells.dex', 'gps.sh',
                  'hilink.sh', 'zte-ext.sh', 'extip-common.sh', 'listmodems.sh', 'mccmnc.dat'):
         copy2(RES / name, target / name)

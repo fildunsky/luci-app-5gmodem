@@ -105,12 +105,37 @@ def brands():
     return names
 
 
-def sim_brand(imsi, home=None):
+@lru_cache(maxsize=32)
+def _sim_label(prefix, spn, gid, apn):
+    # The same small resolver runs in the OpenWrt collector. No additional
+    # modem queries, no full SIM identifiers in the cache or process arguments.
+    try:
+        result = run(['awk', '-f', str(RES / 'operator-brand.awk'), '-', str(RES / 'operator-brands.list')],
+                     input='\t'.join((prefix, spn, gid, apn)) + '\n', text=True,
+                     capture_output=True, timeout=1)
+        if not result.returncode:
+            return result.stdout.strip() or None
+    except (OSError, SubprocessError):
+        pass
+    return None
+
+
+def sim_brand(imsi, home=None, *, spn=None, gid=None, apn=None):
     """Keep the visited network code for cell info. Never infer an MVNO from it."""
     prefix = str(imsi or "")[:6]
     for code in (prefix, prefix[:5], home):
         if code and code in brands():
             return code, brands()[code]
+    prefix = str(imsi or home or "")[:8]
+    if len(prefix) >= 5 and prefix.isdecimal() and prefix.startswith(("302", "310", "311", "312", "313", "314", "315", "316", "404", "405", "505")):
+        if isinstance(gid, (bytes, list, tuple, bytearray)):
+            gid = bytes(gid).hex()
+        brand = _sim_label(prefix, spn or "", gid or "", apn or "")
+        if brand:
+            # 405 has both two- and three-digit MNCs. Do not guess its length.
+            code = home or (prefix[:5] if prefix.startswith(("404", "505")) else
+                            None if prefix.startswith("405") else prefix[:6])
+            return code, brand
     return None, None
 
 

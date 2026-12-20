@@ -20,6 +20,7 @@ from connection import NetworkError, automatic_apn, check_settings, network_opti
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
+from radio_common import sim_brand
 from profile_catalog import capabilities, model_alias, profile_key, resolve
 from profile_probes import ProfileProbes
 
@@ -458,6 +459,11 @@ class Owner:
         reading = self.radio.read()
         row.setdefault('details', {}).update(reading.pop('details', {}))
         row.update(reading)
+        if self.apn and self.radio.owned and row.get('sim_state') == 'ready' and not row.get('roaming'):
+            identity = row['details'].get('identity') or {}
+            code, brand = sim_brand(identity.get('imsi'), row.get('home_plmn'), apn=self.apn)
+            if brand:
+                row.update(operator=brand, sim_operator_code=code)
         if row.get('control') == 'mbim' and row.get('sim_state') == 'ready' and isinstance(self.radio, Radio):
             row['mbim_ussd'] = self.radio.has_ussd()
             if row['mbim_ussd']:

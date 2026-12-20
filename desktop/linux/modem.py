@@ -324,9 +324,6 @@ class ModemManager:
                 if sim.get("OperatorName"):
                     item["home_operator"] = sim["OperatorName"]
                 item["operator_code"] = interfaces.get(THREE_GPP, {}).get("OperatorCode")
-                code, brand = sim_brand(sim.get("Imsi"), item["home_plmn"])
-                if brand:
-                    item.update(operator=brand, sim_operator_code=code)
                 item["roaming"] = interfaces.get(THREE_GPP, {}).get("RegistrationState") == 5
                 if (include_location and item["state"] in ("registered", "connecting", "connected")
                         and interfaces.get(LOCATION, {}).get("Enabled", 0) & LOCATION_3GPP):
@@ -391,6 +388,13 @@ class ModemManager:
                                 network["seconds"] = seconds
                             item["connection"] = network
                             break
+                code, brand = sim_brand(sim.get("Imsi"), item["home_plmn"], spn=sim.get("OperatorName"),
+                                        gid=sim.get("Gid1"), apn=(item.get("connection") or {}).get("apn"))
+                if brand:
+                    item["sim_operator_code"] = code
+                    item["home_operator"] = brand
+                    if not item["roaming"]:
+                        item["operator"] = brand
             result.append(item)
         return result
 

@@ -58,3 +58,37 @@ assert.equal(tabBadge({sim_icon:true,operator:'China Mobile'}),'op-china-mobile'
 assert.equal(tabBadge({sim_icon:true,operator:'Unknown operator'}),'op-sim');
 assert.equal(tabBadge({tether:true}),'op-sim');
 console.log('Operator icons: '+cases.length+' names match on cards and tabs');
+
+const catalog = fs.readFileSync(path.resolve(__dirname, '../../root/usr/share/5gmodem/operator-brands.list'), 'utf8');
+const embedded = load('icons.js');
+const svg = key => fs.readFileSync(path.resolve(root, '../../icons/5gmodem/op-'+key+'.svg'), 'utf8');
+const shape = svg('kcell').match(/<path d="([^"]+)"/)[1];
+for (const row of catalog.split('\n').filter(line => line && !line.startsWith('#'))) {
+ const [slug, names, codes] = row.split('|');
+ const expected = 'op-'+slug;
+ assert.ok(svg(slug).includes('d="'+shape+'"'), slug+' SIM outline');
+ assert.ok(svg(slug).includes('stroke="#A9A9A9" stroke-width="6"'), slug+' SIM border');
+ assert.ok(embedded.url(expected+'.svg').startsWith('data:image/svg+xml,'), slug);
+ for (const name of names.split(',')) {
+  assert.equal(icon(name), expected, name);
+  assert.equal(tabBadge({operator:name}), expected, name);
+ }
+ for (const plmn of codes.split(' ').filter(Boolean)) {
+  assert.equal(icon('-', plmn), expected, plmn);
+  assert.equal(icon(plmn), expected, plmn);
+ }
+}
+for (const [operator, operator_plmn, expected] of [
+ ['T-Mobile','25020','op-tbank'],['T-Mobile','25062','op-tbank'],['Т-Мобайл','310260','op-tbank'],
+ ['T-Mobile LTE','310260','op-tmobile'],['T-Mobile USA','310240','op-tmobile'],
+ ['Metro by T-Mobile','310260','op-metro'],['Mint Mobile','310240','op-mint'],
+ ['Visible','311480','op-visible'],['Public Mobile','302220','op-publicmobile'],
+ ['Boost Mobile','50501','op-boost'],['Vodafone','40401','op-vi'],['Vodafone','50503','op-vodafone'],
+ ['Virgin Mobile','302610','op-virginplus'],['Unknown MVNO','310410',null],['constructor','310410',null]
+]) {
+ assert.equal(icon(operator, operator_plmn),expected,operator+' '+operator_plmn);
+ assert.equal(tabBadge({operator, operator_plmn}),expected,operator+' tab '+operator_plmn);
+}
+const pathsSig = vm.runInNewContext('('+extract('modemtabs.js', 'pathsSig')+')');
+const signature = operator_plmn => pathsSig([{path:'test',operator:'T-Mobile',operator_plmn}]);
+assert.notEqual(signature('25020'), signature('310260'));

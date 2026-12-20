@@ -223,7 +223,7 @@ class Watchdog:
         if radio.get("connection_owner") == "web":
             # Label a copy: idle_network caches the original ethernet cards.
             cards = [dict(card, kind="mobile", name=radio.get("operator") or radio.get("name"),
-                          sim=radio.get("operator_code")) if card["device"] == link.get("interface")
+                          sim=radio.get("sim_operator_code") or radio.get("operator_code")) if card["device"] == link.get("interface")
                      else card for card in cards]
             if radio.get("state") != "connected":
                 link = {}
@@ -250,7 +250,7 @@ class Watchdog:
                 devices[0] = dict(devices[0], dial=dial)
             self.publisher.publish(devices, seconds)
         write_json(RUN / "radio.json", radio_snapshot(modem, seconds), mode=0o600)
-        wanted = ("name", "state", "operator", "operator_code", "sim_operator_code", "mode", "signal", "sim_state", "connection_owner")
+        wanted = ("name", "state", "operator", "operator_code", "sim_operator_code", "home_operator", "roaming", "mode", "signal", "sim_state", "connection_owner")
         write_json(RUN / "state.json", {
             "modem": {key: radio.get(key) for key in wanted},
             "metrics": radio.get("metrics", {}).get("values", {}),

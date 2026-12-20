@@ -53,6 +53,12 @@ def config_defaults():
     return sections
 
 
+def sim_label(modem):
+    if modem.get("roaming") and modem.get("home_operator"):
+        return modem["home_operator"]
+    return modem.get("operator")
+
+
 def modem_path(modem):
     return modem["id"].replace(":", "_").replace("/", "_")
 
@@ -113,6 +119,8 @@ def metrics(modem, at):
         network = modem.get("operator_code") or ""
         if re.fullmatch(r"[0-9]{5,6}", network):
             row.update(operator_mcc=network[:3], operator_mnc=network[3:])
+        if modem.get("roaming") and modem.get("home_operator"):
+            row["home_operator"] = modem["home_operator"]
         if modem.get("sim_operator_code"):
             row["sim_operator_code"] = modem["sim_operator_code"]
         if modem.get("home_plmn") and re.fullmatch(r"[0-9]{5,6}", modem["home_plmn"]):
@@ -228,7 +236,8 @@ class LuCIAdapter:
             "path": modem_path(modem), "model": modem["name"], "vidpid": modem.get("details", {}).get("usb_id"),
             "backend": {"adb":"android","hilink":"hilink","router":"router"}.get(modem["transport"], protocol(modem)),
             "proto": protocol(modem),
-            "operator": modem.get("operator"), "comm_port": port_for(modem),
+            "operator": sim_label(modem), "operator_plmn": modem.get("sim_operator_code") or modem.get("operator_code"),
+            "comm_port": port_for(modem),
             "at_console": at_console(modem),
             "tty": [port_for(modem)] if "at" in modem["capabilities"] else [],
         } for modem in self.snapshots[0]]
@@ -461,7 +470,8 @@ class LuCIAdapter:
             output.append(dict(iface=name, sub=name, metric=row["metrics"].get("4", row["metrics"].get("6")),
                                proto=protocol(modem) if modem and modem.get("transport") else row["kind"],
                                metrics=row["metrics"], route_editable=row["editable"] or (managed and has_route), has_route=has_route,
-                               type=kind, label=(modem.get("operator") or modem.get("name") or name) if modem else uplink_label(row),
+                               operator_plmn=(modem.get("sim_operator_code") or modem.get("operator_code")) if modem else None,
+                               type=kind, label=(sim_label(modem) or modem.get("name") or name) if modem else uplink_label(row),
                                ip=row["address"], live=name == primary,
                                default_visible=default_visible,
                                visible=(name in shown or default_visible) and name not in hidden))
@@ -469,7 +479,8 @@ class LuCIAdapter:
             if modem["id"] not in matched:
                 path = modem_path(modem)
                 name = "modem_" + path
-                output.append(dict(iface=name, sub=modem["name"], label=modem.get("operator") or modem["name"],
+                output.append(dict(iface=name, sub=modem["name"], label=sim_label(modem) or modem["name"],
+                                   operator_plmn=modem.get("sim_operator_code") or modem.get("operator_code"),
                                    type="modem", live=False, default_visible=True,
                                    visible=name not in hidden, route_editable=False,
                                    metrics={}, has_route=False))

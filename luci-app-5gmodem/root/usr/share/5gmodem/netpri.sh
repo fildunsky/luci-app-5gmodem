@@ -1110,6 +1110,13 @@ list)
 		fi
 		_np_tp=""
 		[ -n "$_np_s" ] && _np_tp=$(uci5g_get "$_np_s" path)
+		if [ -n "$_np_tp" ]; then
+			_np_plmn=$(printf '%s' "$_LM_SNAP" | jsonfilter -e "@[@.path=\"$_np_tp\"].operator_plmn" 2>/dev/null)
+			case "$_np_plmn" in
+				*[!0-9]*) ;;
+				?????|??????) _np_h="$_np_h,\"operator_plmn\":\"$_np_plmn\"" ;;
+			esac
+		fi
 		if [ -n "$_np_s" ] && [ "$(uci5g_get "$_np_s" kind)" = tether ] && ! known_modem_path "$_np_tp"; then
 			if [ -n "$_np_tp" ]; then
 				_np_to=$(tether_os "$_np_tp")

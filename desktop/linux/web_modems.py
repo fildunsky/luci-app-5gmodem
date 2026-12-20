@@ -533,6 +533,8 @@ class WebModem:
         return dict(id=p.key, transport=row['backend'], name=name, bus_path=p.bus, connection=link,
                     statistics_id='web:' + p.bus + ':' + p.vidpid, details=dict(usb_id=p.vidpid),
                     mode=mode, operator=row.get('operator_name'),
+                    operator_code=str(row.get('operator_mcc') or '') + str(row.get('operator_mnc') or ''),
+                    sim_operator_code=row.get('sim_operator_code'),
                     state='connected' if connected else 'searching',
                     signal=int(signal) if str(signal).isdigit() else None,
                     capabilities=capabilities, sim_state=row.get('sim_state'),

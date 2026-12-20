@@ -2691,7 +2691,8 @@ if [ "$IS_ROAMING" = "1" ]; then
 else
 	[ -n "$SPN_NAME" ] && COPS="$SPN_NAME"
 	_ob=$(opname_brand "$SIMID") && COPS="$_ob"
-	_ob=$(opname_by_apn "$(uci -q get "network.$SEC.apn")") && COPS="$_ob"
+	_brand_apn=$(uci -q get "network.$SEC.apn")
+	_ob=$(opname_by_apn "$_brand_apn") && COPS="$_ob"
 	HOME_OP=""
 fi
 
@@ -2763,10 +2764,28 @@ if { [ "$IFPROTO" = modemmanager ] || [ -n "$_MM_OWNS" ]; } && command -v mmcli 
 		fi
 		if [ "$IS_ROAMING" != "1" ]; then
 			_ob_mm=$(opname_brand "${SIMID:-$NR_IMSI}") && COPS="$_ob_mm"
-			_ob_mm=$(opname_by_apn "$(uci -q get "network.$SEC.apn")") && COPS="$_ob_mm"
+			_ob_mm=$(opname_by_apn "$_brand_apn") && COPS="$_ob_mm"
 		fi
 	fi
 fi
+
+# Use only information already read from this SIM. Never replace the visited
+# network or use its PLMN to infer a virtual operator.
+_brand_id=${SIMID:-$NR_IMSI}
+case "$_brand_id" in
+	302*|31[0-6]*|40[45]*|505*)
+		_brand_spn="$SPN_NAME"
+		_brand_gid=""
+		if [ -n "$_mm_simk" ]; then
+			_brand_gid=$(printf '%s\n' "$_mm_simk" | sed -n 's/^sim\.properties\.gid1 *: *//p')
+			[ -n "$_brand_spn" ] || _brand_spn=$(printf '%s\n' "$_mm_simk" | sed -n 's/^sim\.properties\.operator-name *: *//p')
+		fi
+		_brand_name=$(printf '%s\t%s\t%s\t%s\n' "${_brand_id:0:8}" "$_brand_spn" "$_brand_gid" "$_brand_apn" |
+			awk -f "$RES/operator-brand.awk" - "$RES/operator-brands.list" 2>/dev/null)
+		if [ -n "$_brand_name" ]; then
+			if [ "$IS_ROAMING" = 1 ]; then HOME_OP="$_brand_name"; else COPS="$_brand_name"; fi
+		fi ;;
+esac
 
 # IFPROTO and the primary MM readings must already be known.
 _mbim_supplement

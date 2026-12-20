@@ -1,0 +1,50 @@
+# SVG suffix | display name and aliases | numeric fallback | optional home PLMN hints from providers.tsv
+verizon|Verizon,Verizon Wireless,VZW,Verizon USA,US Verizon|311480 310012 310004
+att|AT&T,AT&T US,AT&T Wireless,AT&T Mobility,AT&T USA,USA AT&T,Cingular|310410 310380
+tmobile|T-Mobile,T-Mobile US,T-Mobile USA,T-Mobile USA Inc,USA T-Mobile,TMO US|310260 310240 310160 310200 310210 310220 310230 310250 310270 310310 310490 310660 310800
+boost|Boost Mobile,Boost,Boost Infinite,Dish Wireless,Boost Mobile AU|313340 313350
+uscellular|UScellular,USCC,United States Cellular|311580 311220
+metro|Metro by T-Mobile,MetroPCS,Metro,T-Mobile Metro||310240:gid:6D 310260:gid:6D38 310240:apn:fast.metropcs.com 310260:apn:fast.metropcs.com
+visible|Visible,Visible by Verizon|
+tracfone|TracFone,TracFone Wireless|
+straighttalk|Straight Talk,Straight Talk Wireless|
+totalwireless|Total Wireless,Total by Verizon|
+cricket|Cricket Wireless,Cricket|
+mint|Mint Mobile,Mint,Mint SIM|
+usmobile|US Mobile,US Mobile Warp,US Mobile Light Speed,US Mobile Dark Star|
+googlefi|Google Fi,Google Fi Wireless,Project Fi||310260:imsi:31026097 310240:gid:4276 310260:apn:h2g2 310240:apn:h2g2
+tello|Tello,Tello Mobile||310240:gid:6941 310260:gid:6941 310240:apn:tello 310260:apn:tello
+consumer|Consumer Cellular||310240:gid:2AC9 310260:gid:2AC9
+xfinity|Xfinity Mobile,Xfinity,Comcast Mobile|
+spectrum|Spectrum Mobile,Spectrum|
+ultra|Ultra Mobile,Ultra|
+simple|Simple Mobile||310260:gid:534D 310260:apn:simple
+rogers|Rogers,Rogers Wireless,CA Rogers|302720
+fido|Fido,Fido Solutions|302370|302370:gid:DD
+chatr|chatr,chatr mobile||302720:gid:D2 302720:apn:chatrweb.apn
+bell|Bell,Bell Mobility,Bell Canada|302610
+virginplus|Virgin Plus,Virgin Mobile Canada,Virgin Mobile CA|
+lucky|Lucky Mobile||302610:gid:42
+telus|TELUS,TELUS Mobility|302220
+koodo|Koodo,Koodo Mobile||302220:gid:4B4F 302220:apn:sp.koodo.com
+publicmobile|Public Mobile||302220:apn:sp.mb.com
+freedom|Freedom Mobile,Freedom,Wind Mobile|302490
+videotron|Vidéotron,Videotron Mobile|302500
+fizz|Fizz,Fizz Mobile|
+sasktel|SaskTel,SaskTel Mobility|302780
+eastlink|Eastlink,Eastlink Wireless|302270
+telstra|Telstra,Telstra Mobile,Telstra AU,Telstra Wholesale,Telstra Australia|50501
+optus|Optus,Yes Optus,Optus AU,Optus Australia,Singtel Optus|50502
+vodafone|Vodafone,Vodafone AU,Vodafone Australia,Voda AU|50503
+amaysim|amaysim,amaysim AU,amaysim Australia|
+aldi|ALDImobile,ALDI Mobile AU|
+belong|Belong,Belong Mobile|
+tpg|TPG,TPG Mobile|
+felix|felix mobile,felix|
+everyday|Everyday Mobile,Woolworths Mobile,Everyday Mobile from Woolworths|
+iinet|iiNet,iiNet Mobile|
+jio|Jio,Reliance Jio,Jio India,Jio True 5G,Jio 4G VoLTE,IND Jio|405840 405854 405855 405856 405857 405858 405859 405860 405861 405862 405863 405864 405865 405866 405867 405868 405869 405870 405871 405872 405873 405874
+airtel|Airtel,Bharti Airtel,Airtel India,IND Airtel,Airtel IN,Airtel 5G Plus|40402 40403 40406 40410 40416 40428 40431 40437 40440 40441 40442 40445 40449 40470 40490 40492 40493 40494 40495 40496 40497 40498 40551 40552 40553 40554 40555 40556
+vi|Vi,Vodafone Idea,Idea,Idea Cellular,Vi India,Vodafone IN,Vodafone India,IND Vi,Vi India Partner,Vi IN,Vi LTE India|40401 40404 40405 40407 40411 40412 40413 40414 40415 40419 40420 40422 40424 40427 40430 40443 40444 40446 40456 40460 40478 40482 40484 40486 40487 40488 40489 40566 40567 40570 405750 405751 405752 405753 405754 405755 405756 405799 405845 405846 405847 405848 405849 405850 405851 405852 405853 405908 405909 405910 405911
+bsnl|BSNL,BSNL Mobile,BSNL CellOne,CellOne,IND BSNL,Bharat Sanchar Nigam Limited|40434 40438 40451 40453 40454 40455 40457 40458 40459 40462 40464 40466 40471 40472 40473 40474 40475 40476 40477 40479 40480 40481
+mtnl|MTNL,MTNL Dolphin,Dolphin|40468 40469

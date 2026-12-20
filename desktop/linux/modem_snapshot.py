@@ -31,6 +31,9 @@ def publish_panel(item, stamp, path=PANEL):
         code = str(row.get('operator_mcc', '')) + str(row.get('operator_mnc', ''))
         if re.fullmatch('[0-9]{5,6}', code):
             screen['operator_code'] = code
+        sim_code = item.get('sim_operator_code') or row.get('sim_operator_code')
+        if isinstance(sim_code, str) and re.fullmatch('[0-9]{5,6}', sim_code):
+            screen['sim_operator_code'] = sim_code
         screen['connection_owner'] = 'web'
         screen['connection'] = {k: link[k] for k in ('interface', 'ipv4', 'ipv6', 'seconds', 'rx_bytes', 'tx_bytes')
                                 if link.get(k) not in (None, '', '-')}

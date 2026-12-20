@@ -40,7 +40,7 @@ def stage(destination, source, linux=False):
         copy(ROOT / resources / "usb-window.html")
         copy(ROOT / "luci-app-5gmodem/root/etc/config/5gmodem")
     copy(MENU)
-    for name in ("apn.list", "lte-earfcn.tsv", "signal-percent.awk", "speedtest-probes.awk",
+    for name in ("apn.list", "operator-brands.list", "operator-brand.awk", "lte-earfcn.tsv", "signal-percent.awk", "speedtest-probes.awk",
                  "licenses/TwemojiCountryFlags.txt"):
         copy(ROOT / "luci-app-5gmodem/root/usr/share/5gmodem" / name)
     for name in ("ussdcodes.user", "phonebook.user", "atcmmds.user", "atcmmds/generic.user", "atcmmds/qualcomm.user"):

@@ -356,7 +356,7 @@ var LIST_CACHE = '/tmp/5gmodem/listmodems.cache';
 
 function pathsSig(list) {
 	return list.map(function(m) {
-		return [ m.path, m.vidpid || '', m.model || '', m.operator || '', m.sim_icon === true ].join('|');
+		return [ m.path, m.vidpid || '', m.model || '', m.operator || '', m.operator_plmn || '', m.sim_icon === true ].join('|');
 	}).sort().join(',');
 }
 

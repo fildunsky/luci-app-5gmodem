@@ -2,6 +2,7 @@
 """Convert the application's SIM and network icons to spans for the LCD renderer."""
 
 import json
+import sys
 from pathlib import Path
 
 import gi
@@ -39,8 +40,13 @@ def sprite(filename, size=SIZE):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "luci-app-5gmodem/tools"))
+    from operator_catalog import catalog
+    index = catalog()
     icons = {code: sprite(f"op-{name}.svg") for code, name in OPERATORS.items()}
+    for slug in sorted(set(index["names"].values())):
+        icons[slug] = sprite(f"op-{slug}.svg")
     icons["ethernet"] = sprite("cwan.svg")
     icons["status_ethernet"] = sprite("cwan.svg", 16)
-    print(json.dumps({"size": SIZE, "icons": icons},
+    print(json.dumps({"size": SIZE, "icons": icons, **index},
                      separators=(",", ":")))

@@ -61,6 +61,10 @@ apn_lookup() {
 		while IFS=: read -r _t _pat _apn; do
 			case "$_t" in name) : ;; *) continue ;; esac
 			[ -n "$_pat" ] || continue
+			# The Latin T-Mobile override belongs to the Russian SIM only.
+			if [ "$_pat" = t-mobile ]; then
+				case "$_p:$_n" in 250*:t-mobile|250*:t-mobile\ *) ;; *) continue ;; esac
+			fi
 			case "$_n" in *"$_pat"*) echo "$_apn"; return 0 ;; esac
 		done < "$RES/apn.list"
 	fi

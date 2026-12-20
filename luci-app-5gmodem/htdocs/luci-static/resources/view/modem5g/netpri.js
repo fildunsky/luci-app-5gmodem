@@ -922,7 +922,7 @@ function activeIface(list) {
 
 function typeIcon(o) {
 	if (o.type === 'modem') {
-		var oi = mutil.operatorIcon(o.label);
+		var oi = mutil.operatorIcon(o.label, o.operator_plmn);
 		return E('img', {
 			'class': 'netpri-ic', 'src': mutil.icon('icons/5gmodem/' + (oi ? oi : 'op-sim') + '.svg'),
 			'width': 16, 'height': 16, 'alt': ''
@@ -950,7 +950,7 @@ function rankEl(idx, o, rank) {
 	if (rank === 'icon') {
 		var src = null;
 		if (o && o.type === 'modem') {
-			var oi = mutil.operatorIcon(o.label);
+			var oi = mutil.operatorIcon(o.label, o.operator_plmn);
 			src = mutil.icon('icons/5gmodem/' + (oi ? oi : 'op-sim') + '.svg');
 		} else if (o && o.type === 'wifi') {
 			src = mutil.icon('icons/5gmodem/cwifi.svg');
@@ -1214,7 +1214,7 @@ function visibilityCards(choices, uplinks, rank) {
 			'aria-label': o.iface });
 		input.checked = o.visible;
 		var proto = knownProto[o.proto] || o.proto;
-		var card = { iface: o.iface, type: type,
+		var card = { iface: o.iface, type: type, operator_plmn: live && live.operator_plmn,
 			label: live && live.label && live.label !== o.iface ? live.label : (proto || o.iface) };
 		return { iface: o.iface, input: input, row: E('label', {
 			'class': 'btn cbi-button netpri-btn netpri-visibility-item' + (live && live.live ? ' active' : '')

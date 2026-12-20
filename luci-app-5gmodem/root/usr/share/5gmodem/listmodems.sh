@@ -364,8 +364,10 @@ PORTREC_EOF
 		# of the visited network code.
 		if [ -z "$_opname" ] || [ "$_opname" = "$_opvisited" ]; then
 			_opplmn=$(jsonfilter -i "$_opmetrics" -e '@.operator_mcc' -e '@.operator_mnc' 2>/dev/null | tr -d '\n')
-			case "$_opplmn" in *[!0-9]*) _opplmn="" ;; esac
+		elif [ "$_opname" = "$(esc "$(jsonfilter -i "$_opmetrics" -e '@.home_operator' 2>/dev/null)")" ]; then
+			_opplmn=$(jsonfilter -i "$_opmetrics" -e '@.home_mcc' -e '@.home_mnc' 2>/dev/null | tr -d '\n')
 		fi
+		case "$_opplmn" in *[!0-9]*) _opplmn="" ;; esac
 	fi
 	[ -n "$OUT" ] && OUT="$OUT,"
 	_alias=""

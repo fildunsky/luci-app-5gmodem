@@ -92,6 +92,19 @@ function native_modem_neighbor(box, model, ink, dim) {
     }
 }
 
+function native_sim_key(label, code) {
+    let names = native_operator_icons.names ?? {}, codes = native_operator_icons.codes ?? {};
+    let key = replace(lc(label ?? ""), /é/g, "e");
+    key = replace(replace(key, /[^a-z0-9]/g, ""), /(lte|[345]g)$/, "");
+    code = replace(code ?? "", /[ -]/g, "");
+    let region = (native_operator_icons.regional ?? {})[substr(code, 0, 3) + key];
+    if (region) return region == "tbank" ? "25062" : region;
+    if (names[key]) return names[key];
+    if (codes[key]) return codes[key];
+    if (label == "—" || label == "-" || !label || key == "unknown") return codes[code] ?? code;
+    return code;
+}
+
 function native_modem_tile(box, model, item) {
     let accent = model.muted ? C.gray : model.tone == 2 ? C.green : model.tone == 3 ? C.orange : C.accent;
     if (model.gauge) accent = native_modem_gauge_color(model.gauge, model.number);
@@ -110,7 +123,7 @@ function native_modem_tile(box, model, item) {
     let x = card.ix, bottom = box.y + box.h - 4, padding = 3;
     let icons = native_operator_icons.icons ?? native_operator_icons;
     let spans = model.symbol == "eth" ? icons.ethernet :
-                model.sim == null ? null : icons[model.sim] ?? icons.default;
+                model.sim == null ? null : icons[native_sim_key(model.label, model.sim)] ?? icons.default;
     let sim_size = native_operator_icons.size ?? 20;
     let symbol = model.symbol ? micon_dim(model.symbol) : null;
     if (symbol && (symbol[0] > 32 || symbol[1] > 32)) symbol = null;
