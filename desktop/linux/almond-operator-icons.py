@@ -41,10 +41,12 @@ def sprite(filename, size=SIZE):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "luci-app-5gmodem/tools"))
-    from operator_catalog import catalog
+    from operator_catalog import ARTWORK, catalog
     index = catalog()
     icons = {code: sprite(f"op-{name}.svg") for code, name in OPERATORS.items()}
     for slug in sorted(set(index["names"].values())):
+        icons[slug] = sprite(ARTWORK / f"op-{slug}.svg")
+    for slug in set(index["regional"].values()) - set(icons) - {"tbank"}:
         icons[slug] = sprite(f"op-{slug}.svg")
     icons["ethernet"] = sprite("cwan.svg")
     icons["status_ethernet"] = sprite("cwan.svg", 16)

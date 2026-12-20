@@ -32,7 +32,7 @@ const cases = [
  ["VIETTEL", "op-viettel"],["VN VIETTEL", "op-viettel"],
  ["VinaPhone", "op-vinaphone"],["VN VINAPHONE", "op-vinaphone"],["VNP", "op-vinaphone"],
  ["MobiFone", "op-mobifone"],["VN MOBIFONE", "op-mobifone"],["VMS", "op-mobifone"],
- ['Austria',null],['Axis Bank',null],['Three UK',null],['XL Energy',null],
+ ['Austria',null],['Axis Bank',null],['Three Sweden',null],['XL Energy',null],
  ['N-Vu5O',null],['RT-Mobile','op-rostelecom'],['KT','op-kt'],['Yota','op-yota'],
  ['Kcell','op-kcell'],['KCell 5G','op-kcell'],['Кселл','op-kcell'],['activ','op-activ'],
  ['Актив 5G','op-activ'],['izi','op-izi'],['IZI KZ','op-izi'],['ALTEL','op-altel'],['Алтел 5G','op-altel'],
@@ -61,14 +61,16 @@ console.log('Operator icons: '+cases.length+' names match on cards and tabs');
 
 const catalog = fs.readFileSync(path.resolve(__dirname, '../../root/usr/share/5gmodem/operator-brands.list'), 'utf8');
 const embedded = load('icons.js');
-const svg = key => fs.readFileSync(path.resolve(root, '../../icons/5gmodem/op-'+key+'.svg'), 'utf8');
-const shape = svg('kcell').match(/<path d="([^"]+)"/)[1];
+const svg = key => fs.readFileSync(path.resolve(__dirname, '../operator-icons/op-'+key+'.svg'), 'utf8');
+const shape = fs.readFileSync(path.resolve(root, '../../icons/5gmodem/op-kcell.svg'), 'utf8').match(/<path d="([^"]+)"/)[1];
 for (const row of catalog.split('\n').filter(line => line && !line.startsWith('#'))) {
  const [slug, names, codes] = row.split('|');
  const expected = 'op-'+slug;
  assert.ok(svg(slug).includes('d="'+shape+'"'), slug+' SIM outline');
  assert.ok(svg(slug).includes('stroke="#A9A9A9" stroke-width="6"'), slug+' SIM border');
- assert.ok(embedded.url(expected+'.svg').startsWith('data:image/svg+xml,'), slug);
+ const uri = embedded.url('icons/5gmodem/'+expected+'.svg');
+ assert.ok(uri.startsWith('data:image/svg+xml,'), slug);
+ assert.equal(decodeURIComponent(uri.slice(uri.indexOf(',')+1)), svg(slug), slug+' embedded SVG');
  for (const name of names.split(',')) {
   assert.equal(icon(name), expected, name);
   assert.equal(tabBadge({operator:name}), expected, name);
@@ -79,6 +81,9 @@ for (const row of catalog.split('\n').filter(line => line && !line.startsWith('#
  }
 }
 for (const [operator, operator_plmn, expected] of [
+ ['T2','62160','op-t2ng'],['T2','25020','op-t2'],['Telkom','63907','op-telkomke'],
+ ['Telkom','65502','op-telkomza'],['Vodafone','62002','op-telecel'],['3','23420','op-three'],
+ ['3','51089','op-tri'],['O2','26207','op-o2-de'],['Turk Telekom','28603','op-turktelekom'],
  ['T-Mobile','25020','op-tbank'],['T-Mobile','25062','op-tbank'],['Т-Мобайл','310260','op-tbank'],
  ['T-Mobile LTE','310260','op-tmobile'],['T-Mobile USA','310240','op-tmobile'],
  ['Metro by T-Mobile','310260','op-metro'],['Mint Mobile','310240','op-mint'],

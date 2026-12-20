@@ -1,7 +1,7 @@
 # SVG suffix | display name and aliases | numeric fallback | optional home PLMN hints from providers.tsv
 verizon|Verizon,Verizon Wireless,VZW,Verizon USA,US Verizon|311480 310012 310004
-att|AT&T,AT&T US,AT&T Wireless,AT&T Mobility,AT&T USA,USA AT&T,Cingular|310410 310380
-tmobile|T-Mobile,T-Mobile US,T-Mobile USA,T-Mobile USA Inc,USA T-Mobile,TMO US|310260 310240 310160 310200 310210 310220 310230 310250 310270 310310 310490 310660 310800
+att|AT&T,AT&T US,AT&T Wireless,AT&T Mobility,AT&T USA,USA AT&T,Cingular,AT&T MX,AT&T Mexico,AT&T / IUSACell|310410 310380 334050 33450
+tmobile|T-Mobile,T-Mobile US,T-Mobile USA,T-Mobile USA Inc,USA T-Mobile,TMO US,Telekom DE,Telekom Deutschland,T-Mobile D,T-Mobile DE,T-Mobile PL,T-Mobile Polska,Magenta D|310260 310240 310160 310200 310210 310220 310230 310250 310270 310310 310490 310660 310800 26201 26206 26213 26002
 boost|Boost Mobile,Boost,Boost Infinite,Dish Wireless,Boost Mobile AU|313340 313350
 uscellular|UScellular,USCC,United States Cellular|311580 311220
 metro|Metro by T-Mobile,MetroPCS,Metro,T-Mobile Metro||310240:gid:6D 310260:gid:6D38 310240:apn:fast.metropcs.com 310260:apn:fast.metropcs.com
@@ -35,7 +35,7 @@ sasktel|SaskTel,SaskTel Mobility|302780
 eastlink|Eastlink,Eastlink Wireless|302270
 telstra|Telstra,Telstra Mobile,Telstra AU,Telstra Wholesale,Telstra Australia|50501
 optus|Optus,Yes Optus,Optus AU,Optus Australia,Singtel Optus|50502
-vodafone|Vodafone,Vodafone AU,Vodafone Australia,Voda AU|50503
+vodafone|Vodafone,Vodafone AU,Vodafone Australia,Voda AU,Vodafone UK,Vodafone ES,Vodafone DE,Vodafone D,Vodafone TR,TR Vodafone,Vodafone EG,Vodafone Egypt|50503 23415 26202 26204 21401 28602 60202
 amaysim|amaysim,amaysim AU,amaysim Australia|
 aldi|ALDImobile,ALDI Mobile AU|
 belong|Belong,Belong Mobile|
@@ -44,7 +44,50 @@ felix|felix mobile,felix|
 everyday|Everyday Mobile,Woolworths Mobile,Everyday Mobile from Woolworths|
 iinet|iiNet,iiNet Mobile|
 jio|Jio,Reliance Jio,Jio India,Jio True 5G,Jio 4G VoLTE,IND Jio|405840 405854 405855 405856 405857 405858 405859 405860 405861 405862 405863 405864 405865 405866 405867 405868 405869 405870 405871 405872 405873 405874
-airtel|Airtel,Bharti Airtel,Airtel India,IND Airtel,Airtel IN,Airtel 5G Plus|40402 40403 40406 40410 40416 40428 40431 40437 40440 40441 40442 40445 40449 40470 40490 40492 40493 40494 40495 40496 40497 40498 40551 40552 40553 40554 40555 40556
+airtel|Airtel,Bharti Airtel,Airtel India,IND Airtel,Airtel IN,Airtel 5G Plus,Airtel NG,Airtel KE,Airtel Uganda,Airtel TZ,Airtel Nigeria,Airtel Kenya,Airtel UG|40402 40403 40406 40410 40416 40428 40431 40437 40440 40441 40442 40445 40449 40470 40490 40492 40493 40494 40495 40496 40497 40498 40551 40552 40553 40554 40555 40556 62120 63903 63905 64101 64122 64005
 vi|Vi,Vodafone Idea,Idea,Idea Cellular,Vi India,Vodafone IN,Vodafone India,IND Vi,Vi India Partner,Vi IN,Vi LTE India|40401 40404 40405 40407 40411 40412 40413 40414 40415 40419 40420 40422 40424 40427 40430 40443 40444 40446 40456 40460 40478 40482 40484 40486 40487 40488 40489 40566 40567 40570 405750 405751 405752 405753 405754 405755 405756 405799 405845 405846 405847 405848 405849 405850 405851 405852 405853 405908 405909 405910 405911
 bsnl|BSNL,BSNL Mobile,BSNL CellOne,CellOne,IND BSNL,Bharat Sanchar Nigam Limited|40434 40438 40451 40453 40454 40455 40457 40458 40459 40462 40464 40466 40471 40472 40473 40474 40475 40476 40477 40479 40480 40481
 mtnl|MTNL,MTNL Dolphin,Dolphin|40468 40469
+mtn|MTN,MTN NG,MTN Nigeria,MTN Ghana,MTN SA,MTN Uganda,MTN ZA,MTN GH,MTN UG|62130 62001 64110 65510 65512
+glo|Glo,Globacom,Glo Mobile,Glo NG|62150
+t2ng|T2 Nigeria,T2 NG,T2mobile NG,9mobile,Etisalat NG|62160
+safaricom|Safaricom,Safaricom KE,Safaricom Ethiopia,Safaricom ET|63902 63901 63602
+telkomke|Telkom Kenya,Telkom KE,Orange Kenya|63907
+vodacom|Vodacom,Vodacom SA,Vodacom ZA,Vodacom Tanzania,Vodacom TZ|65501 64004
+telkomza|Telkom,Telkom SA,Telkom Mobile,Telkom ZA,8ta|65502 65505
+cellc|Cell C,Cell C ZA|65507
+rain|Rain,Rain ZA|65519 65538 65573 65574
+telecel|Telecel,Telecel Ghana,Telecel GH,Vodafone GH,Vodafone Ghana|62002
+yas|Yas,Yas Tanzania,Yas TZ,Tigo Tanzania,Tigo TZ,Tigo / MIC|64002
+halotel|Halotel,Halotel TZ,Halotel / Viettel|64009
+we|WE,WE EG,Telecom Egypt,EG WE|60204
+eand|e& Egypt,Etisalat Egypt,Etisalat Misr,Etisalat EG,eand Egypt|60203
+orange|Orange,Orange F,Orange FR,Orange France,Orange PL,Orange Polska,Orange Espagne,Orange ES,Orange Spain,Orange EG,Orange Egypt,Orange MA,Orange Maroc,Orange UK|60201 60400 26003 20801 20802 21403 21409
+maroc|Maroc Telecom,IAM,Itissalat Al Maghrib|60401
+inwi|inwi,Wana,inwi MA|60402 60405
+mobilis|Mobilis,ATM Mobilis,DZ Mobilis|60301
+djezzy|Djezzy,DZ Djezzy|60302
+ooredoo|Ooredoo,Ooredoo DZ,Nedjma|60303
+ethio|Ethio Telecom,Ethio Mobile,ET ETH-MTN,Ethiotel|63601
+play|Play,Play PL,P4 PL|26006
+plus|Plus,Plus PL,PL Plus,Polkomtel,Plus GSM|26001
+ee|EE,EE UK,Everything Everywhere,EE/Everything Everywhere|23430 23431 23432 23433
+three|Three UK,3 UK,UK 3,Three.co.uk,Hutchison 3G UK|23420
+sfr|SFR,F SFR,SFR FR,SFR France|20810 20811 20813
+freefr|Free,Free Mobile,Free FR,Free France|20815 20816
+bouygues|Bouygues,Bouygues Telecom,F Bouygues Telecom,Bouygues Telecom FR|20820 20821
+movistar|Movistar,Movistar ES,Movistar MX,Movistar Spain,Movistar Mexico,Telefonica Movistar|21407 334030 33403 33430
+yoigo|Yoigo,Yoigo ES,Xfera|21404
+turkcell|Turkcell,TR Turkcell|28601
+turktelekom|Türk Telekom,TR Turk Telekom,Avea,TR Avea|28603 28604
+smartph|Smart,Smart PH,Smart Communications,PH Smart|51503
+globe|Globe,Globe Telecom,Globe PH,PH Globe|51501 51502
+dito|DITO,DITO PH,DITO Telecommunity|51566
+jazz|Jazz,Mobilink,PK Jazz,Jazz PK|41001 41007
+zong|Zong,Zong PK,CMPak|41004
+ufone|Ufone,Ufone PK,PK Ufone|41003
+telenor|Telenor,Telenor PK,Telenor Pakistan|41006
+claro|Claro,Claro BR,Claro Brasil|72405 72438
+vivo|Vivo,Vivo BR,Vivo Brasil|72406 72410 72411 72423
+tim|TIM,TIM BR,TIM Brasil|72402 72403 72404
+telcel|Telcel,Telcel MX,MX Telcel,Radiomovil Dipsa|334020 33402 33420

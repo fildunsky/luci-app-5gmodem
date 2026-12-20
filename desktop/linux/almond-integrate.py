@@ -94,7 +94,7 @@ function native_modem_neighbor(box, model, ink, dim) {
 
 function native_sim_key(label, code) {
     let names = native_operator_icons.names ?? {}, codes = native_operator_icons.codes ?? {};
-    let key = replace(lc(label ?? ""), /é/g, "e");
+    let key = replace(replace(lc(label ?? ""), /é|É/g, "e"), /ü|Ü/g, "u");
     key = replace(replace(key, /[^a-z0-9]/g, ""), /(lte|[345]g)$/, "");
     code = replace(code ?? "", /[ -]/g, "");
     let region = (native_operator_icons.regional ?? {})[substr(code, 0, 3) + key];

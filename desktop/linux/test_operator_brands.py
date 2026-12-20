@@ -57,7 +57,9 @@ class OperatorBrands(unittest.TestCase):
         resolver = renderer[renderer.index('function native_sim_key'):renderer.index('function native_modem_tile')]
         cases = [['T-Mobile', '25020', '25062'], ['T-Mobile', '310260', 'tmobile'],
                  ['Metro by T-Mobile', '310260', 'metro'], ['Vodafone', '40566', 'vi'],
-                 ['Virgin Mobile', '302610', 'virginplus'], ['Other', '310260', '310260']]
+                 ['Virgin Mobile', '302610', 'virginplus'], ['T2', '62160', 't2ng'],
+                 ['Telkom', '63907', 'telkomke'], ['O2', '23410', 'o2-de'],
+                 ['3', '23420', 'three'], ['Other', '310260', '310260']]
         for row in (RES / 'operator-brands.list').read_text().splitlines():
             if row.startswith('#'):
                 continue

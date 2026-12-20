@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 64 64"><defs><clipPath id="card"><path d="M17.75 5C12.3652 5 8 8.92869 8 13.775V50.225C8 55.0712 12.3652 59 17.75 59H46.25C51.6347 59 56 55.0712 56 50.225V24.6709C56 22.3437 54.9728 20.1117 53.1443 18.4661L41.0378 7.57013C39.2093 5.92451 36.7292 5 34.1435 5H17.75Z"/></clipPath></defs><g clip-path="url(#card)">
+  <path fill="#000" d="M7 4h50v56H7z"/>
+  <g transform="translate(32 33.5) scale(1.0) translate(-13 -13)">
+    <path d="M23 5A12 12 0 1 0 23 21M18 10A6 6 0 1 0 18 16" stroke="#ff6400" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path stroke="#A9A9A9" stroke-width="6" d="M17.75 5C12.3652 5 8 8.92869 8 13.775V50.225C8 55.0712 12.3652 59 17.75 59H46.25C51.6347 59 56 55.0712 56 50.225V24.6709C56 22.3437 54.9728 20.1117 53.1443 18.4661L41.0378 7.57013C39.2093 5.92451 36.7292 5 34.1435 5H17.75Z"/></g></svg>
