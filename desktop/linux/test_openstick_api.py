@@ -798,3 +798,118 @@ uci() { :; }
                 self.assertEqual(net_mode.active_bridge_peer(), "192.0.2.2")
                 self.assertEqual(self.site.bridge.allowed_origins(), {"http://192.0.2.1"})
                 self.assertEqual(self.site.bridge.allowed_clients(), {"192.0.2.2"})
+
+    def test_net_mode_carrier_change_and_nat_cleanup(self):
+        import net_mode
+        from tempfile import TemporaryDirectory
+        bearer = {
+            "connected": True,
+            "interface": "wwan0",
+            "ipv4": {"address": "198.51.100.2", "prefix": 30, "gateway": "198.51.100.1", "dns": []},
+            "ipv6": {},
+        }
+        old_usb_link = {"dev": "usb0", "af": "-4", "addresses": ["192.168.5.1/24"], "routes": []}
+        old_wwan_link = {"dev": "wwan0", "af": "-4", "addresses": ["192.0.2.2/30"], "routes": ["default via 192.0.2.1"]}
+        new_wwan_link = {"dev": "wwan0", "af": "-4", "addresses": ["198.51.100.2/30"], "routes": ["default via 198.51.100.1"]}
+        stale_usb_link = {"dev": "usb0", "af": "-4", "addresses": ["192.168.5.1/24"], "routes": ["192.0.2.2 dev usb0 scope link"]}
+        old_nm = {"uuid": "00000000-0000-0000-0000-000000000001", "values": {"ipv4.method": "shared", "ipv4.addresses": "192.168.5.1/24", "ipv4.never-default": "yes", "ipv6.method": "auto"}}
+        old_snap = {
+            "wwan_iface": "wwan0", "usb_iface": "usb0", "nm": old_nm,
+            "links": [old_usb_link, old_wwan_link], "sysctls": {"net.ipv4.conf.usb0.proxy_arp": "0"},
+            "tables": {}, "dns_running": True, "dnsmasq_conf": "old", "leases": "", "carrier": "192.0.2.2",
+        }
+        cur_snap = {
+            "wwan_iface": "wwan0", "usb_iface": "usb0",
+            "nm": {"uuid": old_nm["uuid"], "values": {"ipv4.method": "manual", "ipv4.addresses": "192.168.5.1/24", "ipv4.never-default": "yes", "ipv6.method": "ignore"}},
+            "links": [stale_usb_link, new_wwan_link], "sysctls": {"net.ipv4.conf.usb0.proxy_arp": "1"},
+            "tables": {}, "dns_running": True, "dnsmasq_conf": "old", "leases": "",
+        }
+        cfg_bridge = {"mode": "bridge", "usb_profile": "openstick", "mgmt_ip": "192.168.5.1", "mgmt_cidr": "192.168.5.0/24", "ipv6_passthrough": False}
+        cfg_nat = dict(cfg_bridge, mode="nat")
+        with TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            base = run_dir / "before-bridge.json"
+            dns_conf = run_dir / "dnsmasq.conf"
+            dns_leases = run_dir / "dnsmasq.leases"
+            base.write_text(json.dumps(old_snap))
+            dns_conf.write_text("stale")
+            dns_leases.write_text("stale")
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch.object(net_mode, "DNSMASQ_CONF", dns_conf), \
+                 patch.object(net_mode, "DNSMASQ_LEASES", dns_leases), \
+                 patch("net_mode._preflight", return_value=(bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap), \
+                 patch("net_mode._restore_state") as restore_fn, \
+                 patch("net_mode.addresses", return_value=[]), \
+                 patch("net_mode.stop_bridge_dnsmasq") as stop_dns, \
+                 patch("net_mode.ensure_nm_usb"), \
+                 patch("net_mode.checked") as checked_fn, \
+                 patch("net_mode.apply_nft") as apply_nft_fn, \
+                 patch("net_mode.save_config") as save_fn:
+                self.assertEqual(net_mode._transition(cfg_nat, None, True), {"ok": True, "mode": "nat"})
+                self.assertEqual(restore_fn.call_args.args[0]["links"], [old_usb_link, new_wwan_link])
+                stop_dns.assert_called_once()
+                rules = apply_nft_fn.call_args.args[0]
+                self.assertIn("delete table inet openstick_bridge", rules)
+                self.assertIn("delete table ip openstick_bridge_nat", rules)
+                self.assertFalse(base.exists())
+                self.assertFalse(dns_conf.exists())
+                self.assertFalse(dns_leases.exists())
+                save_fn.assert_called_once_with(cfg_nat)
+            dns_conf.write_text("stray")
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch.object(net_mode, "DNSMASQ_CONF", dns_conf), \
+                 patch.object(net_mode, "DNSMASQ_LEASES", dns_leases), \
+                 patch("net_mode._preflight", return_value=(bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap), \
+                 patch("net_mode.addresses", return_value=["192.0.2.2/30"]), \
+                 patch("net_mode.stop_bridge_dnsmasq") as stop_dns, \
+                 patch("net_mode.ensure_nm_usb"), \
+                 patch("net_mode.checked"), \
+                 patch("net_mode.apply_nft"):
+                self.assertEqual(net_mode._transition(cfg_nat, None, False), {"ok": True, "mode": "nat"})
+                stop_dns.assert_called_once()
+                self.assertFalse(dns_conf.exists())
+            base.write_text(json.dumps(old_snap))
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch("net_mode._preflight", return_value=(bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap), \
+                 patch("net_mode.addresses", return_value=["198.51.100.2/30"]), \
+                 patch("net_mode.restore_link") as restore_link_fn, \
+                 patch("net_mode._bridge") as bridge_fn:
+                self.assertEqual(net_mode._transition(cfg_bridge, None, False), {"ok": True, "mode": "bridge"})
+                restore_link_fn.assert_called_once_with(old_usb_link)
+                bridge_fn.assert_called_once()
+                updated = json.loads(base.read_text())
+                self.assertEqual(updated["carrier"], "198.51.100.2")
+                self.assertEqual(updated["nm"], old_nm)
+                self.assertEqual(updated["sysctls"], old_snap["sysctls"])
+                self.assertEqual(updated["links"], [old_usb_link, new_wwan_link])
+            original = json.dumps(old_snap)
+            base.write_text(original)
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch("net_mode._preflight", return_value=(bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap), \
+                 patch("net_mode.addresses", return_value=["198.51.100.2/30"]), \
+                 patch("net_mode.restore_link"), \
+                 patch("net_mode._restore_state") as restore_fn, \
+                 patch("net_mode._bridge", side_effect=RuntimeError("boom")):
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    net_mode._transition(cfg_bridge, None, False)
+                restore_fn.assert_called_once_with(cur_snap)
+                self.assertEqual(base.read_text(), original)
+        with patch("net_mode.run", side_effect=[
+            (0, "11111111-1111-1111-1111-111111111111:wwan0qmi0\n", ""),
+            (0, "wwan0\n", ""),
+        ]):
+            self.assertEqual(net_mode._resolve_wwan_connection({}, "wwan0"), "11111111-1111-1111-1111-111111111111")
+        v6_bearer = dict(bearer, ipv6={"gateway": "2001:db8::1"})
+        with TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            with patch.object(net_mode, "RUN_DIR", run_dir), \
+                 patch("net_mode._preflight", return_value=(v6_bearer, "wwan0", "usb0")), \
+                 patch("net_mode._snapshot_state", return_value=cur_snap) as snap_fn, \
+                 patch("net_mode.addresses", return_value=["198.51.100.2/30"]), \
+                 patch("net_mode._bridge"):
+                self.assertEqual(net_mode._transition(dict(cfg_bridge, ipv6_passthrough=True), None, False), {"ok": True, "mode": "bridge"})
+                self.assertIn("net.ipv6.conf.all.forwarding", snap_fn.call_args.args[2])

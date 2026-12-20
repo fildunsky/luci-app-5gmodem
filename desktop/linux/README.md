@@ -499,8 +499,8 @@ Enable network mode only on a dedicated Linux stick with an independent recovery
 console. It requires root, NetworkManager, ModemManager, iproute2, sysctl, nftables,
 dnsmasq and a USB management profile (`--lan usb0 --port 80`, default
 `192.168.5.1/24`). Another default uplink blocks the switch. Changing the gadget
-disconnects USB and requires a compatible gt service. A changed carrier address
-or USB profile can prevent restoring the saved routes. In this case restart the
+disconnects USB and requires a compatible gt service. A changed
+USB profile blocks automatic restoration of the saved routes. In this case restart the
 stick with network mode disabled and reconnect the original shared USB profile.
 
 When started explicitly with `--openstick-netmode` alongside `--openstick-api`
@@ -513,7 +513,12 @@ returns 404 and host routes, addresses and firewall rules are never modified.
 Before changing network state, `net_mode.py` validates required tools, the
 selected modem's active connected bearer and interface names, checks `nft` rules,
 and rolls back addresses, default routes, `sysctl` values, `dnsmasq.conf` and
-`nftables` tables if any step fails. In `bridge` mode, `web.py` accepts the
+`nftables` tables if any step fails. If the carrier address changes while
+`bridge` is active, switching to `nat` preserves the live cellular link,
+keeps the active default route metric (or the saved metric if the route is missing),
+cleans up stale `dnsmasq` and `nftables` state, and removes legacy bridge tables. Re-applying
+`bridge` updates the saved baseline once the cellular interface holds the new
+address. In `bridge` mode, `web.py` accepts the
 leased passthrough client IP on `usb0` and the active bridge gateway `Host`/`Origin`
 while keeping the socket bound to `usb0`.
 

@@ -38,7 +38,7 @@ class NetworkMode(unittest.TestCase):
             snapshot.assert_not_called()
 
     def test_failed_apply_does_not_commit(self):
-        snap = dict(wwan_iface="wwantest", usb_iface="usbtest")
+        snap = dict(wwan_iface="wwantest", usb_iface="usbtest", links=[], sysctls={}, tables={})
         with patch.object(net, "_preflight", return_value=(self.bearer, "wwantest", "usbtest")), \
                 patch.object(net, "_snapshot_state", return_value=snap), \
                 patch.object(net, "addresses", return_value=["198.51.100.2/30"]), \
@@ -62,7 +62,7 @@ class NetworkMode(unittest.TestCase):
         net.save_config(self.cfg)
         self.bearer["ipv6"] = dict(address="2001:db8:1::2", prefix=64, gateway="2001:db8:1::1")
         net.checked("ip -6 addr add 2001:db8:1::2/64 dev wwantest nodad".split())
-        net.checked("ip -6 route add default via 2001:db8:1::1 dev wwantest metric 800".split())
+        net.checked("ip -6 route add default via 2001:db8:1::1 dev wwantest metric 860".split())
         nm = dict(uuid="test", values={})
         dns = []
         values = {}
@@ -107,6 +107,81 @@ class NetworkMode(unittest.TestCase):
             self.assertEqual(net.load_config()["mode"], "bridge")
             self.assertEqual(net.set_network_mode("nat"), dict(ok=True, mode="nat"))
             self.assertEqual(state(), initial)
+
+            def defaults(af, metric):
+                rows = [r for r in net.routes("wwantest", af) if r.startswith("default ")]
+                self.assertEqual(len(rows), 1, rows)
+                self.assertIn(f"metric {metric}", rows[0])
+                return rows[0]
+
+            # Upgrade a running legacy installation, then fail after the nft transaction.
+            net.apply_nft("".join("table " + name + " {}\n" for name in net.LEGACY_TABLES))
+            legacy = state()
+            fail.extend("ip -4 route replace default".split())
+            self.assertFalse(net.set_network_mode("bridge")["ok"])
+            self.assertEqual(state(), legacy)
+            self.assertEqual(net.set_network_mode("bridge"), dict(ok=True, mode="bridge"))
+            self.assertFalse(any(state()["tables"][k] for k in net.LEGACY_TABLES))
+            defaults("-4", 800)
+            defaults("-6", 860)
+            self.assertEqual(values["net.ipv6.conf.all.forwarding"], "1")
+
+            # The carrier rotated while bridge owned the address. No WWAN IPv4 remains.
+            self.bearer["ipv4"].update(address="192.0.2.2", gateway="192.0.2.1")
+            base = net.RUN_DIR / "before-bridge.json"
+            original_base, before = base.read_bytes(), state()
+            fail.extend("ip -4 route replace default".split())
+            self.assertFalse(net.set_network_mode("nat")["ok"])
+            self.assertEqual(base.read_bytes(), original_base)
+            self.assertEqual(state(), before)
+            self.assertEqual(net.set_network_mode("nat"), dict(ok=True, mode="nat"))
+            self.assertIn("via 192.0.2.1", defaults("-4", 800))
+            defaults("-6", 860)
+            self.assertEqual(net.addresses("wwantest", "-4"), ["192.0.2.2/30"])
+            self.assertFalse(any("198.51.100." in str(link) for link in state()["links"]))
+            self.assertEqual(state()["tables"], initial["tables"])
+            self.assertEqual(state()["sysctls"], initial["sysctls"])
+
+            # A new connected bearer provides its own metric. Refresh bridge twice,
+            # then return to NAT without restoring the previous carrier or DNS process.
+            self.assertTrue(net.set_network_mode("bridge")["ok"])
+            self.bearer["ipv4"].update(address="203.0.113.2", gateway="203.0.113.1")
+            net.checked("ip addr add 203.0.113.2/30 dev wwantest".split())
+            net.checked("ip route add default via 203.0.113.1 dev wwantest metric 920".split())
+            original_base, before = base.read_bytes(), state()
+            fail.extend("ip -6 route replace default".split())
+            self.assertFalse(net.set_network_mode("bridge")["ok"])
+            self.assertEqual(base.read_bytes(), original_base)
+            self.assertEqual(state(), before)
+            for mode in ("bridge", "bridge", "nat"):
+                self.assertEqual(net.set_network_mode(mode), dict(ok=True, mode=mode))
+                self.assertIn("via 203.0.113.1", defaults("-4", 920))
+                defaults("-6", 860)
+            self.assertEqual(state()["tables"], initial["tables"])
+            self.assertEqual(state()["sysctls"], initial["sysctls"])
+            self.assertFalse(state()["dns_running"])
+            self.assertFalse(base.exists())
+
+            self.assertTrue(net.set_network_mode("bridge")["ok"])
+            self.bearer["ipv6"].update(address="2001:db8:2::2", gateway="2001:db8:2::1")
+            self.assertEqual(net.set_network_mode("nat"), dict(ok=True, mode="nat"))
+            self.assertEqual(net.addresses("wwantest", "-6"), ["2001:db8:2::2/64"])
+            self.assertIn("via 2001:db8:2::1", defaults("-6", 860))
+            defaults("-4", 920)
+            self.assertFalse(any("2001:db8:1:" in str(link) for link in state()["links"]))
+
+    def test_route_metric_and_usb_identity(self):
+        self.assertEqual(net._metric(["default via 192.0.2.1 metric 900",
+                                      "default via 192.0.2.2 metric 105"]), ["metric", "105"])
+        self.assertEqual(net._metric(["default via 192.0.2.1", "default metric 90"]), [])
+        base = net.RUN_DIR / "before-bridge.json"
+        base.write_text('{"usb_iface":"usbtest","nm":{"uuid":"other"},"sysctls":{}}')
+        with patch.object(net, "_preflight", return_value=(self.bearer, "wwantest", "usbtest")), \
+                patch.object(net, "_snapshot_state", return_value={"nm": {"uuid": "test"}}), \
+                patch.object(net, "_restore_state") as restore, patch.object(net, "_nat") as nat:
+            self.assertIn("profile changed", net.set_network_mode("nat")["error"])
+            restore.assert_not_called()
+            nat.assert_not_called()
 
     def test_gadget_service_rollback(self):
         unit = net.RUN_DIR / "usb-gadget.service"

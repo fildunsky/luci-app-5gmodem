@@ -262,7 +262,13 @@ def apply_nft(rules):
 
 
 NM_FIELDS = ("ipv4.method", "ipv4.addresses", "ipv4.never-default", "ipv6.method")
-TABLES = ("inet aistick_guard", "inet aistick_bridge", "ip aistick_bridge_nat")
+LEGACY_TABLES = ("inet aistick_guard", "inet aistick_bridge", "ip aistick_bridge_nat")
+TABLES = ("inet openstick_guard", "inet openstick_bridge", "ip openstick_bridge_nat") + LEGACY_TABLES
+
+
+def _cleanup_legacy(snap):
+    # Include migration in the same nft batch. The rollback snapshot owns both generations.
+    return "".join(f"delete table {name}\n" for name in LEGACY_TABLES if snap["tables"].get(name))
 
 
 def nm_state(dev):
@@ -317,7 +323,7 @@ def addresses(dev, af):
 def routes(dev, af):
     rows = checked(["ip", af, "-o", "route", "show", "dev", dev]).splitlines()
     # Connected routes follow the address. Expiring routes cannot be replayed safely.
-    return sorted(line.strip() for line in rows if "proto kernel" not in line and "expires " not in line)
+    return sorted(line.strip() for line in rows if ("proto kernel" not in line or line.startswith("default ")) and "expires " not in line)
 
 
 def _snapshot_state(wwan, usb, keys):
@@ -393,8 +399,14 @@ def _resolve_wwan_connection(cfg: dict[str, Any], wwan_iface: str) -> str:
     if rc == 0 and out:
         for line in out.splitlines():
             uuid, _, dev = line.partition(":")
-            if dev.strip() == wwan_iface and uuid.strip():
-                return uuid.strip()
+            uuid, dev = uuid.strip(), dev.strip()
+            if not uuid or not dev:
+                continue
+            if dev == wwan_iface:
+                return uuid
+            rc_ip, ip_if, _ = run(["nmcli", "-g", "GENERAL.IP-IFACE", "device", "show", dev], timeout=3)
+            if rc_ip == 0 and ip_if.strip() == wwan_iface:
+                return uuid
     return ""
 
 
@@ -524,19 +536,33 @@ def usb0_stats(dev: str = "usb0") -> dict[str, int]:
     return {"rx_bytes": _read("rx_bytes"), "tx_bytes": _read("tx_bytes")}
 
 
+def _metric(lines):
+    # iproute2 omits metric zero. Do not lose that preference or invent a second default.
+    metrics = [int(m[1]) if (m := re.search(r"\bmetric (\d+)", line)) else 0
+               for line in lines if line.startswith("default ")]
+    return ["metric", str(min(metrics))] if metrics and min(metrics) else []
+
+
+def _default_metric(snap, af):
+    for link in snap["links"]:
+        if link["dev"] == snap["wwan_iface"] and link["af"] == af:
+            return _metric(link["routes"])
+    return []
+
+
 def _bridge(cfg, snap, bearer):
     wwan_iface, usb_iface = snap["wwan_iface"], snap["usb_iface"]
     v4, v6 = bearer["ipv4"], bearer.get("ipv6", {})
     v4_addr, v4_gw = v4["address"], v4["gateway"]
     v4_prefix, v4_dns = v4.get("prefix", 30), v4.get("dns", [])
     snat_srcs = cfg["mgmt_ip"]
-    nft_rules = f"""table inet aistick_bridge {{
+    nft_rules = _cleanup_legacy(snap) + f"""table inet openstick_bridge {{
 }}
-delete table inet aistick_bridge
-table ip aistick_bridge_nat {{
+delete table inet openstick_bridge
+table ip openstick_bridge_nat {{
 }}
-delete table ip aistick_bridge_nat
-table inet aistick_bridge {{
+delete table ip openstick_bridge_nat
+table inet openstick_bridge {{
     chain input {{
         type filter hook input priority filter; policy accept;
         iifname "{wwan_iface}" tcp dport {{ 22, 80 }} drop
@@ -548,7 +574,7 @@ table inet aistick_bridge {{
         iifname "{wwan_iface}" oifname "{usb_iface}" accept
     }}
 }}
-table ip aistick_bridge_nat {{
+table ip openstick_bridge_nat {{
     chain prerouting {{
         type nat hook prerouting priority dstnat; policy accept;
         iifname "{usb_iface}" ip daddr {v4_gw} tcp dport 80 dnat to {cfg['mgmt_ip']}:80
@@ -633,7 +659,7 @@ table ip aistick_bridge_nat {{
             checked(["ip", "-4", "addr", "del", addr, "dev", wwan_iface])
     for cmd in (
         ["ip", "-4", "route", "replace", f"{v4_gw}/32", "dev", wwan_iface],
-        ["ip", "-4", "route", "replace", "default", "via", v4_gw, "dev", wwan_iface, "src", mgmt_ip],
+        ["ip", "-4", "route", "replace", "default", "via", v4_gw, "dev", wwan_iface, "src", mgmt_ip, *_default_metric(snap, "-4")],
         ["ip", "-4", "route", "replace", f"{v4_addr}/32", "dev", usb_iface],
     ):
         checked(cmd)
@@ -644,7 +670,7 @@ table ip aistick_bridge_nat {{
                 checked(["ip", "-6", "addr", "del", addr, "dev", wwan_iface])
         checked(["ip", "-6", "addr", "replace", f"{v6_addr}/128", "dev", wwan_iface])
         checked(["ip", "-6", "route", "replace", f"{v6_gw}/128", "dev", wwan_iface])
-        checked(["ip", "-6", "route", "replace", "default", "via", v6_gw, "dev", wwan_iface, "src", v6_addr])
+        checked(["ip", "-6", "route", "replace", "default", "via", v6_gw, "dev", wwan_iface, "src", v6_addr, *_default_metric(snap, "-6")])
         checked(["ip", "-6", "route", "replace", str(v6_net), "dev", usb_iface, "metric", "100"])
 
 
@@ -680,9 +706,13 @@ def _preflight(cfg, target):
 
 def _nat(cfg, snap):
     wwan = snap["wwan_iface"]
-    rules = f"""table inet aistick_guard {{}}
-delete table inet aistick_guard
-table inet aistick_guard {{
+    rules = _cleanup_legacy(snap) + f"""table inet openstick_bridge {{}}
+delete table inet openstick_bridge
+table ip openstick_bridge_nat {{}}
+delete table ip openstick_bridge_nat
+table inet openstick_guard {{}}
+delete table inet openstick_guard
+table inet openstick_guard {{
     chain input {{
         type filter hook input priority filter - 5; policy accept;
         iifname "{wwan}" tcp dport {{ 22, 80 }} drop
@@ -690,8 +720,57 @@ table inet aistick_guard {{
 }}
 """
     checked(["nft", "--check", "-f", "-"], stdin_text=rules)
+    stop_bridge_dnsmasq()
     ensure_nm_usb(snap, "shared", cfg["mgmt_ip"])
     apply_nft(rules)
+    DNSMASQ_CONF.unlink(missing_ok=True)
+    DNSMASQ_LEASES.unlink(missing_ok=True)
+
+
+def _renewed_link(link, old, conf, management):
+    # A running bridge adds a source-specific default and a gateway host route.
+    # Preserve a new NetworkManager default and its metric when already present.
+    v6 = link["af"] == "-6"
+    previous = old.get("carrier6" if v6 else "carrier")
+    source = previous if v6 else management
+    lines = link["routes"]
+    stale = [r for r in lines if r.startswith("default ") and f" src {source} " in f" {r} "]
+    gateways = {r.split()[2] for r in stale if r.startswith("default via ")}
+    previous_gateway = old.get("gateway6" if v6 else "gateway")
+    if previous_gateway:
+        gateways.add(previous_gateway)
+    kept = [r for r in lines if r not in stale and
+            not (r.split()[0].split("/")[0] in gateways and
+                 (r.endswith(" scope link") or (v6 and " via " not in r)))]
+    cidrs = [a for a in link["addresses"] if a.split("/")[0] != previous]
+    carrier, gateway = conf.get("address"), conf.get("gateway")
+    if carrier and gateway:
+        cidr = f"{carrier}/{conf['prefix']}"
+        if not any(a.split("/")[0] == carrier for a in cidrs):
+            cidrs.append(cidr)
+        if not any(r.startswith("default ") for r in kept):
+            metric = _default_metric(old, link["af"])
+            gw = ipaddress.ip_address(gateway)
+            if gw not in ipaddress.ip_interface(cidr).network and not gw.is_link_local:
+                kept.append(gateway + (" metric 1024 pref medium" if v6 else " scope link"))
+            kept.append(" ".join(["default", "via", gateway, *metric]))
+    return dict(link, addresses=cidrs, routes=kept)
+
+
+def _renew_base(old, snap, bearer, management, changed):
+    wwan = snap["wwan_iface"]
+    links = [link for link in old["links"] if link["dev"] == snap["usb_iface"]]
+    for link in snap["links"]:
+        if link["dev"] != wwan:
+            continue
+        af = link["af"]
+        if af in changed:
+            link = _renewed_link(link, old, bearer.get("ipv" + af[-1], {}), management)
+        else:
+            link = next((v for v in old["links"] if v["dev"] == wwan and v["af"] == af), link)
+        links.append(link)
+    return dict(old, links=links, wwan_iface=wwan,
+                sysctls={k: old["sysctls"].get(k, v) for k, v in snap["sysctls"].items()})
 
 
 def _transition(cfg, target, persist):
@@ -701,43 +780,83 @@ def _transition(cfg, target, persist):
     bearer, wwan, usb = _preflight(cfg, target)
     keys = [f"net.ipv4.conf.{usb}.proxy_arp", "net.ipv4.conf.all.rp_filter",
             f"net.ipv4.conf.{usb}.rp_filter", f"net.ipv4.conf.{wwan}.rp_filter"]
+    v6_enabled = bool(cfg.get("ipv6_passthrough") and bearer.get("ipv6", {}).get("gateway"))
+    if v6_enabled:
+        keys.append("net.ipv6.conf.all.forwarding")
     for dev in (wwan, usb):
         keys.append(f"net.ipv4.conf.{dev}.forwarding")
-        if cfg.get("ipv6_passthrough") and bearer.get("ipv6", {}).get("gateway"):
+        if v6_enabled:
             keys.extend([f"net.ipv6.conf.{dev}.forwarding", f"net.ipv6.conf.{dev}.proxy_ndp"])
     base = RUN_DIR / "before-bridge.json"
-    old = json.loads(base.read_text()) if base.is_file() else None
+    old_raw = base.read_text() if base.is_file() else None
+    old = json.loads(old_raw) if old_raw is not None else None
+    active_keys = set(keys)
+    if old:
+        keys.extend(k for k in old["sysctls"] if k not in keys and
+                    (old["wwan_iface"] == wwan or f".{old['wwan_iface']}." not in k))
     snap = _snapshot_state(wwan, usb, keys)
-    if old and (old["wwan_iface"], old["usb_iface"], old["nm"]["uuid"]) != (wwan, usb, snap["nm"]["uuid"]):
-        raise ValueError("Interface or USB profile changed since bridge activation")
-    if old and old["carrier"] != bearer["ipv4"]["address"]:
-        raise ValueError("Carrier address changed; reconnect in NAT before enabling passthrough")
-    if not old and not any(a.split("/")[0] == bearer["ipv4"]["address"]
-                           for a in addresses(wwan, "-4")):
+    v4 = bearer["ipv4"]
+    carrier = v4["address"]
+    if old and (old["usb_iface"], old["nm"]["uuid"]) != (usb, snap["nm"]["uuid"]):
+        raise ValueError("USB profile changed since bridge activation")
+    v6 = bearer.get("ipv6") or {}
+    changed = set()
+    if old:
+        if (old["wwan_iface"] != wwan or old["carrier"] != carrier or
+                old.get("gateway", v4["gateway"]) != v4["gateway"]):
+            changed.add("-4")
+        if (old["wwan_iface"] != wwan or old.get("carrier6", v6.get("address")) != v6.get("address")
+                or old.get("gateway6", v6.get("gateway")) != v6.get("gateway")):
+            changed.add("-6")
+    if mode == "bridge" and (not old or "-4" in changed) and not any(
+            a.split("/")[0] == carrier for a in addresses(wwan, "-4")):
         raise ValueError("Bearer address does not match the cellular interface")
+    baseline = _renew_base(old, snap, bearer, cfg["mgmt_ip"], changed) if changed else old
     try:
         if mode == "bridge":
-            if not old:
-                snap["carrier"] = bearer["ipv4"]["address"]
+            if changed:
+                for link in baseline["links"]:
+                    if link not in snap["links"]:
+                        restore_link(link)
+            if not old or changed:
+                saved = dict(baseline or snap, carrier=carrier, gateway=v4["gateway"],
+                             carrier6=v6.get("address"), gateway6=v6.get("gateway"))
                 tmp = base.with_suffix(".tmp")
-                tmp.write_text(json.dumps(snap))
+                tmp.write_text(json.dumps(saved))
                 tmp.replace(base)
-            _bridge(cfg, snap, bearer)
+            for key in set(keys) - active_keys:
+                sysctl_set(key, old["sysctls"][key])
+            _bridge(cfg, dict(snap, links=(baseline or snap)["links"],
+                              sysctls={k: v for k, v in snap["sysctls"].items() if k in active_keys}), bearer)
         else:
-            if old:
-                _restore_state(old)
+            if baseline:
+                _restore_state(baseline)
             _nat(cfg, _snapshot_state(wwan, usb, keys) if old else snap)
+            if not baseline and not any(a.split("/")[0] == carrier for a in addresses(wwan, "-4")):
+                checked(["ip", "-4", "addr", "replace", f"{carrier}/{v4['prefix']}", "dev", wwan])
+                checked(["ip", "-4", "route", "replace", f"{v4['gateway']}/32", "dev", wwan])
+                checked(["ip", "-4", "route", "replace", "default", "via", v4["gateway"], "dev", wwan,
+                         *_default_metric(snap, "-4")])
+            base.unlink(missing_ok=True)
         if persist:
             save_config(cfg)
-        if mode == "nat":
-            base.unlink(missing_ok=True)
     except Exception as exc:
+        errors = []
         try:
             _restore_state(snap)
         except Exception as rollback:
-            raise RuntimeError(f"{exc}. {rollback}") from exc
-        if not old:
-            base.unlink(missing_ok=True)
+            errors.append(str(rollback))
+        try:
+            if old_raw is None:
+                base.unlink(missing_ok=True)
+            elif not base.exists() or base.read_text() != old_raw:
+                tmp = base.with_suffix(".tmp")
+                tmp.write_text(old_raw)
+                tmp.replace(base)
+        except OSError as rollback:
+            errors.append(str(rollback))
+        if errors:
+            raise RuntimeError(f"{exc}. Incomplete rollback: " + "; ".join(errors)) from exc
         raise
     return {"ok": True, "mode": mode}
 
