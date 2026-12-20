@@ -1246,6 +1246,11 @@ ZC_EOF
 				[ -n "$_sp" ] && _pct="$_sp"
 			fi ;;
 	esac
+	_zstate=$(_zj "$_r" modem_main_state)
+	_zx_nosim=""
+	case "$_zstate" in
+		modem_sim_undetected|modem_sim_destroy|modem_destroy) _zx_nosim=1 ;;
+	esac
 	_pps=$(_zj "$_r" ppp_status)
 	# ZX297520 in debug mode (0581/0536): the web API of OEM clones (GW510-U) leaves the network
 	# type, operator, cell and RSRQ empty and reports ppp_disconnected on a working link.
@@ -1261,7 +1266,7 @@ ZC_EOF
 		# During a cell search ZEMSCIQ may describe a candidate cell even
 		# though the modem has dropped all data contexts.
 		_zxctx=""
-		if [ "$_ntype" = "No Service" ] && [ -n "$_zxe" ]; then
+		if [ -z "$_zx_nosim" ] && [ "$_ntype" = "No Service" ] && [ -n "$_zxe" ]; then
 			_zxctx=$(at_query "$_zxp" "AT+CGACT?" 4 3 2>/dev/null | tr -d '\r ' \
 				| sed -n 's/^+CGACT:[0-9][0-9]*,\([01]\)$/\1/p')
 			case "$_zxctx" in *1*) _pps=ppp_connected ;; *0*) _zxe="" ;; *) _zxctx=unknown ;; esac
@@ -1270,7 +1275,7 @@ ZC_EOF
 		# then the last AT reading, up to 30 s old, stands in, instead of the card losing
 		# SINR, RSRQ and the cell for that round.
 		_zxold=""
-		if [ -z "$_zxe" ] && [ -s "$_zxc" ] && [ "$_ntype" != "No Service" ]; then
+		if [ -z "$_zx_nosim$_zxe" ] && [ -s "$_zxc" ] && [ "$_ntype" != "No Service" ]; then
 			read -r _zxt _zxe _zxs _zxr _zxpp < "$_zxc"
 			case "$_zxt" in ''|*[!0-9]*) _zxe="" ;; *) [ $(( $(uptime_s) - _zxt )) -le 30 ] && _zxold=1 || _zxe="" ;; esac
 		fi
@@ -1280,7 +1285,7 @@ $_zxe
 ZX_EOF
 			case "$_zx_band" in ''|*[!0-9]*|0) _zx_band="" ;; esac
 			if [ -n "$_zx_band" ]; then
-				case "$_ntype" in ''|*"No Service"*|*Limited*) _ntype="LTE" ;; esac
+				[ -n "$_zx_nosim" ] || case "$_ntype" in ''|*"No Service"*|*Limited*) _ntype="LTE" ;; esac
 				[ -n "$_zpband" ] || _zpband="B$_zx_band"
 				case "$_zx_ci" in ''|*[!0-9]*) ;; *)
 					[ "$_zx_ci" -gt 0 ] && { _cid="$_zx_ci"; _cid_hex=$(printf '%X' "$_zx_ci"); _zenb=$(( _zx_ci >> 8 )); } ;;
@@ -1290,15 +1295,17 @@ ZX_EOF
 				case "$_zx_arfcn" in ''|*[!0-9]*) ;; *) _zearfcn="$_zx_arfcn" ;; esac
 				case "$_zx_rsrp" in ''|*[!0-9]*) ;; *) [ "$_zx_rsrp" -gt 0 ] && [ "$_zx_rsrp" -le 97 ] && _rsrp=$(( _zx_rsrp - 141 )) ;; esac
 				case "$_zx_rsrq" in ''|*[!0-9]*) ;; *) [ "$_zx_rsrq" -le 34 ] && _rsrq=$(awk -v v="$_zx_rsrq" 'BEGIN { printf "%.1f", v / 2 - 20 }') ;; esac
-				case "$_zx_plmn" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9])
-					[ -n "$_mcc" ] || _mcc="${_zx_plmn%"${_zx_plmn#???}"}"
-					[ -n "$_mnc" ] || _mnc="${_zx_plmn#???}" ;;
-				esac
-				# network_provider may hold the bare PLMN ("25020"): resolve it to a name.
-				case "$_op" in *[!0-9]*) ;; *) _op="" ;; esac
-				if [ -z "$_op" ] && [ -n "$_mcc$_mnc" ]; then
-					_op=$(opname_pretty "$_mcc$_mnc" "")
-					_zob=$(opname_brand "$_imsi") && _op="$_zob"
+				if [ -z "$_zx_nosim" ]; then
+					case "$_zx_plmn" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9])
+						[ -n "$_mcc" ] || _mcc="${_zx_plmn%"${_zx_plmn#???}"}"
+						[ -n "$_mnc" ] || _mnc="${_zx_plmn#???}" ;;
+					esac
+					# network_provider may hold the bare PLMN ("25020"): resolve it to a name.
+					case "$_op" in *[!0-9]*) ;; *) _op="" ;; esac
+					if [ -z "$_op" ] && [ -n "$_mcc$_mnc" ]; then
+						_op=$(opname_pretty "$_mcc$_mnc" "")
+						_zob=$(opname_brand "$_imsi") && _op="$_zob"
+					fi
 				fi
 				# +ZSINR / +ZRSSI print values as integer,tenth pairs: "+ZSINR: 28,5,27,7,..." = 28.5 dB first.
 				if [ -n "$_zxold" ]; then
@@ -1315,12 +1322,12 @@ ZX_EOF
 				fi
 				_sp=$(sig_percent "$_ntype" "$_rsrp" "$_rsrq" "$_sinr" "" "" "$_rssi")
 				[ -n "$_sp" ] && _pct="$_sp"
-				if [ "$_pps" != ppp_connected ] && [ -z "$_zxold$_zxctx" ]; then
+				if [ "$_pps" != ppp_connected ] && [ -z "$_zx_nosim$_zxold$_zxctx" ]; then
 					at_query "$_zxp" "AT+CGACT?" 4 3 2>/dev/null | tr -d '\r ' | grep -q '^+CGACT:[0-9]*,1' \
 						&& _pps=ppp_connected
 				fi
 				[ -n "$_zxold" ] && [ "$_zxpp" = ppp_connected ] && _pps=ppp_connected
-				[ -n "$_zxold" ] || printf '%s %s %s %s %s\n' "$(uptime_s)" "$_zxe" "${_sinr:--}" "${_rssi:--}" "$_pps" > "$_zxc"
+				[ -n "$_zxold$_zx_nosim" ] || printf '%s %s %s %s %s\n' "$(uptime_s)" "$_zxe" "${_sinr:--}" "${_rssi:--}" "$_pps" > "$_zxc"
 				case "$_wanip" in ''|0.0.0.0)
 					[ "$_pps" = ppp_connected ] && _wanip=$(zx_wanip "$_HLP") ;;
 				esac
@@ -1333,6 +1340,13 @@ ZX_EOF
 			_pps=ppp_disconnected
 		fi ;;
 	esac
+	# A missing or failed SIM overrides stale web identity and session data.
+	# Keep fresh RF readings from the emergency cell, never cache its PLMN.
+	if [ -n "$_zx_nosim" ]; then
+		_op=""; _mcc=""; _mnc=""; _imsi=""; _iccid=""; _phone=""
+		_pps=ppp_disconnected; _wanip=""
+		if [ "$_zx_mode" = hybrid ] && [ -f "$_zxc" ]; then rm -f "$_zxc"; fi
+	fi
 	case "$_wanip" in ''|0.0.0.0)
 		if [ "$_pps" = ppp_connected ]; then
 			case "$_HC_S" in
@@ -1357,7 +1371,7 @@ ZX_EOF
 		if [ -n "$_mcc" ] && [ "$_mcc" = "$(_zj "$_r" hmcc)" ]; then _reg=1; else _reg=5; fi
 		[ -z "$(_zj "$_r" hmcc)" ] && _reg=1
 	fi
-	case "$(_zj "$_r" modem_main_state)" in
+	case "$_zstate" in
 		modem_waitpin) _reg="SIM PIN required" ;;
 		modem_waitpuk) _reg="SIM PUK required" ;;
 		modem_imsi_waitnck) _reg="Network personalization PIN required" ;;
