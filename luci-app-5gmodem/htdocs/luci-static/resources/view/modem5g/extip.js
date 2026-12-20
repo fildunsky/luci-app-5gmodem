@@ -9,6 +9,7 @@ var BIN = '/usr/share/5gmodem/extip.sh';
 
 var _flags = { enabled: false, inNetpri: false };
 var _scopes = {};
+var _revision = null;
 var _subs = [];
 var _polling = false;
 var _inited = null;
@@ -31,12 +32,12 @@ function tick() {
 	if (!keys.length) { return Promise.resolve(); }
 	var changed = false;
 	return Promise.all(keys.map(function(k) {
+		var st = _scopes[k];
 		return L.resolveDefault(fs.exec_direct(BIN, k ? [ 'get', k ] : [ 'get' ]), '')
 			.then(function(out) {
 				var d = {};
 				try { d = JSON.parse(out || '{}'); } catch (e) { return; }
-				var st = _scopes[k];
-				if (!st) { return; }
+				if (_scopes[k] !== st) { return; }
 				var cc6 = d.cc6 == null ? (d.cc || '') : d.cc6;
 				if ((d.ip || '') !== st.ip || (d.ip6 || '') !== st.ip6 || (d.cc || '') !== st.cc || cc6 !== st.cc6) {
 					changed = true;
@@ -69,6 +70,20 @@ return baseclass.extend({
 	},
 
 	flags: function() { return _flags; },
+
+	// A Linux USB replacement can reuse both the interface and its LAN address.
+	observeLinks: function(revision) {
+		if (revision == null || revision === _revision) { return; }
+		var initial = _revision == null;
+		_revision = revision;
+		if (initial) { return; }
+		Object.keys(_scopes).forEach(function(k) {
+			delete _scopes[k];
+			scope(k);
+		});
+		fire();
+		tick();
+	},
 
 	watch: function(key) {
 		if (!_flags.enabled) { return; }

@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 
@@ -118,6 +118,94 @@ class WidgetTests(unittest.TestCase):
             self.assertEqual(self.widgets.location('wwan9')['ip6'], '2001:db8::1')
             self.assertEqual(self.widgets.location('wwan9')['ip6'], '2001:db8::1')
             self.assertEqual(lookup.call_count, 2)
+
+    @patch('web_widgets.if_nametoindex', return_value=7)
+    @patch('web_widgets.ipv4', return_value='192.0.2.1/24')
+    @patch('web_widgets.ipv6_routes', return_value=())
+    @patch.object(Path, 'read_text', return_value='')
+    @patch('web_widgets.external')
+    def test_external_ip_tracks_usb_owner(self, lookup, read, routes, local, index):
+        old = dict(ip='198.51.100.1', ip6='2001:db8::1', cc='AA', cc6='BB')
+        new = dict(ip='203.0.113.2', cc='CC')
+        modem = dict(id='sample-a', connection=dict(interface='usb0'), state='connected')
+        other = dict(id='sample-b', connection=dict(interface='usb1'))
+        self.widgets.update_modems([modem, other])
+        inner = Mock(spec=['exec'])
+        inner.exec.return_value = dict(iface='usb0')
+        dash = Dashboard(inner, self.widgets)
+        sample = lambda: dash.exec(BIN + '5gmodem.sh', ['cached'])['ip_revision']
+        revision = sample()
+        lookup.return_value = old
+        for scope in ('usb0', 'usb1', None):
+            self.assertEqual(self.widgets.location(scope), old)
+        self.widgets.update_modems([other, dict(modem, signal=43)])
+        self.assertEqual(sample(), revision)
+        self.assertEqual(self.widgets.location('usb0'), old)
+        self.assertEqual(lookup.call_count, 3)
+
+        # Replacement between polls, with identical IPv4 and route table.
+        replacement = dict(modem, id='sample-c')
+        self.widgets.update_modems([other, replacement])
+        self.assertNotEqual(sample(), revision)
+        self.assertEqual(self.widgets.location('usb0', cached_only=True), {})
+        self.assertEqual(self.widgets.location(cached_only=True), {})
+        self.assertEqual(self.widgets.location('usb1', cached_only=True), old)
+        lookup.return_value = new
+        self.assertEqual(dash.exec(BIN + 'extip.sh', ['get', 'usb0']), new)
+        self.widgets.update_modems([other])
+        self.assertEqual(dash.exec(BIN + 'extip.sh', ['get', 'usb0']), {})
+        self.assertEqual(lookup.call_count, 4)
+        self.widgets.update_modems([other, replacement])
+        self.assertEqual(self.widgets.location('usb0', cached_only=True), {})
+        self.assertEqual(self.widgets.location('usb0'), new)
+        index.return_value = 8
+        self.widgets.update_modems([other, replacement])
+        self.assertEqual(self.widgets.location('usb0', cached_only=True), {})
+        self.assertEqual(self.widgets.location('usb0'), new)
+        self.widgets.update_modems([other, dict(replacement, state='disconnected')])
+        self.assertEqual(self.widgets.location('usb0', cached_only=True), {})
+
+    @patch('web_widgets.ipv4', return_value='192.0.2.1/24')
+    @patch('web_widgets.ipv6_routes', return_value=())
+    @patch.object(Path, 'read_text', return_value='')
+    @patch('web_widgets.external')
+    def test_missing_address_discards_previous_result(self, lookup, read, routes, local):
+        lookup.side_effect = [dict(ip='198.51.100.1'), dict(ip='203.0.113.2')]
+        self.assertEqual(self.widgets.location('usb0')['ip'], '198.51.100.1')
+        local.side_effect = OSError('gone')
+        self.assertEqual(self.widgets.location('usb0'), {})
+        local.side_effect = None
+        self.assertEqual(self.widgets.location('usb0')['ip'], '203.0.113.2')
+
+    @patch('web_widgets.ipv4', return_value='192.0.2.1/24')
+    @patch('web_widgets.ipv6_routes', return_value=())
+    @patch.object(Path, 'read_text', return_value='')
+    def test_late_external_ip_cannot_overwrite_replacement(self, *_):
+        started, release = Event(), Event()
+        modem = dict(id='sample-a', connection=dict(interface='usb0'))
+        self.widgets.update_modems([modem])
+        def delayed(*args):
+            if not started.is_set():
+                started.set()
+                release.wait(4)
+                return dict(ip='198.51.100.1')
+            return dict(ip='203.0.113.2')
+        result = []
+        with patch('web_widgets.external', side_effect=delayed):
+            caller = Thread(target=lambda: result.append(self.widgets.location('usb0')))
+            caller.start()
+            try:
+                self.assertTrue(started.wait(1))
+                worker = next(iter(self.widgets.pending.values()))
+                self.widgets.update_modems([dict(modem, id='sample-b')])
+                self.assertEqual(self.widgets.location('usb0'), dict(ip='203.0.113.2'))
+            finally:
+                release.set()
+                caller.join(2)
+            worker.join(2)
+        self.assertEqual(result, [{}])
+        self.assertEqual(self.widgets.location('usb0', cached_only=True), dict(ip='203.0.113.2'))
+        self.assertEqual(len(self.widgets.cache), 1)
 
     def test_local_country_edges(self):
         (self.base / 'geoip').write_text('# table\n100,120,AA\n129,200,BB\n201,203,??\n')

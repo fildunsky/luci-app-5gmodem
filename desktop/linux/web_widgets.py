@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+from socket import if_nametoindex
 from tempfile import NamedTemporaryFile
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -57,6 +58,9 @@ class Widgets:
         self.result = {'running': 0, 'ok': 0}
         self.busy = False
         self.generation = 0
+        self.ip_revision = 0
+        self.ip_owners = None
+        self.ip_epochs = {}
         self.order = ''
         defaults = {'align_enabled': '0', 'services': [], 'widget_services': '0',
                     'netpri_rank': DEFAULT_CARD_BACKGROUND}
@@ -103,8 +107,41 @@ class Widgets:
             vals[name] = {'.type': 'svcwidget', '.name': name, '.index': len(vals), 'service': key}
         return vals
 
+    def _expire_links(self, interfaces):
+        # Called under lock. A lookup started before unplug may finish much later.
+        self.ip_revision += 1
+        for iface in interfaces:
+            self.ip_epochs[iface] = self.ip_revision
+        for key in list(self.cache):
+            if key[0] == 'ip' and key[1] in interfaces:
+                del self.cache[key]
+
+    def update_modems(self, modems):
+        owners = {}
+        for modem in modems:
+            iface = (modem.get('connection') or {}).get('interface')
+            if not iface:
+                continue
+            try:
+                index = if_nametoindex(iface)
+            except OSError:
+                index = None
+            owners[iface] = (modem['id'], modem.get('statistics_id'), modem.get('bus_path'),
+                             index, modem.get('state') == 'connected')
+        with self.lock:
+            old = self.ip_owners or {}
+            changed = {key for key in old.keys() | owners.keys() if old.get(key) != owners.get(key)}
+            self.ip_owners = owners
+            if changed:
+                self._expire_links(changed | {None})
+
+    def _current(self, key):
+        return key[0] != 'ip' or key[-1] == self.ip_epochs.get(key[1], 0)
+
     def cached(self, key, ttl, function, pending, wait=0):
         with self.lock:
+            if not self._current(key):
+                return pending
             now = monotonic()
             for entry in list(self.cache):
                 if self.cache[entry][0] <= now:
@@ -122,7 +159,7 @@ class Widgets:
                     finally:
                         with self.lock:
                             self.pending.pop(key, None)
-                            if self.generation == gen:
+                            if self.generation == gen and self._current(key):
                                 self.cache[key] = monotonic() + (ttl if result else min(60, ttl)), result
                 self.pending[key] = Thread(target=run, daemon=True)
                 self.pending[key].start()
@@ -135,7 +172,12 @@ class Widgets:
         return pending
 
     def location(self, interface=None, *, cached_only=False):
-        cfg = self.config
+        interface = interface or None
+        with self.lock:
+            if interface and self.ip_owners is not None and interface not in self.ip_owners:
+                return {}
+            epoch = self.ip_epochs.get(interface, 0)
+            cfg = self.config
         if cfg['extip_enabled'] != '1':
             return {}
         try:
@@ -149,6 +191,10 @@ class Widgets:
             addr = str(ipv4(interface)) if interface else ''
         except OSError:
             if not routes6:
+                with self.lock:
+                    if epoch == self.ip_epochs.get(interface, 0) and any(
+                            k[:2] == ('ip', interface) for k in (*self.cache, *self.pending)):
+                        self._expire_links({interface, None})
                 return {}
             addr = ''
         try:
@@ -158,7 +204,7 @@ class Widgets:
         except OSError:
             addresses6 = ()
         # Invalidate on a reconnect or a changed default route, even inside the TTL.
-        key = ('ip', interface, addr, route, routes6, addresses6)
+        key = ('ip', interface, addr, route, routes6, addresses6, epoch)
         if cached_only:
             with self.lock:
                 expires, data = self.cache.get(key, (0, {}))
@@ -279,6 +325,9 @@ class Dashboard:
             self.widgets.stick_sample = (row, monotonic())
         if self.widgets.stick and command == BIN + 'gps.sh' and verb in ('status', 'off'):
             self.widgets.stick_gps = (row, monotonic())
-        if command == BIN + '5gmodem.sh' and isinstance(row, dict) and row.get('iface'):
-            self.interfaces.add(row['iface'])
+        if command == BIN + '5gmodem.sh' and isinstance(row, dict):
+            if row.get('iface'):
+                self.interfaces.add(row['iface'])
+            if self.widgets.ip_owners is not None and verb in ('peek', 'cached'):
+                row = dict(row, ip_revision=self.widgets.ip_revision)
         return row

@@ -74,3 +74,38 @@ assert.equal(api.withFlag('', 'KZ'), '');
 const css = fs.readFileSync(path.join(view, 'modem.css'), 'utf8');
 const font = css.match(/url\('\.\/([a-zA-Z]+\.woff2)'\)/)[1];
 assert.equal(fs.readFileSync(path.join(view, font)).toString('ascii', 0, 4), 'wOF2');
+
+// Linux can reuse the same interface name immediately after a USB swap.
+// The request sent before the swap must not populate the replacement's row.
+(async () => {
+    const calls = [];
+    const api = vm.runInNewContext('(function(){' + extipModule + '})()', {
+        baseclass: { extend: x => x }, document: { hidden: false },
+        L: { resolveDefault: promise => promise },
+        uci: { load: async () => {}, get: () => '1' },
+        poll: { add() {} },
+        fs: { exec_direct: (_, args) => new Promise(resolve => calls.push({ args, resolve })) }
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    await api.init();
+    api.observeLinks(1);
+    api.watch('usb0');
+    api.observeLinks(1);
+    assert.equal(calls.length, 1);
+    api.observeLinks(2);
+    assert.equal(calls.length, 2);
+    calls[1].resolve(JSON.stringify({ ip: '203.0.113.1', cc: 'AA' }));
+    await flush();
+    calls[0].resolve(JSON.stringify({ ip: '198.51.100.1', ip6: '2001:db8::1', cc: 'BB' }));
+    await flush();
+    assert.equal(api.state('usb0').ip, '203.0.113.1');
+    assert.equal(api.state('usb0').cc, 'AA');
+    assert.equal(api.state('usb0').ip6, '');
+    api.watch('');
+    api.observeLinks(3);
+    assert.equal(api.state('usb0').ip, '');
+    assert.equal(api.state('usb0').cc, '');
+    calls.find(c => c.args.length === 1).resolve(JSON.stringify({ ip: '198.51.100.2' }));
+    await flush();
+    assert.equal(api.state('').ip, '');
+})().catch(err => { console.error(err); process.exitCode = 1; });

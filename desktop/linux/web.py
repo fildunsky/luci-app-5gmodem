@@ -77,6 +77,7 @@ class DesktopBackend:
         directory = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "5gmodem-web"
         self.provider.web.directory = directory
         self.features = Features(self.provider, directory)
+        self.widgets = Widgets(directory / "widgets.json", False)
 
         class BrowserAdapter(LuCIAdapter):
             def exec(self, command, args, overrides=None):
@@ -97,6 +98,7 @@ class DesktopBackend:
             try:
                 with self.adapter.device_lock:
                     sample = self.provider.read(configure_signal=True)
+                self.widgets.update_modems(sample["modems"])
                 self.adapter.update(sample)
                 panels = self.provider.web.modems
                 panel = next((m for m in sample["modems"] if m["id"] in panels), None)
@@ -106,6 +108,7 @@ class DesktopBackend:
                 except OSError:
                     pass
             except REQUEST_ERRORS:
+                self.widgets.update_modems([])
                 self.adapter.update({"modems": []})
             self.stop.wait(5)
 
@@ -148,7 +151,8 @@ class Website:
         self.menu = json.loads(MENU.read_text())
         self.pages = PAGES if desktop and os.name != "nt" else PAGES - {"esim"}
         directory = desktop.features.directory if desktop else Path("/var/lib/5gmodem-web")
-        self.widgets = Widgets(directory / "widgets.json", not desktop)
+        self.widgets = (desktop.widgets if isinstance(desktop, DesktopBackend) else
+                        Widgets(directory / "widgets.json", not desktop))
         self.telemetry = WebTelemetry(directory)
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
