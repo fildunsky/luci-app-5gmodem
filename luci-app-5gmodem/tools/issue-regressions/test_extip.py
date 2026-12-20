@@ -20,6 +20,7 @@ class ExternalAddress(unittest.TestCase):
         self.stub = r'''
 uci() {
     case "$3" in
+        network.modem_6) echo "$STATIC6" ;;
         *.extip_enabled) echo "$ENABLED" ;;
         *.extip_url) echo "$ENDPOINT" ;;
         *.speedtest_ip_url) echo "$LEGACY" ;;
@@ -225,3 +226,105 @@ curl() { _fetch_fake "$@"; }
         self.assertNotIn('--interface', cc_call)
         self.assertNotIn('-4', cc_call.split())
         self.assertNotIn('-6', cc_call.split())
+
+    def modem_network(self):
+        net = self.root / 'net'
+        net.mkdir()
+        for dev in ('wwan0', 'wwan1', 'eth0'):
+            (net / dev).touch()
+        self.source = self.source.replace('/sys/class/net', str(net))
+        self.stub += r'''
+ifstatus() {
+    case "$1" in
+        modem) echo "$PARENT" ;;
+        modem_4) echo "$CHILD4" ;;
+        modem_6) echo "$CHILD6" ;;
+    esac
+}
+jsonfilter() { cat; }
+ip() {
+    case "$*" in
+        "-4 route show default") echo "default dev wwan0" ;;
+        "-6 route show default") [ -z "$DEFAULT6" ] || echo "default dev $DEFAULT6" ;;
+        "-6 -o addr show dev wwan0 scope global")
+            [ -z "$V6" ] || echo "2: wwan0 inet6 $V6/64 scope global" ;;
+        "-6 -o addr show dev wwan1 scope global")
+            echo "3: wwan1 inet6 2001:db8:1::1/64 scope global" ;;
+        "-4 -o addr show dev wwan0") echo "2: wwan0 inet 192.0.2.2/24" ;;
+    esac
+}
+'''
+        self.env.update(PARENT='', CHILD4='', CHILD6='', DEFAULT6='', V6='', STATIC6='')
+
+    def test_only_dynamic_v6_does_not_borrow_default_ipv4(self):
+        self.modem_network()
+        info = self.run_ip('now', 'modem', CHILD6='wwan1')
+        self.assertEqual((info.get('ip'), info.get('ip6')), ('', self.env['FAKE6']))
+        calls = (self.root / 'calls').read_text()
+        self.assertNotIn(' -4 ', calls)
+        self.assertIn('--interface 2001:db8:1::1', calls)
+
+    def test_default_ipv4_does_not_inherit_other_wan_ipv6(self):
+        self.modem_network()
+        for wget in (False, True):
+            info = self.run_ip('now', 'modem', wget=wget, PARENT='wwan0', DEFAULT6='eth0')
+            self.assertEqual((info['ip'], info['ip6']), (self.env['FAKE4'], ''))
+        self.assertNotIn(' -6 ', (self.root / 'calls').read_text())
+
+    def test_source_routed_ipv6_on_default_ipv4_device(self):
+        self.modem_network()
+        info = self.run_ip('now', 'modem', PARENT='wwan0', V6='2001:db8::2')
+        self.assertEqual(info['ip6'], self.env['FAKE6'])
+        self.assertIn('--interface 2001:db8::2', (self.root / 'calls').read_text())
+
+    def test_split_devices_and_lost_v6_child_invalidate_cached_ip(self):
+        self.modem_network()
+        for parent in ('', 'wwan0'):
+            info = self.run_ip('now', 'modem', PARENT=parent, CHILD4='wwan0', CHILD6='wwan1')
+            self.assertEqual((info['ip'], info['ip6']), (self.env['FAKE4'], self.env['FAKE6']))
+        self.assertIn('--interface 2001:db8:1::1', (self.root / 'calls').read_text())
+        self.stub += 'flock() { return 1; }\n'  # Keep the asynchronous refresh out of this cache check.
+        self.assertFalse(self.run_ip('get', 'modem', CHILD4='wwan0').get('ip6'))
+
+    def test_wget_uses_only_matching_default_family(self):
+        self.modem_network()
+        for dev, expected in [('eth0', ''), ('wwan0', self.env['FAKE6'])]:
+            info = self.run_ip('now', 'modem', wget=True, PARENT='wwan0',
+                               V6='2001:db8::2', DEFAULT6=dev)
+            self.assertEqual((info['ip'], info['ip6']), (self.env['FAKE4'], expected))
+
+    def test_separately_configured_suffix_is_not_a_child(self):
+        self.modem_network()
+        info = self.run_ip('now', 'modem', PARENT='wwan0', CHILD6='wwan1', STATIC6='interface')
+        self.assertEqual((info['ip'], info['ip6']), (self.env['FAKE4'], ''))
+
+    def test_unscoped_cache_is_independent_of_default_ipv4_device(self):
+        self.modem_network()
+        self.env.update(PARENT='wwan0', DEFAULT6='eth0')
+        self.run_ip('now')
+        self.run_ip('now', 'modem')
+        self.assertEqual(self.run_ip('get')['ip6'], self.env['FAKE6'])
+        self.assertEqual(self.run_ip('get', 'modem')['ip6'], '')
+
+    def test_ipv6_source_change_expires_scoped_cache(self):
+        self.modem_network()
+        self.stub += 'flock() { return 1; }\n'
+        self.env.update(PARENT='wwan0', V6='2001:db8::2')
+        self.run_ip('now', 'modem')
+        self.assertEqual(self.run_ip('get', 'modem')['ip6'], self.env['FAKE6'])
+        self.assertFalse(self.run_ip('get', 'modem', V6='2001:db8::3').get('ip6'))
+
+    def test_wget_does_not_guess_when_ipv6_routes_disagree(self):
+        self.modem_network()
+        info = self.run_ip('now', 'modem', wget=True, PARENT='wwan0', V6='2001:db8::2',
+                           DEFAULT6='wwan0\ndefault from 2001:db8:1::/64 dev eth0')
+        self.assertEqual((info['ip'], info['ip6']), (self.env['FAKE4'], ''))
+        self.assertNotIn(' -6 ', (self.root / 'calls').read_text())
+
+    def test_wget_route_change_drops_cached_address(self):
+        self.modem_network()
+        self.stub += 'flock() { return 1; }\n'
+        self.env.update(PARENT='wwan0', V6='2001:db8::2', DEFAULT6='wwan0')
+        self.run_ip('now', 'modem', wget=True)
+        self.assertEqual(self.run_ip('get', 'modem', wget=True)['ip6'], self.env['FAKE6'])
+        self.assertFalse(self.run_ip('get', 'modem', wget=True, DEFAULT6='eth0').get('ip6'))

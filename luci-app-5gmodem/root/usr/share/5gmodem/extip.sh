@@ -4,6 +4,8 @@
 CACHE="/tmp/5gmodem/extip.json"
 LOCK="/tmp/5gmodem/extip.lock"
 DEV=""
+DEV6=""
+SRC_ADDR6=""
 
 . /usr/share/5gmodem/extip-common.sh
 TTL_DEFAULT=300
@@ -15,21 +17,36 @@ _esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 _host() { printf '%s' "$1" | sed -e 's#^[a-zA-Z]*://##' -e 's#/.*##' -e 's#:.*##'; }
 
-_defdev() { ip -4 route show default 2>/dev/null | awk 'NR==1{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
+_defdev() {
+	ip "-$1" route show default 2>/dev/null | awk '
+		$1=="default" {
+			for(i=1;i<NF;i++) if($i=="dev"){
+				if ($2=="from") {
+					if (src && src!=$(i+1)) mixed=1
+					src=$(i+1)
+				} else if (!dev) dev=$(i+1)
+				break
+			}
+		}
+		END {if (dev && !mixed && (!src || src==dev)) print dev}'
+}
 
-_devof() {
-	[ -n "$1" ] || return 0
-	if [ -e "/sys/class/net/$1" ]; then printf '%s' "$1"; return 0; fi
-	_d=$(ifstatus "$1" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-	[ -n "$_d" ] || _d=$(ifstatus "${1}_4" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
-	[ -n "$_d" ] && [ -e "/sys/class/net/$_d" ] && printf '%s' "$_d"
+_l3dev() {
+	local d
+	d=$(ifstatus "$1" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
+	[ -n "$d" ] && [ -e "/sys/class/net/$d" ] && printf '%s' "$d"
+}
+
+_childdev() {
+	# Don't treat a separately configured network as a dynamic child.
+	[ -z "$(uci -q get "network.$1" 2>/dev/null)" ] && _l3dev "$1"
 }
 
 _rkey() {
-	if [ -n "$DEV" ]; then
-		_a4=$(ip -4 -o addr show dev "$DEV" 2>/dev/null | awk 'NR==1{print $4}')
-		_a6=$(_global6_for "$DEV")
-		printf '%s@%s@%s|%s' "$DEV" "$_a4" "$_a6" "$(_defdev)"
+	if [ -n "$DEV$DEV6" ]; then
+		_a4=""
+		[ -z "$DEV" ] || _a4=$(ip -4 -o addr show dev "$DEV" 2>/dev/null | awk 'NR==1{print $4}')
+		printf '%s@%s@%s|%s@%s@%s' "$DEV" "$_a4" "$(_defdev 4)" "$DEV6" "$SRC_ADDR6" "$(_defdev 6)"
 		return 0
 	fi
 	_r4=$(ip -4 route show default 2>/dev/null | awk 'NR==1{print $3"@"$5}')
@@ -38,29 +55,39 @@ _rkey() {
 }
 
 _setscope() {
-	DEV=$(_devof "$1")
-	# Only an unscoped request may fall back to the default route.
-	[ -z "$1" ] || [ -n "$DEV" ] || return 1
-	[ -n "$DEV" ] && [ "$DEV" = "$(_defdev)" ] && DEV=""
-	if [ -n "$DEV" ]; then
-		_sfx=$(printf '%s' "$DEV" | tr -c 'A-Za-z0-9_.-' '_')
-		CACHE="/tmp/5gmodem/extip_$_sfx.json"
-		LOCK="/tmp/5gmodem/extip_$_sfx.lock"
+	[ -n "$1" ] || return 0
+	if [ -e "/sys/class/net/$1" ]; then
+		DEV="$1"
+	else
+		DEV=$(_l3dev "$1")
+		[ -n "$DEV" ] || DEV=$(_childdev "${1}_4")
 	fi
+	DEV6=$(_childdev "${1}_6")
+	[ -n "$DEV$DEV6" ] || return 1
+	[ -n "$DEV6" ] || DEV6="$DEV"
+	SRC_ADDR6=$(_global6_for "$DEV6")
+	# IPv4 and IPv6 defaults can belong to different uplinks. Never share
+	# the unscoped cache just because the IPv4 default matches.
+	_sfx=$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '_')
+	CACHE="/tmp/5gmodem/extip_$_sfx.json"
+	LOCK="/tmp/5gmodem/extip_$_sfx.lock"
 }
 
 _has_v6() {
-	if [ -n "$DEV" ]; then
-		[ -n "$(_global6_for "$DEV")" ]
+	if [ -n "$DEV6" ]; then
+		[ -n "$SRC_ADDR6" ]
 	else
 		[ -n "$(ip -6 route show default 2>/dev/null | head -1)" ]
 	fi
 }
 
 _fetch() {
-	local _fu _ff _fa _fd _fsrc6
+	local _fu _ff _fa _fd
 	_fu="$1"; _ff="$2"; _fa="$3"
-	[ $# -ge 4 ] && _fd="$4" || _fd="$DEV"
+	if [ $# -ge 4 ]; then _fd="$4"
+	elif [ "$_ff" = 6 ]; then _fd="$DEV6"
+	else _fd="$DEV"
+	fi
 	case "$_fu" in http://*|https://*) ;; *) return 1 ;; esac
 	if command -v curl >/dev/null 2>&1; then
 		set -- -fsL --max-time "$TMO"
@@ -68,8 +95,8 @@ _fetch() {
 		case "$_fu" in https://*) set -- "$@" --proto-redir '=https' ;; esac
 		if [ -n "$_fd" ]; then
 			if [ "$_ff" = "6" ]; then
-				_fsrc6=$(_global6_for "$_fd")
-				[ -n "$_fsrc6" ] && set -- "$@" --interface "$_fsrc6" || set -- "$@" --interface "$_fd"
+				[ -n "$SRC_ADDR6" ] || return 1
+				set -- "$@" --interface "$SRC_ADDR6"
 			else
 				set -- "$@" --interface "$_fd"
 			fi
@@ -78,7 +105,8 @@ _fetch() {
 		case "$_fu" in *-internet.yandex.net/*) set -- "$@" -H "Origin: https://yandex.ru" ;; esac
 		curl "$@" "$_fu" 2>/dev/null
 	else
-		[ -n "$_fd" ] && return 0
+		# wget cannot bind a source address. Only use a matching default.
+		[ -z "$_fd" ] || [ "$_fd" = "$(_defdev "$_ff")" ] || return 1
 		set -- -q -O - -T "$TMO"
 		[ -z "$_ff" ] || set -- -"$_ff" "$@"
 		[ -z "$_fa" ] || set -- "$@" -U "$_fa"
@@ -93,12 +121,15 @@ _write() {
 _enabled() { [ "$(_u extip_enabled)" = "1" ]; }
 
 _refresh() {
+	# Label the result with the original scope even if routes change in flight.
+	local key
+	key=$(_rkey)
 	URL4=$(_url4)
 	URL6=$(_url6)
 	UA=$(_u extip_ua)
 
 	IP4=""; CC=""; IP6=""; SRC4=""; SRC6=""
-	if [ -n "$URL4" ]; then
+	if [ -n "$URL4" ] && { [ -n "$DEV" ] || [ -z "$DEV6" ]; }; then
 		_o=$(_fetch "$URL4" 4 "$UA")
 		IP4=$(_parse4 "$_o")
 		[ -z "$IP4" ] || CC=$(_parsecc "$_o")
@@ -128,8 +159,8 @@ _refresh() {
 	fi
 
 	_write "$(printf '{"enabled":1,"dev":"%s","ip":"%s","ip6":"%s","cc":"%s","src":"%s","src6":"%s","ts":%s,"rk":"%s"}' \
-		"$(_esc "$DEV")" "$(_esc "$IP4")" "$(_esc "$IP6")" "$(_esc "$CC")" \
-		"$(_esc "$SRC4")" "$(_esc "$SRC6")" "$(_now)" "$(_esc "$(_rkey)")")"
+		"$(_esc "${DEV:-$DEV6}")" "$(_esc "$IP4")" "$(_esc "$IP6")" "$(_esc "$CC")" \
+		"$(_esc "$SRC4")" "$(_esc "$SRC6")" "$(_now)" "$(_esc "$key")")"
 }
 
 _spawn() {
@@ -157,7 +188,11 @@ get)
 		case "$_ts" in ''|*[!0-9]*) _ts=0 ;; esac
 		_age=$(( $(_now) - _ts ))
 		[ "$_age" -lt 0 ] && _age=0
-		if [ "$_age" -lt "$TTL" ] && [ "$_rk" = "$(_rkey)" ]; then STALE=0; fi
+		if [ "$_rk" != "$(_rkey)" ]; then
+			OLD=""
+		elif [ "$_age" -lt "$TTL" ]; then
+			STALE=0
+		fi
 	fi
 	[ "$STALE" = 1 ] && _spawn
 	if [ -n "$OLD" ]; then printf '%s\n' "$OLD"; else echo '{"enabled":1}'; fi
