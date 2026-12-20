@@ -194,6 +194,7 @@ class Website:
     def options(self):
         return {"mode": self.access.state() if self.access else "device",
                 "peer": bool(self.desktop and self.panel), "lan": self.address != "127.0.0.1",
+                **({"netmode": True} if self.bridge and self.bridge.netmode else {}),
                 **({"windows": True} if os.name == "nt" else {})}
 
     def allow_attempt(self):
@@ -576,6 +577,35 @@ class WebHandler(Handler):
                     self.server.shutdown()
                     return
                 return self.json(host.updates.request(action, data.get("version")))
+            if path == "/network-mode":
+                if self.headers.get_content_type() != "application/json" or not host.bridge or not host.bridge.netmode:
+                    return self.reply(404)
+                data = json.loads(body)
+                session = host.session(data["token"])
+                if not isinstance(session.adapter, Dashboard):
+                    return self.reply(403)
+                import net_mode
+                if "mode" not in data:
+                    cfg = net_mode.load_config()
+                    return self.json({**net_mode.get_job_status(), "mode": cfg.get("mode", "nat"),
+                                      "usb_profile": cfg.get("usb_profile", "openstick")})
+                mode = str(data["mode"])
+                if mode not in ("nat", "bridge"):
+                    return self.reply(400)
+                adapter = host.desktop.adapter
+                with adapter.device_lock:
+                    devices, stamp = adapter.snapshots
+                    modems = [m for m in devices if m["transport"] == "mm"]
+                    if monotonic() - stamp > 30:
+                        return self.reply(503)
+                    if len(modems) != 1:
+                        return self.reply(409)
+                    target = {"modem_id": modems[0]["id"]}
+                    try:
+                        adapter.start_network_job(net_mode.start_mode_job, mode, target=target)
+                    except ValueError:
+                        return self.reply(409)
+                return self.json({"ok": True, "state": "running", "mode": mode})
             if path in ("/widgets", "/telemetry"):
                 data = json.loads(body)
                 session = host.session(data["token"])

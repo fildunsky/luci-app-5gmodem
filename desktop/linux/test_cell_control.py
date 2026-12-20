@@ -129,6 +129,7 @@ class Trials(unittest.TestCase):
         self.api = luci_adapter.LuCIAdapter.__new__(luci_adapter.LuCIAdapter)
         self.api.trials = {}
         self.api.trial_gate = Lock()
+        self.api.network_jobs = None
         self.api.trial_rpc = self.rpc
         self.device = dict(transport='mm', capabilities=['at'], details=dict(imei='000000000000000'))
         folder = TemporaryDirectory()

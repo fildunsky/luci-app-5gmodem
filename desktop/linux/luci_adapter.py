@@ -159,6 +159,7 @@ class LuCIAdapter:
         self.features = features
         self.device_lock = Lock()
         self.trial_gate = Lock()
+        self.network_jobs = None
         self.trials = {}
         self.config_lock = RLock()
         self.config_dirty = False
@@ -859,6 +860,17 @@ class LuCIAdapter:
             if not (directory / 'state').exists() or (directory / 'running').exists():
                 (directory / 'state').write_text('interrupted')
 
+    def start_network_job(self, start, *args, **kwargs):
+        import net_mode
+        # Reserve the job under the same gate as trial startup, in both directions.
+        with self.trial_gate:
+            self.network_jobs = net_mode
+            if any(worker.is_alive() for _, worker in self.trials.values()):
+                raise ValueError("Cell trial in progress")
+            if net_mode.get_job_status()["state"] == "running":
+                raise ValueError("Network operation in progress")
+            start(*args, **kwargs)
+
     def trial_active(self, device):
         with self.trial_gate:
             job = self.trials.get(self.trial_key(device))
@@ -882,6 +894,8 @@ class LuCIAdapter:
                 if job:
                     (Path(job[0].name) / 'cancel').touch()
                 return 'ok'
+            if self.network_jobs and self.network_jobs.get_job_status()["state"] == "running":
+                raise ValueError("Network operation in progress")
             if (not key or not 4 <= len(args) <= 9 or args[0] not in ('scan', 'soft', 'hard')
                     or args[1] not in ('ping', 'speed') or args[2] not in ('band', 'keep')
                     or (args[0] != 'scan' and len(args) != 4)

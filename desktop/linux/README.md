@@ -508,8 +508,12 @@ When started explicitly with `--openstick-netmode` alongside `--openstick-api`
 applies the saved IPv4/IPv6 IP Passthrough (`bridge`) or `nat` configuration,
 exposes `network_mode`, `usb_profile` and `usb0_stats` in `/api/status`, and
 enables `GET`/`POST /api/network-mode` (`mode`, `usb_profile`, `reconnect`, plus
-background job status on `GET`). Without `--openstick-netmode`, `/api/network-mode`
-returns 404 and host routes, addresses and firewall rules are never modified.
+background job status on `GET`), and adds a USB network mode selector
+(`nat` / `bridge`) in the `5gmodem Web` settings page via `POST /network-mode`.
+During a USB interruption the page retries status reads only. A network mode switch
+and a cell comparison cannot start while the other operation is running.
+Without `--openstick-netmode`, `/api/network-mode` and `/network-mode`
+return 404 and host routes, addresses and firewall rules are never modified.
 Before changing network state, `net_mode.py` validates required tools, the
 selected modem's active connected bearer and interface names, checks `nft` rules,
 and rolls back addresses, default routes, `sysctl` values, `dnsmasq.conf` and

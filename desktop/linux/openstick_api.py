@@ -328,13 +328,13 @@ class OpenStickAPI:
                 mode = str(data["mode"])
                 if mode not in ("nat", "bridge"):
                     raise ValueError("Unsupported mode")
-                net_mode.start_mode_job(mode, target=target)
+                adapter.start_network_job(net_mode.start_mode_job, mode, target=target)
                 return {"ok": True, "state": "running", "mode": mode}
             if "usb_profile" in data:
                 prof = str(data["usb_profile"])
                 if prof not in ("openstick", "gadget"):
                     raise ValueError("Unsupported usb_profile")
-                net_mode.start_usb_profile_job(prof)
+                adapter.start_network_job(net_mode.start_usb_profile_job, prof)
                 return {"ok": True, "state": "running", "usb_profile": prof}
             raise ValueError("Unsupported parameters")
         if endpoint == "sim/refresh":

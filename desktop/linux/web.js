@@ -46,7 +46,8 @@
     setTheme();
     theme.addEventListener('change', setTheme);
 
-    const post = (url, data) => fetch(url, {
+    const post = (url, data, signal) => fetch(url, {
+        signal,
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data), credentials: 'omit'
     });
@@ -171,6 +172,76 @@
                 }
             }
             request('status');
+        }
+        if (!device && (await access).netmode) {
+            const card = add(layout, 'section', '', 'web-update');
+            add(card, 'strong', 'Режим сети USB');
+            const fields = add(card, 'div', '', 'web-fields');
+            const row = add(fields, 'label', 'Режим');
+            const select = add(row, 'select');
+            for (const [value, title] of [['nat', 'Маршрутизатор (NAT)'], ['bridge', 'Мост (IP Passthrough)']]) {
+                const option = add(select, 'option', title);
+                option.value = value;
+            }
+            const message = add(fields, 'small', 'Загрузка режима…');
+            message.setAttribute('role', 'status');
+            const button = add(fields, 'button', 'Применить');
+            button.type = 'button';
+            button.disabled = true;
+            let active = '', busy = false, attempts = 0;
+            const label = mode => mode === 'bridge' ? 'Мост (IP Passthrough)' : 'Маршрутизатор (NAT)';
+            const sync = () => {
+                select.disabled = busy || !active;
+                button.disabled = busy || (!!active && select.value === active);
+                button.textContent = active ? 'Применить' : 'Проверить режим';
+            };
+            select.onchange = sync;
+            const pollStatus = delay => setTimeout(() => {
+                if (card.isConnected) request();
+            }, delay);
+            async function request(mode) {
+                busy = true;
+                sync();
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 8000);
+                try {
+                    const reply = await post('/network-mode', mode ? {token, mode} : {token}, controller.signal);
+                    if (reply.status === 401) return expired();
+                    if (mode && (reply.status === 409 || reply.status === 503)) {
+                        busy = false;
+                        message.textContent = reply.status === 409
+                            ? 'Нужен один модем ModemManager. Дождитесь окончания сравнения сот или смены режима.'
+                            : 'Данные модема устарели. Повторите после обновления.';
+                        return;
+                    }
+                    if (!reply.ok) throw new Error();
+                    const state = await reply.json();
+                    attempts = 0;
+                    busy = state.state === 'running';
+                    if (!busy && state.mode) select.value = active = state.mode;
+                    message.textContent = busy
+                        ? 'Применяется ' + label(state.target || state.mode) + '…'
+                        : state.state === 'error' && state.error
+                            ? 'Ошибка: ' + state.error
+                            : 'Активный режим: ' + label(active) + '. При переключении связь по USB может прерваться.';
+                    if (busy) pollStatus(700);
+                } catch (_) {
+                    // A lost response can mean the mode has already changed. Never replay a write.
+                    active = '';
+                    busy = ++attempts <= 12;
+                    message.textContent = busy ? 'Ожидание подключения по USB…'
+                        : 'Связь прервана. После подключения проверьте режим.';
+                    if (busy) pollStatus(Math.min(5000, attempts * 1000));
+                } finally {
+                    clearTimeout(timer);
+                    sync();
+                }
+            }
+            button.onclick = () => {
+                attempts = 0;
+                request(active ? select.value : undefined);
+            };
+            request();
         }
         const alignmentLink = sections.querySelector('[data-web-page="align"]');
         const rank = () => ui.rank(config.netpri_rank);

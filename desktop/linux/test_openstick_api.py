@@ -913,3 +913,49 @@ uci() { :; }
                  patch("net_mode._bridge"):
                 self.assertEqual(net_mode._transition(dict(cfg_bridge, ipv6_passthrough=True), None, False), {"ok": True, "mode": "bridge"})
                 self.assertIn("net.ipv6.conf.all.forwarding", snap_fn.call_args.args[2])
+
+    def test_web_network_mode_endpoint(self):
+        self.site.access.save(self.credentials["password"])
+        def web_post(path, payload):
+            client = HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                client.request("POST", path, json.dumps(payload),
+                               {"Host": self.site.origin.removeprefix("http://"),
+                                "Origin": self.site.origin,
+                                "Content-Type": "application/json"})
+                reply = client.getresponse()
+                body = reply.read()
+                return reply.status, json.loads(body) if body else {}
+            finally:
+                client.close()
+        self.assertNotIn("netmode", self.site.options())
+        token = self.site.login({"password": self.credentials["password"]})
+        self.assertEqual(web_post("/network-mode", {"token": token})[0], 404)
+        self.site.bridge.netmode = True
+        self.assertTrue(self.site.options().get("netmode"))
+        with patch("net_mode.get_job_status", return_value={"state": "idle", "op": "", "target": "", "error": ""}), \
+             patch("net_mode.load_config", return_value={"mode": "bridge", "usb_profile": "openstick"}):
+            code, state = web_post("/network-mode", {"token": token})
+            self.assertEqual((code, state["mode"]), (200, "bridge"))
+        self.assertEqual(web_post("/network-mode", {"token": token, "mode": "invalid"})[0], 400)
+        with patch("net_mode.start_mode_job") as start_job:
+            code, res = web_post("/network-mode", {"token": token, "mode": "nat"})
+            self.assertEqual((code, res), (200, {"ok": True, "state": "running", "mode": "nat"}))
+            start_job.assert_called_once_with("nat", target={"modem_id": self.modem["id"]})
+        payload = {"token": token, "mode": "bridge"}
+        with patch("net_mode.start_mode_job") as start_job:
+            with patch.object(self.adapter, "trial_key", return_value="sample"):
+                self.adapter.trials["sample"] = (None, SimpleNamespace(is_alive=lambda: True))
+                self.assertEqual(web_post("/network-mode", payload)[0], 409)
+                self.adapter.trials.clear()
+                with patch("net_mode.get_job_status", return_value={"state": "running"}):
+                    self.assertEqual(web_post("/network-mode", payload)[0], 409)
+                    with self.assertRaisesRegex(ValueError, "Network operation"):
+                        self.adapter.trial(self.modem, ["soft", "ping", "keep", "1200:12"])
+            self.adapter.snapshots = ([self.modem], monotonic() - 31)
+            self.assertEqual(web_post("/network-mode", payload)[0], 503)
+            self.adapter.snapshots = ([], monotonic())
+            self.assertEqual(web_post("/network-mode", payload)[0], 409)
+            start_job.assert_not_called()
+        self.adapter.snapshots = ([self.modem, dict(self.modem, id="mm:/org/freedesktop/ModemManager1/Modem/1")], monotonic())
+        self.assertEqual(web_post("/network-mode", {"token": token, "mode": "bridge"})[0], 409)
