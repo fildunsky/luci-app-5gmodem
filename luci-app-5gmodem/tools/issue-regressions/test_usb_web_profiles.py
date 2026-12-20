@@ -61,6 +61,26 @@ else echo direct
 fi
 ''', KIND=kind)
 
+    def test_cached_operator_disappears_only_on_explicit_sim_loss(self):
+        stick = self.stick('19d2:0536')
+        source = (SHARE / 'listmodems.sh').read_text()
+        block = source[source.index('\t_opname=""\n\t_opif='):source.index('\t[ -n "$OUT" ]', source.index('_opmetrics='))]
+        setup = """
+path=1-1
+_sec=m_1_1
+esc() { echo "$1"; }
+jsonfilter() { case "$4" in '@.registration') echo "$REG" ;; esac; }
+echo snapshot > "/tmp/5gmodem/metrics_$(snap_key "$path").json"
+echo Cached > "/tmp/5gmodem/$CACHE"
+"""
+        for cache in ('op_modem', 'netpri_op_modem'):
+            for reg in ('SIM not inserted', 'SIM failure', '1', ''):
+                with self.subTest(cache=cache, registration=reg):
+                    result = self.run_shell(stick, setup + block + 'echo "$_opname|$_opplmn"',
+                                            CACHE=cache, REG=reg)
+                    self.assertEqual(result, '|' if reg.startswith('SIM ') else 'Cached|')
+            (stick.root / 'tmp' / cache).unlink()
+
     def test_composite_zte_before_and_after_serial_binding(self):
         for vp in ('19d2:0536', '19d2:0581'):
             with self.subTest(vp=vp):

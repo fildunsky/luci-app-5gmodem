@@ -486,6 +486,46 @@ _zte_get() { cat snapshot; }
         with self.assertRaises(ValueError):
             device.read()
 
+    def test_hybrid_no_sim_keeps_radio_but_drops_carrier_and_session(self):
+        at = dict(PROFILE_PORT='/dev/null', ZEMSCIQ='+ZEMSCIQ: 1,16,257,0,1,"00101",9,1300,3,51,22,0',
+                  ZSINR='+ZSINR: 8,5,0,0', ZRSSI='+ZRSSI: -73,1,-70,0', CGACT='+CGACT: 1,1')
+        for state, status, stale in (
+                ('modem_sim_undetected', 'SIM not inserted', False),
+                ('modem_sim_undetected', 'SIM not inserted', True),
+                ('modem_sim_destroy', 'SIM failure', True),
+                ('modem_destroy', 'SIM failure', True)):
+            with self.subTest(state=state, stale=stale):
+                device = self.device('19d2:0536')
+                reply = dict(modem_main_state=state, network_type='Limited Service')
+                if stale:
+                    reply.update(network_provider_fullname='Old carrier', rmcc='001', rmnc='02',
+                                 ppp_status='ppp_connected', wan_ipaddr='192.0.2.2', realtime_time='42',
+                                 sim_imsi='000000000000000')
+                with (Path(device.work.name) / 'shared.sh').open('a') as f:
+                    f.write("\n_zte_get() { echo '" + json.dumps(reply) + "'; }\n")
+                with patch.object(usb_at, 'sample', return_value=at):
+                    row = device.read()['luci']
+                self.assertEqual(row['registration'], status)
+                self.assertFalse(row['data_connected'])
+                self.assertEqual(row['mode'], 'Limited Service')
+                self.assertEqual([row[k] for k in ('pband', 'pci', 'earfcn', 'rsrp')], ['B3', '9', '1300', '-90'])
+                for key in ('operator_name', 'operator_mcc', 'operator_mnc', 'imsi', 'ipaddr', 'conn_time_sec'):
+                    self.assertFalse(row.get(key), key)
+                self.assertEqual(row['conn_status'], 'ppp_disconnected')
+
+    def test_hybrid_ready_sim_still_uses_at_carrier(self):
+        device = self.device('19d2:0536')
+        with (Path(device.work.name) / 'shared.sh').open('a') as f:
+            f.write("""
+_zte_get() { echo '{"modem_main_state":"modem_init_complete","network_type":"Limited Service"}'; }
+""")
+        at = dict(PROFILE_PORT='/dev/null', ZEMSCIQ='+ZEMSCIQ: 1,16,257,0,1,"00101",9,1300,3,51,22,0',
+                  CGACT='+CGACT: 1,1')
+        with patch.object(usb_at, 'sample', return_value=at):
+            row = device.read()['luci']
+        self.assertEqual((row['operator_mcc'], row['operator_mnc'], row['mode']), ('001', '01', 'LTE B3'))
+        self.assertTrue(row['data_connected'])
+
     def test_hybrid_search_discards_stale_ppp_and_bars_but_keeps_live_at(self):
         device = self.device('19d2:0581')
         with (Path(device.work.name)/'shared.sh').open('a') as f:

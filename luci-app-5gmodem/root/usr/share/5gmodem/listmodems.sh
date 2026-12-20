@@ -353,6 +353,12 @@ PORTREC_EOF
 	if [ -s "$_opmetrics" ]; then
 		_opvisited=$(esc "$(jsonfilter -i "$_opmetrics" -e '@.operator_name' 2>/dev/null)")
 		case "$_opvisited" in -|--) _opvisited="" ;; esac
+		# A cached home brand can outlive the SIM that supplied it.
+		if [ -n "$_opname" ] && [ -z "$_opvisited" ]; then
+			case "$(jsonfilter -i "$_opmetrics" -e '@.registration' 2>/dev/null)" in
+				"SIM not inserted"|"SIM failure") _opname="" ;;
+			esac
+		fi
 		[ -n "$_opname" ] || _opname="$_opvisited"
 		# When the cached tab name denotes a different home brand, keep it independent
 		# of the visited network code.
