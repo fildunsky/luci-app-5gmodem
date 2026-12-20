@@ -799,8 +799,11 @@ else
 fi
 _SN_DEVICE_GEN=$(modem_generation "$_POLL_AM")
 
-
-if [ -n "$_PINNED" ]; then
+# Respect the polled modem's setting before discovery or any serial lock.
+_hl_noat=$(uci -q get "5gmodem.$_hl_sec.no_at" 2>/dev/null)
+if [ "$_hl_noat" = 1 ]; then
+	DEVICE=""
+elif [ -n "$_PINNED" ]; then
 	_pin_rec=$("$RES/registry.sh" path "$_POLL_AM" 2>/dev/null)
 	DEVICE=$(printf '%s' "$_pin_rec" | jsonfilter -e '@.at_port' 2>/dev/null)
 	if [ -n "$DEVICE" ] \
@@ -857,8 +860,7 @@ if [ -n "$DEVICE" ]; then
 		_pok=1
 	fi
 fi
-_hl_noat=$(uci -q get "5gmodem.$_hl_sec.no_at" 2>/dev/null)
-[ -n "$DEVICE" ] && [ -z "$_pok" ] && [ "$_hl_noat" != "1" ] \
+[ -n "$DEVICE" ] && [ -z "$_pok" ] \
 	&& ! "$RES/atprobe.sh" "$DEVICE" && DEVICE=""
 lt4220_mbim_port() {
 	local node="/sys/bus/usb/devices/$1" ctrl port

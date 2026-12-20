@@ -1259,7 +1259,10 @@ ZC_EOF
 	usb_web_profile "$(_vidpid_for "$_HLP")"
 	_zx_mode=$USB_WEB_MODE
 	case "$_zx_mode" in hybrid)
-		_zxp=$(uci -q get "$CFG.m_$(echo "$_HLP" | sed 's/[^A-Za-z0-9]/_/g').at_port")
+		_zx_sec="$CFG.m_$(echo "$_HLP" | sed 's/[^A-Za-z0-9]/_/g')"
+		_zx_noat=$(uci -q get "$_zx_sec.no_at")
+		_zxp=""
+		[ "$_zx_noat" = 1 ] || _zxp=$(uci -q get "$_zx_sec.at_port")
 		_zxe=""; _zxc="$CACHE_DIR/zxat_$(_tk "$_HLP")"
 		[ -n "$_zxp" ] && [ -c "$_zxp" ] && _zxe=$(at_query "$_zxp" "AT+ZEMSCIQ=1" 4 3 2>/dev/null \
 			| tr -d '\r"' | sed -n 's/^+ZEMSCIQ: *1,//p' | head -1)
@@ -1275,7 +1278,7 @@ ZC_EOF
 		# then the last AT reading, up to 30 s old, stands in, instead of the card losing
 		# SINR, RSRQ and the cell for that round.
 		_zxold=""
-		if [ -z "$_zx_nosim$_zxe" ] && [ -s "$_zxc" ] && [ "$_ntype" != "No Service" ]; then
+		if [ "$_zx_noat" != 1 ] && [ -z "$_zx_nosim$_zxe" ] && [ -s "$_zxc" ] && [ "$_ntype" != "No Service" ]; then
 			read -r _zxt _zxe _zxs _zxr _zxpp < "$_zxc"
 			case "$_zxt" in ''|*[!0-9]*) _zxe="" ;; *) [ $(( $(uptime_s) - _zxt )) -le 30 ] && _zxold=1 || _zxe="" ;; esac
 		fi

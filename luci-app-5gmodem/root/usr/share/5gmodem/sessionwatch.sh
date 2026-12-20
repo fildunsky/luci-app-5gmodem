@@ -458,7 +458,10 @@ EOF
 		if ! _kernel_proto "$_proto" && [ "$_p" != "$_atpick" ]; then
 			continue
 		fi
-		[ "$_at" = "-" ] && _at=""
+		# Keep link checks and redial, but don't poll the tty when disabled.
+		if [ "$_at" = "-" ] || [ "$(uci5g_get "$_sec" no_at)" = 1 ]; then
+			_at=""
+		fi
 		check_one "$_p" "$_if" "$_proto" "$_at"
 	done <<EOF
 $_REG_FLAT
