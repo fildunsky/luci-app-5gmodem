@@ -571,8 +571,13 @@ _nc_drop() {
 # read for _LIVE_TTL seconds; pages always read live and refresh the shared copy. Every delete drops
 # it, so a cached index never points at a slot that was freed and refilled.
 _LIVE_TTL=20
-_live_file() { echo "/tmp/5gmodem/smslive_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')_$(printf '%s' "${STORE:-cur}" | tr -c 'A-Za-z0-9' '_')"; }
-_live_drop() { rm -f "/tmp/5gmodem/smslive_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')_"* 2>/dev/null; return 0; }
+_live_file() { echo "/tmp/5gmodem/smslive_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')_$(printf '%s' "${STORE:-cur}:${_LIVE_CARD}" | tr -c 'A-Za-z0-9' '_')"; }
+_live_drop() {
+	local id=${_TGT_SEC#m_}
+	rm -f "/tmp/5gmodem/smslive_$(printf '%s' "$PORT" | tr -c 'A-Za-z0-9' '_')_"* \
+		"/tmp/5gmodem/recvj_sms_arch${id:+.$id}.db" "/tmp/5gmodem/unseenj_sms_arch${id:+.$id}.db" 2>/dev/null
+	return 0
+}
 _live_bg() {
 	case "$BOX" in
 		archive-run|unseen) return 0 ;;
@@ -598,8 +603,9 @@ _live_json() {
 	_lj_j=$(_tz_tag "$(_sms_run 45 $(_smstool) -d "$PORT" -f '%Y-%m-%d %H:%M' -j $_STORE_ARG recv 2>/dev/null | utf8_fix)")
 	case "$_lj_j" in
 		*'"msg"'*)
-			printf '%s' "$_lj_j" > "$_lj_f.$$" 2>/dev/null && mv -f "$_lj_f.$$" "$_lj_f" \
-				&& cut -d. -f1 /proc/uptime > "$_lj_f.t" 2>/dev/null ;;
+			( umask 077
+			  printf '%s' "$_lj_j" > "$_lj_f.$$" 2>/dev/null && mv -f "$_lj_f.$$" "$_lj_f" \
+				&& cut -d. -f1 /proc/uptime > "$_lj_f.t" 2>/dev/null ) ;;
 	esac
 	printf '%s' "$_lj_j"
 }
@@ -1303,7 +1309,12 @@ _AT_INH="$_AT_LOCK_HELD"
 # A background reader with a fresh shared read needs neither the port nor the lock, nor the
 # AT+CPMS? that picking the storage costs: it only reads the copy (_live_json).
 _LIVE_HIT=""
-case "$BOX" in recv|unseen|archive-run) _live_bg && _live_fresh && _LIVE_HIT=1 ;; esac
+case "$BOX" in
+	recv|unseen|archive-run)
+		# Do not carry a short-lived background read across a SIM swap.
+		_LIVE_CARD=$(sms_card_id "$_TGT_PATH" 2>/dev/null | sha256sum | cut -c1-16)
+		_live_bg && _live_fresh && _LIVE_HIT=1 ;;
+esac
 if [ "$BOX" = delete-run ] || [ -n "$_DJ_VERIFY" ]; then _AT_LOCKED=1
 elif [ -n "$_LIVE_HIT" ]; then _AT_LOCKED=0
 elif [ -n "$_MM_PORT" ]; then _AT_LOCKED=0
@@ -1554,9 +1565,10 @@ _arch_merge() {
 	[ -n "$_amj" ] || return 0
 	_amst=$(_arch_dir); _amst="/tmp/5gmodem/archmerge_${_amst##*/}"
 	_amsig=$( { printf '%s' "$_amj"; cat "$_amd" 2>/dev/null; } | md5sum | cut -c1-32)
-	if [ "$(sed -n 1p "$_amst" 2>/dev/null)" = "$_amsig" ]; then
-		_LIVE_MAP=$(sed -n 2p "$_amst")
-		[ -n "$_LIVE_MAP" ] || _LIVE_MAP=" "
+	if [ -s "$_amst" ] && {
+		IFS= read -r _amold && [ "$_amold" = "$_amsig" ] && IFS= read -r _ammap
+	} < "$_amst"; then
+		_LIVE_MAP="${_ammap:- }"
 		return 0
 	fi
 	_amn=$(printf '%s' "$_amj" | jsonfilter -e '@.msg[*].index' 2>/dev/null | wc -l)
@@ -1597,9 +1609,11 @@ _arch_merge() {
 		_amnext=$((_amnext + 1))
 	done
 	_arch_trim "$_amd"
-	_arch_unlock
 	_amsig=$( { printf '%s' "$_amj"; cat "$_amd" 2>/dev/null; } | md5sum | cut -c1-32)
-	printf '%s\n%s\n' "$_amsig" "$_LIVE_MAP" > "$_amst" 2>/dev/null
+	if _amtmp=$(mktemp "$_amst.XXXXXX" 2>/dev/null); then
+		printf '%s\n%s\n' "$_amsig" "$_LIVE_MAP" > "$_amtmp" && mv -f "$_amtmp" "$_amst" || rm -f "$_amtmp"
+	fi
+	_arch_unlock
 }
 
 _arch_index() {
@@ -1662,6 +1676,75 @@ _arch_json() {
 	done
 	json_close_array
 	json_dump
+}
+
+# Cache only the derived view, after the normal live read and archive merge.
+# A delete verification always takes its own fresh snapshot above the dispatcher.
+_arch_view_key() {
+	local channel file sums part
+	sums=$(sha256sum "$_av_db" 2>/dev/null) || return 1
+	if [ "$BOX" = unseen ]; then
+		for channel in $(printf '%s' "${UL:-seen}" | tr ',' ' '); do
+			file=$(_list_file "$channel")
+			if [ -f "$file" ]; then
+				part=$(sha256sum "$file" 2>/dev/null) || return 1
+			else
+				part=missing
+			fi
+			sums="$sums $channel:$part"
+		done
+	fi
+	printf '%s\0' v1 "$BOX" "$_TGT_PATH" "$PORT" "$STORE" "$_LIVE_MAP" "$UL" "$_LIVE_CARD" "$sums" |
+		sha256sum | cut -d ' ' -f1
+}
+
+_arch_render() {
+	if [ "$BOX" = unseen ]; then
+		_kb_feed_arch
+		_kb_build
+		_kb_unseen_ul
+	else
+		_arch_json
+	fi
+}
+
+_arch_view() {
+	local _av_db file key saved tmp rc field=msg
+	case "$BOX" in
+		unseen)
+			field=sms
+			case "$UL" in *[!a-z,]*) _arch_render; return ;; esac
+			case ",$UL," in *,tg,*) _tg_migrate ;; esac ;;
+		recv) ;;
+		*) _arch_render; return ;;
+	esac
+	_arch_ready || { _arch_render; return; }
+	_av_db=$(_arch_file)
+	[ -s "$_av_db" ] && [ -z "$_BG_SKIP" ] || { _arch_render; return; }
+	file="/tmp/5gmodem/${BOX}j_${_av_db##*/}"
+	key=$(_arch_view_key)
+	[ "${#key}" = 64 ] || { _arch_render; return; }
+	# Read both the header and the body from one open file across renames.
+	if [ -s "$file" ]; then
+		{
+			if IFS= read -r saved && [ "$saved" = "$key" ]; then cat; return; fi
+		} < "$file"
+	fi
+
+	umask 077
+	tmp=$(mktemp "$file.XXXXXX" 2>/dev/null) || { _arch_render; return; }
+	# _arch_index consumes _LIVE_MAP while rendering. Keep the original
+	# mapping for the second check in case a writer changed the archive.
+	( printf '%s\n' "$key" && _arch_render ) > "$tmp"
+	rc=$?
+	if [ "$rc" = 0 ] && [ "$key" = "$(_arch_view_key)" ] &&
+	   sed '1d' "$tmp" | jsonfilter -e "@.$field" >/dev/null 2>&1; then
+		sed '1d' "$tmp"
+		mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+	else
+		rm -f "$tmp"
+		_arch_render
+	fi
 }
 
 _arch_text_one() {
@@ -2280,15 +2363,9 @@ case "$BOX" in
 	*)
 		if _arch_on; then
 			[ -n "$_BG_SKIP" ] || _arch_merge "$(_arch_live_json)"
-			if [ "$BOX" = unseen ]; then
-				[ -n "$_AT_INH" ] || at_unlock
-				_kb_feed_arch
-				_kb_build
-				_kb_unseen_ul
-				exit 0
-			fi
-			_arch_json
-			exit 0
+			[ -n "$_AT_INH" ] || at_unlock
+			_arch_view
+			exit $?
 		fi
 		[ -n "$_BG_SKIP" ] && exit 0
 		_rv_j=$(_live_json)

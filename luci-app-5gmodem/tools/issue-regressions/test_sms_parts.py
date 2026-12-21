@@ -198,7 +198,7 @@ sms_cmd_done_file() {{ echo "$D/done"; }}
 sms_cmd_key() {{ printf '%s|%s|%s' "$1" "$2" "$3" | md5sum | cut -c1-16; }}
 _fresh_cmd() {{ return 0; }}
 _find_cmd() {{ printf '%s\\n' "$_o_text" >> "$D/texts"; return 1; }}
-''' + function('_o_nltrim', 'smscmd.sh') + '\n' + function('_one', 'smscmd.sh') + '\n_one 1-1\n'
+''' + function('_o_nltrim', 'smscmd.sh') + '\n' + function('_cmd_signature', 'smscmd.sh') + '\n' + function('_one', 'smscmd.sh').replace('/tmp/5gmodem', '$D') + '\n_one 1-1\n'
         result = shell(src, self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted((self.dir / 'texts').read_text().splitlines()), ['reboot now', 'status old'])

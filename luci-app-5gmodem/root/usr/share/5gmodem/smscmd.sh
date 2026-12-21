@@ -62,7 +62,7 @@ STORE=$(_cfg storage); [ -n "$STORE" ] || STORE=SM
 
 DONE_MAX=300
 _dm_al=$(_cfg archive_limit)
-case "$_dm_al" in ''|*[!0-9]*) _dm_al=0 ;; esac
+case "$_dm_al" in ''|*[!0-9]*) _dm_al=500 ;; esac
 [ "${#_dm_al}" -le 4 ] && [ "$_dm_al" -le 2000 ] || _dm_al=2000
 DONE_MAX=$((DONE_MAX + _dm_al))
 ANS_MAX=600
@@ -188,7 +188,16 @@ _o_nltrim() {
 	eval "$1=\$_ont_v"
 }
 
+# This is only a shortcut. The persistent, per-SIM done list is authoritative.
+_cmd_signature() {
+	local done
+	[ -f "$_o_df" ] || return 1
+	done=$(sha256sum "$_o_df" 2>/dev/null) || return 1
+	printf '%s\0' v1 "$MPATH" "$STORE" "$MPORT" "$done" "$_o_msgs" | sha256sum | cut -d ' ' -f1
+}
+
 _one() {
+	local _o_sf _o_sig _o_saved _o_tmp
 	MPATH="$1"
 	_o_sec="m_$(printf '%s' "$MPATH" | sed 's/[^A-Za-z0-9]/_/g')"
 	_o_act=$(uci -q get "$CFG.@5gmodem[0].active_modem")
@@ -198,13 +207,18 @@ _one() {
 		MPORT=$(uci -q get "$CFG.$_o_sec.at_port")
 	fi
 
+	_o_df=$(sms_cmd_done_file "$MPATH")
 	# SMS_BG: skip the round instead of reading past a held port lock
 	_o_msgs=$(SMS_BG=1 SMS_MODEM="$MPATH" "$RES/smsbridge.sh" recv "$STORE" "$MPORT" 2>/dev/null)
 	[ -n "$_o_msgs" ] || return 0
+	[ "$_o_df" = "$(sms_cmd_done_file "$MPATH")" ] || return 0
+	_o_sf="/tmp/5gmodem/smscmd_$_o_sec"
+	_o_sig=$(_cmd_signature)
+	if [ "${#_o_sig}" = 64 ] && [ -f "$_o_sf" ] && IFS= read -r _o_saved < "$_o_sf" &&
+	   [ "$_o_saved" = "$_o_sig" ]; then return 0; fi
 	_o_idx=$(printf '%s' "$_o_msgs" | jsonfilter -e '@.msg[*].index' 2>/dev/null)
 	[ -n "$_o_idx" ] || return 0
 
-	_o_df=$(sms_cmd_done_file "$MPATH")
 	_o_first=0
 	[ -f "$_o_df" ] || _o_first=1
 	mkdir -p "$(dirname "$_o_df")" 2>/dev/null
@@ -218,6 +232,7 @@ _one() {
 			-e "_o_p=@.msg[@.index=$_o_i].part" -e "_o_n=@.msg[@.index=$_o_i].total" \
 			-e "_o_r=@.msg[@.index=$_o_i].reference" \
 			-e "_o_k=@.keys[@.index=$_o_i].key" 2>/dev/null)"
+		[ -n "$_o_s$_o_t$_o_c" ] || return 0
 		_o_nltrim _o_s; _o_nltrim _o_t; _o_nltrim _o_c
 		# Group parts by UDH reference, like the bridge: two separate SMS from one
 		# sender in the same minute used to be glued into one text, so neither
@@ -233,6 +248,9 @@ _one() {
 			esac ;;
 		esac
 		eval "_o_S$_o_i=\$_o_s; _o_T$_o_i=\$_o_t; _o_C$_o_i=\$_o_c; _o_P$_o_i=\$_o_p; _o_N$_o_i=\$_o_n; _o_G$_o_i=\$_o_g"
+		_o_key=$(sms_cmd_key "$_o_s" "$_o_t" "$_o_c")
+		[ -n "$_o_key" ] || return 1
+		eval "_o_K$_o_i=\$_o_key"
 		_o_ids="$_o_ids $_o_i"
 	done
 	_o_idx="$_o_ids"
@@ -248,14 +266,14 @@ $_o_grp
 		_o_seen_keys="$_o_seen_keys
 $_o_grp"
 
-		eval "_o_c1=\$_o_C$_o_i"
-		grep -qxF "$(sms_cmd_key "$_o_s" "$_o_t" "$_o_c1")" "$_o_df" 2>/dev/null && continue
+		eval "_o_c1=\$_o_C$_o_i; _o_key=\$_o_K$_o_i"
+		grep -qxF "$_o_key" "$_o_df" 2>/dev/null && continue
 
 		_o_text=""; _o_keys=""
 		case "$_o_grp" in
 			i*)
 				_o_text="$_o_c1"
-				_o_keys=" $(sms_cmd_key "$_o_s" "$_o_t" "$_o_c1")" ;;
+				_o_keys=" $_o_key" ;;
 			*)
 				eval "_o_tot=\$_o_N$_o_i"
 				_o_q=1
@@ -271,8 +289,7 @@ $_o_grp"
 				for _o_j in $_o_idx; do
 					eval "_o_jg=\$_o_G$_o_j"
 					[ "$_o_jg" = "$_o_grp" ] || continue
-					eval "_o_js=\$_o_S$_o_j; _o_jt=\$_o_T$_o_j; _o_c=\$_o_C$_o_j"
-					_o_keys="$_o_keys $(sms_cmd_key "$_o_js" "$_o_jt" "$_o_c")"
+					eval "_o_keys=\"\$_o_keys \$_o_K$_o_j\""
 				done ;;
 		esac
 
@@ -283,11 +300,9 @@ $_o_grp"
 		for _o_k in $_o_keys; do
 			[ -n "$_o_k" ] || continue
 			[ "$_o_k" = "$_o_k1" ] && continue
-			grep -qxF "$_o_k" "$_o_df" 2>/dev/null || echo "$_o_k" >> "$_o_df"
+			grep -qxF "$_o_k" "$_o_df" 2>/dev/null || echo "$_o_k" >> "$_o_df" || return 1
 		done
-		if [ -n "$_o_k1" ]; then
-			grep -qxF "$_o_k1" "$_o_df" 2>/dev/null || echo "$_o_k1" >> "$_o_df"
-		fi
+		[ -n "$_o_k1" ] && echo "$_o_k1" >> "$_o_df" || return 1
 		sync 2>/dev/null
 
 		if [ "$_o_first" = 0 ] && ! _fresh_cmd "$_o_t"; then
@@ -312,16 +327,31 @@ $_o_grp"
 					_log "skipped: \"$_o_word\" ran less than ${CMD_COOLDOWN} s ago (duplicate message)"
 				else
 					_cool_mark "$_o_word"
-					_run_cmd "$_o_cs" "$_o_s" "$_o_rest" "$_o_text"
+					_run_cmd "$_o_cs" "$_o_s" "$_o_rest" "$_o_text" 7>&-
 				fi
 			fi
 		fi
 	done
 
 	if [ "$(wc -l 2>/dev/null < "$_o_df" || echo 0)" -gt "$DONE_MAX" ]; then
-		tail -n "$DONE_MAX" "$_o_df" > "$_o_df.tmp" 2>/dev/null && mv "$_o_df.tmp" "$_o_df"
+		# A long-lived message may still be in the inbox after many newer
+		# messages were deleted. Never evict its mark while it is visible.
+		for _o_i in $_o_idx; do eval "echo \$_o_K$_o_i"; done |
+			awk -v limit="$DONE_MAX" 'NR==FNR { live[$0]=1; next }
+				{ keys[++n]=$0 }
+				END {
+					drop=n-limit
+					for (i=1; i<=n; i++) {
+						if (drop>0 && !(keys[i] in live)) { drop--; continue }
+						print keys[i]
+					}
+				}' - "$_o_df" > "$_o_df.tmp" && mv "$_o_df.tmp" "$_o_df"
 	fi
 	[ "$_o_first" = 1 ] && _log "first time seeing this SIM (modem $MPATH): its messages marked as handled, no commands run"
+	_o_sig=$(_cmd_signature)
+	if [ "${#_o_sig}" = 64 ] && _o_tmp=$(mktemp "$_o_sf.XXXXXX" 2>/dev/null); then
+		printf '%s\n' "$_o_sig" > "$_o_tmp" && mv -f "$_o_tmp" "$_o_sf" || rm -f "$_o_tmp"
+	fi
 	return 0
 }
 
@@ -337,6 +367,16 @@ _has_sms() {
 case "$1" in
 run)
 	[ "$CMD_EN" = "1" ] || exit 0
+	# Never overlap the read/check/mark cycle, even during a service restart.
+	umask 077
+	mkdir -p /tmp/5gmodem || exit 1
+	if command -v flock >/dev/null 2>&1; then
+		exec 7>/tmp/5gmodem/smscmd.lock
+		flock -n 7 || exit 0
+	else
+		mkdir /tmp/5gmodem/smscmd.busy 2>/dev/null || exit 0
+		trap 'rmdir /tmp/5gmodem/smscmd.busy' EXIT
+	fi
 	_paths=$("$RES/registry.sh" paths 2>/dev/null)
 	[ -n "$_paths" ] || _paths=$(uci -q get "$CFG.@5gmodem[0].active_modem")
 	for _p in $_paths; do

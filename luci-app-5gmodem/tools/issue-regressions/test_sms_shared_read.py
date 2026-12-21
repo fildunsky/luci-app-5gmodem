@@ -27,12 +27,12 @@ class SharedRead(unittest.TestCase):
                 'utf8_fix() { cat; }',
                 '_tz_tag() { printf "%s" "$1"; }',
                 f'_sms_run() {{ echo "$STORE" >> {log}; printf \'{{"msg":[{{"index":1,"store":"%s"}}]}}\' "$STORE"; }}',
-                one_liner('_live_file'), one_liner('_live_drop'),
+                one_liner('_live_file'), function('_live_drop', 'smsbridge.sh'),
                 function('_live_bg', 'smsbridge.sh'), function('_live_fresh', 'smsbridge.sh'),
                 function('_live_json', 'smsbridge.sh'),
                 '_live_drop',
             ] + steps + ['_live_drop'])
-            r = shell(src)
+            r = shell(src.replace('/tmp/5gmodem', d))
             self.assertEqual(r.returncode, 0, r.stderr)
             return (log.read_text().split() if log.exists() else []), r.stdout
 
@@ -55,6 +55,13 @@ class SharedRead(unittest.TestCase):
         self.assertEqual(reads, ['SM', 'SM', 'ME'])
         self.assertIn('"store":"ME"', out)
 
+    def test_changed_card_on_same_port_forces_new_read(self):
+        reads, _ = self.run_case([
+            'BOX=unseen STORE=SM _LIVE_CARD=one; _live_json >/dev/null',
+            '_LIVE_CARD=two; _live_json >/dev/null',
+        ])
+        self.assertEqual(reads, ['SM', 'SM'])
+
     def test_delete_drops_the_shared_read(self):
         reads, _ = self.run_case([
             'BOX=unseen STORE=SM; _live_json >/dev/null',
@@ -62,6 +69,17 @@ class SharedRead(unittest.TestCase):
             'BOX=unseen STORE=SM; _live_json >/dev/null',
         ])
         self.assertEqual(reads, ['SM', 'SM'])
+
+    def test_delete_discards_views_only_for_selected_modem(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('recvj', 'unseenj'):
+                for modem in ('first', 'second'):
+                    Path(d, f'{name}_sms_arch.{modem}.db').touch()
+            script = function('_live_drop', 'smsbridge.sh').replace('/tmp/5gmodem', d)
+            result = shell(script + '\n_TGT_SEC=m_first PORT=fixture; _live_drop')
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()),
+                             ['recvj_sms_arch.second.db', 'unseenj_sms_arch.second.db'])
 
     def test_helpers_are_defined_before_the_top_level_code_uses_them(self):
         # smsbridge.sh runs top to bottom: the pre-lock check and the delete-time drop run before

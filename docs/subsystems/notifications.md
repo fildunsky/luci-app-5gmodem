@@ -102,6 +102,12 @@ A command comes from outside, from anyone who knows the SIM number:
 
 `cmd_secret` is an optional first word that must come before the command word (`secret reboot`). Sender numbers can be spoofed (SMS spoofing is a commercial service), so a whitelist alone is not enough for someone who really runs the router over SMS. The keyword itself cannot be the secret: it is written in the settings and obvious at a glance. A fresh install sets a random 8-character code (`42-5gmodem-smscmd-presets.sh`). Up to 3.9.37 the seed was the word `secret`, identical on every router; `54-5gmodem-smscmd-secret.sh` replaces it while commands are off, and while they are on it is kept (the user may rely on it) and every executed command logs a warning. The `cmd_secret` field deliberately does not override `remove()`, unlike the other hidden fields on the page. LuCI calls `remove()`, not `write()`, for an empty field, so the no-op stub made it impossible to clear the code: the old value came back after every save (complaint of 2026-09-04). The chat path asks for the secret too, so one rule applies to both channels.
 
+### Skipping unchanged inboxes
+
+The OpenWrt bridge still reads the modem or its short-lived background snapshot and merges the archive before checking the rendered view. A change to the archive, live slot map, available SIM identity, port or store invalidates the view. For unread notifications the requested channels and their individual seen files also matter. A missing file and an empty file have different first-run behavior. Delete verification bypasses these views and reads the modem again.
+
+The command worker compares the received JSON and the per-SIM done list with the previous completed pass. A missing cache triggers the normal checks. Removing a cache file never resets the persistent done list. Rendered SMS caches in `/tmp/5gmodem` contain private message text and must stay out of diagnostic reports.
+
 ### Exactly once
 
 - The done list (`sms_cmd_done_file`, lib.sh) is on flash and keyed by the SIM's ICCID, so a reboot does not run the same commands again. The first encounter with a SIM executes nothing: the memory may hold messages a year old. They are all marked done and logged.
@@ -114,7 +120,7 @@ The done keys for a message are written and `sync`ed before the command runs, no
 
 - A message is marked even when it holds no command. Otherwise every round would re-scan the whole modem memory, and the slot purge could never delete an ordinary message (its condition "commands processed" would never be met).
 - Multipart messages are grouped into one text. Otherwise a command that does not fit one part would never match, and the parts would stay unprocessed forever, so the purge could never remove them. The group is the bridge's group key (the `keys` array of `recv`), with `sender|reference|total` as a fallback when it is missing; the key already splits a reused reference by time and taken part number. All part keys are written, and the first part's key goes last: its presence means the group was finished.
-- The done list is trimmed to 300 plus `archive_limit` lines.
+- The done list is trimmed to 300 plus `archive_limit` lines. Keys still present in the inbox survive trimming even when newer messages have already been deleted.
 
 ### Execution
 
