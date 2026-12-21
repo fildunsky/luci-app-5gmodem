@@ -265,7 +265,7 @@ function toolBtn(cls, label, fn) {
 }
 
 return baseclass.extend({
-	API: 40223,
+	API: 40224,
 
 	prepare: function(root) {
 		var mib = root.querySelector('#modem-info-block');
