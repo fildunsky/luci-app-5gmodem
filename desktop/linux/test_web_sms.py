@@ -119,6 +119,16 @@ class WebInbox(unittest.TestCase):
             self.manager.properties.assert_not_called()
             self.manager.call.assert_not_called()
 
+    def test_verify_bypasses_cache_and_old_batch_cannot_use_another_tabs_snapshot(self):
+        old = self.call("recv", "ME", "", "verify")
+        self.messages[A]["Text"] = "replacement"
+        new = self.call("recv", "ME", "", "verify")
+        self.assertNotEqual(old["snapshot"], new["snapshot"])
+        self.assertEqual(new["msg"][0]["content"], "replacement")
+        result = self.call("delete-start", str(old["msg"][0]["index"]), "ME", "", old["snapshot"])
+        self.assertEqual(result["state"], "changed")
+        self.manager.call.assert_not_called()
+
     def test_reused_id_not_deleted(self):
         self.call("recv")
         self.messages[A]["Text"] = "replacement"

@@ -36,25 +36,28 @@ function fixture() {
 		view: 'feed', selMode: false, sel: new Set(), filter: '', msgs: dialogue.msgs.concat(other.msgs),
 		deleting: false
 	};
-	const calls = [], removed = [];
+	const calls = [], removed = [], notices = [];
+	const records = [1, 7, 8, 9].map(index => ({ index, sender: 'Fixture', timestamp: '09:00', content: 'part' + index }));
+	let batch;
 	const self = {
 		_S: state, _listProgress() {}, _setDeleting(on) { state.deleting = on; },
 		_removeMsgs(indexes) { removed.push(...indexes); },
 		_doRefresh() {}
 	};
 	const context = vm.createContext({
-		S: state, self, smsReadOnly: false, currentSource: state.msgSource,
+		S: state, self, smsReadOnly: false, smsStoragePending: false, currentSource: state.msgSource,
 		BRIDGE: 'smsbridge', sms_cache_key: () => context.currentSource,
 		sms_storage: () => 'ME', sms_parse_status: () => ({}),
 		uci: { load: () => Promise.resolve(), get: () => undefined },
 		L: { resolveDefault: value => Promise.resolve(value) },
 		fs: { exec_direct(_, args) {
 			calls.push(Array.from(args));
-			if (args[0] === 'delete-start') { return '{"state":"running"}'; }
-			if (args[0] === 'delete-status') { return '{"state":"done","ok":[7,8]}'; }
+			if (args[0] === 'recv') { return JSON.stringify({ msg: records, snapshot: 'fixture' }); }
+			if (args[0] === 'delete-start') { batch = args[1].split(',').map(Number); return '{"state":"running"}'; }
+			if (args[0] === 'delete-status') { return JSON.stringify({ state: 'done', ok: batch }); }
 			return '';
 		} },
-		window: { setTimeout(callback) { callback(); } },
+		ui: { addNotification(_, msg) { notices.push(msg); } }, window: { setTimeout(callback) { callback(); } },
 		_: label => label, E: element, ibtn: (_, label, cls, attrs) => element('button', attrs, label),
 		icon: name => element('span', {}, name), dom: { content(node, children) { node.children = children; } },
 		openDlg: () => dialogue, autoPick() {}, paintOpen() {}, isPhone: () => false,
@@ -68,7 +71,8 @@ function fixture() {
 	vm.runInContext([
 		'String.prototype.format = function(n) { return this.replace("%d", n); };',
 		cut('var smsDirect = false;', '// what the backend'),
-		cut('var lp = {};', 'function deleteProgress('),
+		cut('function sms_slots(', 'function sms_keys_apply('),
+		cut('var lp = {};', 'lp.items = E('),
 		'lp.items = E("div");',
 		cut('function setSelMode(', '/* ---------- conversations ---------- */'),
 		cut('function matches(', 'function openDialog('),
@@ -77,11 +81,12 @@ function fixture() {
 		'Object.assign(self, {' + cut('\n\thandleDelete:', '\n\tpopTimeout:') + '});',
 		'renderThread(false);'
 	].join('\n'), context);
+	state.slots = context.sms_slots(records);
 	const deleteMessages = self.handleDelete.bind(self);
 	let deletion;
 	self.handleDelete = (...args) => { deletion = deleteMessages(...args); return deletion; };
 	return {
-		context, calls, removed, dialogue, state,
+		context, calls, removed, dialogue, state, records, notices,
 		select() { context.th.selBtn.attrs.click(); return checkboxes(context.th.body); },
 		deleteSelected() { context.th.selDel.attrs.click(); return deletion; },
 		deleteFromList() { context.lp.bDel.attrs.click(); return deletion; }
@@ -98,7 +103,7 @@ test('conversation deletion submits only the selected SMS and all of its parts',
 	assert.equal(f.context.th.selDel.disabled, false);
 	await f.deleteSelected();
 	assert.deepEqual(f.calls.filter(args => args[0] === 'delete-start'), [
-		[ 'delete-start', '7,8', 'ME', '' ]
+		[ 'delete-start', '8,7', 'ME', '-', 'fixture' ]
 	]);
 	assert.deepEqual(f.removed, [ '7-8' ]);
 });
@@ -258,4 +263,187 @@ test('changing search also cancels individual message selection in the thread pa
 	assert.equal(f.state.threadSelMode, false);
 	assert.equal(f.deleteSelected(), undefined);
 	assert.deepEqual(f.calls, []);
+});
+
+for (const view of ['feed', 'dlg']) {
+	test('delete all requires confirmation and only submits incoming parts in ' + view, async () => {
+		const f = fixture();
+		f.state.view = view;
+		f.context.renderList();
+		const button = f.context.lp.bDelAll;
+		assert.equal(button.style.display, '');
+		let confirmations = 0;
+		f.context.window.confirm = text => {
+			assert.match(text, /3 messages/);
+			return ++confirmations === 2;
+		};
+		await button.attrs.click();
+		assert.deepEqual(f.calls, []);
+		await button.attrs.click();
+		assert.equal(confirmations, 2);
+		assert.deepEqual(f.calls.filter(args => args[0] === 'delete-start'), [
+			['delete-start', '9,8,7', 'ME', '-', 'fixture'],
+			['delete-start', '1', 'ME', '-', 'fixture']
+		]);
+		assert.deepEqual(f.removed, ['1', '7-8', '9']);
+		assert.equal(f.dialogue.out.length, 1);
+	});
+}
+
+test('delete all is unavailable for stale, filtered, selected, busy or read-only inboxes', () => {
+	for (const change of [{ msgs: [] }, { msgSource: null }, { filter: 'beta' }, { selMode: true },
+		{ threadSelMode: true }, { loading: true }, { error: true }, { deleting: true },
+		{ smsReadOnly: true }, { smsStoragePending: true }]) {
+		const f = fixture();
+		Object.assign('smsReadOnly' in change || 'smsStoragePending' in change ? f.context : f.state, change);
+		f.context.renderList();
+		assert.equal(f.context.lp.bDelAll.style.display, 'none');
+		f.context.window.confirm = () => assert.fail('unexpected confirmation');
+		f.context.lp.bDelAll.attrs.click();
+		assert.deepEqual(f.calls, []);
+	}
+});
+
+test('changing storage or replacing the inbox invalidates confirmation before dispatch', async () => {
+	for (const change of [f => { f.context.currentSource = 'modem:SM'; },
+		f => { f.state.msgs = f.state.msgs.slice(1); }]) {
+		const f = fixture();
+		f.context.window.confirm = () => true;
+		const pending = f.context.lp.bDelAll.attrs.click();
+		change(f);
+		await pending;
+		assert.deepEqual(f.calls, []);
+	}
+});
+
+test('Stop in the list or conversation prevents the next batch without interrupting the worker', async () => {
+	for (const thread of [false, true]) {
+		const f = fixture();
+		const c = f.context;
+		const exec = c.fs.exec_direct;
+		c.fs.exec_direct = (_, args) => {
+			if (args[0] === 'delete-start') {
+				const stop = (thread ? c.th : c.lp).prog.stop;
+				stop.attrs.click();
+				assert.equal(stop.disabled, true);
+			}
+			return exec(_, args);
+		};
+		if (thread) {
+			f.dialogue.msgs = f.state.msgs;
+			c.window.confirm = () => true;
+			c.th.del.attrs.click();
+			await new Promise(resolve => setImmediate(resolve));
+		} else {
+			f.state.sel = new Set(f.state.msgs.map(m => m.index));
+			c.renderList();
+			await f.deleteFromList();
+		}
+		assert.deepEqual(f.calls.map(row => row[0]), ['recv', 'delete-start', 'delete-status']);
+		assert.equal(f.state.deleting, false);
+	}
+});
+
+test('Stop during the inbox check prevents dispatch', async () => {
+	const f = fixture();
+	f.context.window.confirm = () => true;
+	const exec = f.context.fs.exec_direct;
+	f.context.fs.exec_direct = (_, args) => {
+		f.context.lp.prog.stop.attrs.click();
+		return exec(_, args);
+	};
+	await f.context.lp.bDelAll.attrs.click();
+	assert.deepEqual(f.calls.map(row => row[0]), ['recv']);
+	assert.equal(f.state.deleting, false);
+});
+
+test('a replaced or ambiguous slot, changed modem or failed read between batches stops deletion', async () => {
+	for (const change of [
+		f => { f.records[0].content = 'new arrival'; },
+		f => { f.records.shift(); },
+		f => { f.records.push(f.records[0]); },
+		f => { f.context.currentSource = 'other:ME'; },
+		f => { f.context.fs.exec_direct = () => Promise.reject(new Error('offline')); }
+	]) {
+		const f = fixture();
+		f.context.window.confirm = () => true;
+		let yielded = false;
+		f.context.window.setTimeout = (cb, ms) => {
+			if (ms === 500) { yielded = true; change(f); }
+			cb();
+		};
+		await f.context.lp.bDelAll.attrs.click();
+		assert.ok(yielded);
+		assert.deepEqual(f.calls.filter(row => row[0] === 'delete-start').map(row => row[1]), ['9,8,7']);
+		assert.equal(f.state.deleting, false);
+	}
+});
+
+test('additional inbox slots never enter the original deletion set', async () => {
+	const f = fixture();
+	f.context.window.confirm = () => true;
+	f.records.push({ index: 10, content: 'new arrival' });
+	await f.context.lp.bDelAll.attrs.click();
+	assert.deepEqual(f.calls.filter(row => row[0] === 'delete-start').map(row => row[1]), ['9,8,7', '1']);
+});
+
+test('120 messages use short batches and recheck after contention without repeating a delete', async () => {
+	const f = fixture();
+	f.records.splice(0, f.records.length, ...Array.from({ length: 120 }, (_, index) =>
+		({ index, sender: 'Fixture', timestamp: '09:00', content: 'item' + index })));
+	f.state.slots = f.context.sms_slots(f.records);
+	f.state.msgs = f.records.map(m => ({ index: String(m.index) }));
+	let pauses = 0, waits = 0;
+	f.context.window.setTimeout = (cb, ms) => {
+		if (ms === 500) { pauses++; }
+		if (ms === 1000) { waits++; }
+		cb();
+	};
+	const exec = f.context.fs.exec_direct;
+	f.context.fs.exec_direct = (_, args) =>
+		args[0] === 'recv' && waits === 0 ? '{"error":"busy"}' : exec(_, args);
+	f.context.window.confirm = () => true;
+	await f.context.lp.bDelAll.attrs.click();
+	const batches = f.calls.filter(row => row[0] === 'delete-start').map(row => row[1].split(',').map(Number));
+	assert.equal(batches.length, 40);
+	assert.ok(batches.every(batch => batch.length === 3));
+	assert.deepEqual(batches.flat(), f.records.map(m => m.index).reverse());
+	assert.equal(waits, 1);
+	assert.equal(pauses, 39);
+	assert.equal(f.removed.length, 120);
+});
+
+test('a different worker or a partially failed batch never advances the queue', async () => {
+	for (const job of [{ pid: 2, ok: [9, 8, 7] }, { pid: 1, ok: [9], fail: [{ why: 'busy' }] }]) {
+		const f = fixture();
+		f.context.window.confirm = () => true;
+		const exec = f.context.fs.exec_direct;
+		f.context.fs.exec_direct = (_, args) => {
+			const res = exec(_, args);
+			if (args[0] === 'delete-start') { return '{"state":"running","pid":1}'; }
+			if (args[0] === 'delete-status') { return JSON.stringify({ state: 'done', ...job }); }
+			return res;
+		};
+		await f.context.lp.bDelAll.attrs.click();
+		assert.equal(f.calls.filter(row => row[0] === 'delete-start').length, 1);
+		assert.deepEqual(f.removed, job.pid === 1 ? ['9'] : []);
+		assert.equal(f.state.deleting, false);
+	}
+});
+
+test('persistent dialer contention stops without issuing another read or a delete', async () => {
+	const f = fixture();
+	let reads = 0, refreshes = 0;
+	f.context.self._doRefresh = () => { refreshes++; };
+	f.context.window.confirm = () => true;
+	f.context.fs.exec_direct = (_, args) => {
+		assert.equal(args[0], 'recv');
+		reads++;
+		return '{"error":"busy"}';
+	};
+	await f.context.lp.bDelAll.attrs.click();
+	assert.equal(reads, 4);
+	assert.equal(refreshes, 0);
+	assert.equal(f.state.deleting, false);
+	assert.deepEqual(f.removed, []);
 });

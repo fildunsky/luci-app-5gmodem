@@ -344,6 +344,20 @@ function sms_msg_pairs(item) {
 	return [ [ sms_msg_key(item), sms_msg_old(item) ] ];
 }
 
+// Slot numbers are reusable. Keep each physical part, including duplicate
+// segments, before combining them for display. Read flags may change.
+function sms_slots(list) {
+	var slots = Object.create(null);
+	list.forEach(function(m) {
+		var id = String(m.index);
+		if (!/^(0|[1-9]\d*)$/.test(id)) { return; }
+		slots[id] = id in slots || (!m.sender && !m.timestamp && !m.content) ? null : JSON.stringify([
+			m.sender, m.timestamp, m.content, m.reference, m.part, m.total
+		]);
+	});
+	return slots;
+}
+
 function sms_keys_apply(list, side) {
 	var map = {};
 	(Array.isArray(side) ? side : []).forEach(function(e) {
@@ -1086,13 +1100,37 @@ return view.extend({
 		lp.bFwd = ibtn('fwd', _('To e-mail'), '', { 'title': _('Forward SMS to E-mail'), 'id': 'forward', 'click': function() { self.handleForward(selectedMsgs()); } });
 		lp.bDel = ibtn('trash', _('Delete'), 'cbi-button-negative', { 'id': 'execute',
 			'click': function() { if (!lp.bDel.disabled) { self.handleDelete(selectedMsgs()); } } });
+		function canDeleteAll() {
+			return !smsReadOnly && !smsStoragePending && !S.loading && !S.error && !S.deleting &&
+				!S.filter && !S.selMode && !S.sel.size && !S.threadSelMode &&
+				S.msgs.length > 0 && S.msgSource === sms_cache_key();
+		}
+		lp.bDelAll = ibtn('trash', _('Delete all SMS'), 'cbi-button-negative tg-sms-delete-all', {
+			'click': function() {
+				if (!canDeleteAll()) { return; }
+				var inbox = S.msgs, source = S.msgSource;
+				if (!window.confirm(_('Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone.').format(inbox.length))) { return; }
+				// A refresh can replace the inbox while the settings are loading.
+				return self.handleDelete(inbox, source, function() {
+					return self._S === S && S.msgs === inbox && canDeleteAll();
+				});
+			}
+		});
+		function paintDeleteAll() {
+			lp.bDelAll.style.display = canDeleteAll() ? '' : 'none';
+		}
 		lp.selbar = E('div', { 'class': 'tg-sms-selbar', 'style': 'display:none' }, [ lp.selN, lp.bRead, lp.bFwd, lp.bDel ]);
 		function deleteProgress(id) {
 			var label = E('span', { 'class': 'spinning' }, '');
 			var fill = E('div', { 'class': 'tg-mbar-fill', 'style': 'background:var(--tg-accent)' });
+			var stop = E('button', { 'type': 'button', 'class': 'cbi-button', 'click': function() {
+				S.stopDelete = true;
+				stop.disabled = true;
+				stop.textContent = _('Stopping…');
+			} }, _('Stop'));
 			var el = E('div', { 'class': 'tg-sms-prog', 'id': id, 'role': 'status', 'style': 'display:none' }, [ label,
-				E('div', { 'class': 'tg-mbar' }, E('div', { 'class': 'tg-mbar-t' }, fill)) ]);
-			return { el: el, label: label, fill: fill };
+				E('div', { 'class': 'tg-mbar' }, E('div', { 'class': 'tg-mbar-t' }, fill)), stop ]);
+			return { el: el, label: label, fill: fill, stop: stop };
 		}
 		lp.prog = deleteProgress('deleteinfo');
 		lp.items = E('div', { 'class': 'tg-sms-items', 'id': 'smsList' });
@@ -1105,7 +1143,7 @@ return view.extend({
 				E('div', { 'class': 'tg-sms-search' }, [ icon('search', 15, 'x'), lp.search ]),
 				lp.selBtn, lp.newBtn
 			]),
-			lp.selbar, lp.prog.el, lp.items
+			lp.selbar, lp.prog.el, lp.items, lp.bDelAll
 		]);
 
 		/* ---------- composer ---------- */
@@ -1528,6 +1566,7 @@ return view.extend({
 			lp.bRead.style.display = smsReadOnly && !smsDirect ? 'none' : '';
 			lp.bDel.style.display = smsReadOnly ? 'none' : '';
 			lp.bDel.disabled = !nSel || S.deleting || smsReadOnly;
+			paintDeleteAll();
 		}
 
 		function openDialog(key, user) {
@@ -1585,6 +1624,7 @@ return view.extend({
 				S.threadSelMode = false;
 				S.threadSel.clear();
 				th.selbar.style.display = 'none';
+				paintDeleteAll();
 				if (isPhone() && S.screen === 'thread') { goBack(); }
 				return;
 			}
@@ -1600,6 +1640,7 @@ return view.extend({
 			th.sub.textContent = sub.join(' · ');
 			var canSelect = threadCanSelect(d);
 			if (!canSelect) { S.threadSelMode = false; S.threadSel.clear(); }
+			paintDeleteAll();
 			var selecting = S.threadSelMode;
 			if (selecting) {
 				var keys = new Set(d.msgs.map(threadMessageKey));
@@ -1910,12 +1951,19 @@ return view.extend({
 					var wasErr = S.error;
 					S.error = false;
 					if (!window._smsForceRender && _sig === window._smsLastSig && S.msgSource === source && S.msgs.length) {
-						if (wasErr) { renderHead(); }
+						if (wasErr) { renderHead(); paintDeleteAll(); }
 						return;
 					}
 					window._smsForceRender = false;
 					window._smsLastSig = _sig;
 
+					var slots = sms_slots(json);
+					if (S.sel.size && JSON.stringify(S.slots) !== JSON.stringify(slots)) {
+						S.sel.clear();
+						S.selMode = false;
+						lp.selBtn.classList.remove('on');
+					}
+					S.slots = slots;
 					json.forEach(function(o) {
 						if (o && typeof o.content === 'string') { o.content = o.content.replace(/�/g, ' '); }
 						if (o && typeof o.sender === 'string') { o.sender = o.sender.replace(/\s+$/, ''); }
@@ -1979,8 +2027,12 @@ return view.extend({
 		self._doRefresh = doRefresh;
 		self._listProgress = function(done, total, inThread) {
 			if (done == null) { lp.prog.el.style.display = 'none'; th.prog.el.style.display = 'none'; return; }
-			var progress = inThread ? th.prog : lp.prog;
+			var progress = (isPhone() ? S.screen === 'thread' : inThread) ? th.prog : lp.prog;
+			(progress === lp.prog ? th.prog : lp.prog).el.style.display = 'none';
 			progress.el.style.display = '';
+			if (done === 0 && progress.el.scrollIntoView) { progress.el.scrollIntoView({ block: 'nearest' }); }
+			progress.stop.disabled = !!S.stopDelete;
+			progress.stop.textContent = S.stopDelete ? _('Stopping…') : _('Stop');
 			progress.label.textContent = _('Please wait... deleted') + ' ' + done + ' ' + _('of') + ' ' + total + ' ' + _('selected messages');
 			progress.fill.style.width = Math.max(3, Math.round(100 * done / Math.max(1, total))) + '%';
 		};
@@ -2177,16 +2229,19 @@ return view.extend({
 		});
 	},
 
-	handleDelete: function(msgs, source) {
+	handleDelete: function(msgs, source, validateInbox) {
 		if (smsReadOnly) { ui.addNotification(null, E('p', readOnlyText()), 'info'); return; }
 		var self = this;
 		if (!msgs || !msgs.length) {
 			ui.addNotification(null, E('p', _('Please select the message(s) to be deleted')), 'info');
 			return;
 		}
-		if (this._S.deleting) { return; }
+		var state = self._S, inbox = state.msgs, target = state.msgSource;
+		if (state.deleting || !target || !state.slots || state.error || state.loading) { return; }
 		return uci.load('5gmodem').then(function() {
-			if (self._S.deleting || (source && source !== sms_cache_key())) { return; }
+			if (smsReadOnly || state.deleting || self._S !== state || state.msgs !== inbox ||
+				target !== sms_cache_key() || (source && source !== target) ||
+				(validateInbox && !validateInbox())) { return; }
 			var storeL = sms_storage();
 			var portR = uci.get('5gmodem', 'sms', 'readport') || '';
 
@@ -2203,8 +2258,9 @@ return view.extend({
 				}
 			});
 			if (!idx.length) { return; }
-
-			var showProgress = function(done) { self._listProgress(done, idx.length, !!source); };
+			// Highest slots first for devices that compact their inbox on delete.
+			idx = Array.from(new Set(idx)).sort(function(a, b) { return b - a; });
+			var showProgress = function(done) { self._listProgress(done, idx.length, !!source && !validateInbox); };
 			var hideProgress = function() { self._listProgress(null); self._setDeleting(false); };
 			var parse = function(out) {
 				try { return JSON.parse(out || '{}') || {}; } catch (e) { return {}; }
@@ -2216,6 +2272,7 @@ return view.extend({
 					case 'refused': return f.arg
 						? _('the modem refused to delete the message (error %s)').format(f.arg)
 						: _('the modem refused to delete the message');
+					case 'changed': return _('The SMS list changed or could not be verified. Deletion stopped.');
 					case 'archive': return _('could not remove the message from the router memory');
 					case 'noport': return _('the modem has no AT port');
 				}
@@ -2238,13 +2295,17 @@ return view.extend({
 					if (p.idx.every(function(n) { return ok[n]; })) { gone.push(p.key); } else { kept++; }
 				});
 				if (kept && !reasons.length) { reasons.push(whyText({})); }
-				try { window.localStorage.removeItem(sms_cache_key()); } catch (e) {}
+				try { window.localStorage.removeItem(target); } catch (e) {}
 				hideProgress();
 				self._removeMsgs(gone);
 				if (kept) {
 					ui.addNotification(null, E('p', [ _('Deleted: %d, not deleted: %d').format(gone.length, kept) +
 						' - ' + reasons.join('; ') ]), 'error');
-					self._doRefresh(false, true);
+					// A refused AT lock belongs to another operation. Leave the
+					// next inbox read to the normal poll instead of racing it.
+					if (!(job.fail || []).some(function(f) { return f.why === 'busy'; })) {
+						self._doRefresh(false, true);
+					}
 					return;
 				}
 				return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'status', storeL, portR ]), '').then(function(res) {
@@ -2255,30 +2316,85 @@ return view.extend({
 					}
 				});
 			};
-			var started = Date.now();
-			var pollJob = function() {
-				return new Promise(function(resolve) { window.setTimeout(resolve, 1500); }).then(function() {
-					return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'delete-status' ]), '');
-				}).then(function(out) {
-					var job = parse(out);
-					if (job.state === 'running' || (!job.state && Date.now() - started < 300000)) {
-						if (job.done != null) { showProgress(job.done); }
-						return pollJob();
+			// Only the current batch is handed to the worker. After it exits the
+			// AT lock is free, even if the user closes this tab during the pause.
+			// The CGI command parser drops empty arguments. Keep the port
+			// position even for portless ModemManager and web transports.
+			var batchPort = portR || '-';
+			var confirmed = [], batchSize = 3;
+			function stopped() {
+				return state.stopDelete || (self._root && !self._root.isConnected) || smsReadOnly || smsStoragePending ||
+					self._S !== state || target !== sms_cache_key() || state.msgSource !== target;
+			}
+			function halt() {
+				if (self._S !== state || (self._root && !self._root.isConnected)) { return; }
+				hideProgress();
+				try { window.localStorage.removeItem(target); } catch (e) {}
+				self._doRefresh(false, true);
+			}
+			function delay(ms) {
+				return new Promise(function(resolve) { window.setTimeout(resolve, ms); });
+			}
+			function runBatch() {
+				if (stopped()) { return halt(); }
+				var batch = idx.slice(confirmed.length, confirmed.length + batchSize);
+				var started = Date.now(), busyRetries = 0, pid;
+				function check(out) {
+					if (stopped()) { return halt(); }
+					var data = parse(out);
+					var live = Array.isArray(data.msg) && sms_slots(data.msg);
+					if (data.error === 'busy') {
+						if (++busyRetries <= 3) { return delay(1000).then(runCheck); }
+						return finish({ ok: confirmed, fail: [ { why: 'busy' } ] });
 					}
-					if (job.state === 'done' || job.state === 'dead') { return finish(job); }
-					fail(_('Could not delete messages'));
-				});
-			};
-
+					if (!live || data.error || data.read_only || batch.some(function(n) {
+						return !live[n] || live[n] !== state.slots[n];
+					})) {
+						return fail(_('The SMS list changed or could not be verified. Deletion stopped.'));
+					}
+					var args = [ 'delete-start', batch.join(','), storeL, batchPort ];
+					if (data.snapshot) { args.push(data.snapshot); }
+					return Promise.resolve(fs.exec_direct(BRIDGE, args)).then(function(reply) {
+						var job = parse(reply);
+						if (job.state === 'changed') { return fail(_('The SMS list changed or could not be verified. Deletion stopped.')); }
+						if (job.state === 'busy') { return fail(_('The previous deletion is still running, try again in a minute')); }
+						if (job.state !== 'running' && job.state !== 'done') { return fail(_('Could not delete messages')); }
+						pid = job.pid;
+						return progress(job);
+					});
+				}
+				function progress(job) {
+					if (self._S !== state || (self._root && !self._root.isConnected) || target !== sms_cache_key()) { return halt(); }
+					if (pid && pid !== job.pid) { return fail(_('Could not delete messages')); }
+					if (job.state === 'running' && Date.now() - started < 300000) {
+						showProgress(confirmed.length + Math.min(batch.length, Number(job.done) || 0));
+						return delay(750).then(function() {
+							return fs.exec_direct(BRIDGE, portR ? [ 'delete-status', storeL, portR ] : [ 'delete-status' ]);
+						}).then(function(out) { return progress(parse(out)); });
+					}
+					if (job.state !== 'done') { return fail(_('Could not delete messages')); }
+					var ok = new Set((job.ok || []).map(Number));
+					var success = batch.filter(function(n) { return ok.has(n); });
+					confirmed = confirmed.concat(success);
+					if (success.length !== batch.length || confirmed.length === idx.length) {
+						return finish({ ok: confirmed, fail: job.fail });
+					}
+					if (stopped()) { return halt(); }
+					showProgress(confirmed.length);
+					return delay(500).then(runBatch);
+				}
+				function runCheck() {
+					if (stopped()) { return halt(); }
+					return Promise.resolve(fs.exec_direct(BRIDGE, [ 'recv', storeL, batchPort, 'verify' ])).then(check);
+				}
+				return runCheck();
+			}
+			state.stopDelete = false;
 			self._setDeleting(true);
 			showProgress(0);
-			return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'delete-start', idx.join(','), storeL, portR ]), '')
-				.then(function(out) {
-					var job = parse(out);
-					if (job.state === 'busy') { fail(_('The previous deletion is still running, try again in a minute')); return; }
-					if (job.state !== 'running') { fail(_('Could not delete messages')); return; }
-					return pollJob();
-				});
+			return runBatch().catch(function() {
+				if (self._S === state) { fail(_('Could not delete messages')); }
+			});
 		});
 	},
 

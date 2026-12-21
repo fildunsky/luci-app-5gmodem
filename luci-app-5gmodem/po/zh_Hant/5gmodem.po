@@ -7955,3 +7955,18 @@ msgstr "若沒有可用的無限制連線，將繼續使用受限連線。"
 
 msgid "Limited internet access. An allowlist may be active."
 msgstr "網際網路存取受限，可能已啟用允許清單。"
+
+msgid "Delete all SMS"
+msgstr "刪除所有簡訊"
+
+msgid "Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone."
+msgstr "確定要刪除所選儲存位置中的所有已接收簡訊（共 %d 則）嗎？此操作無法復原。"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stopping…"
+msgstr "正在停止…"
+
+msgid "The SMS list changed or could not be verified. Deletion stopped."
+msgstr "簡訊清單已變更或無法驗證。已停止刪除。"

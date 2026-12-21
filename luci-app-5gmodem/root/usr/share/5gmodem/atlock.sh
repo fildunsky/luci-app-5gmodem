@@ -11,11 +11,19 @@ at_lock() {
 	_al_d=/var/lock
 	[ -d "$_al_d" ] || _al_d=/tmp
 	_al_f="$_al_d/5gmodem-at-$_al_key.lock"
-	eval "exec $AT_LOCK_FD>\"\$_al_f\"" 2>/dev/null || return 0
+	eval "exec $AT_LOCK_FD>\"\$_al_f\"" 2>/dev/null || {
+		[ "${2:-}" = nowait ] && return 1
+		return 0
+	}
 	_al_max="${2:-10}"
 	if flock -n "$AT_LOCK_FD" 2>/dev/null; then
 		_AT_LOCK_HELD="$_al_key"; export _AT_LOCK_HELD
 		return 0
+	fi
+	# Optional work must yield without triggering recovery on a busy port.
+	if [ "$_al_max" = nowait ]; then
+		eval "exec $AT_LOCK_FD>&-" 2>/dev/null
+		return 1
 	fi
 	( flock "$AT_LOCK_FD" ) 2>/dev/null & _al_p=$!
 	# the sleep dies with the watchdog; a bare "sleep; kill" kept it (and the caller's other fds) for the whole wait

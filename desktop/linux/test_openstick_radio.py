@@ -166,6 +166,14 @@ TX:
 
 
 class WebBridgeTests(unittest.TestCase):
+    def test_delete_verification_bypasses_recent_panel_cache(self):
+        panel = FakePanel()
+        app = OpenStick(panel)
+        first = app.sms("recv", [])["msg"][0]
+        panel.inbox[0]["text"] = "replacement"
+        checked = app.sms("recv", ["ME", "", "verify"])["msg"][0]
+        self.assertNotEqual(first["index"], checked["index"])
+
     def test_volatile_panel_ids_do_not_restore_unread(self):
         panel = FakePanel()
         panel.inbox[0].update(storage='sim')

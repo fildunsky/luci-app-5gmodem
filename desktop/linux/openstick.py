@@ -539,7 +539,7 @@ class OpenStick:
             count = len(self.messages())
             return "Storage type: %s, used: %d, web: 1" % (self.storage, count)
         if action == "recv":
-            return {"msg": [dict(m, native_read=int(m["key"] in self.seen)) for m in self.messages()]}
+            return {"msg": [dict(m, native_read=int(m["key"] in self.seen)) for m in self.messages(force=args[-1:] == ["verify"])]}
         if action == "seen":
             self.messages()
             return {"keys": sorted(self.seen)}

@@ -2351,3 +2351,18 @@ msgstr ""
 
 msgid "Limited internet access. An allowlist may be active."
 msgstr ""
+
+msgid "Delete all SMS"
+msgstr ""
+
+msgid "Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone."
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Stopping…"
+msgstr ""
+
+msgid "The SMS list changed or could not be verified. Deletion stopped."
+msgstr ""

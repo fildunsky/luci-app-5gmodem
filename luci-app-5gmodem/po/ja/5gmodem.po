@@ -7955,3 +7955,18 @@ msgstr "制限のない回線が利用できない場合は、制限付きの回
 
 msgid "Limited internet access. An allowlist may be active."
 msgstr "インターネットへのアクセスが制限されています。許可リストが有効な可能性があります。"
+
+msgid "Delete all SMS"
+msgstr "すべてのSMSを削除"
+
+msgid "Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone."
+msgstr "選択した保存先の受信SMS（全%d件）を削除しますか？この操作は取り消せません。"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stopping…"
+msgstr "停止中…"
+
+msgid "The SMS list changed or could not be verified. Deletion stopped."
+msgstr "SMS一覧が変更されたか、確認できませんでした。削除を停止しました。"

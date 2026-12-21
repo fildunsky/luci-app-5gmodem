@@ -246,18 +246,6 @@ function addReceiveIncoming(s, simOnly) {
 		});
 	};
 
-	o = s.option(form.Button, '_fdelete');
-	o.title = _('Delete all messages');
-	o.description = _("This option deletes all SMS messages, including ones not visible on the SMS tab");
-	o.inputtitle = _('Delete all');
-	o.onclick = function() {
-		if (confirm(_('Delete all the messages?'))) {
-			return uci.load('5gmodem').then(function() {
-				let portFD = uci.get('5gmodem', 'sms', 'readport');
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh', [ 'delete', 'all', '', portFD ]), null);
-			});
-		}
-	};
 }
 
 function addNotifications(s) {

@@ -8303,3 +8303,18 @@ msgstr "Если других рабочих каналов нет, подклю
 
 msgid "Limited internet access. An allowlist may be active."
 msgstr "Ограниченный доступ в интернет. Возможно, действуют белые списки."
+
+msgid "Delete all SMS"
+msgstr "Удалить все SMS"
+
+msgid "Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone."
+msgstr "Удалить все входящие SMS из выбранного хранилища (всего %d)? Отменить удаление нельзя."
+
+msgid "Stop"
+msgstr "Остановить"
+
+msgid "Stopping…"
+msgstr "Остановка…"
+
+msgid "The SMS list changed or could not be verified. Deletion stopped."
+msgstr "Список SMS изменился или его не удалось проверить. Удаление остановлено."

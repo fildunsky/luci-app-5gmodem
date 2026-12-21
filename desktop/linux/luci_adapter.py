@@ -637,11 +637,14 @@ class LuCIAdapter:
             indexes = [int(index) for index in args[0].split(",")]
             if readonly or len(indexes) > 500:
                 raise ValueError("SMS deletion is unavailable")
-            job = self.sms_jobs.get(key)
-            if job and not job.done():
-                return {"state": "busy"}
-            shown = self.sms_shown.get(key, [])
-            self.sms_jobs[key] = self.executor.submit(self.delete_sms, modem, indexes, shown)
+            with self.sms_lock:
+                job = self.sms_jobs.get(key)
+                if job and not job.done():
+                    return {"state": "busy"}
+                shown = self.sms_shown.get(key, [])
+                if len(args) >= 4 and args[3] != fingerprint(key, shown):
+                    return {"state": "changed"}
+                self.sms_jobs[key] = self.executor.submit(self.delete_sms, modem, indexes, shown)
             return {"state": "running"}
         if action == "delete-status":
             job = self.sms_jobs.get(key)
@@ -655,7 +658,8 @@ class LuCIAdapter:
             return {"keys": []}
         if action in ("seen-add", "markread") and not (mm or direct):
             return ""
-        shared = mm and "dial" in modem and action != "sent"
+        verify = action == "recv" and args[-1:] == ["verify"]
+        shared = mm and "dial" in modem and action != "sent" and not verify
         with self.sms_lock:
             try:
                 if shared:
@@ -663,7 +667,7 @@ class LuCIAdapter:
                 else:
                     cache_id = (key, owner_key(modem) if mm or direct else None)
                     stamp, rows = self.sms_cache.get(cache_id, (None, []))
-                    if stamp is None or monotonic() - stamp > 4:
+                    if verify or stamp is None or monotonic() - stamp > 4:
                         rows = self.call_device("sms.list", {}, modem)
                         self.sms_cache[cache_id] = monotonic(), rows
                     if mm or direct:
@@ -702,7 +706,8 @@ class LuCIAdapter:
                 return str(count) if action == "newcount" else {"unseen": count}
             if action == "recv":
                 self.sms_shown[key] = [] if usb else [{"id": r["id"], "key": r.get("key")} for r in incoming]
-            return {"read_only": readonly, "msg": [{
+            snapshot = {"snapshot": fingerprint(key, self.sms_shown[key])} if verify else {}
+            return {**snapshot, "read_only": readonly, "msg": [{
                 "index": int(row["id"].rsplit("/", 1)[-1]), "sender": row["number"],
                 "timestamp": row["time"], "content": row["text"], "key": row.get("key"),
                 "reference": row.get("reference", 0), "part": row.get("part", 1), "total": row.get("total", 1),

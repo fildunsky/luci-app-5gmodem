@@ -198,11 +198,14 @@ Conditions 2 and 3 used to be strict, and on real routers that recreated the ver
 - `archive_purge=0` turns the purge off.
 - On the MM path the purge is needed too. MM reads messages from the physical storage (usually the SIM) and never removes them, so the card fills up exactly as without MM. Since the archive was never offered to the user there, slots are freed only with an explicit `archive=1`. Otherwise the verb returns `{"result":"mm"}`.
 - Messages that cannot be removed ("stuck") are logged at most once an hour, with a pointer to `smsbridge.sh archive-why`. That verb changes nothing: it prints the purge settings and the reason for every message still in the modem.
-- Delete-all: some modems hang on `delete all` (L850/XMM), so after it the bridge deletes index by index, each call with its own timeout.
 
 ## Bulk delete (delete-start)
 
-`delete-start` validates the comma list, refuses to start while another job runs (`busy`), starts `delete-run` detached, and writes progress JSON (`pid`, `state`, `total`, `done`, `ok[]`, `fail[{index,why,arg}]`). It sleeps 1 s before exiting, because rpcd loses a fast exit when a background child is left behind. `delete-run` deletes archive-only indices directly and tries the lock up to three times. It stops sending to the modem after three unanswered deletes in a row, then re-reads the list and judges each index by whether it is still present with the same timestamp, because some modems answer nothing yet do delete.
+The inbox, conversation and selection controls share one queue. Delete all requires confirmation and only targets incoming messages from the displayed storage. The former settings action that issued a blanket modem wipe has been removed.
+
+The page snapshots physical parts before merging messages. Before each batch it requests a fresh list with `recv <store> <port> verify` and checks the sender, timestamp, content and multipart fields against the original slots. Missing, ambiguous or changed slots stop the queue. OpenWrt checks the snapshot again after taking the AT or archive lock. A modem that only accepts a slot number cannot make the final check and deletion atomic.
+
+`delete-start` accepts up to three indices per job. The page polls `delete-status` and pauses for 500 ms between jobs. Stop prevents further batches and lets an active batch finish. The worker yields to an occupied AT port and stops sending deletes after a timeout. It releases the port before processing the results. The background job still waits one second in the launcher to avoid an rpcd race with a detached child.
 
 ## Settings page notes (smssettings.js)
 

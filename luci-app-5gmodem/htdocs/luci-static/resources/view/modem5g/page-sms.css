@@ -72,6 +72,7 @@
 .tg-sms-prog { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 12px; border-bottom: 1px solid var(--tg-sms-line); }
 .tg-sms-prog .tg-mbar { flex: 1 1 auto; width: auto; min-height: 0; }
 .tg-sms-prog .tg-mbar-t { height: 6px; }
+.tg-sms .tg-sms-delete-all { align-self: center; flex: none; margin: 10px !important; }
 .tg-sms-items { flex: 1 1 auto; overflow: auto; min-height: 0; }
 .tg-sms .tg-sms-item { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 2px 10px; padding: 11px 14px !important; border-bottom: 1px solid var(--tg-sms-line); border-left: 3px solid transparent; cursor: pointer; align-items: center; }
 .tg-sms-item:hover { background: var(--tg-sms-hover); }

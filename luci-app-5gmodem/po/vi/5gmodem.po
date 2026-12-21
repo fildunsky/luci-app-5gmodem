@@ -7955,3 +7955,18 @@ msgstr "Tiếp tục sử dụng kết nối bị hạn chế nếu không có k
 
 msgid "Limited internet access. An allowlist may be active."
 msgstr "Truy cập Internet bị hạn chế. Có thể danh sách cho phép đang được áp dụng."
+
+msgid "Delete all SMS"
+msgstr "Xóa tất cả SMS"
+
+msgid "Delete all incoming SMS in the selected storage (%d messages)? This cannot be undone."
+msgstr "Xóa tất cả SMS đến trong bộ nhớ đã chọn (%d tin nhắn)? Không thể hoàn tác thao tác này."
+
+msgid "Stop"
+msgstr "Dừng"
+
+msgid "Stopping…"
+msgstr "Đang dừng…"
+
+msgid "The SMS list changed or could not be verified. Deletion stopped."
+msgstr "Danh sách SMS đã thay đổi hoặc không thể xác minh. Đã dừng xóa."
