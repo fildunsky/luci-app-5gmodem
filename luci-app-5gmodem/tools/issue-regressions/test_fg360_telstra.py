@@ -47,6 +47,29 @@ class Status(unittest.TestCase):
         self.assertEqual(s['antenna_mode'], 'external')
         self.assertIn('md_rf=39', s['temps'])
 
+    def test_modem_thermal_zones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / 'status.uc'
+            script.write_text((SHARE / 'fg360-telstra.uc').read_text().replace('/sys/class/thermal/', tmp + '/'))
+            for idx, (name, value) in enumerate([('md_4g', '41633'), ('md_5g', '39217'),
+                                                  ('rf_ntc', '38000'), ('md_3g', 'invalid')]):
+                path = root / f'thermal_zone{idx}'
+                path.mkdir()
+                (path / 'type').write_text(name + '\n')
+                (path / 'temp').write_text(value + '\n')
+            def read():
+                return json.loads(subprocess.check_output(
+                    ['ucode', script, 'ccmni1'], input=json.dumps(self.data), text=True, timeout=5))
+            self.assertEqual(read()['mtemp'], '39.2 &deg;C')
+            self.data.update(nr=None, network=dict(act=7))
+            result = read()
+            self.assertEqual(result['mtemp'], '41.6 &deg;C')
+            self.assertIn('rf_ntc=38', result['temps'])
+            self.assertNotIn('md_3g', result['temps'])
+            (root / 'thermal_zone0/temp').write_text('999999')
+            self.assertEqual(read()['mtemp'], '39.0 &deg;C')
+
     def test_down_wrong_device_and_missing_sim(self):
         self.assertNotIn('ipaddr', self.status('ccmni2'))
         self.data['wan']['up'] = False
@@ -81,7 +104,9 @@ class Controls(unittest.TestCase):
             (self.root / f).write_text('''#!/bin/sh
 case "$1" in
  AT+ERAT?) echo '+ERAT: 0,0,19' ;;
- AT+EPBSEH?) echo "+EPBSEH: $(tr ' ' ',' < "$ROOT/mask")" ;;
+ AT+EPBSEH?) value=$(tr ' ' ',' < "$ROOT/mask")
+    if [ -n "$SHORT" ]; then value=$(echo "$value" | sed 's/00000000,CCCCCCCC/,CCCCCCCC/'); fi
+    echo "+EPBSEH: $value" ;;
  *) echo "$*" >> "$ROOT/attempt"
     if [ -z "$IGNORE" ]; then echo "$*" > "$ROOT/mask"; fi ;;
 esac
@@ -119,6 +144,13 @@ set -- "$ACTION" "$VALUE"
         self.assertEqual((self.root / 'mask').read_text().strip(), self.mask.replace('80000045', '00000004'))
         self.assertIn('call telstra-cell reconnect', (self.root / 'writes').read_text())
         self.assertEqual(self.invoke('setbands', 'default', BASE=self.mask).returncode, 0)
+        self.assertEqual((self.root / 'mask').read_text().strip(), self.mask)
+
+    def test_low_bands_only_short_readback(self):
+        result = json.loads(self.invoke('setall', 'lte=7', SHORT='1').stdout)
+        self.assertEqual(result['applied'], ['lte'])
+        self.assertEqual(self.invoke('getbands', SHORT='1', BASE=self.mask).stdout.strip(), '7')
+        self.assertEqual(self.invoke('setbands', 'default', SHORT='1', BASE=self.mask).returncode, 0)
         self.assertEqual((self.root / 'mask').read_text().strip(), self.mask)
 
     def test_auto_selection_and_failed_readback(self):

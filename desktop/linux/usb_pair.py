@@ -69,7 +69,7 @@ def discover(panel):
         # Discovery carries no authority. Enrollment independently pins the
         # certificate from the code even if the device has changed since.
         pem = certificate(panel)
-        api = Panel(panel.address, panel.interface, certificate=pem)
+        api = Panel(panel.address, panel.interface, certificate=pem, **({"lan": True} if getattr(panel, "driver", "") == "lan" else {}))
         return api.device == panel.number and api.request('session') == {'authenticated': False}
     except (OSError, ValueError, Expired):
         return False
@@ -82,7 +82,8 @@ class Controllers:
         self.lock = RLock()
 
     def path(self, panel):
-        return self.home / (str(IPv4Address(panel.address)) + '.json')
+        folder = self.home / 'lan' if getattr(panel, 'driver', '') == 'lan' else self.home
+        return folder / (str(IPv4Address(panel.address)) + '.json')
 
     def get(self, panel):
         return read(self.path(panel))
@@ -99,7 +100,7 @@ class Controllers:
             if previous and 'unlock' not in previous:
                 raise ValueError('Forget the existing pairing first')
             pem = certificate(panel, pin)
-            api = Panel(panel.address, panel.interface, certificate=pem)
+            api = Panel(panel.address, panel.interface, certificate=pem, **({"lan": True} if getattr(panel, "driver", "") == "lan" else {}))
             if api.device != panel.number:
                 raise ValueError('USB device changed')
             result = api.request('pair', {'code': otp, 'name': 'Linux'})

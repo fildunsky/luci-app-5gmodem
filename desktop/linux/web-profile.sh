@@ -130,6 +130,7 @@ fi
 case "$operation" in
     metrics)
         case "$WEB_API" in
+            mm200) mm200_metrics_json "$USB_PATH" ;;
             yota-zte) yota_metrics_json "$USB_PATH" || zte_metrics_json "$USB_PATH" ;;
             zte|mt60) zte_metrics_json "$USB_PATH" ;;
             *) metrics_json "$USB_PATH" ;;

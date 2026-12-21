@@ -36,7 +36,30 @@ _active_is_fg360_sms() {
 _fg360_sms_call() {
 	local lock=/usr/share/fg360-modem/fg360_modem_lock.sh
 	local adapter="$RES/fg360-sms.lua"
-	fg360_telstra && return 1
+	if fg360_telstra; then
+		if [ -x "$RES/fg360-mipc" ]; then
+			case "$1" in
+				send)
+					local encoded
+					encoded=$(sh "$RES/smspdu.sh" encode "$2" "$3") || return 1
+					case "$encoded" in *'
+'*) echo '{"error":"SMS must fit in one message"}'; return 1 ;; esac
+					printf '%s\n' "${encoded#* }" | LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" send ||
+						{ echo '{"error":"SMS submission not confirmed. Check before retrying."}'; return 1; }
+					return 0 ;;
+				list) shift ;;
+				delete|markread) [ "$#" -gt 1 ] || return 1 ;;
+				*) return 1 ;;
+			esac
+			if [ "$BOX" = unseen ] || [ "$SMS_BG" = 1 ]; then
+				bg_at_off ccci && return 1
+			fi
+			LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" inbox | ucode "$RES/fg360-inbox.uc" "$@"
+			return $?
+		fi
+		echo '{"error":"SMS operation unavailable on this firmware"}'
+		return 1
+	fi
 	[ -x "$lock" ] && [ -r "$adapter" ] && command -v lua >/dev/null 2>&1 || {
 		echo '{"error":"FG360 SMS service is unavailable"}'
 		return 1

@@ -1207,7 +1207,7 @@ function renderWebPassHint(json) {
 
 function renderTemps(json) {
 	networkcard.paintTemperatures(E, _, document.getElementById('tempsn'),
-		document.getElementById('tempn'), json.temps, json.backend === 'fg360');
+		document.getElementById('tempn'), json.temps, json.backend === 'fg360' || json.thermal_family === 'fg360');
 }
 
 function renderAndroidSlots(json) {
@@ -1233,8 +1233,23 @@ function tempsOpen() {
 
 function toggleTemps(ev) {
 	var row = this.parentNode, box = document.getElementById('tempsn');
-	if (!row || !box || box.style.display === 'none') { return; }
 	if (ev && ev.target && ev.target.closest && ev.target.closest('.tg-tpop')) { return; }
+	if (this.querySelector('.tg-tpop-fg360')) {
+		var main = this;
+		if (main._closeSensors) { main._closeSensors(); return; }
+		main.classList.add('tg-sensors-open');
+		main._closeSensors = function(e) {
+			if (e && (e.type === 'keydown' ? e.key !== 'Escape' : main.contains(e.target))) { return; }
+			main.classList.remove('tg-sensors-open');
+			document.removeEventListener('pointerdown', main._closeSensors);
+			document.removeEventListener('keydown', main._closeSensors);
+			delete main._closeSensors;
+		};
+		document.addEventListener('pointerdown', main._closeSensors);
+		document.addEventListener('keydown', main._closeSensors);
+		return;
+	}
+	if (!row || !box || box.style.display === 'none') { return; }
 	var open = !row.classList.contains('tg-topen');
 	row.classList.toggle('tg-topen', open);
 	try { localStorage.setItem('5gm-temps-open', open ? '1' : '0'); } catch (e) {}
@@ -2760,7 +2775,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40224, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40225, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

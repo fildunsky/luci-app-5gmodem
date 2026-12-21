@@ -47,6 +47,10 @@ async function display(profile, row, delayed = false) {
         assert.equal(label.textContent, 'IMEI ••••2345');
         assert.equal(label.title, 'IMEI ' + sample.imei);
     }
+    const fg = {...slot, path: 'ccci', vidpid: ''};
+    const current = {...sample, path: 'ccci', backend: 'fg360', vidpid: undefined};
+    assert.equal((await display(fg,current)).textContent, 'IMEI ••••2345');
+    assert.equal((await display(fg,{...current, backend: 'other'})).textContent, 'IMEI unknown');
     const saved = await display({...slot, imei: '000000000000000'}, sample);
     assert.equal(saved.textContent, 'IMEI ••••0000');
     for (const change of [{active: 0}, {present: 0}, {path: '1-3'}, {vidpid: '0000:0001'}]) {

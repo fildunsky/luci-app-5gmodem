@@ -107,12 +107,12 @@ function profileImei(p, snapshot) {
 		node.title = value ? 'IMEI ' + value : '';
 		node.textContent = value ? 'IMEI ' + maskImei(value) : _('IMEI unknown');
 	}
-	if (p.imei || p.active != 1 || p.present != 1 || !p.path || !p.vidpid) {
+	if (p.imei || p.active != 1 || p.present != 1 || !p.path || (!p.vidpid && p.path !== 'ccci')) {
 		show(p.imei);
 	} else {
 		node.textContent = _('Loading…');
 		snapshot.then(function(s) {
-			show(s && s.path === p.path && s.vidpid === p.vidpid ? s.imei : '');
+			show(s && s.path === p.path && (p.vidpid ? s.vidpid === p.vidpid : s.backend === 'fg360') ? s.imei : '');
 		}, function() { show(''); });
 	}
 	return node;
@@ -267,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40224, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40225, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -294,8 +294,8 @@ return view.extend({
 				var path = String(uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
 				var sec = 'm_' + path.replace(/[^A-Za-z0-9]/g, '_');
 				var vp = uci.get('5gmodem', sec, 'vidpid');
-				if (!vp) { return ''; }
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'uiprofile', vp, path ]), '');
+				if (!vp && path !== 'ccci') { return ''; }
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'uiprofile', vp || '-', path ]), '');
 			})
 		]);
 	},
@@ -876,7 +876,7 @@ return view.extend({
 				_hd.temp.className = [ 'ok', 'warn', 'bad' ][lvl] || '';
 				_hd.temp.title = isNaN(tn) ? '' : _('Temperature');
 				if (!j.error && j.onbus != 0 && Number(j.age || 0) <= 20 && /^[0-9]{14,16}$/.test(j.imei)) {
-					return { path: j.path, vidpid: j.vidpid, imei: j.imei };
+					return { path: j.path, backend: j.backend, vidpid: j.vidpid, imei: j.imei };
 				}
 			});
 	},
@@ -1434,6 +1434,7 @@ return view.extend({
 		var mIfName = uci.get('5gmodem', '@5gmodem[0]', 'network') || 'modem';
 		var mIfExists = !!uci.get('network', mIfName);
 		var nativeTelstra = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'telstra';
+		var telstraProfile = nativeTelstra && /^telstra_profile=1$/m.test(String(res[8] || ''));
 		var nativeMipc = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'mipc';
 
 		var mSec = (function() {
@@ -1650,7 +1651,10 @@ return view.extend({
 			};
 		}
 
-		if (!activeIsHilink) {
+		if (!activeIsHilink && (!nativeTelstra || telstraProfile)) {
+		var telstraCredential = function(section, value) {
+			return /^[ -~]{1,63}$/.test(value || '') || _('Use 1 to 63 printable ASCII characters');
+		};
 		o = s.taboption('apn', ListDropdown, '_pdpauth', _('Authentication'),
 			_('Needed by some virtual operators (MVNO): APN together with a login and password. Leave NONE if the operator did not give you credentials.'));
 		o.value('none', 'NONE');
@@ -1677,9 +1681,11 @@ return view.extend({
 		o = s.taboption('apn', form.Value, '_pdpuser', _('PAP/CHAP username'));
 		o.depends('_pdpauth', 'pap');
 		o.depends('_pdpauth', 'chap');
+		if (telstraProfile) { o.rmempty = false; o.validate = telstraCredential; }
 		o.write = function(section_id, value) {
 			if (!mIfExists) { return; }
-			var v = String(value || '').trim();
+			var v = String(value || '');
+			if (!telstraProfile) { v = v.trim(); }
 			if (v) { uci.set('network', mIfName, 'username', v); }
 			else { uci.unset('network', mIfName, 'username'); }
 		};
@@ -1690,6 +1696,7 @@ return view.extend({
 		o.password = true;
 		o.depends('_pdpauth', 'pap');
 		o.depends('_pdpauth', 'chap');
+		if (telstraProfile) { o.rmempty = false; o.validate = telstraCredential; }
 		o.write = function(section_id, value) {
 			if (!mIfExists) { return; }
 			var v = String(value || '');
@@ -2061,14 +2068,20 @@ return view.extend({
 		};
 		}
 
-		if (!activeIsHilink && !nativeTelstra) {
+		if (!activeIsHilink && (!nativeTelstra || telstraProfile)) {
 		o = s.taboption('apn', ListDropdown, '_pdptype', _('IP type'),
-			_('IP type for the modem interface. IPv4 is the default: on most networks/modems a dual-stack (IPv4/IPv6) context registers but never gets an address, while IPv4 gets one immediately. Switch to "IPv4 and IPv6" only if you need IPv6 and the modem supports it.'));
-		o.value('ipv4', _('IPv4 only (recommended)'));
+			telstraProfile ? '' : _('IP type for the modem interface. IPv4 is the default: on most networks/modems a dual-stack (IPv4/IPv6) context registers but never gets an address, while IPv4 gets one immediately. Switch to "IPv4 and IPv6" only if you need IPv6 and the modem supports it.'));
+		o.value('ipv4', telstraProfile ? _('IPv4') : _('IPv4 only (recommended)'));
 		o.value('ipv4v6', _('IPv4 and IPv6'));
-		if (nativeMipc) { o.value('ipv6', _('IPv6')); }
+		if (nativeMipc || telstraProfile) { o.value('ipv6', _('IPv6')); }
 		o.write = function(section_id, value) {
 			if (!mIfExists) { return; }
+			if (telstraProfile) {
+				if (/^(ipv4|ipv6|ipv4v6)$/.test(value) && value !== (uci.get('network', mIfName, 'pdptype') || 'ipv4v6')) {
+					uci.set('network', mIfName, 'pdptype', value);
+				}
+				return;
+			}
 			if (nativeMipc) {
 				var mipcType = { ipv4: '1', ipv6: '2', ipv4v6: '3' }[value];
 				if (mipcType) {
@@ -2094,6 +2107,10 @@ return view.extend({
 		};
 		o.remove = function() {};
 		o.load = function(section_id) {
+			if (telstraProfile) {
+				var family = uci.get('network', mIfName, 'pdptype');
+				return family === 'ipv4' || family === 'ipv6' ? family : 'ipv4v6';
+			}
 			if (nativeMipc) { return { '1': 'ipv4', '2': 'ipv6', '3': 'ipv4v6' }[uci.get('network', mIfName, 'iptype')] || 'ipv4v6'; }
 			var v = uci.get('network', mIfName, 'pdptype')
 				|| uci.get('network', mIfName, 'iptype')

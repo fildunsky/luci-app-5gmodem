@@ -221,6 +221,13 @@ fg360_native() {
 
 fg360_at() {
 	if fg360_telstra; then
+		case "$1" in
+			AT+CGSN|AT+CIMI|AT+ICCID|AT+CCID|AT+CNUM|AT+CPMS\?|AT+CMGF\?|AT+CUSD\?|AT+CIREG\?|AT+EMMCHLCK\?|AT+E5GOPT\?|AT+EDMFAPP=6,3|AT+EDMFAPP=6,4|AT+EDMFAPP=6,9|AT+EDMFAPP=6,10|AT+C5GQOSRDP=1|AT+C5GQOSRDP=2)
+				if [ -x /usr/share/5gmodem/fg360-mipc ]; then
+					LD_LIBRARY_PATH=/opt/telstra/lib /usr/share/5gmodem/fg360-mipc "$1"
+					return $?
+				fi ;;
+		esac
 		TELSTRA_WAIT="${3:-8}" /usr/sbin/telstra-at "$1"
 		return $?
 	fi

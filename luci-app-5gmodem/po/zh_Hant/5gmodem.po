@@ -7985,3 +7985,9 @@ msgstr "從此瀏覽器匯入"
 
 msgid "Favorites are shared on this device. Do not save passwords or PINs."
 msgstr "此裝置上的使用者共用我的最愛。請勿儲存密碼或 PIN 碼。"
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr "允許區域網路中已配對的裝置控制此數據機"
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr "請使用 1 至 63 個可列印的 ASCII 字元"

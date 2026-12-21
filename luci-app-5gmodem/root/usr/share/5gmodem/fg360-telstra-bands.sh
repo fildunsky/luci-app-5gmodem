@@ -18,7 +18,9 @@ valid_mask() {
 read_mask() {
 	local value
 	value=$(TELSTRA_WAIT=6 /usr/sbin/telstra-at 'AT+EPBSEH?' | tr -d '\r" ' |
-		sed -n 's/^+EPBSEH://p' | tr 'a-f,' 'A-F ')
+		sed -n 's/^+EPBSEH://p' | tr 'a-f,' 'A-F ' |
+		# FG360 omits the high LTE word when no band above B32 is enabled.
+		sed -E 's/^([0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8}) ([0-9A-F]{24})$/\100000000 \2/')
 	valid_mask "$value" && printf '%s\n' "$value"
 }
 

@@ -8333,3 +8333,9 @@ msgstr "Перенести из браузера"
 
 msgid "Favorites are shared on this device. Do not save passwords or PINs."
 msgstr "Избранное доступно всем пользователям 5gmodem на этом устройстве. Не сохраняйте пароли и PIN-коды."
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr "Разрешить привязанным устройствам в локальной сети управлять этим модемом"
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr "Используйте от 1 до 63 печатных символов ASCII"

@@ -13,3 +13,4 @@ AGENTS.local.md
 *.local.md
 __pycache__/
 /luci-app-5gmodem/src/qmi-connectors/
+/luci-app-5gmodem/src/fg360-mipc

@@ -7985,3 +7985,9 @@ msgstr "Nhập từ trình duyệt này"
 
 msgid "Favorites are shared on this device. Do not save passwords or PINs."
 msgstr "Mục yêu thích được chia sẻ trên thiết bị này. Không lưu mật khẩu hoặc mã PIN."
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr "Cho phép các thiết bị đã ghép nối trong mạng cục bộ điều khiển modem này"
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr "Dùng từ 1 đến 63 ký tự ASCII in được"

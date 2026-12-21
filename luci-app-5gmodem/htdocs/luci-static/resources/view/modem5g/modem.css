@@ -1064,16 +1064,6 @@ body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
   margin-right: -.75em;
   pointer-events: none;
 }
-.tginfo-envrow > .tginfo-temps-fg360 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8em, 1fr));
-  flex-basis: 100%;
-  width: min(36em, 100%);
-  row-gap: .5em;
-}
-.tginfo-envrow:not(.tg-topen) > .tginfo-temps-fg360 { display: none; }
-.tginfo-temps-fg360 .tg-tpop-row { font-size: .85rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.tginfo-temps-fg360 .tg-tpop-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .tginfo-temp.tg-texp {
   position: relative;
   cursor: pointer;
@@ -1097,7 +1087,17 @@ body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
   cursor: default;
 }
 .tg-tpop * { color: inherit !important; }
-.tginfo-temp.tg-texp:hover .tg-tpop { display: block; }
+@media (hover: hover) { .tginfo-temp.tg-texp:hover .tg-tpop-fg360 { display: block; } }
+.tginfo-temp.tg-texp:hover .tg-tpop:not(.tg-tpop-fg360),
+.tginfo-temp.tg-sensors-open .tg-tpop-fg360 { display: block; }
+.tg-tpop-fg360 {
+  max-height: 45vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  width: max-content;
+  max-width: min(80vw, 23rem);
+}
+.tg-tpop-fg360 .tg-tpop-name { white-space: normal; overflow-wrap: anywhere; }
 .tg-tpop-row {
   display: flex;
   align-items: center;

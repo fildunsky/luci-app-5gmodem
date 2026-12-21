@@ -11,6 +11,7 @@ from ipaddress import IPv4Address
 import json
 from mimetypes import guess_type
 import os
+import sys
 from pathlib import Path
 from secrets import token_urlsafe
 import socket
@@ -481,6 +482,31 @@ class WebHandler(Handler):
                 session = host.session(data["token"])
                 action = data.get("action", "status")
                 return self.json(host.usb.manage(action, data.get("id")))
+            if path == "/lan-panel" and host.desktop and sys.platform == 'linux':
+                if self.client_address[0] != '127.0.0.1' and host.access.state() == 'open':
+                    return self.reply(403)
+                data = json.loads(body)
+                session = host.session(data["token"])
+                from web_modems import lan_panel
+                home = host.controllers.home / 'lan'
+                if 'address' not in data:
+                    return self.json(sorted(p.stem for p in home.glob('*.json')))
+                address = str(IPv4Address(data['address']))
+                if data.get('forget') is True:
+                    with host.controllers.lock:
+                        (home / (address + '.json')).unlink(missing_ok=True)
+                    if isinstance(session.adapter.inner, RouterSession) and session.adapter.inner.panel.address == address:
+                        session.adapter.inner.logout()
+                        session.adapter.inner = host.desktop.adapter
+                else:
+                    with host.lock:
+                        if not host.allow_attempt():
+                            return self.reply(429)
+                    panel = lan_panel(address)
+                    host.controllers.enroll(panel, data['code'])
+                    session.usb_resume = True
+                    session.usb_retry = 0
+                return self.json({'ok': True})
             if path == "/usb-panel" and host.desktop:
                 data = json.loads(body)
                 session = host.session(data["token"])
@@ -505,6 +531,7 @@ class WebHandler(Handler):
                     saved = bindings.saved(panel)
                     if "path" not in data:
                         return self.json(dict(path=active, name=item["name"], router=True,
+                                              lan=panel.address if panel.driver == 'lan' else None,
                                               saved=bool(saved), peer=saved.get('id'),
                                               open=host.access.state() == 'open',
                                               legacy=bool(router_certificate(panel)),

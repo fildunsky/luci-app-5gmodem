@@ -76,6 +76,7 @@ usb/05c690d6	proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d6	owner=direct	band_access=read
 usb/05c69215	-	metrics=usb/05c69215 bands=05c69215
 usb/05c69625	-	metrics=usb/05c69625 bands=05c69625
+usb/05c6f00e	-	web=net,mm200,MM200-1
 usb/05c6f601	-	metrics=usb/05c6f601
 usb/084668e1	-	web=net,netgear
 usb/0e8d2004	-	web_radio=mtk web=mixed,mt60,t60_extchg_k62

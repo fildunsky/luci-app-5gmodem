@@ -493,6 +493,7 @@ var TEMP_SENSOR_ICONS = {
 };
 
 var FG360_TEMP_SENSORS = [
+	[ 'md_3g', '3G', TEMP_SENSOR_ICONS.modem ],
 	[ 'md_4g', 'LTE', TEMP_SENSOR_ICONS.modem ],
 	[ 'md_5g', '5G', TEMP_SENSOR_ICONS.modem ],
 	[ 'md_rf', 'RF', TEMP_SENSOR_ICONS.rf ],
@@ -527,7 +528,7 @@ function tempSensors(_) {
 
 function paintTemperatures(E, _, box, main, raw, fg360) {
 	if (!box) { return; }
-	box.classList[fg360 ? 'add' : 'remove']('tginfo-temps-fg360');
+	if (main && !fg360 && main._closeSensors) { main._closeSensors(); }
 	raw = String(raw || '').trim();
 	var v = {};
 	raw.split(/\s+/).forEach(function(p) { var kv = p.split('='); if (kv.length === 2) { v[kv[0]] = kv[1]; } });
@@ -541,17 +542,18 @@ function paintTemperatures(E, _, box, main, raw, fg360) {
 	}
 	if (!sensors.length) {
 		box.style.display = 'none';
-		if (main) { main.classList.remove('tg-texp'); main.title = _('Modem temperature'); var op = main.querySelector('.tg-tpop'); if (op) { op.remove(); } }
+		if (main && main._closeSensors) { main._closeSensors(); }
+		if (main) { main.classList.remove('tg-texp'); main.classList.remove('tg-sensors-open'); main.title = _('Modem temperature'); var op = main.querySelector('.tg-tpop'); if (op) { op.remove(); } }
 		box.removeAttribute('data-k');
 		return;
 	}
-	box.style.display = '';
+	box.style.display = fg360 ? 'none' : '';
 	if (main) { main.classList.add('tg-texp'); main.removeAttribute('title'); }
 	var key = fg360 ? 'fg360:' + sensors.map(function(s) { return s[0] + '=' + v[s[0]]; }).join(' ') : raw;
 	if (box.getAttribute('data-k') === key) { return; }
 	box.setAttribute('data-k', key);
 	box.innerHTML = '';
-	var pop = E('div', { 'class': 'tg-tpop' });
+	var pop = E('div', { 'class': fg360 ? 'tg-tpop tg-tpop-fg360' : 'tg-tpop' });
 	sensors.forEach(function(s) {
 		var t = parseFloat(v[s[0]]);
 		var ico = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + s[2] + '</svg>';
@@ -565,7 +567,7 @@ function paintTemperatures(E, _, box, main, raw, fg360) {
 		row.innerHTML = ico;
 		row.appendChild(E('span', { 'class': 'tg-tpop-name' }, s[1]));
 		row.appendChild(E('span', { 'class': 'tg-tval' }, (isNaN(t) ? v[s[0]] : t.toFixed(1)) + ' °C'));
-		(fg360 ? box : pop).appendChild(row);
+		pop.appendChild(row);
 	});
 	if (main) {
 		var old = main.querySelector('.tg-tpop');

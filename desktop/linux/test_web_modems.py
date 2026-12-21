@@ -817,7 +817,7 @@ done
             rule = web_modems.web_profile(vidpid)
             self.assertEqual(rule.exact, ':' in key)
             self.assertIn(rule.mode, ['mixed', 'hybrid', 'net', 'probe', 'rndis'])
-            self.assertIn(rule.api, ['hilink', 'zte', 'asr', 'mt60', 'at', 'yota', 'yota-zte', 'netgear'])
+            self.assertIn(rule.api, ['hilink', 'zte', 'asr', 'mt60', 'at', 'yota', 'yota-zte', 'netgear', 'mm200'])
             queries.append(vidpid + ' ' + rule.product)
             expected.append(f"{rule.mode} {rule.api} {'1' if ':' in key else ''}")
             if rule.product:
@@ -826,3 +826,32 @@ done
         result = run(['/bin/sh', '-c', script], env={'RES':str(base)}, check=True,
                      input='\n'.join(queries) + '\n', capture_output=True, text=True, timeout=5)
         self.assertEqual(result.stdout.splitlines(), expected)
+
+
+class MM200Test(unittest.TestCase):
+    def test_only_exact_product_and_shared_web_parser(self):
+        import json
+        import tempfile
+        import subprocess
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'product').write_text('other')
+            self.assertIsNone(web_modems.panel_profile(root, '05c6:f00e'))
+            (root/'product').write_text('MM200-1')
+            self.assertEqual(web_modems.panel_profile(root,'05c6:f00e').api,'mm200')
+            (root/'shared.sh').write_text(web_modems.shared_driver())
+            (root/'curl').write_text("""#!/bin/sh
+ case "$*" in
+   *mark_title.w.xml*) echo '<title><netstatus>9</netstatus><cspn>Test</cspn></title>' ;;
+   *mark_conn.w.xml*) echo '<status><netstatus>9</netstatus><op_mode>LTE,LTE</op_mode></status>' ;;
+   *) exit 1 ;;
+ esac
+""")
+            (root/'curl').chmod(0o700)
+            result = subprocess.run(['/bin/sh',str(web_modems.DRIVER),'metrics'],cwd=tmp,
+                env={'WEB_API':'mm200','USB_ID':'05c6:f00e','USB_PATH':'1-1','PEER':'192.0.2.1',
+                     'USB_INTERFACE':'eth1','PATH':tmp+':/usr/bin:/bin'},capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            row=json.loads(result.stdout)
+            self.assertEqual((row['modem'],row['mode'],row['operator_name']),('MM200-1','LTE','Test'))

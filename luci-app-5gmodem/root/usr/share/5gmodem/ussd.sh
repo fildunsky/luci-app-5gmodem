@@ -140,6 +140,22 @@ _mm_switch_3g() {
 	mmcli -m "$MMID" --set-allowed-modes=3g >/dev/null 2>&1
 }
 
+_fg_ussd() {
+	local raw
+	if [ "$1" = cancel ]; then
+		LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" cancel | grep -q '^OK' || return 1
+		echo '{"reply":"","actionRequired":false}'
+		return
+	fi
+	case "$2" in ''|*[!0-9*#]*) return 1 ;; esac
+	raw=$(printf '%s\n' "$2" | LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" ussd) || return 1
+	printf '%s' "$raw" | ucode -e '
+		import * as fs from "fs";
+		let m = match(fs.stdin.read("all"), /\+CUSD: *([01]), *"[^"]+"(, *[0-9]+)?/);
+		if (!m) exit(1);
+		print({reply:m[0], actionRequired:m[1]=="1"});'
+}
+
 _native_ussd() {
 	local tag="$1" err_def="$2"
 	shift 2
@@ -166,6 +182,9 @@ _native_ussd() {
 case "$1" in
 send|reply|cancel)
 	_ussd_path=$(active_path)
+	if [ "$_ussd_path" = ccci ] && fg360_telstra && [ -x "$RES/fg360-mipc" ]; then
+		_native_ussd fg360 "No USSD reply from FG360. Check incoming SMS." _fg_ussd "$1" "$2"
+	fi
 	if [ -n "$_ussd_path" ] && openstick_netdev "/sys/bus/usb/devices/$_ussd_path" >/dev/null; then
 		case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
 		_native_ussd openstick "Modem rejected or did not answer the USSD request" \

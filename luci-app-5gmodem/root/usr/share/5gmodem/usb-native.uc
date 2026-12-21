@@ -107,8 +107,39 @@ function trial(s, data) {
 	return { value: read(cmd + 'celltrial for=' + s.path + ' ' + join(' ', args)) };
 }
 
-export function run(action, data, owner, allow_at, paired) {
+// Only the explicitly paired LAN dashboard receives private display fields.
+// Keep the public telemetry and the common radio schema free of identifiers.
+function lanDisplay(result, row) {
+	let fields = {};
+	let board = replace(fs.readfile('/proc/device-tree/model') || '', /\x00/g, '');
+	if (!board) {
+		let f = fs.popen('ubus call system board', 'r');
+		if (f) {
+			let info = json(f.read('all'));
+			if (f.close() == 0 && info) board = info.model;
+		}
+	}
+	if (type(board) == 'string' && length(board) <= 128) fields.board = trim(board);
+	if (!row.waiting_sim && row.sim_state != 'absent') {
+		for (let k in ['imei', 'imsi', 'iccid'])
+			if (type(row[k]) == 'string' && match(row[k], /^[0-9]{14,22}$/)) fields[k] = row[k];
+	}
+	if (result.modem.connected)
+		for (let k in ['rx','tx'])
+			if (type(row[k]) == 'string' && match(row[k], /^[0-9]+([.,][0-9]+)? *[KMGTPE]?i?B$/))
+				fields[k] = row[k];
+	if (row.backend == 'fg360') fields.thermal_family = 'fg360';
+	result.lan_display = fields;
+}
+
+export function run(action, data, owner, allow_at, paired, lan) {
 	let s = current();
+	if (action == 'native-gps') {
+		check(paired && s && (s.mm ? mm.run('owner', null, null) : s.owner) === owner);
+		check(length(keys(data)) == 1 && type(data.action) == 'string' &&
+			index(['caps', 'status', 'on', 'off'], data.action) >= 0);
+		return json(read(base + 'gps.sh ' + data.action + ' for=' + s.path));
+	}
 	if (action == 'native-bands' && data.action === 'celltrial') {
 		check(paired && s && (s.mm ? mm.run('owner', null, null) : s.owner) === owner);
 		return trial(s, data);
@@ -117,6 +148,7 @@ export function run(action, data, owner, allow_at, paired) {
 		die('Cell trial in progress');
 	if (!s || s.mm) {
 		let result = mm.run(action, data, owner, allow_at === true);
+		if (action == 'status' && s && lan && paired) lanDisplay(result, s.row);
 		// Embedded modems can report "0" as the model. LuCI already resolves
 		// the board name, even before the first full radio sample is ready.
 		if (action == 'status' && s && type(s.model) == 'string' &&
@@ -128,16 +160,19 @@ export function run(action, data, owner, allow_at, paired) {
 	}
 	if (action == 'owner') return s.owner;
 	check(s.owner === owner);
-	let at = allow_at !== false && !!cmux(s);
+	let telstra = s.path == 'ccci' && s.row.iface_proto == 'telstra' &&
+		fs.access('/usr/libexec/telstra/telstra-at');
+	let at = allow_at !== false && !!(telstra || cmux(s));
 	if (action == 'status') {
 		let result = status(s.row);
+		if (lan && paired) lanDisplay(result, s.row);
 		result.modem.at_supported = at;
 		if (paired && !s.row.waiting_sim && fs.access(base + 'cell-trial.sh')) result.modem.cell_trials = true;
 		return result;
 	}
 	if (action == 'at') {
 		check(at);
-		let reply = read('AT_REQUIRE_LOCK=1 ' + base + 'atcmd.sh ' + s.row.cport +
+		let reply = read('AT_REQUIRE_LOCK=1 ' + base + 'atcmd.sh ' + (telstra ? 'ccci' : s.row.cport) +
 			' ' + mm.atArgument(data) + ' 10');
 		check(length(reply) > 0);
 		return { reply };

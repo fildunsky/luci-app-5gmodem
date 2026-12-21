@@ -341,6 +341,9 @@ ussdsupport)
 	_s=$(secname "$_p")
 	_us_at=$(uci -q get "$CFG.$_s.at_port")
 	_us_native=""
+	if [ "$_p" = ccci ] && fg360_telstra && [ -x "$RES/fg360-mipc" ]; then
+		_us_native=',"native":"fg360"'
+	fi
 	_us_has_at=0
 	[ -n "$_us_at" ] && [ -c "$_us_at" ] && _us_has_at=1
 	if [ "$(uci -q get "$CFG.$_s.kind")" = "hilink" ] \
@@ -1240,6 +1243,15 @@ mmindex)
 	;;
 
 uiprofile)
+	if [ "${3:-}" = ccci ] && fg360_telstra; then
+		# Older firmware always requests dual stack and ignores APN credentials.
+		if [ -r /usr/libexec/telstra/session.sh ] &&
+		   grep -q 'proto_config_add_string pdptype' /lib/netifd/proto/telstra.sh &&
+		   grep -q 'proto_config_add_string auth' /lib/netifd/proto/telstra.sh; then
+			echo telstra_profile=1
+		fi
+		exit 0
+	fi
 	case "$2" in ????:????) ;; *) exit 1 ;; esac
 	_ui_model=""
 	if [ -n "${3:-}" ]; then

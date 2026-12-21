@@ -527,13 +527,15 @@ _web_identity() {
 
 # An API learned by probing can override the USB default on OEM firmware.
 _web_api() {
-	local path section
+	local path section product
 	path=$(_hl_path "$1")
 	section="$CFG.m_$(echo "$path" | sed 's/[^A-Za-z0-9]/_/g')"
 	if [ "$(uci -q get "$section.hl_api")" = zte ]; then
 		echo zte
 	else
-		usb_web_profile "$(uci -q get "$section.vidpid")" "$(uci -q get "$section.product")"
+		product=$(uci -q get "$section.product")
+		[ -n "$product" ] || product=$(cat "/sys/bus/usb/devices/$path/product" 2>/dev/null)
+		usb_web_profile "$(uci -q get "$section.vidpid")" "$product"
 		echo "${USB_WEB_API:-hilink}"
 	fi
 }
@@ -1451,6 +1453,49 @@ ZX_EOF
 }
 
 # $2: modem path, as in the ZTE helpers.
+# MM200-1 exposes two small, read-only XML documents. Only consume fields
+# with known units. dsc and onex have no confirmed signal scale.
+_mm200_bytes() {
+	awk 'NF==2 && $1 ~ /^[0-9]+([.][0-9]+)?$/ {
+		n=index("BKMG",substr($2,1,1))
+		if ($2=="Bytes") n=1
+		else if ($2 !~ /^[KMG]Bytes$/) exit
+		bytes=$1; while (--n>0) bytes*=1024; printf "%.0f", bytes
+	}'
+}
+
+mm200_metrics_json() {
+	local path title status op mode reg connected rx tx duration seconds roam
+	path=$(_hl_path "$1")
+	_hl_ctx "$path" || return 1
+	title=$(curl -fsS --noproxy '*' --max-time 4 --interface "$_HC_S" "http://$_HC_A/mark_title.w.xml") || return 1
+	status=$(curl -fsS --noproxy '*' --max-time 4 --interface "$_HC_S" "http://$_HC_A/mark_conn.w.xml") || return 1
+	case "$title" in *'<title>'*'</title>'*) ;; *) return 1 ;; esac
+	case "$status" in *'<status>'*'</status>'*) ;; *) return 1 ;; esac
+	reg=0; connected=false; op=; rx=; tx=; seconds=
+	mode=$(printf '%s\n' "$status" | xval op_mode)
+	case "${mode%%,*}" in LTE|WCDMA|UMTS|HSPA|GSM|EDGE) mode=${mode%%,*} ;; *) mode=- ;; esac
+	if [ "$(printf '%s\n' "$status" | xval netstatus)" = 9 ] &&
+	   [ "$(printf '%s\n' "$title" | xval netstatus)" = 9 ]; then
+		connected=true; reg=1
+		op=$(printf '%s\n' "$title" | xval cspn)
+		roam=$(printf '%s\n' "$title" | xval roam)
+		[ "$roam" != 1 ] || reg=5
+		rx=$(printf '%s\n' "$status" | xval rx | _mm200_bytes)
+		tx=$(printf '%s\n' "$status" | xval tx | _mm200_bytes)
+		duration=$(printf '%s\n' "$status" | xval active_time)
+		seconds=$(printf '%s\n' "$duration" | awk -F: '/^[0-9]+:[0-5][0-9]:[0-5][0-9]$/ {printf "%.0f", $1*3600+$2*60+$3}')
+	fi
+	printf '{"backend":"hilink","modem":"MM200-1","cport":"%s",' "$_HC_A"
+	_web_identity "$path"
+	printf '"operator_name":"%s","mode":"%s","signal":"-",' "$(jsafe "$op")" "$mode"
+	if [ -n "$rx" ] && [ -n "$tx" ]; then
+		printf '"rx":"%s","tx":"%s","rx_bytes":"%s","tx_bytes":"%s",' "$(_human "$rx")" "$(_human "$tx")" "$rx" "$tx"
+	fi
+	[ -z "$seconds" ] || printf '"conn_time":"%s","conn_time_sec":"%s",' "$duration" "$seconds"
+	printf '"registration":"%s","data_connected":%s}\n' "$reg" "$connected"
+}
+
 _yota_get() {
 	_yg_src=$(_hl_src "$1" "$2")
 	curl -s --max-time 6 ${_yg_src:+--interface "$_yg_src"} -A "$UA" "http://$1/status" 2>/dev/null | tr -d '\r'
@@ -1723,6 +1768,7 @@ netgear_metrics_json() {
 metrics_json() {
 	_HLP=$(_hl_path "$1")
 	case "$(_web_api "$_HLP")" in
+		mm200) mm200_metrics_json "$_HLP"; return $? ;;
 		yota-zte) yota_metrics_json "$_HLP" || zte_metrics_json "$_HLP"; return $? ;;
 		mt60) zte_metrics_json "$_HLP"; return $? ;;
 		zte)
@@ -3349,7 +3395,11 @@ case "$1" in
 		_a=$(_addr_for "$2") || { echo '{"hilink":0}'; exit 0; }
 		_pv=$(_vidpid_for "$2")
 		[ -n "$_pv" ] || _pv="$(cat "/sys/bus/usb/devices/$2/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$2/idProduct" 2>/dev/null)"
-		usb_web_profile "$_pv"
+		usb_web_profile "$_pv" "$(cat "/sys/bus/usb/devices/$2/product" 2>/dev/null)"
+		if [ "$USB_WEB_API" = mm200 ]; then
+			printf '{"hilink":1,"addr":"%s","classify":"mm200"}\n' "$_a"
+			exit 0
+		fi
 		if [ "$USB_WEB_API" = asr ]; then
 			printf '{"hilink":1,"addr":"%s","classify":"asr"}\n' "$_a"
 			exit 0

@@ -750,6 +750,12 @@ _openstick_restore() {
 }
 
 _caps() {
+	# An NMEA reader alone cannot power up this chipset. Only offer the
+	# receiver on firmware providing both the driver and its service.
+	if [ "$_TGT" = ccci ] && [ -c /dev/gpsdl0 ] && [ -x /etc/init.d/fg360-gnss ]; then
+		printf '%s\n' sup=1 fam=fg360 loc=fg360 modes= reboot=0
+		return
+	fi
 	_gps_profile
 	if [ -n "$_attachment" ]; then
 		for _cf in "$CAPS" "$CAPS.neg"; do
@@ -995,6 +1001,19 @@ _status() {
 	_fam=$(_kv "$_c" fam); _st=""; _src=""; _port=""; _d=""
 	if _d=$(_ugps); then
 		_src=ugps
+	elif [ "$(_kv "$_c" loc)" = fg360 ]; then
+		_src=nmea; _st=off
+		if /etc/init.d/fg360-gnss running >/dev/null 2>&1; then
+			_st=on
+			_file=/var/run/fg360-gnss/nmea
+			_mtime=$(stat -c %Y "$_file" 2>/dev/null)
+			if [ -n "$_mtime" ]; then
+				_age=$(( $(date +%s) - _mtime ))
+				if [ "$_age" -ge 0 ] && [ "$_age" -le 8 ]; then
+					_d=$(gnss_parse_nmea < "$_file")
+				fi
+			fi
+		fi
 	elif [ "$(_kv "$_c" loc)" = usbgps ]; then
 		# a plain NMEA receiver: no on/off, no start modes
 		_src=usbgps; _port=$(_kv "$_c" port)
@@ -1173,6 +1192,35 @@ _power() {
 	_c=$(_caps); _use_gnss_atp "$_c"; _fam=$(_kv "$_c" fam)
 	[ "$(_kv "$_c" sup)" = 1 ] || { _reply 0 "not supported"; return; }
 	rm -f "$LAST"
+	if [ "$(_kv "$_c" loc)" = fg360 ]; then
+		_file=/var/run/fg360-gnss/nmea
+		if [ "$1" != on ]; then
+			/etc/init.d/fg360-gnss stop >/dev/null 2>&1 || { _reply 0 "GNSS service failed"; return; }
+			rm -f "$_file"
+			_reply 1 "$1"
+			return
+		fi
+		# A running HAL does not imply the receiver powered up. Even without
+		# a satellite fix it should publish new NMEA frames within seconds.
+		_before=$(stat -c %Y "$_file" 2>/dev/null)
+		_started=0
+		if ! /etc/init.d/fg360-gnss running >/dev/null 2>&1; then
+			/etc/init.d/fg360-gnss start >/dev/null 2>&1 || { _reply 0 "GNSS service failed"; return; }
+			_started=1
+		fi
+		for _try in 1 2 3 4 5 6 7 8 9 10; do
+			sleep 1
+			[ -s "$_file" ] || continue
+			_stamp=$(stat -c %Y "$_file" 2>/dev/null)
+			if [ -n "$_stamp" ] && [ "$_stamp" != "$_before" ]; then
+				_reply 1 on
+				return
+			fi
+		done
+		[ "$_started" = 0 ] || /etc/init.d/fg360-gnss stop >/dev/null 2>&1
+		_reply 0 "GNSS receiver did not start (no NMEA data)"
+		return
+	fi
 	if [ "$(_kv "$_c" loc)" = android ]; then
 		[ "$1" = on ] && _v=1 || _v=0
 		uci -q set "5gmodem.$_sec.gps_on=$_v" && uci -q commit 5gmodem

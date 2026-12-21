@@ -29,12 +29,23 @@ if [ "$action" = disable ]; then
 	echo '{"enabled":false}'
 	exit
 fi
-if [ -z "$usb" ] && [ "$action" != revoke ]; then echo '{}'; exit; fi
+# Only offer LAN when no gadget is present. Never migrate an existing USB pairing.
+lan=false
+if [ -z "$usb" ] && [ "$action" != revoke ]; then
+	if [ -s "$dir/peer.json" ]; then
+		case "$(jsonfilter -i "$dir/peer.json" -e '@.usb')" in lan:*) ;; *) echo '{}'; exit ;; esac
+	fi
+	link=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' || :)
+	case "$link" in ''|*[!a-zA-Z0-9_.-]*) echo '{}'; exit ;; esac
+	[ -d "/sys/class/net/$link" ] || { echo '{}'; exit; }
+	usb="lan:$link"
+	lan=true
+fi
 if ! ucode -e 'require("digest");require("fs")' 2>/dev/null; then
 	echo '{"error":"modules"}'; exit
 fi
 if [ "$action" = enable ]; then
-	link=$usb
+	link=${usb#lan:}
 	if [ -L "/sys/class/net/$usb/master" ]; then link=$(basename "$(readlink "/sys/class/net/$usb/master")"); fi
 	addr=$(ip -4 addr show dev "$link" | awk '/inet / {split($2,a,"/");print a[1];exit}')
 	case "$addr" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;; *) exit 1 ;; esac
@@ -56,7 +67,7 @@ if [ "$action" = enable ]; then
 	"$svc" enable
 	"$svc" restart
 fi
-if [ ! -s "$dir/peer.json" ]; then echo '{"enabled":false}'; exit; fi
+if [ ! -s "$dir/peer.json" ]; then printf '{"enabled":false,"lan":%s}\n' "$lan"; exit; fi
 mkdir -p "$run"
 chmod 700 "$run"
 case "$action" in
@@ -66,4 +77,4 @@ esac
 enabled=false
 if "$svc" enabled && "$svc" running >/dev/null 2>&1; then enabled=true; fi
 peers=$(ucode "$RES/usb-control.uc" list)
-printf '{"enabled":%s,"peers":%s}\n' "$enabled" "$peers"
+printf '{"enabled":%s,"lan":%s,"peers":%s}\n' "$enabled" "$lan" "$peers"

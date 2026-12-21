@@ -7985,3 +7985,9 @@ msgstr "このブラウザーからインポート"
 
 msgid "Favorites are shared on this device. Do not save passwords or PINs."
 msgstr "お気に入りはこの端末で共有されます。パスワードや PIN を保存しないでください。"
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr "ローカルネットワーク上のペアリング済みデバイスにこのモデムの操作を許可する"
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr "印字可能な ASCII 文字を 1～63 文字使用してください"

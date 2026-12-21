@@ -27,10 +27,18 @@ function respond(code, object, cookie) {
 function onUSB() {
 	let usb = config.usb;
 	if (getenv('HTTPS') != 'on' || getenv('SERVER_ADDR') != config.address ||
-	    !match(usb, /^(usb|rndis|ncm|ecm)[0-9]+$/) || !match(client, /^[0-9.]+$/)) return false;
+	    !match(usb, /^((usb|rndis|ncm|ecm)[0-9]+|lan:[a-zA-Z0-9_.-]+)$/) || !match(client, /^[0-9.]+$/)) return false;
 	for (let line in split(fs.readfile('/proc/net/arp') || '', '\n')) {
 		let row = split(trim(line), /\s+/);
 		if (row[0] != client || row[2] != '0x2' || !match(row[5], /^[A-Za-z0-9_-]+$/)) continue;
+		if (substr(usb, 0, 4) == 'lan:') {
+			if (row[5] != substr(usb, 4)) return false;
+			let f = fs.popen("ubus call network.interface.lan status", "r");
+			if (!f) return false;
+			let status = json(f.read("all"));
+			return f.close() == 0 && status.up && status.l3_device == row[5] &&
+				length(filter(status["ipv4-address"], a => a.address == config.address)) > 0;
+		}
 		if (row[5] == usb) return true;
 		let dir = '/sys/class/net/' + row[5] + '/';
 		let port = int(trim(fs.readfile(dir + 'brif/' + usb + '/port_no') || ''), 16);
@@ -96,11 +104,13 @@ function main() {
 		fs.unlink(file);
 		respond(200, { ok: true });
 	}
-	let paths = write ? ['/api/native-bands','/api/bands','/api/radio','/api/at'] : ['/api/status','/api/sms','/api/sms/outgoing'];
+	let paths = write ? ['/api/native-gps','/api/native-bands','/api/bands','/api/radio','/api/at'] : ['/api/status','/api/sms','/api/sms/outgoing'];
+	if (route == '/api/native-gps' && substr(config.usb, 0, 4) != 'lan:') respond(404, {});
 	if (index(paths, route) < 0) respond(404, {});
 	// Legacy password-only sessions have no per-controller pairing.
 	let allowAt = s.id == null ? false : config.allow_at;
-	let output = run(substr(route, 5), data, s.owner, allowAt, s.id != null);
+	let output = run(substr(route, 5), data, s.owner, allowAt, s.id != null,
+		s.id != null && substr(config.usb, 0, 4) == 'lan:');
 	if (!fs.writefile(file, record)) respond(503, {});
 	respond(200, output);
 }

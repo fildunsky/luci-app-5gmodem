@@ -2366,3 +2366,9 @@ msgstr ""
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr ""
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr ""
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr ""

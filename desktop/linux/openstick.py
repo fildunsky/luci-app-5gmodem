@@ -61,7 +61,8 @@ def measurements(row):
 
 
 class Panel:
-    def __init__(self, address, interface=None, *, certificate=None):
+    def __init__(self, address, interface=None, *, certificate=None, lan=False):
+        self.lan = lan
         self.address, self.interface = address, interface
         self.tls = None
         if certificate:
@@ -76,6 +77,12 @@ class Panel:
         self.device = self.peer_id()
 
     def peer_id(self):
+        if self.lan:
+            from web_net import lan_interface
+            name, number = lan_interface(self.address)
+            if not self.tls or self.interface != name:
+                raise Expired()
+            return number
         if self.interface and sys.platform == "win32":
             from windows_backend import link
             return link(self.interface)["device"]

@@ -1,0 +1,196 @@
+"""Offline FG360 tests. Only synthetic identifiers and PDUs."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from test_runtime_audit import SHARE
+
+
+def deliver_pdu(text, header=b''):
+    # Synthetic SMS-DELIVER from 00, UCS-2, 2026-01-01 00:00 UTC.
+    envelope = bytes([0, 0x40 if header else 0, 2, 0x81, 0, 0, 8])
+    timestamp = bytes([0x62, 0x10, 0x10, 0, 0, 0, 0])
+    payload = header + text.encode('utf-16-be')
+    return (envelope + timestamp + bytes([len(payload)]) + payload).hex().upper()
+
+
+PDU = deliver_pdu('A')
+RAW = ('+CPMS: "SM", 1, 15, "SM", 1, 15\r\nOK\r\n+CMGF: 0\r\nOK\r\n'
+       '+CMGL: 1, 0,, 16\r\n' + PDU + '\r\nOK\r\n')
+
+
+@unittest.skipUnless(shutil.which('ucode'), 'requires ucode')
+class Bridge(unittest.TestCase):
+    def inbox(self, data, *args):
+        return subprocess.run(['ucode', SHARE / 'fg360-inbox.uc', *args], input=data,
+                              capture_output=True, text=True, timeout=4)
+
+    def test_inbox(self):
+        item = json.loads(self.inbox(RAW).stdout)['msg'][0]
+        self.assertEqual((item['content'], item['native_read']), ('A', 0))
+        changed = RAW.replace('0041', '0042')
+        self.assertNotEqual(item['index'], json.loads(self.inbox(changed).stdout)['msg'][0]['index'])
+        self.assertNotEqual(self.inbox(changed, 'delete', item['index']).returncode, 0)
+        self.assertNotEqual(self.inbox(RAW, 'delete', 'all').returncode, 0)
+        self.assertNotEqual(self.inbox(RAW.replace('1, 15', '2, 15')).returncode, 0)
+        self.assertNotEqual(self.inbox(RAW[:-5]).returncode, 0)
+
+    def test_multipart(self):
+        data = RAW.replace(PDU, deliver_pdu('A', bytes([5, 0, 3, 7, 2, 1]))).replace(',, 16', ',, 22')
+        msg = json.loads(self.inbox(data).stdout)['msg'][0]
+        self.assertEqual([msg[k] for k in ('reference','total','part','content')], [7,2,1,'A'])
+
+    def test_extended_status(self):
+        payload = dict(modem=dict(sim='READY'), network=dict(act=7,registration='home network'),
+                       wan=dict(up=False), lte=dict(band='B3',earfcn=1300,pci=3,rsrp=-89))
+        raw = ('### AT+CGSN\n000000000000000\nOK\n### AT+CIMI\n123456789012345\nOK\n'
+               '### AT+EDMFAPP=6,4\n+EDMFAPP: 6,4,"LTE PCC",3,3,1300,5,0,2,0,4\n'
+               '+EDMFAPP: 6,4,"LTE SCC 1",1,1,7,5,2850,5,0,1,0,3\nOK\n'
+               '### AT+EDMFAPP=6,9\n+EDMFAPP: 6,9,"LTE PCC RX0",-95\nOK\n'
+               '### AT+EDMFAPP=6,10\n+EDMFAPP: 6,10,"LTE SCC 1",5,0,46,14,60,-140\nOK\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            src = (SHARE/'fg360-telstra.uc').read_text()
+            path = Path(tmp)/'read.uc'
+            path.write_text(src.replace("let extra = '';", 'let extra = '+json.dumps(raw)+';'))
+            def read():
+                return json.loads(subprocess.check_output(['ucode',path],text=True,input=json.dumps(payload)))
+            result = read()
+            self.assertEqual(result['imsi'], '123456789012345')
+            self.assertEqual(result['antports'], '1:-95:')
+            self.assertEqual(result['s1rsrp'], '-94')
+            self.assertEqual(result['pmimo'], '2')
+            payload['lte']['pci'] = 7
+            self.assertNotIn('s1band',read())
+            payload['modem']['sim'] = 'ABSENT'
+            self.assertNotIn('imsi',read())
+            self.assertEqual(read()['imei'], '000000000000000')
+
+
+@unittest.skipUnless(shutil.which('cc'), 'requires C compiler')
+class Native(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        src = (SHARE.parents[3]/'src/fg360-mipc.c').read_text()
+        (self.root/'main.c').write_text(src.replace('/tmp/telstra/cli.lock', 'cli.lock')
+            .replace('/opt/telstra/lib/libmipc_msg.so', './fake.so'))
+        (self.root/'fake.c').write_text(r'''
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+static char command[600];
+int mipc_init(const char *s) { return 0; }
+void mipc_deinit(void) {}
+void *mipc_msg_init(uint16_t s, uint8_t c) { return command; }
+int mipc_msg_add_tlv(void *r,uint16_t t,uint16_t n,const void *s) {
+    memcpy(command,s,n); command[n]=0; fprintf(stderr,"%s\n",command); return 0;
+}
+void mipc_msg_set_timeout_once(uint32_t t) {}
+void *mipc_msg_sync_timeout(void *r) {
+    if (!strcmp(command,"AT+CPMS?")) return "+CPMS: \"SM\", 1, 15,\r\nOK\r\n";
+    if (!strcmp(command,"AT+CMGF?")) return "+CMGF: 0\r\nOK\r\n";
+    if (!strncmp(command,"AT+CMGR=",8)) return "+CMGR: 0,,16\r\n@PDU@\r\nOK\r\n";
+    if (!strncmp(command,"AT+CMGS=",8)) return getenv("NO_PROMPT") ? "ERROR" : "\r\n> ";
+    if (!strncmp(command,"001100",6) && !getenv("NO_ACK")) return "+CMGS: 7\r\nOK\r\n";
+    return "OK\r\n";
+}
+void *mipc_msg_get_val_ptr(void *r,uint16_t t,uint16_t *n) { if(!t) return NULL; *n=strlen(r); return r; }
+void mipc_msg_deinit(void *r) {}
+int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x) {
+    if (s==0x20) cb("+CUSD: 0,\"sample\",15",NULL);
+    return 0;
+}
+'''.replace('@PDU@', PDU))
+        for args in (['-fPIC','-shared','fake.c','-o','fake.so'], ['main.c','-o','mipc','-ldl']):
+            subprocess.run(['cc',*args],cwd=self.root,check=True)
+
+    def invoke(self, action, data='', **env):
+        return subprocess.run(['./mipc',action],cwd=self.root,input=data+'\n',timeout=3,
+                              env=env,capture_output=True,text=True)
+
+    def test_only_selected_message(self):
+        for op in ('delete','markread'):
+            for store,pdu in [('ME',PDU),('SM',PDU[:-1]+'2')]:
+                bad = self.invoke(op,store+' 1 '+pdu)
+                self.assertNotEqual(bad.returncode,0)
+                self.assertNotIn('AT+CMGD',bad.stderr)
+                self.assertNotIn('AT+CMGR=1\n',bad.stderr)
+            ok = self.invoke(op,'SM 1 '+PDU)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            self.assertEqual(ok.stdout,'')
+            self.assertIn('AT+CMGR=1,1',ok.stderr)
+            self.assertIn('AT+CMGD=1\n' if op=='delete' else 'AT+CMGR=1\n',ok.stderr)
+
+    def test_no_retry_without_ack(self):
+        result = self.invoke('send','0011000281000008AA020041',NO_ACK='1')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(result.stderr.count('AT+CMGS='),1)
+        self.assertEqual(result.stderr.count('001100'),1)
+        self.assertIn('\033',result.stderr)
+        refused = self.invoke('send','0011000281000008AA020041',NO_PROMPT='1')
+        self.assertNotIn('001100',refused.stderr)
+        self.assertNotEqual(refused.returncode,0)
+        self.assertEqual(self.invoke('send','0011000281000008AA020041').returncode,0)
+
+    def test_async_ussd_and_rejections(self):
+        self.assertIn('+CUSD:', self.invoke('ussd','*000#').stdout)
+        for action,data in [('ussd','1;AT'),('AT+CMGD=1',''),('send','0'),('delete','all')]:
+            result = self.invoke(action,data)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stderr,'')
+
+
+class Services(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('ucode'), 'requires ucode')
+    def test_ussd_ack_is_not_a_reply(self):
+        src = (SHARE/'ussd.sh').read_text()
+        func = src[src.index('_fg_ussd()'):src.index('_native_ussd()')]
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp)/'fg360-mipc'
+            helper.write_text('#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "$FAKE"\n')
+            helper.chmod(0o755)
+            def run(reply):
+                return subprocess.run(['sh','-c',func+'\n_fg_ussd send "*000#"'],
+                                      env=dict(os.environ,RES=tmp,FAKE=reply),
+                                      capture_output=True,text=True,timeout=3)
+            self.assertNotEqual(run('OK').returncode,0)
+            self.assertTrue(json.loads(run('OK\n+CUSD: 1,"menu",15').stdout)['actionRequired'])
+
+    def test_firmware_gps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            script = base/'gps.sh'
+            init = base/'service'
+            nmea = base/'nmea'
+            script.write_text((SHARE/'gps.sh').read_text().replace('/dev/gpsdl0','/dev/null')
+                              .replace('/etc/init.d/fg360-gnss',str(init))
+                              .replace('/var/run/fg360-gnss/nmea',str(nmea)))
+            (base/'lib.sh').write_text('secname() { echo m_ccci; }\n')
+            (base/'uci').write_text('#!/bin/sh\nexit 1\n')
+            (base/'uci').chmod(0o755)
+            init.write_text('#!/bin/sh\ncase "$1" in start) touch "$GPS_TMP/on";; stop) rm -f "$GPS_TMP/on";; running) test -f "$GPS_TMP/on";; esac\n')
+            init.chmod(0o755)
+            env=dict(os.environ,GPS_RES=tmp,GPS_TMP=tmp,PATH=tmp+':'+os.environ['PATH'])
+            def run(op):
+                return json.loads(subprocess.check_output(['sh',script,op,'for=ccci'],env=env,text=True,timeout=4))
+            self.assertEqual(run('caps')['family'],'fg360')
+            (base/'sleep').write_text('#!/bin/sh\nexit 0\n')
+            (base/'sleep').chmod(0o755)
+            nmea.write_text('stale')
+            self.assertEqual(run('on')['ok'], 0)
+            self.assertFalse((base/'on').exists())
+            nmea.unlink()
+            self.assertEqual(run('on')['ok'], 0)
+            self.assertFalse((base/'on').exists())
+            init.write_text(init.read_text().replace('touch ', 'echo "$GSV" >"$GPS_TMP/nmea"; touch '))
+            env['GSV']='$GPGSV,1,1,03,01,00,000,10*00'
+            self.assertEqual(run('on')['ok'], 1)
+            self.assertEqual(run('status')['state'],'on')
+            run('off')
+            self.assertEqual(run('status')['state'],'off')

@@ -97,6 +97,43 @@
         const tiles = add(look, 'div', '', 'cbi-section-node');
         const layout = add(view, 'div', '', 'web-settings');
         if (!device) {
+            const lan = await post('/lan-panel', {token}).catch(() => null);
+            if (lan && lan.ok) {
+                const card = add(layout, 'section', '', 'web-update');
+                add(card, 'strong', 'Роутеры в локальной сети');
+                const fields = add(card, 'form', '', 'tg-modem-account');
+                add(fields, 'small', 'На роутере откройте Настройки → Телеметрия, разрешите управление по LAN и получите код привязки.');
+                const address = add(fields, 'input');
+                address.placeholder = 'IP роутера';
+                const code = add(fields, 'input');
+                code.placeholder = 'Одноразовый код';
+                code.autocomplete = 'off';
+                address.required = code.required = true;
+                const submit = add(fields, 'button', 'Добавить роутер', 'cbi-button cbi-button-action');
+                const msg = add(card, 'small');
+                msg.setAttribute('role', 'status');
+                async function change(body, button) {
+                    button.disabled = true;
+                    try {
+                        const reply = await post('/lan-panel', {token, ...body});
+                        if (!reply.ok) throw new Error();
+                        code.value = '';
+                        location.reload();
+                    } catch (_) {
+                        msg.textContent = 'Проверьте адрес роутера, доступ по LAN и срок действия кода.';
+                        button.disabled = false;
+                    }
+                }
+                fields.onsubmit = e => {
+                    e.preventDefault();
+                    change({address: address.value.trim(), code: code.value}, submit);
+                };
+                for (const ip of await lan.json()) {
+                    const remove = add(card, 'button', 'Забыть ' + ip, 'cbi-button');
+                    remove.type = 'button';
+                    remove.onclick = () => change({address: ip, forget: true}, remove);
+                }
+            }
             const card = add(layout, 'section', '', 'web-update');
             add(card, 'strong', 'Обновления 5gmodem Web');
             const fields = add(card, 'div', '', 'web-fields');
@@ -653,7 +690,7 @@
                     clear();
                     sessionStorage.setItem(storage, result.token);
                     location.reload();
-                }, launch);
+                }, info.lan ? null : launch);
                 if (info.panelOnly) return pairs.webButton(launch);
                 const panel = document.createElement('form');
                 panel.className = 'tg-modem-account';

@@ -538,6 +538,28 @@ When changing LTE or 3G bands, it preserves the other selection and reads
 the result back. If the bridge is busy or is still signing in, the next
 page poll retries the read.
 
+### Control an OpenWrt router over Ethernet or Wi-Fi
+
+This optional connection works with one local modem per OpenWrt router.
+Use a trusted home network. On the router, open Settings → Telemetry.
+When no USB gadget is present, enable control over the local network
+and select Pair device. Certificate generation uses openssl-util.
+The router must have a stable private IPv4 address on its LAN interface.
+The API listens on HTTPS port 9443 and checks that the client is a
+neighbour on that interface. Keep this port off the public Internet.
+
+On Linux, open Settings → Роутеры в локальной сети. Enter the router's
+IPv4 address and the one-time code within two minutes. Only explicitly
+paired addresses on a single directly connected network are considered.
+The server stores the certificate and credentials separately from USB
+pairings. A network change or a new certificate can require pairing again.
+Use Forget on the computer and revoke access on the router to remove a pairing.
+
+A paired controller can read messages, access the receiver location,
+switch GPS on and off, and use band and AT controls when supported.
+Set a Web password before sharing the dashboard. The LAN control link
+does not make the computer's Ethernet or Wi-Fi connection a mobile uplink.
+
 ### Control an OpenWrt USB router from Linux
 
 Both OpenWrt and Linux can act as the modem host or the controller. Use

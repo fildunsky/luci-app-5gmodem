@@ -29,3 +29,6 @@ for target in x86_64 x86 arm aarch64 mips mipsel mips64 mips64el powerpc powerpc
 	id=$(sh "$selector" --elf-id "$work/qmi-connect")
 	install -m 755 "$work/qmi-connect" "$src/qmi-connectors/$id"
 done
+
+# The Telstra firmware supplies the MIPC shared library on arm64 musl.
+"$ZIG" cc -target aarch64-linux-musl -dynamic -Os -s -o "$src/fg360-mipc" "$src/fg360-mipc.c" -ldl

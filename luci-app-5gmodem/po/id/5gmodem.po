@@ -7985,3 +7985,9 @@ msgstr "Impor dari peramban ini"
 
 msgid "Favorites are shared on this device. Do not save passwords or PINs."
 msgstr "Favorit dibagikan di perangkat ini. Jangan simpan kata sandi atau PIN."
+
+msgid "Allow paired devices on the local network to control this modem"
+msgstr "Izinkan perangkat yang dipasangkan di jaringan lokal mengontrol modem ini"
+
+msgid "Use 1 to 63 printable ASCII characters"
+msgstr "Gunakan 1 hingga 63 karakter ASCII yang dapat dicetak"

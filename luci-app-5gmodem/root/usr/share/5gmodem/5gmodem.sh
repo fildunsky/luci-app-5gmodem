@@ -450,7 +450,11 @@ if fg360_native "$_POLL_AM"; then
 	_fg_snapshot() {
 		if fg360_telstra; then
 			local csq ip6 status rat key pct
-			csq=$(_fg360_csq)
+			local extended=0
+			if ! bg_at_off ccci; then
+				csq=$(_fg360_csq)
+				[ ! -x "$RES/fg360-mipc" ] || extended=1
+			fi
 			ip6=$(ubus call network.interface.wan_6 status | jsonfilter -e '@["ipv6-address"][0].address')
 			status=$(ubus -t 35 call telstra-cell status) || return 1
 			# Use the same quality scale as the other modem profiles.
@@ -460,7 +464,7 @@ if fg360_native "$_POLL_AM"; then
 			fi
 			pct=$(sig_percent "$rat" "$(jsonfilter -s "$status" -e "@.$key.rsrp")" \
 				"$(jsonfilter -s "$status" -e "@.$key.rsrq")" "$(jsonfilter -s "$status" -e "@.$key.sinr")")
-			printf '%s\n' "$status" | ucode "$RES/fg360-telstra.uc" "$_fg_netdev" "$csq" "$ip6" "$pct"
+			printf '%s\n' "$status" | ucode "$RES/fg360-telstra.uc" "$_fg_netdev" "$csq" "$ip6" "$pct" "$extended"
 		else
 			FG360_STATUS_LIBRARY=1 /usr/bin/lua "$RES/fg360-status.lua" "$_fg_iface" "$_fg_netdev" "$(_fg360_csq)"
 		fi

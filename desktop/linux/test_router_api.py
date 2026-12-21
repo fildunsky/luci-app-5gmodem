@@ -377,6 +377,40 @@ function mm(args, raw) {
         (self.folder/'devices').write_text('[{"path":"1-1"},{"path":"2-1"}]')
         self.request('login', {'login':'root','password':self.password}, 409)
 
+    def test_lan_requires_local_interface_and_paired_gps(self):
+        cgi = self.folder / 'api.uc'
+        cgi.write_text(cgi.read_text().replace('ubus call network.interface.lan status', 'cat network'))
+        peer = self.folder / 'peer.json'
+        peer.write_text(json.dumps({**json.loads(peer.read_text()), 'usb': 'lan:br-lan'}))
+        net = self.folder / 'network'
+        net.write_text(json.dumps({'up': True, 'l3_device': 'br-lan',
+                                   'ipv4-address': [{'address': '192.0.2.1'}]}))
+        self.request('session', code=403, REMOTE_ADDR='192.0.2.3')
+        self.request('session', code=403, HTTPS='off')
+        self.request('session')
+        def script(name, body):
+            path = self.folder / (name + '.sh')
+            path.write_text('#!/bin/sh\n' + body + '\n')
+            path.chmod(0o700)
+        script('listmodems', '''echo '[{"path":"ccci"}]' ''')
+        module = self.folder / 'usb-native.uc'
+        module.write_text(module.read_text().replace('/proc/device-tree/model', 'board'))
+        (self.folder / 'board').write_bytes(b'Test Router\x00')
+        script('5gmodem', '''echo '{"path":"ccci","iface_proto":"telstra","age":1,"backend":"fg360","ipaddr":"192.0.2.3","rx":"1.0 MiB","tx":"42 B","imei":"000000000000000","imsi":"invalid"}' ''')
+        script('gps', '''test "$1 $2" = "caps for=ccci" || exit 1
+echo '{"supported":1}' ''')
+        code = self.admin('issue')['code']
+        pair = self.request('pair', dict(code=code[-8:], name='Linux'))
+        csrf = self.request('login', dict(pair, login='root'))['csrf']
+        self.assertEqual(self.request('status')['lan_display'], {
+            'board': 'Test Router', 'imei':'000000000000000', 'rx':'1.0 MiB',
+            'tx':'42 B', 'thermal_family':'fg360'})
+        self.assertEqual(self.request('native-gps', dict(_csrf=csrf, action='caps')), {'supported':1})
+        self.request('native-gps', dict(_csrf=csrf, action='caps', path='other'), 409)
+        self.request('native-gps', dict(_csrf=csrf, action='start'), 409)
+        net.write_text('{"up":false}')
+        self.request('session', code=403)
+
     def test_paired_cmux_uses_local_queue_and_one_literal_command(self):
         module = self.folder / 'usb-native.uc'
         module.write_text(module.read_text().replace('fs.readlink(port)', 'fs.readlink("port")'))
@@ -398,6 +432,7 @@ echo OK
         pair = self.request('pair', dict(code=code[-8:], name='Linux'))
         csrf = self.request('login', dict(pair,login='root'))['csrf']
         self.assertTrue(self.request('status')['modem']['at_supported'])
+        self.assertNotIn('lan_display', self.request('status'))
         def query(cmd, code):
             return self.request('at', dict(_csrf=csrf, command=cmd), code)
         commands = ['AT+CSQ', 'AT+CFUN?', 'AT+CFUN=0', "AT+TEST=\"example's $value\""]

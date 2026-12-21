@@ -30,7 +30,7 @@ class RouterSession:
         self.native, self.panel = native, panel
         self.path = panel.key
         self.port = '/dev/5gmodem/' + self.path
-        api = Panel(panel.address, panel.interface, certificate=cert)
+        api = Panel(panel.address, panel.interface, certificate=cert, **({"lan": True} if getattr(panel, "driver", "") == "lan" else {}))
         if api.device != panel.number:
             raise ValueError('USB device changed')
         self.remote = OpenStick(api)
@@ -72,6 +72,20 @@ class RouterSession:
             return fallback
         return model.strip()
 
+    def lan_display(self):
+        if getattr(self.panel, 'driver', '') != 'lan':
+            return {}
+        fields = self.remote.data.get('lan_display')
+        return fields if isinstance(fields, dict) else {}
+
+    def router_label(self):
+        board = self.lan_display().get('board')
+        if not isinstance(board, str) or not re.fullmatch(r'[\w .()+/-]{1,128}', board):
+            board = self.display_model('Router')
+        if 'AW1000 Ultra' in board:
+            board = 'AW1000 Ultra'
+        return board.strip() + ' LAN'
+
     def operator(self):
         state = self.remote.data['modem']
         fields = self.remote.data.get('measurements') or {}
@@ -86,7 +100,7 @@ class RouterSession:
         rows = self.native.modems()
         for row in rows:
             if row['path'] == self.path:
-                if row.get('model') in (None, '', '5gmodem USB'):
+                if row.get('model') in (None, '', '5gmodem USB', '5gmodem LAN'):
                     row['model'] = self.display_model('5gmodem USB')
                 if row.get('operator') in (None, '', '-'):
                     row['operator'] = self.operator()
@@ -100,6 +114,12 @@ class RouterSession:
             return self.modems()
         if command == BIN + 'netpri.sh' and verb in ('list', 'visibility'):
             rows = self.native.exec(command, args, overrides)
+            if getattr(self.panel, 'driver', '') == 'lan':
+                for row in rows:
+                    if (row.get('type') == 'modem' and row.get('iface') == self.panel.interface
+                            and row.get('label') == '5gmodem LAN'):
+                        row.update(label=self.router_label(), sub=self.operator() or self.display_model(''))
+                return rows
             # Keep paired metadata scoped to this session and its USB interface.
             item = self.native.modem(self.path)
             if not item or item.get('connection', {}).get('interface') != self.panel.interface:
@@ -123,11 +143,17 @@ class RouterSession:
             (a for a in options if a.startswith('/dev/5gmodem/')), None)
         item = self.native.modem(target)
         if not item or item['id'] != self.path or command not in (
-                BIN + '5gmodem.sh', BIN + 'bands.sh', BIN + 'smsbridge.sh', BIN + 'atcmd.sh'):
+                BIN + '5gmodem.sh', BIN + 'bands.sh', BIN + 'smsbridge.sh', BIN + 'atcmd.sh', BIN + 'gps.sh'):
             return self.native.exec(command, args, overrides)
         if self.native.features.provider.web.device(item).panel != self.panel:
             raise ValueError('USB router changed')
         with self.remote.lock:
+            if command == BIN + 'gps.sh':
+                if getattr(self.panel, 'driver', '') != 'lan' or verb == 'clock':
+                    return self.native.exec(command, args, overrides)
+                if verb not in ('caps', 'status', 'on', 'off'):
+                    raise ValueError('Unsupported GPS command')
+                return self.remote.panel.request('native-gps', {'action': verb})
             if command == BIN + '5gmodem.sh':
                 row = self.native.exec(command, args, overrides)
                 if isinstance(row, dict) and row.get('path') == self.path:
@@ -135,11 +161,24 @@ class RouterSession:
                     if snapshot.get('error'):
                         return row
                     if row.get('usb_private'):
-                        for key in ('path', 'iface', 'netdev', 'vidpid', 'protocol', 'iface_proto', 'ipaddr',
-                                    'ipaddr6', 'rx', 'tx', 'bus_path'):
+                        keep = ('path', 'iface', 'netdev', 'vidpid', 'protocol', 'iface_proto', 'bus_path')
+                        if getattr(self.panel, 'driver', '') != 'lan':
+                            keep += ('ipaddr', 'ipaddr6', 'rx', 'tx')
+                        for key in keep:
                             if key in row:
                                 snapshot[key] = row[key]
                         snapshot['modem'] = self.display_model(row['modem'])
+                        fields = self.lan_display()
+                        if fields.get('thermal_family') == 'fg360':
+                            snapshot['thermal_family'] = 'fg360'
+                        for field in ('imei', 'imsi', 'iccid'):
+                            value = fields.get(field)
+                            if isinstance(value, str) and re.fullmatch(r'[0-9]{14,22}', value):
+                                snapshot[field] = value
+                        for field in ('rx', 'tx'):
+                            value = fields.get(field)
+                            if isinstance(value, str) and re.fullmatch(r'[0-9]+([.,][0-9]+)? *[KMGTPE]?i?B', value):
+                                snapshot[field] = value
                         row.update(snapshot)
                     elif not row.get('waiting_sim'):
                         # Public telemetry is a short summary. Fill the missing

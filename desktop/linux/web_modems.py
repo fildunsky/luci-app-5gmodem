@@ -141,7 +141,23 @@ class USBPanel:
 
     @property
     def key(self):
-        return 'web_' + self.bus + '_' + self.number
+        return 'web_' + self.bus if self.driver == 'lan' else 'web_' + self.bus + '_' + self.number
+
+
+def lan_panel(address):
+    from web_net import lan_interface
+    name, number = lan_interface(address)
+    return USBPanel('lan_' + address.replace('.', '_'), number, '', name, address, 'lan')
+
+
+def lan_panels(directory):
+    if not directory or sys.platform != 'linux':
+        return
+    for path in (directory / 'usb-controllers' / 'lan').glob('*.json'):
+        try:
+            yield lan_panel(path.stem)
+        except (ValueError, OSError):
+            continue
 
 
 def gateway(interface, local, routes):
@@ -224,7 +240,7 @@ class WebModem:
         self.lock = RLock()
         self.closed = False
         self.at_ready = False
-        self.profile = web_profile(panel.vidpid)
+        self.profile = WebProfile('net', 'router') if panel.driver == 'lan' else web_profile(panel.vidpid)
         self.router = self.profile.api == 'router'
         self.link_since = None
         self.work = None
@@ -426,6 +442,24 @@ class WebModem:
 
     def router_sample(self):
         p = self.panel
+        if p.driver == 'lan':
+            from usb_pair import Controllers
+            from openstick import Expired, Panel
+            if self.closed or p not in lan_panels(self.directory):
+                return None
+            cert = Controllers(self.directory).saved(p).get('certificate')
+            if not cert:
+                return None
+            try:
+                api = Panel(p.address, p.interface, certificate=cert, lan=True)
+                if api.device != p.number or api.request('session') != {'authenticated': False}:
+                    return None
+            except (Expired, OSError, ValueError):
+                return None
+            # Never attribute the PC's Wi-Fi address or counters to the remote modem.
+            return dict(backend='router', modem='5gmodem LAN', usb_private=True,
+                        tether='router', tether_state='ready', signal='-', mode='-',
+                        protocol='lan', data_connected=False)
         if self.closed or p not in panels():
             return None
         try:
@@ -693,12 +727,13 @@ class WebModems:
 
     def device(self, item):
         modem = self.modems.get(item['id'])
-        if not modem or modem.panel not in panels():
+        if not modem or modem.panel not in (lan_panels(self.directory) if modem.panel.driver == 'lan' else panels()):
             raise ValueError('USB-модем отключён')
         return modem
 
     def read(self, occupied):
         found = {p.key:p for p in panels(occupied)}
+        found.update((p.key, p) for p in lan_panels(self.directory))
         for key, old in list(self.modems.items()):
             if old.panel != found.get(key):
                 del self.modems[key]

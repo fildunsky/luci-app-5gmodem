@@ -22,6 +22,28 @@ def ipv4(interface):
         return IPv4Interface(address(0x8915) + "/" + address(0x891b))  # SIOCGIFADDR, SIOCGIFNETMASK
 
 
+def lan_interface(address):
+    """Only manually supplied on-link RFC1918 addresses, with one unambiguous interface."""
+    if sys.platform != 'linux' or not isinstance(address, str):
+        raise ValueError('Linux LAN required')
+    peer = IPv4Address(address)
+    if not any(peer in IPv4Interface(net).network for net in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):
+        raise ValueError('Private LAN address required')
+    matches = []
+    for index, name in socket.if_nameindex():
+        try:
+            local = ipv4(name)
+            if peer == local.ip:
+                raise ValueError('Local address')
+            if peer in local.network and peer not in (local.network.broadcast_address, local.network.network_address):
+                matches.append((name, 'lan-' + str(index)))
+        except OSError:
+            continue
+    if len(matches) != 1:
+        raise ValueError('Ambiguous or missing LAN')
+    return matches[0]
+
+
 def usb_sticks():
     """Only consider a local USB connection with the matching product descriptor."""
 

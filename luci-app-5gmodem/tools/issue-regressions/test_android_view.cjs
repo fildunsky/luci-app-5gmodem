@@ -17,7 +17,7 @@ function element(tag, attributes, text) {
     setAttribute(key, value) { this.attributes[key] = value; },
     getAttribute(key) { return this.attributes[key]; },
     removeAttribute(key) { delete this.attributes[key]; },
-    querySelector(selector) { return this.children.find(child => '.' + child.attributes.class === selector); },
+    querySelector(selector) { return this.children.find(child => String(child.attributes.class).split(' ').includes(selector.slice(1))); },
     remove() { this.parentNode.children = this.parentNode.children.filter(child => child !== this); }
   };
   node.classList = { add: key => node.classes.add(key), remove: key => node.classes.delete(key) };
@@ -60,22 +60,23 @@ assert.match(popup.textContent, /Battery.*32.0 °C/);
 assert.doesNotMatch(popup.textContent, /mdmss|<sensor>/);
 assert.equal(popup.style.overflowY, undefined);
 assert.equal(nodes.get('tempsn').children.length, 3);
-const fg360Temps = 'md_4g=40.8 md_5g=43 md_rf=46 ltepa_ntc=39 nrpa_ntc=38 rf_ntc=40 soc_max=44.2 ' +
+const fg360Temps = 'md_3g=41.8 md_4g=40.8 md_5g=43 md_rf=46 ltepa_ntc=39 nrpa_ntc=38 rf_ntc=40 soc_max=44.2 ' +
   'dramc=42 soc_dram_ntc=38 pmic=41 crystal=35 conn_gps=34 gpu1=40.0 cpu_little0=44 pmic_vcore=43';
 context.renderTemps({ backend: 'fg360', temps: fg360Temps });
-const expanded = nodes.get('tempsn');
-assert.equal(main.querySelector('.tg-tpop'), undefined);
-assert.ok(expanded.classes.has('tginfo-temps-fg360'));
-assert.equal(expanded.children.length, 12);
+const expanded = main.querySelector('.tg-tpop');
+assert.equal(nodes.get('tempsn').style.display, 'none');
+assert.match(expanded.attributes.class, /tg-tpop-fg360/);
+assert.equal(expanded.children.length, 13);
+assert.match(expanded.textContent, /3G.*41.8 °C/);
 assert.equal(new Set(expanded.children.map(row => row.innerHTML)).size, 8);
 assert.match(expanded.textContent, /LTE.*40.8 °C/);
 assert.match(expanded.textContent, /GNSS.*34.0 °C/);
 assert.doesNotMatch(expanded.textContent, /GPU 1|CPU 0|PMIC VCORE/);
 const firstRow = expanded.children[0];
-context.renderTemps({ backend: 'fg360', temps: fg360Temps.replace('cpu_little0=44', 'cpu_little0=45') });
+context.renderTemps({ backend: 'router', thermal_family: 'fg360', temps: fg360Temps.replace('cpu_little0=44', 'cpu_little0=45') });
 assert.equal(expanded.children[0], firstRow);
 context.renderTemps({ backend: 'fg360', temps: 'cpu_little0=45' });
-assert.equal(expanded.style.display, 'none');
+assert.equal(main.querySelector('.tg-tpop'), undefined);
 assert.ok(!main.classes.has('tg-texp'));
 assert.equal(nodes.has('android-info'), false);
 console.log('PASS: Android uses standard SIM buttons, battery indicator and temperature disclosure');

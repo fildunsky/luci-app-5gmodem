@@ -55,7 +55,7 @@ function server(call, openWeb) {
 		}
 		toggle.addEventListener('change', function() { act(toggle.checked ? 'enable' : 'disable'); });
 		box.append(E('label', { style: 'display:flex;align-items:center;gap:8px' },
-			[toggle, E('strong', {}, _('Allow modem control over USB'))]));
+			[toggle, E('strong', {}, state.lan ? _('Allow paired devices on the local network to control this modem') : _('Allow modem control over USB'))]));
 		if (openWeb) box.append(accessNotice());
 		if (state.enabled) {
 			box.append(E('small', {}, _('Paired devices can read SMS and change network settings.')),
@@ -111,7 +111,9 @@ function webButton(launch) {
 
 function client(info, send, launch) {
 	var box = block(), message = status(), code;
-	if (launch) box.append(webButton(launch));
+	if (info.lan && /^\d+\.\d+\.\d+\.\d+$/.test(info.lan))
+		box.append(E('a', { href: 'http://' + info.lan + '/', target: '_blank', rel: 'noreferrer noopener' }, _('Open modem web interface')));
+	else if (launch) box.append(webButton(launch));
 	function field(title, type, autocomplete) {
 		var input = E('input', { type: type, 'class': 'cbi-input-text', autocomplete: autocomplete,
 			'aria-label': title, placeholder: title, style: 'width:100%;box-sizing:border-box;max-width:42ch' });
@@ -165,7 +167,7 @@ function client(info, send, launch) {
 }
 
 return baseclass.extend({
-	API: 40224,
+	API: 40225,
 	server: server,
 	client: client,
 	webButton: webButton,
