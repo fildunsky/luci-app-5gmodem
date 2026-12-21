@@ -7970,3 +7970,18 @@ msgstr "停止中…"
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr "SMS一覧が変更されたか、確認できませんでした。削除を停止しました。"
+
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgid "Could not save favorites."
+msgstr "お気に入りを保存できませんでした。"
+
+msgid "Could not load favorites."
+msgstr "お気に入りを読み込めませんでした。"
+
+msgid "Import from this browser"
+msgstr "このブラウザーからインポート"
+
+msgid "Favorites are shared on this device. Do not save passwords or PINs."
+msgstr "お気に入りはこの端末で共有されます。パスワードや PIN を保存しないでください。"

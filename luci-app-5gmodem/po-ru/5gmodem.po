@@ -8318,3 +8318,18 @@ msgstr "Остановка…"
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr "Список SMS изменился или его не удалось проверить. Удаление остановлено."
+
+msgid "Favorites"
+msgstr "Избранное"
+
+msgid "Could not save favorites."
+msgstr "Не удалось сохранить избранное."
+
+msgid "Could not load favorites."
+msgstr "Не удалось загрузить избранное."
+
+msgid "Import from this browser"
+msgstr "Перенести из браузера"
+
+msgid "Favorites are shared on this device. Do not save passwords or PINs."
+msgstr "Избранное доступно всем пользователям 5gmodem на этом устройстве. Не сохраняйте пароли и PIN-коды."

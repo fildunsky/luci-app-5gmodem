@@ -503,6 +503,8 @@ sms fields.
 
 ## AT console (sendat.js)
 
+- In LuCI and Linux Web, type or select a command and click the star to save it with a name. Pick Favorites from the template selector to recall it. Select a saved command and click the star again to rename or remove it. Favorites are grouped by USB ID and reported model. All sessions on the same host share them. Full and Lite initialize `/etc/5gmodem/modem/at-favorites.json` only if missing. The file is outside the package payload and included in sysupgrade backups. Linux Web keeps it alongside server settings. Use “Import from this browser” to move entries from the earlier preview after reviewing the commands. Avoid saving PINs or passwords. Selecting an entry only fills the input. Sending goes through the usual confirmation checks.
+
 - Commands go through `atcmd.sh`, not `sms_tool`: the ACL used to allow `exec` of `/usr/bin/sms_tool`
   with any arguments (`send`, `delete all`, foreign `/dev/*`). Port, command form and port ownership
   are now checked on the router. An explicit timeout argument is passed: without it the script waits

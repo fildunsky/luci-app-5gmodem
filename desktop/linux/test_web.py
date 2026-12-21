@@ -3,6 +3,9 @@
 from copy import deepcopy
 from ipaddress import IPv4Interface
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -161,6 +164,33 @@ class OpenStickTest(unittest.TestCase):
 
 
 class BrowserTest(unittest.TestCase):
+    @patch("web.russian_catalog", return_value={})
+    def test_at_favorites_persist_across_sessions_and_updates(self, _):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            device = SimpleNamespace(features=SimpleNamespace(directory=directory))
+            path = "/etc/5gmodem/modem/at-favorites.json"
+            favorites = {'5gmodem:at:favorites:["test","model"]': [
+                dict(type="cmd", name="Signal", code="AT+CSQ")]}
+
+            def session():
+                site = Website(directory, "127.0.0.1", desktop=device)
+                return site.session(site.create(FakePanel()))
+
+            first = session()
+            self.assertEqual(json.loads(first.file("read", {"path": path})["data"]), {})
+            data = dict(path=path, data=json.dumps(favorites))
+            self.assertEqual(first.rpc(dict(id=1, method="call",
+                params=[first.token, "file", "write", data]))["result"][0], 0)
+            self.assertEqual((directory / "at-favorites.json").stat().st_mode & 0o777, 0o600)
+            second = session()
+            self.assertEqual(json.loads(second.file("read", {"path": path})["data"]), favorites)
+            for invalid in (dict(data, path=path + ".other"), dict(data, data="[]"),
+                            dict(data, data="invalid")):
+                with self.assertRaises(ValueError):
+                    second.file("write", invalid)
+            self.assertEqual(json.loads(second.file("read", {"path": path})["data"]), favorites)
+
     def test_short_routes_and_legacy_aliases(self):
         self.assertEqual(NAV_ICONS.keys(), PAGES)
         for key in PAGES:

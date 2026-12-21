@@ -7970,3 +7970,18 @@ msgstr "Đang dừng…"
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr "Danh sách SMS đã thay đổi hoặc không thể xác minh. Đã dừng xóa."
+
+msgid "Favorites"
+msgstr "Yêu thích"
+
+msgid "Could not save favorites."
+msgstr "Không thể lưu mục yêu thích."
+
+msgid "Could not load favorites."
+msgstr "Không thể tải mục yêu thích."
+
+msgid "Import from this browser"
+msgstr "Nhập từ trình duyệt này"
+
+msgid "Favorites are shared on this device. Do not save passwords or PINs."
+msgstr "Mục yêu thích được chia sẻ trên thiết bị này. Không lưu mật khẩu hoặc mã PIN."

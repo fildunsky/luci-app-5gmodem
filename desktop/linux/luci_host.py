@@ -12,6 +12,7 @@ import re
 from secrets import token_urlsafe
 from subprocess import run, SubprocessError
 from threading import Thread
+from telemetry import write_json
 from urllib.parse import parse_qs, unquote, urlsplit
 
 try:
@@ -153,6 +154,8 @@ class LuCIHost:
         self.source = source
         self.dark = dark
         self.maps = maps
+        self.favorites_path = (Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+                               / "5gmodem-desktop" / "at-favorites.json")
         self.adapter = adapter
         self.token = token_urlsafe(24)
         self.prefix = "/" + self.token
@@ -256,6 +259,25 @@ L.require({json.dumps(module)}).catch(error => {{
         path = values.get("path", "")
         if method == "read" and path == "/tmp/5gmodem/listmodems.cache":
             return {"data": output(self.adapter.modems())}
+        if path == FILES + "at-favorites.json" and method in ("read", "write"):
+            if method == "read":
+                try:
+                    return {"data": self.favorites_path.read_text(encoding="utf-8")}
+                except FileNotFoundError:
+                    return {"data": "{}"}
+            data = values["data"]
+            if not isinstance(data, str) or len(data.encode("utf-8")) > 32768:
+                raise ValueError("Invalid AT favorites")
+            groups = json.loads(data)
+            if not isinstance(groups, dict) or not all(
+                    key.startswith("5gmodem:at:favorites:") and isinstance(rows, list) and all(
+                        isinstance(row, dict) and row.get("type") == "cmd" and
+                        isinstance(row.get("name"), str) and isinstance(row.get("code"), str) and
+                        re.fullmatch(r"AT[^\r\n]*", row["code"], re.I) for row in rows)
+                    for key, rows in groups.items()):
+                raise ValueError("Invalid AT favorites")
+            write_json(self.favorites_path, groups, 0o600)
+            return {}
         if path.startswith(FILES):
             file = safe_child(TEMPLATES, path[len(FILES):])
             if file:

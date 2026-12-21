@@ -18,6 +18,13 @@
 	Licensed to the GNU General Public License v3.0.
 */
 
+var FAVORITES = '/etc/5gmodem/modem/at-favorites.json';
+
+function validFavorite(row) {
+	return row && row.type === 'cmd' && typeof row.name === 'string' &&
+		typeof row.code === 'string' && /^AT/i.test(row.code) && !/[\r\n]/.test(row.code);
+}
+
 function atFilePath(name) {
 	return (name === '__user__') ? '/etc/5gmodem/modem/atcmmds.user'
 	                             : '/etc/5gmodem/modem/atcmmds/' + name;
@@ -34,6 +41,7 @@ function loadPageCss() {
 }
 
 var ICONS = {
+	star: '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m12 2 3 6.5 7 .9-5.2 5 1.3 7-6.1-3.5-6.1 3.5 1.3-7L2 9.4l7-.9Z"/>',
 	term: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></g>',
 	send: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></g>',
 	trash: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></g>',
@@ -238,13 +246,140 @@ return view.extend({
 		ov.value = h[pos];
 	},
 
-	handleFileChange: function(fileName) {
-		var self = this;
+	favoriteKey: function() {
+		return '5gmodem:at:favorites:' + JSON.stringify([window._sendatLmVp || '', window._sendatLmModel || '']);
+	},
+
+	legacyFavorites: function() {
+		try {
+			var rows = JSON.parse(localStorage.getItem(this.favoriteKey()) || '[]');
+			return rows.filter(validFavorite);
+		} catch (e) { return []; }
+	},
+
+	readFavorites: function() {
+		return fs.read_direct(FAVORITES).then(function(text) {
+			var groups = JSON.parse(text);
+			if (!groups || typeof groups !== 'object' || Array.isArray(groups) ||
+			    !Object.keys(groups).every(function(key) {
+				    return key.indexOf('5gmodem:at:favorites:') === 0 &&
+					    Array.isArray(groups[key]) && groups[key].every(validFavorite);
+			    })) { throw new Error('Invalid AT favorites'); }
+			return groups;
+		});
+	},
+
+	saveFavorites: async function(key, change) {
+		if (this._savingFavorite || key !== this.favoriteKey()) { return false; }
+		this._savingFavorite = true;
+		try {
+			// Refresh first so another browser's edits to other models survive.
+			var groups = await this.readFavorites();
+			var rows = change(groups[key] || []);
+			if (rows.length) { groups[key] = rows; } else { delete groups[key]; }
+			var text = JSON.stringify(groups);
+			if (new Blob([text]).size > 32768) { throw new Error('Favorites full'); }
+			await fs.write(FAVORITES, text, 384);
+			var saved = await this.readFavorites();
+			if (JSON.stringify(saved[key] || []) !== JSON.stringify(rows)) { throw new Error('Write failed'); }
+			ui.hideModal();
+			if (key === this.favoriteKey()) {
+				this._t.file.value = '__favorites__';
+				this.saveSettingsToLocalStorage('__favorites__');
+				this.fillList(rows);
+			}
+			return true;
+		} catch (e) {
+			ui.addNotification(null, E('p', {}, _('Could not save favorites.')), 'error');
+			return false;
+		} finally { this._savingFavorite = false; }
+	},
+
+	importFavorites: function(button) {
+		var self = this, key = this.favoriteKey(), old = this.legacyFavorites();
+		ui.showModal(_('Import from this browser'), [
+			E('p', {}, _('Favorites are shared on this device. Do not save passwords or PINs.')),
+			E('pre', { 'class': 'tg-at-danger-cmd' }, [old.map(function(row) { return row.code; }).join('\n')]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, [_('Cancel')]),
+				' ', E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action',
+					'click': async function() {
+						if (await self.saveFavorites(key, function(rows) {
+							old.forEach(function(row) {
+								if (!rows.some(function(item) { return item.code === row.code; })) { rows.push(row); }
+							});
+							return rows;
+						})) {
+							try { localStorage.removeItem(key); } catch (e) {}
+							button.remove();
+						}
+					} }, [_('Save')])
+			])
+		]);
+	},
+
+	editFavorite: async function() {
+		var self = this, key = this.favoriteKey(), code = this._t.input.value.trim();
+		if (!code) {
+			this._t.file.value = '__favorites__';
+			return this.handleFileChange('__favorites__');
+		}
+		if (!/^AT/i.test(code) || /[\r\n]/.test(code)) {
+			ui.addNotification(null, E('p', {}, _('Please specify the command to send')), 'info');
+			return;
+		}
+		var groups;
+		try { groups = await this.readFavorites(); }
+		catch (e) {
+			ui.addNotification(null, E('p', {}, _('Could not load favorites.')), 'error');
+			return;
+		}
+		if (key !== this.favoriteKey()) { return; }
+		var current = (groups[key] || []).find(function(row) { return row.code === code; });
+		var name = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'maxlength': '80',
+			'placeholder': _('Name'), 'aria-label': _('Name'), 'value': current ? current.name : '' });
+		function update(remove) {
+			return self.saveFavorites(key, function(rows) {
+				rows = rows.filter(function(row) { return row.code !== code; });
+				if (!remove) { rows.unshift({ type: 'cmd', name: name.value.trim() || code, code: code }); }
+				return rows;
+			});
+		}
+		ui.showModal(_('Favorites'), [
+			E('pre', { 'class': 'tg-at-danger-cmd' }, [code]),
+			name,
+			E('p', {}, _('Favorites are shared on this device. Do not save passwords or PINs.')),
+			E('div', { 'class': 'right' }, [
+				current ? E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative',
+					'click': function() { return update(true); } }, [_('Remove')]) : '',
+				' ', E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, [_('Cancel')]),
+				' ', E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action',
+					'click': function() { return update(false); } }, [_('Save')])
+			])
+		]);
+		name.focus();
+	},
+
+	handleFileChange: function(fileName, initial) {
+		var self = this, t = this._t;
 		if (!fileName) { return; }
-		this.saveSettingsToLocalStorage(fileName);
+		if (!initial) { this.saveSettingsToLocalStorage(fileName); }
+		if (fileName === '__favorites__') {
+			var key = this.favoriteKey();
+			return this.readFavorites().then(function(groups) {
+				if (self._t === t && t.file.value === fileName && key === self.favoriteKey()) {
+					self.fillList(groups[key] || []);
+				}
+			}).catch(function() {
+				if (self._t !== t || t.file.value !== fileName) { return; }
+				self.fillList([]);
+				ui.addNotification(null, E('p', {}, _('Could not load favorites.')), 'error');
+			});
+		}
 		return fs.read_direct(atFilePath(fileName)).then(function(content) {
-			self.fillList(workbench.parseTemplates(content, _));
+			if (self._t === t && t.file.value === fileName) { self.fillList(workbench.parseTemplates(content, _)); }
 		}).catch(function(err) {
+			if (self._t !== t || t.file.value !== fileName) { return; }
 			self.fillList([]);
 			ui.addNotification(null, E('p', [ _('Error loading AT commands file:') + ' ' + fileName ]), 'error');
 		});
@@ -504,6 +639,7 @@ return view.extend({
 		});
 		if (loadResults[0]) { userFiles.push({ type: 'file', name: '__user__' }); }
 
+		userFiles.push({ type: 'file', name: '__favorites__' });
 		var fam = workbench.atFamilyFor(window._sendatLmVp, window._sendatLmModel);
 		var famFile = fam ? fam + '.user' : null;
 		var start = null;
@@ -527,16 +663,21 @@ return view.extend({
 				'change': function(ev) { self.handleFileChange(ev.target.value); }
 			}, userFiles.map(function(f) {
 				var label = (f.name === '__user__') ? _('My commands') : f.name.replace(/\.user$/, '').toUpperCase();
+				if (f.name === '__favorites__') { label = _('Favorites'); }
 				if (f.name === famFile) { label = _('%s (by modem)').format(label); }
 				return E('option', { 'value': f.name, 'selected': (f.name === start) ? true : null }, label);
 			}));
 		}
+		t.file = fileSel;
 		var tplSec = E('div', { 'class': 'cbi-section tg-at-tplsec' }, [
 			E('h3', {}, _('AT commands')),
 			this.renderModemPager(),
 			fileSel,
 			t.list,
 			E('div', { 'class': 'tg-at-actions' }, [
+				iconButton('star', _('Favorites'), '', { 'click': function() { self.editFavorite(); } }),
+				this.legacyFavorites().length ? E('button', { 'class': 'cbi-button', 'type': 'button',
+					'click': function(ev) { self.importFavorites(ev.currentTarget); } }, [_('Import from this browser')]) : '',
 				iconButton('pen', _('AT templates'), '', { 'click': function() {
 					new editors.atCommandsManagerDialog(_('AT templates')).show();
 				} })
@@ -544,9 +685,7 @@ return view.extend({
 		]);
 		if (start) {
 			t.list.appendChild(E('div', { 'class': 'tg-at-none' }, E('span', { 'class': 'tg-at-spin' })));
-			L.resolveDefault(fs.read_direct(atFilePath(start)), '').then(function(content) {
-				self.fillList(workbench.parseTemplates(content, _));
-			});
+			this.handleFileChange(start, true);
 		} else {
 			this.fillList([]);
 		}

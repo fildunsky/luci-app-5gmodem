@@ -7970,3 +7970,18 @@ msgstr "正在停止…"
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr "簡訊清單已變更或無法驗證。已停止刪除。"
+
+msgid "Favorites"
+msgstr "我的最愛"
+
+msgid "Could not save favorites."
+msgstr "無法儲存我的最愛。"
+
+msgid "Could not load favorites."
+msgstr "無法載入我的最愛。"
+
+msgid "Import from this browser"
+msgstr "從此瀏覽器匯入"
+
+msgid "Favorites are shared on this device. Do not save passwords or PINs."
+msgstr "此裝置上的使用者共用我的最愛。請勿儲存密碼或 PIN 碼。"

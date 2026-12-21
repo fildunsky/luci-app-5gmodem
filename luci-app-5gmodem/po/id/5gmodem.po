@@ -7970,3 +7970,18 @@ msgstr "Menghentikan…"
 
 msgid "The SMS list changed or could not be verified. Deletion stopped."
 msgstr "Daftar SMS berubah atau tidak dapat diverifikasi. Penghapusan dihentikan."
+
+msgid "Favorites"
+msgstr "Favorit"
+
+msgid "Could not save favorites."
+msgstr "Gagal menyimpan favorit."
+
+msgid "Could not load favorites."
+msgstr "Gagal memuat favorit."
+
+msgid "Import from this browser"
+msgstr "Impor dari peramban ini"
+
+msgid "Favorites are shared on this device. Do not save passwords or PINs."
+msgstr "Favorit dibagikan di perangkat ini. Jangan simpan kata sandi atau PIN."

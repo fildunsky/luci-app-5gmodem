@@ -83,6 +83,9 @@ for _lmo in "$${IPKG_INSTROOT}"/usr/share/5gmodem/i18n/5gmodem.*.lmo; do
 	cp "$$_lmo" "$${IPKG_INSTROOT}/usr/lib/lua/luci/i18n/"
 done
 [ -n "$${IPKG_INSTROOT}" ] || {
+	if [ -f /etc/uci-defaults/57-5gmodem-at-favorites.sh ]; then
+		sh /etc/uci-defaults/57-5gmodem-at-favorites.sh || logger -t 5gmodem "could not initialize AT favorites"
+	fi
 	/usr/share/5gmodem/feed-key.sh || logger -t 5gmodem "could not configure the signed package feed"
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache/

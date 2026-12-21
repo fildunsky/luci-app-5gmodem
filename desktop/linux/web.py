@@ -153,6 +153,7 @@ class Website:
         directory = desktop.features.directory if desktop else Path("/var/lib/5gmodem-web")
         self.widgets = (desktop.widgets if isinstance(desktop, DesktopBackend) else
                         Widgets(directory / "widgets.json", not desktop))
+        self.favorites_path = directory / "at-favorites.json"
         self.telemetry = WebTelemetry(directory)
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
@@ -208,6 +209,7 @@ class Website:
 
     def create(self, adapter, *, resume=False):
         session = Session(adapter)
+        session.favorites_path = self.favorites_path
         session.usb_resume = resume
         self.sessions[session.token] = session
         self.attempts.clear()
