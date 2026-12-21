@@ -13,6 +13,15 @@ from modem_snapshot import ENDPOINT, owner_snapshot
 from radio_common import RES
 
 
+def route_recovery(since, missing, now):
+    """Only a continuous loss of all usable default routes warrants redial."""
+    if not missing:
+        return None, False
+    if since is None or now < since:
+        return now, False
+    return since, now - since >= 90
+
+
 class NetworkError(RuntimeError):
     pass
 

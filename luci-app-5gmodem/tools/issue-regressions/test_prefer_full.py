@@ -14,7 +14,7 @@ class PreferFull(unittest.TestCase):
         self.root = Path(tmp.name)
         self.now = 1200
         self.source = '\n'.join(function(n, 'health.sh') for n in (
-            'probe_dev', 'probe_restricted', '_access_http', '_access_sample', '_access_update', 'access_round',
+            '_global_ipv6', 'probe_dev', 'probe_restricted', '_access_http', '_access_sample', '_access_update', 'access_round',
             'round', 'judge', 'restricted_mark', 'enforce', 'base_metric', '_rt4_args'
         )) + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
 PEN=1000 H_FAILN=3 H_OKN=2 H_FO=1 H_PREFER_FULL=1 H_RTGT=192.0.2.1
@@ -39,7 +39,7 @@ ping() {
     [ "$result" = failed ] || echo "1 packets received, 0% packet loss"
 }
 curl() {
-    case "$*" in *--noproxy*) ;; *) echo 0.000000; return 28;; esac
+    case "$*" in *time_connect*) echo 0.000000; return 28;; *--noproxy*) ;; *) echo 0.000000; return 28;; esac
     echo "$*" >> "$HDIR/.calls"
     while [ "$1" != --interface ] && [ "$#" -gt 0 ]; do shift; done
     link_result "${2#if!}"

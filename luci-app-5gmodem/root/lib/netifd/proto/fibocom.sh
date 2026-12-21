@@ -683,6 +683,11 @@ proto_fibocom_setup() {
 	[ -n "$dns2" ] && [ "$dns2" != "0.0.0.0" ] && proto_add_dns_server "$dns2"
 	[ -n "$net_plmn" ] && printf '%s' "$net_plmn" > "$net_f" 2>/dev/null
 	_fib_unlock
+	if [ -n "$r11e_cid" ]; then
+		proto_add_data
+		json_add_int pdp_cid "$r11e_cid"
+		proto_close_data
+	fi
 	proto_send_update "$interface"
 
 	_fibocom_v6 "$interface" "$ctx_pdp" "$sourcefilter"

@@ -484,6 +484,19 @@ class Cycle(unittest.TestCase):
         self.owner.poll()
         self.assertFalse(any(c.startswith(('--connect=', '--disconnect=')) for c in self.commands))
 
+    def test_dual_stack_keeps_ipv6_and_resets_timer_during_transition(self):
+        self.connect()
+        self.owner.options['ip_type'] = 'ipv4v6'
+        with patch('direct_link.command', side_effect=lambda *cmd: 'default' if '-6' in cmd else ''):
+            self.owner.missing_since = monotonic() - 91
+            self.owner.poll()
+            self.assertIsNone(self.owner.missing_since)
+            self.owner.missing_since = monotonic() - 91
+            with patch.object(self.owner.radio, 'state', return_value=None):
+                self.owner.poll()
+            self.assertIsNone(self.owner.missing_since)
+            self.assertNotIn('--disconnect=0', self.commands)
+
     def test_missing_route_grace(self):
         self.connect()
         with patch('direct_link.command', return_value=''):

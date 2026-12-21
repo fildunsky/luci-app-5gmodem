@@ -14,7 +14,7 @@ ROOT = SOURCE.parents[1]
 RADIO_DATA = Path("luci-app-5gmodem/root/usr/share/5gmodem")
 BACKEND = (
     "almond-launcher.sh", "almond-watchdog.py", "almond_backend.py", "telemetry.py",
-    "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "mm_outbox.py", "modem.py", "radio_common.py", "qmi_thermal.py",
+    "almond-lcd.py", "almond_sms.py", "android_details.py", "features.py", "uplink_health.py", "mm_outbox.py", "modem.py", "radio_common.py", "qmi_thermal.py",
     "connection.py", "serial_at.py", "usb_rules.py", "direct_client.py", "profile_catalog.py", "profile_probes.py", "profile_runtime.py", "profile-run.sh", "profile_bands.py", "modem_snapshot.py", "sms_common.py",
     "web_modems.py", "usb_at.py", "usb_sms.py", "web_net.py", "web-profile.sh",
 )

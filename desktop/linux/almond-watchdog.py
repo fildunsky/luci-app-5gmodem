@@ -7,14 +7,15 @@ import os
 from pathlib import Path
 import signal
 import socket
-from subprocess import check_output, DEVNULL, run, SubprocessError
+from subprocess import check_output, SubprocessError
 from time import monotonic, sleep
 
 from gi.repository import GLib
 
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
-from connection import apply_request, nm_options, radio_guard
+from connection import apply_request, nm_options, radio_guard, route_recovery
+from uplink_health import probe
 from features import network_inventory, set_route_priority, uplink_label, uplink_visible
 from profile_bands import mmcli, read_radio
 from profile_probes import radio_snapshot
@@ -95,25 +96,9 @@ def route_devices(routes):
 
 
 
-def reachable(device):
-    targets = ("77.88.8.8", "1.1.1.1")
-    for host in targets:
-        try:
-            result = run(["ping", "-n", "-c", "1", "-W", "1", "-I", device, host],
-                         stdout=DEVNULL, stderr=DEVNULL, timeout=2)
-            if result.returncode == 0:
-                return True
-        except (OSError, SubprocessError):
-            pass
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
-                conn.settimeout(1)
-                conn.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b"\0")
-                conn.connect((host, 443))
-                return True
-        except OSError:
-            pass
-    return False
+def reachable(device, family=4):
+    status, _ = probe(device, (family,))
+    return {"up": True, "down": False}.get(status)
 
 
 class UplinkHealth:
@@ -121,12 +106,16 @@ class UplinkHealth:
 
     def __init__(self):
         self.samples = {}
+        self.pair = None
         self.next_probe = 0
         self.change = load_json(RUN / "wan-metric.json", {})
 
-    def judge(self, device):
-        ok = reachable(device)
+    def judge(self, device, family):
+        ok = reachable(device, family)
         verdict, count = self.samples.get(device, (None, 0))
+        if ok is None:
+            self.samples[device] = (verdict, 0)
+            return None
         count = (max(0, count) + 1) if ok else (min(0, count) - 1)
         if count >= 2 or (ok and verdict is None):
             verdict = True
@@ -137,10 +126,32 @@ class UplinkHealth:
 
     def tick(self, modem, routes):
         mobile = (modem or {}).get("connection", {}).get("interface")
-        wan = next((route for route in routes[4] if route.get("dev") == "wan"), None)
-        data = next((route for route in routes[4] if route.get("dev") == mobile), None)
-        if not wan:
+        # Never compare metrics from different routing families. Restore any
+        # temporary change in its original family before changing pairs.
+        pairs = {}
+        for family in (4, 6):
+            rows = routes.get(family, ())
+            wan = next((r for r in rows if r.get("dev") == "wan"), None)
+            data = next((r for r in rows if mobile and r.get("dev") == mobile), None)
+            if wan:
+                pairs[family] = wan, data
+        preferred = next((f for f, (_, data) in pairs.items() if data), None)
+        family = self.change.get("family", 4) if self.change else preferred
+        if self.change and family not in pairs and preferred is not None:
+            # The previous WAN route is gone. Never transfer its penalty to
+            # the other family or block checks of a newly available pair.
+            self.change = {}
+            write_json(RUN / "wan-metric.json", {})
+            family = preferred
+        if family not in pairs:
+            self.samples.clear()
             return
+        wan, data = pairs[family]
+        if family != preferred:
+            data = None
+        if self.pair != (family, mobile):
+            self.samples.clear()
+            self.pair = family, mobile
         current = wan.get("metric", 0)
         if self.change and current != self.change["applied"]:
             self.change = {}
@@ -152,14 +163,13 @@ class UplinkHealth:
             if now < self.next_probe:
                 return
             self.next_probe = now + 15
-            self.samples = {device: value for device, value in self.samples.items() if device in ("wan", mobile)}
-            wired_ok, mobile_ok = self.judge("wan"), self.judge(mobile)
+            wired_ok, mobile_ok = self.judge("wan", family), self.judge(mobile, family)
             mobile_metric = data.get("metric", 0)
             wan_preferred = base <= mobile_metric
             if wired_ok is False and mobile_ok is True and wan_preferred:
                 target = mobile_metric + 1000
             elif mobile_ok is False and wired_ok is True and not wan_preferred:
-                target = 0
+                target = 1 if family == 6 else 0
             elif self.change and (wired_ok if wan_preferred else mobile_ok) is not True:
                 # Keep the failover in place during a shared outage. The
                 # original route needs a confirmed recovery before taking over.
@@ -167,8 +177,8 @@ class UplinkHealth:
         else:
             self.samples.clear()
         if target != current:
-            nmcli("device", "modify", "wan", "ipv4.route-metric", str(target))
-            self.change = {"base": base, "applied": target} if target != base else {}
+            nmcli("device", "modify", "wan", f"ipv{family}.route-metric", str(target))
+            self.change = {"family": family, "base": base, "applied": target} if target != base else {}
             write_json(RUN / "wan-metric.json", self.change)
 
 
@@ -206,7 +216,7 @@ class Watchdog:
         if self.restore_priority(modem, routes):
             routes = default_routes()
         cards = uplink_cards(modem) if any(routes.values()) else []
-        restoring_wan = self.health.change and any(row.get("dev") == "wan" for row in routes[4])
+        restoring_wan = self.health.change and any(row.get("dev") == "wan" for row in routes.get(self.health.change.get("family", 4), ()))
         if not modem and self.route_events is not None and not restoring_wan:
             now = monotonic()
             until = now + IDLE_REFRESH
@@ -447,8 +457,7 @@ class Watchdog:
             self.reset_attempted = False
         missing = owner == "lcd" and modem["state"] == "connected" and not routable
         now = monotonic()
-        self.missing_since = (self.missing_since or now) if missing else None
-        recover = self.missing_since is not None and now - self.missing_since >= 90
+        self.missing_since, recover = route_recovery(self.missing_since, missing, now)
         if now < self.next_try or not (ready or recover):
             return
         self.next_try = now + 60

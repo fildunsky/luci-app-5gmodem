@@ -13,7 +13,7 @@ class WifiRecovery(unittest.TestCase):
         self.root = Path(tmp.name)
         self.state = self.root / 'client.heal'
         self.script = '\n'.join(function(name, 'health.sh') for name in (
-            'is_wifi_iface', 'wifi_secs_for', 'wifi_sta_count', 'wifi_radio_for',
+            '_global_ipv6', 'is_wifi_iface', 'wifi_secs_for', 'wifi_sta_count', 'wifi_radio_for',
             '_heal_cmd', '_heal_start', '_heal_reconnect', 'heal', 'judge',
             'base_metric', 'enforce', '_rt4_args', '_watchdog_round'
         )).replace('/tmp/5gmodem/', '$HDIR/.') + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
@@ -185,3 +185,34 @@ _watchdog_round heal
         self.link('fiber', 'down')
         self.assertEqual(self.cycle(1000), [])
         self.assertFalse(self.state.exists())
+
+    def test_keep_last_never_routes_through_dead_preferred_link(self):
+        self.link('client', 'down')
+        self.link('fiber', 'up')
+        def metrics(now, command):
+            return {name: int(metric) for _, name, metric in
+                    (row.split() for row in self.cycle(now, command + '; enforce', ROUTES='1'))}
+        self.assertEqual(metrics(1000, 'H_FB=demote; judge client 1 4; judge client 1 4'),
+                         {'client': 1110, 'fiber': 100})
+        values = metrics(1100, 'H_FB=demote; H_FAILN=2; judge fiber 0; judge fiber 0')
+        self.assertGreater(values['fiber'], values['client'])
+        self.assertEqual(metrics(1200, 'H_FB=restore'), {'client': 110, 'fiber': 1100})
+        self.assertFalse((self.root / 'client.demoted').exists())
+
+    def test_registration_fast_path_obeys_retry_cooldown(self):
+        (self.root / 'client').unlink()
+        self.link('cellular', 'gone', 990)
+        command = """
+H_HEAL=1; RES="$HDIR"
+sec_for_iface_h() { echo slot; }
+uci() { case "$3" in *.slot.path) echo 1-1;; *.slot.kind) echo serial;; esac; }
+heal_cap() { echo 1; }
+cell_trial_active() { return 1; }
+usb_path_present() { return 0; }
+mm_registered_now() { return 0; }
+heal_radio_off() { return 1; }
+_watchdog_round heal"""
+        self.assertTrue(self.cycle(1000, command))
+        for now in (1030, 1150, 1299):
+            self.assertEqual(self.cycle(now, command), [])
+        self.assertTrue(self.cycle(1300, command))

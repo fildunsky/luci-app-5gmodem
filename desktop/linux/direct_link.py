@@ -16,7 +16,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 
 from android_details import interface_network
-from connection import NetworkError, automatic_apn, check_settings, network_options
+from connection import NetworkError, automatic_apn, check_settings, network_options, route_recovery
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
@@ -475,12 +475,16 @@ class Owner:
         if self.radio.owned:
             # Unknown or in-progress replies must not trigger a disconnect.
             self.misses = self.misses + 1 if status is False else 0
+            route = ''
             if status is True:
                 route = command('ip', '-4', 'route', 'show', 'default', 'dev', self.device.nic)
-                self.missing_since = None if route.strip() else self.missing_since or monotonic()
+                if not route.strip() and self.options['ip_type'] == 'ipv4v6':
+                    route = command('ip', '-6', 'route', 'show', 'default', 'dev', self.device.nic)
+            self.missing_since, recover = route_recovery(
+                self.missing_since, status is True and not route.strip(), monotonic())
             if self.misses >= 2:
                 self.stop(lost=True)
-            elif status is True and self.missing_since and monotonic() - self.missing_since >= 90:
+            elif recover:
                 self.stop()
                 self.publish(row)
                 return

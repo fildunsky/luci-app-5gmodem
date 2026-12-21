@@ -111,7 +111,7 @@ class FibocomUnisoc(unittest.TestCase):
         self.assertIn('_fibocom_v6 "$interface" "$uni_ctx" "$sourcefilter"', proto)
         self.assertIn('_fibocom_v6 "$interface" "$ctx_pdp" "$sourcefilter"', proto)
         watch = WATCH.read_text()
-        self.assertLess(watch.index('AT+GTRNDIS?'), watch.index('_mip=$(_modem_ip "$_port")'))
+        self.assertLess(watch.index('AT+GTRNDIS?'), watch.index('_mip=$(_modem_ip "$_port" "$_cid")'))
         self.assertIn('network.$_ifn.ippass=', (ROOT / 'root/usr/share/5gmodem/setopt.sh').read_text())
         page = (ROOT / 'htdocs/luci-static/resources/view/modem5g/5gdebug.js').read_text()
         self.assertIn("[ 'ippass', String(p), v ]", page)

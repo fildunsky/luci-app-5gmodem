@@ -75,23 +75,39 @@ _kernel_proto() {
 }
 
 _iface_ip() {
-	ifstatus "$1" 2>/dev/null \
-		| sed -n 's/.*"address": *"\([0-9.]\{7,\}\)".*/\1/p' | head -1
+	ifstatus "$1" 2>/dev/null | jsonfilter -e "@['ipv4-address'][*].address" 2>/dev/null | head -1
 }
 
-_iface_ip6() {
-	ifstatus "$1" 2>/dev/null \
-		| sed -n 's/.*"address": *"\([0-9a-fA-F:]*:[0-9a-fA-F:]*\)".*/\1/p' | head -1
+_session_address() {
+	local name status ip
+	for name in "$1" "${1}_4" "${1}_6"; do
+		if [ "$name" = "$1" ]; then status=$2; else status=$(ifstatus "$name" 2>/dev/null) || continue; fi
+		ip=$(printf '%s' "$status" | jsonfilter -e "@['ipv4-address'][*].address" -e "@['ipv6-address'][*].address" 2>/dev/null |
+			grep -ivE '^(0\.0\.0\.0|::|::1)$|^(fe[89ab]|ff)[0-9a-f]*:|^169\.254\.' | head -1)
+		[ -z "$ip" ] || { printf '%s' "$ip"; return 0; }
+	done
+	return 1
+}
+
+_sw_still_noip() {
+	local status
+	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
+	[ "$(uci -q get "network.$1.proto")" = "$2" ] || return 1
+	[ "$(uci -q get "network.$1.disabled")" != 1 ] || return 1
+	status=$(ifstatus "$1" 2>/dev/null) || return 1
+	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' 2>/dev/null)" = "true
+false" ] || return 1
+	! _session_address "$1" "$status" >/dev/null
 }
 
 _modem_ip() {
-	_mi_out=$(at_query "$1" "AT+CGPADDR=1" 8)
-	printf '%s' "$_mi_out" | sed -n 's/.*+CGPADDR: *1,//p' | tr ',' '\n' | tr -d '" ' | grep -E '^[0-9]{1,3}([.][0-9]{1,3}){3}$' | head -1
+	_mi_out=$(at_query "$1" "AT+CGPADDR=$2" 8)
+	printf '%s' "$_mi_out" | sed -n "s/.*+CGPADDR: *$2,//p" | tr ',' '\n' | tr -d '" ' | grep -E '^[0-9]{1,3}([.][0-9]{1,3}){3}$' | head -1
 }
 
 _ctx_active() {
 	_ca=$(at_query "$1" "AT+CGACT?" 8 \
-		| sed -n 's/.*+CGACT: *1, *\([0-9]\).*/\1/p' | head -1)
+		| sed -n "s/.*+CGACT: *$2, *\([0-9]\).*/\1/p" | head -1)
 	[ -z "$_ca" ] && return 0
 	[ "$_ca" = "1" ]
 }
@@ -219,17 +235,22 @@ check_one() {
 	standby_active && return 0
 	_path="$1"; _if="$2"; _proto="$3"; _port="$4"
 
-	[ ! -f "/tmp/5gmodem/simwait/$_if" ] || return 0
-	if [ -f "/tmp/5gmodem/simwait/$_if.resume" ] && "$RES/simwait.sh" recovering "$_if"; then return 0; fi
+	local _qf="/tmp/5gmodem/sw_qmistuck_$_if" _cid=1
+	if [ -f "/tmp/5gmodem/simwait/$_if" ] || { [ -f "/tmp/5gmodem/simwait/$_if.resume" ] && "$RES/simwait.sh" recovering "$_if"; }; then
+		rm -f "$_qf" "/tmp/5gmodem/sw_noip_$_if" "/tmp/5gmodem/sw_down_$_if"
+		return 0
+	fi
+	[ "$_proto" = qmi ] || [ ! -f "$_qf" ] || rm -f "$_qf"
 	_sw_st=$(ifstatus "$_if" 2>/dev/null)
 	case "$_sw_st" in
 		*'"pending": true'*)
-			rm -f "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_noip_$_if"
+			rm -f "$_qf" "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_noip_$_if"
 			return 0 ;;
 	esac
 	case "$_sw_st" in
 		*'"up": true'*) : ;;
 		*)
+			rm -f "$_qf" "/tmp/5gmodem/sw_noip_$_if"
 			_swwhy="down while autostart is on"
 			case "$_sw_st" in
 				*'"autostart": true'*) : ;;
@@ -319,11 +340,7 @@ check_one() {
 	rm -f "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_sim_$_if" 2>/dev/null
 
 	if _kernel_proto "$_proto"; then
-		_iip=$(_iface_ip "$_if")
-		[ -n "$_iip" ] || _iip=$(_iface_ip "${_if}_4")
-		[ -n "$_iip" ] || _iip=$(_iface_ip "${_if}_6")
-		[ -n "$_iip" ] || _iip=$(_iface_ip6 "$_if")
-		[ -n "$_iip" ] || _iip=$(_iface_ip6 "${_if}_6")
+		_iip=$(_session_address "$_if" "$_sw_st")
 		if [ -z "$_iip" ] && [ "$_proto" = qmi ]; then
 			_wdm=$(uci -q get "network.$_if.device")
 			case "$_wdm" in
@@ -333,7 +350,6 @@ check_one() {
 					[ "$_ds" = "connected" ] && _iip="connected" ;;
 			esac
 			if [ "$_iip" = "connected" ]; then
-				_qf="/tmp/5gmodem/sw_qmistuck_$_if"
 				_qn=$(cat "$_qf" 2>/dev/null); case "$_qn" in ''|*[!0-9]*) _qn=0 ;; esac
 				_qn=$((_qn + 1)); printf '%s' "$_qn" > "$_qf" 2>/dev/null
 				if [ "$_qn" -ge 3 ]; then
@@ -346,6 +362,8 @@ check_one() {
 							| sed -n "s/.*Link layer protocol: *'\([^']*\)'.*/\1/p" | head -1)
 					_qrf="/tmp/5gmodem/sw_rawiptry_$_if"
 					standby_active && return 0
+					[ "$(uci -q get "network.$_if.device")" = "$_wdm" ] || return 0
+					_sw_still_noip "$_if" "$_proto" || return 0
 					if [ ! -f "$_qrf" ] && [ -f /lib/netifd/proto/qmiraw.sh ] \
 					   && [ "$(uci -q get "network.$_if.proto")" = qmi ]; then
 						: > "$_qrf"
@@ -372,9 +390,11 @@ check_one() {
 		fi
 		[ -n "$_iip" ] && [ "$_iip" != "connected" ] && rm -f "/tmp/5gmodem/sw_qmistuck_$_if" "/tmp/5gmodem/sw_rawiptry_$_if" 2>/dev/null
 		if [ -z "$_iip" ]; then
+			[ ! -f "$_qf" ] || rm -f "$_qf"
 			_flag="/tmp/5gmodem/sw_noip_$_if"
 			if [ -f "$_flag" ]; then
 				rm -f "$_flag"
+				_sw_still_noip "$_if" "$_proto" || return 0
 				_revive "$_if" "up ($_proto) but without an address"
 			else
 				: > "$_flag"
@@ -390,6 +410,10 @@ check_one() {
 	# Unisoc-based Fibocom in ECM/NCM/RNDIS: the interface holds the module's own DHCP address, so
 	# it never equals +CGPADDR. The data call state is in AT+GTRNDIS? instead.
 	case "$(profile_get "$(cat "/sys/bus/usb/devices/$_path/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_path/idProduct" 2>/dev/null)" fibocom)" in
+		r11e)
+			# Only the dialer knows which non-IMS context matched the APN.
+			_cid=$(printf '%s' "$_sw_st" | jsonfilter -e '@.data.pdp_cid' 2>/dev/null)
+			case "$_cid" in ''|*[!0-9]*) return 0 ;; esac ;;
 		unisoc)
 			command -v at_lock >/dev/null 2>&1 && { at_lock "$_port" 10 || return 0; }
 			_gs=$(at_query "$_port" "AT+GTRNDIS?" 8 | tr -d '\r' | sed -n 's/.*+GTRNDIS: *\([0-9]\).*/\1/p' | head -1)
@@ -399,8 +423,8 @@ check_one() {
 	esac
 
 	command -v at_lock >/dev/null 2>&1 && { at_lock "$_port" 10 || return 0; }
-	_mip=$(_modem_ip "$_port")
-	_act=0; _ctx_active "$_port" && _act=1
+	_mip=$(_modem_ip "$_port" "$_cid")
+	_act=0; _ctx_active "$_port" "$_cid" && _act=1
 	command -v at_unlock >/dev/null 2>&1 && at_unlock 2>/dev/null
 
 	_iip=$(_iface_ip "$_if")

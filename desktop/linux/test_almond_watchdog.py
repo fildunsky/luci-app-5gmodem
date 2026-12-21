@@ -23,9 +23,48 @@ class UplinkHealthTest(unittest.TestCase):
         self.health.next_probe = 0
         self.health.tick(self.modem, self.routes)
 
+    def test_v6_pair_uses_shared_probe_and_restores_only_ipv6(self):
+        self.routes = {6: self.routes[4], 4: [{"dev": "wan", "metric": 30}]}
+        change = Mock()
+        probe = Mock(side_effect=lambda dev, families: ("down" if dev == "wan" else "up", 0))
+        with patch.dict(GLOBALS, {"probe": probe, "nmcli": change}):
+            for _ in range(3):
+                self.step()
+            change.assert_called_once_with("device", "modify", "wan", "ipv6.route-metric", "1700")
+            self.assertTrue(all(call.args[1] == (6,) for call in probe.call_args_list))
+            self.routes[6][0]["metric"] = 1700
+            self.health.tick(None, self.routes)
+            change.assert_called_with("device", "modify", "wan", "ipv6.route-metric", "100")
+
+    def test_vanished_ipv4_pair_does_not_block_ipv6_or_copy_its_penalty(self):
+        self.health.change = {"base": 100, "applied": 1700}
+        self.routes = {6: self.routes[4]}
+        with patch.dict(GLOBALS, {"reachable": Mock(return_value=True),
+                                  "nmcli": lambda *_: self.fail("unexpected metric change")}):
+            self.step()
+            self.assertEqual(self.health.change, {})
+            self.assertEqual(self.health.pair, (6, "wwan0"))
+
+    def test_unknown_interrupts_failure_streak(self):
+        with patch.dict(GLOBALS, {"reachable": Mock(side_effect=[False, False, None, False])}):
+            for _ in range(4):
+                self.assertIsNone(self.health.judge("wan", 4))
+
+    def test_unknown_does_not_remove_recovery_threshold(self):
+        with patch.dict(GLOBALS, {"reachable": Mock(side_effect=[False, False, False, None, True, True])}):
+            self.assertEqual([self.health.judge("wan", 4) for _ in range(6)],
+                             [None, None, False, None, False, True])
+
+    def test_shared_missing_route_grace(self):
+        check = MODULE["route_recovery"]
+        self.assertEqual(check(None, True, 0), (0, False))
+        self.assertEqual(check(0, True, 89), (0, False))
+        self.assertEqual(check(0, True, 90), (0, True))
+        self.assertEqual(check(0, False, 91), (None, False))
+
     def test_detects_wan_failure_and_restores_its_saved_priority(self):
         answers = {"wan": True, "wwan0": True}
-        with patch.dict(GLOBALS, {"reachable": answers.get}), patch.dict(GLOBALS, {"nmcli": lambda *args: traces.append(args)}):
+        with patch.dict(GLOBALS, {"reachable": lambda dev, family: answers[dev]}), patch.dict(GLOBALS, {"nmcli": lambda *args: traces.append(args)}):
             traces = []
             self.step()
             answers["wan"] = False
@@ -41,7 +80,7 @@ class UplinkHealthTest(unittest.TestCase):
             self.assertEqual(traces[-1], ("device", "modify", "wan", "ipv4.route-metric", "100"))
 
     def test_no_route_change_when_both_uplinks_fail(self):
-        with patch.dict(GLOBALS, {"reachable": lambda _: False,
+        with patch.dict(GLOBALS, {"reachable": lambda *_: False,
                                   "nmcli": lambda *_: self.fail("common outage changed WAN route")}):
             for _ in range(4):
                 self.step()
@@ -49,7 +88,7 @@ class UplinkHealthTest(unittest.TestCase):
     def test_promotes_wan_when_preferred_mobile_has_confirmed_failure(self):
         self.routes[4][1]["metric"] = 50
         traces = []
-        with patch.dict(GLOBALS, {"reachable": lambda device: device == "wan",
+        with patch.dict(GLOBALS, {"reachable": lambda device, family: device == "wan",
                                   "nmcli": lambda *args: traces.append(args)}):
             for _ in range(3):
                 self.step()
@@ -59,7 +98,7 @@ class UplinkHealthTest(unittest.TestCase):
         reachable = {"wan": True, "wwan0": False}
         self.routes[4][1]["metric"] = 50
         traces = []
-        with patch.dict(GLOBALS, {"reachable": reachable.get,
+        with patch.dict(GLOBALS, {"reachable": lambda dev, family: reachable[dev],
                                   "nmcli": lambda *args: traces.append(args)}):
             for _ in range(3):
                 self.step()

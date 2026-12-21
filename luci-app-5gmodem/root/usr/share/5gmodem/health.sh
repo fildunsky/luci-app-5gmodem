@@ -131,13 +131,33 @@ wifi_radio_for() {
 }
 
 iface_dev() {
-	printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$1\"].l3_device" 2>/dev/null | head -1
+	local key dev
+	for key in "$1" "${1}_4" "${1}_6"; do
+		dev=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$key\"].l3_device" 2>/dev/null | head -1)
+		[ -z "$dev" ] || { printf '%s' "$dev"; return 0; }
+	done
+	return 1
+}
+
+_global_ipv6() {
+	ip -6 addr show dev "$1" scope global 2>/dev/null |
+		awk '/inet6 .*scope global/ && !/tentative|dadfailed/ {print $2; exit}'
 }
 
 probe_dev() {
 	_pd_dev="$1"; H_MS=""; H_RESTR=""
-	for _pd_t in $H_TGT; do
-		_pd_o=$(ping -I "$_pd_dev" -c 1 -W 2 "$_pd_t" 2>/dev/null)
+	local targets="$H_TGT" family="" host
+	if ! ip -4 addr show dev "$1" 2>/dev/null | grep -q ' inet ' &&
+	   [ -n "$(_global_ipv6 "$1")" ]; then
+		family=-6
+		targets=""
+		for host in $H_TGT; do
+			case "$host" in *[!0-9.]*) targets="$targets $host" ;; esac
+		done
+		[ -n "$targets" ] || targets="2a02:6b8::feed:0ff 2606:4700:4700::1111"
+	fi
+	for _pd_t in $targets; do
+		_pd_o=$(ping $family -I "$_pd_dev" -c 1 -W 2 "$_pd_t" 2>/dev/null)
 		case "$_pd_o" in
 			*"(198.18."*|*"(198.19."*) continue ;;
 		esac
@@ -149,10 +169,10 @@ probe_dev() {
 		esac
 	done
 	command -v curl >/dev/null 2>&1 || return 1
-	for _pd_t in $H_TGT; do
-		case "$_pd_t" in *[A-Za-z]*) continue ;; esac
+	for _pd_t in $targets; do
+		case "$_pd_t" in *:*) host="[$_pd_t]" ;; *[A-Za-z]*) continue ;; *) host=$_pd_t ;; esac
 		# see docs/subsystems/health-and-recovery.md#curl-interface-if-prefix
-		_pd_tc=$(curl -s -m 3 --interface "if!$_pd_dev" -o /dev/null -w '%{time_connect}' "https://$_pd_t/" 2>/dev/null)
+		_pd_tc=$(curl -q $family -s -m 3 --noproxy '*' --interface "if!$_pd_dev" -o /dev/null -w '%{time_connect}' "https://$host/" 2>/dev/null)
 		case "$_pd_tc" in
 			''|0|0.000000) ;;
 			*)
@@ -160,6 +180,7 @@ probe_dev() {
 				return 0 ;;
 		esac
 	done
+	[ -z "$family" ] || return 1
 	probe_restricted "$_pd_dev"
 }
 
@@ -276,7 +297,6 @@ round() {
 			    case "$_r_p" in dhcpv6|6in4|6to4|6rd) rm -f "$HDIR/$_r_n"; continue ;; esac ;;
 		esac
 		_r_dev=$(iface_dev "$_r_n")
-		[ -n "$_r_dev" ] || _r_dev=$(iface_dev "${_r_n}_4")
 		if [ -z "$_r_dev" ]; then
 			rm -f "$HDIR/.fwdev_$_r_n"
 			if [ -f "$HDIR/$_r_n" ]; then
@@ -308,7 +328,7 @@ round() {
 		_r_bn="${_r_f##*/}"
 		case "$_r_zone" in
 			*" $_r_bn "*) ;;
-			*) rm -f "$_r_f" "$_r_f.heal" "$_r_f.demoted" "$_r_f.radio" "$_r_f.nosim" \
+			*) rm -f "$HDIR/.dns_$_r_bn" "$_r_f" "$_r_f.heal" "$_r_f.demoted" "$_r_f.radio" "$_r_f.nosim" \
 				"$_r_f.nodata" "$_r_f.mmoff" "$_r_f.on2g" "$_r_f.srch" "$_r_f.mmbusy" "$_r_f.noproto" ;;
 		esac
 	done
@@ -399,7 +419,7 @@ access_round() {
 	for name in $names; do
 		read -r state fails _ _ since < "$HDIR/$name" || continue
 		[ "$fails" = 0 ] || continue
-		dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
+		dev=$(iface_dev "$name")
 		[ -n "$dev" ] || continue
 		( exec 9>&-; _access_update "$name" "$dev" "$since" "$now" ) </dev/null >/dev/null 2>&1 &
 		pids="$pids $!"
@@ -503,7 +523,8 @@ _dns_demote() {
 		rm -f "$_dd_out"; return 0
 	fi
 	if cmp -s "$_dd_out" "$_dd_f"; then rm -f "$_dd_out"; return 0; fi
-	cat "$_dd_out" > "$_dd_f" 2>/dev/null
+	if ! cat "$_dd_out" > "$_dd_f" 2>/dev/null; then rm -f "$_dd_out"; return 1; fi
+	for _dd_name in $1; do : > "$HDIR/.dns_$_dd_name"; done
 	rm -f "$_dd_out"
 	killall -HUP dnsmasq 2>/dev/null
 	_ev "dropped DNS servers of the dead link(s):$1 - the resolver list follows the traffic now"
@@ -512,15 +533,17 @@ _dns_demote() {
 _dns_restore() {
 	_dr_f=/tmp/resolv.conf.d/resolv.conf.auto
 	[ -f "$_dr_f" ] || return 0
-	grep -qE "^# Interface $1(_4)?\$" "$_dr_f" && return 0
-	_dr_ns=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$1\"]['dns-server'][*]" 2>/dev/null)
-	_dr_n="$1"
-	if [ -z "$_dr_ns" ]; then
-		_dr_ns=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"${1}_4\"]['dns-server'][*]" 2>/dev/null)
-		_dr_n="${1}_4"
-	fi
-	[ -n "$_dr_ns" ] || return 0
-	{ printf '# Interface %s\n' "$_dr_n"; printf 'nameserver %s\n' $_dr_ns; } >> "$_dr_f" 2>/dev/null
+	local name servers changed=""
+	[ -n "$_HDUMP" ] || return 0
+	for name in "$1" "${1}_4" "${1}_6"; do
+		grep -qxF "# Interface $name" "$_dr_f" && continue
+		servers=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$name\"]['dns-server'][*]" 2>/dev/null)
+		[ -n "$servers" ] || continue
+		{ printf '# Interface %s\n' "$name"; printf 'nameserver %s\n' $servers; } >> "$_dr_f" || return 1
+		changed=1
+	done
+	rm -f "$HDIR/.dns_$1"
+	[ -n "$changed" ] || return 0
 	killall -HUP dnsmasq 2>/dev/null
 	_ev "returned DNS servers of $1"
 }
@@ -529,7 +552,7 @@ enforce() {
 	# re-read metrics: netpri set/order may have committed new ones while the
 	# probes ran, and the round's snapshot would move the routes back
 	ucinet_snapshot
-	local selected devices="" name dev best_full="" limited="" access metric
+	local highest=0 selected devices="" name dev best_full="" limited="" access metric
 	local last_full="" candidate="" chosen="" sample failures
 	[ ! -f "$HDIR/.chosen_full" ] || read -r last_full < "$HDIR/.chosen_full"
 	selected=$(uci -q get "$CFG.health.manual_selected")
@@ -544,9 +567,15 @@ enforce() {
 		name=${_e_f##*/}
 		uplink_manual_blocked "$name" "$selected" "$H_MAN" && continue
 		_e_cnt=$((_e_cnt + 1))
-		[ "$_e_st" = up ] && _e_anyup=1
+		if [ "$H_FB" = restore ] && [ -f "$_e_f.demoted" ]; then rm -f "$_e_f.demoted"; fi
+		if [ "$_e_st" = up ]; then
+			_e_anyup=1
+			metric=$(base_metric "$name")
+			if [ -f "$_e_f.demoted" ] && [ "$name" != "$selected" ]; then metric=$((metric + PEN)); fi
+			[ "$metric" -le "$highest" ] || highest=$metric
+		fi
 		if [ -n "$H_MAN" ]; then
-			dev=$(iface_dev "$name"); [ -n "$dev" ] || dev=$(iface_dev "${name}_4")
+			dev=$(iface_dev "$name")
 			[ -z "$dev" ] || devices="$devices $dev"
 		fi
 		[ "$H_FO" = 1 ] && [ "$H_PREFER_FULL" = 1 ] && [ "$_e_st" = up ] || continue
@@ -560,7 +589,6 @@ enforce() {
 			*) continue ;;
 		esac
 		[ ! -f "$_e_f.demoted" ] || [ "$name" = "$selected" ] || continue
-		metric=$(base_metric "$name")
 		if [ -z "$best_full" ] || [ "$metric" -lt "$best_full" ]; then best_full=$metric; candidate=$name; fi
 	done
 	for _e_f in "$HDIR"/*; do
@@ -568,7 +596,7 @@ enforce() {
 		_e_if="${_e_f##*/}"
 		read -r _e_st _ _ _ _ < "$_e_f" || continue
 		mbim_dns_fix "$_e_if"
-		_e_dev=$(iface_dev "$_e_if"); [ -n "$_e_dev" ] || _e_dev=$(iface_dev "${_e_if}_4")
+		_e_dev=$(iface_dev "$_e_if")
 		[ -n "$_e_dev" ] || continue
 		if uplink_manual_blocked "$_e_if" "$selected" "$H_MAN"; then
 			case "$devices " in *" $_e_dev "*) ;; *) uplink_drop_main_defaults "$_e_dev" ;; esac
@@ -578,6 +606,10 @@ enforce() {
 		_e_base=$(base_metric "$_e_if")
 		if [ "$_e_st" = down ] && [ -n "$_e_anyup" ] && [ "$H_FO" = "1" ]; then
 			_e_want=$((_e_base + PEN))
+			# Even a permanently demoted live route must beat a dead one.
+			# Leave room for route_add_default's eight collision retries
+			# and the limited-access adjustment. Preserve order among failures.
+			[ "$PEN" -gt $((highest + 9)) ] || _e_want=$((highest + 10 + _e_base))
 			_e_ta=$(_rt4_args "$_e_if")
 			_e_cur=$(ip -4 route show default $_e_ta 2>/dev/null | awk -v d="$_e_dev" '
 				$0 ~ (" dev " d " ") || $0 ~ (" dev " d "$") {
@@ -597,10 +629,11 @@ enforce() {
 		else
 			if ip -4 route show default $(_rt4_args "$_e_if") 2>/dev/null | grep -E " dev $_e_dev( |$)" | grep -qE "metric $((_e_base + PEN))( |$)"; then
 				_ev "$_e_if - restoring priority (metric $_e_base)"
-				[ "$_e_st" = up ] && _dns_restore "$_e_if"
+				[ "$_e_st" != up ] || : > "$HDIR/.dns_$_e_if"
 			fi
 			_e_target=$_e_base
 		fi
+		if [ "$_e_st" = up ] && [ -f "$HDIR/.dns_$_e_if" ]; then _dns_restore "$_e_if"; fi
 		if [ "$_e_st" = up ] && { [ -z "$_e_best_up" ] || [ "$_e_target" -lt "$_e_best_up" ]; }; then
 			_e_best_up=$_e_target
 		fi
@@ -765,6 +798,10 @@ heal() {
 			if [ "$_h_st" = down ]; then
 				_h_wip=$(printf '%s' "$_HDUMP" | jsonfilter \
 					-e "@.interface[@.interface=\"$_h_if\"]['ipv4-address'][0].address" 2>/dev/null)
+				if [ -z "$_h_wip" ]; then
+					_h_wdev=$(iface_dev "$_h_if")
+					[ -z "$_h_wdev" ] || _h_wip=$(_global_ipv6 "$_h_wdev")
+				fi
 				if [ -n "$_h_wip" ]; then
 					_h_wdev=$(printf '%s' "$_HDUMP" | jsonfilter \
 						-e "@.interface[@.interface=\"$_h_if\"].device" 2>/dev/null | head -1)
@@ -913,7 +950,7 @@ heal() {
 		case "$_h_n" in ''|*[!0-9]*) _h_n=0 ;; esac
 		[ "$_h_n" -lt "$HEAL_MAX" ] || continue
 		_h_now=$(uptime_s)
-		if [ "$_h_st" != gone ] || { [ "$_h_last" != 0 ] && [ -z "$_h_regnow" ]; }; then
+		if [ "$_h_st" != gone ] || [ "$_h_last" != 0 ]; then
 			[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
 		fi
 		_h_pr=$(uci -q get "network.$_h_if.proto")
@@ -943,6 +980,10 @@ heal() {
 				| grep -q "inet $_h_lip"; then
 				_h_lip=""
 			fi
+		fi
+		if [ -z "$_h_lip" ]; then
+			_h_l3=$(iface_dev "$_h_if")
+			[ -z "$_h_l3" ] || _h_lip=$(_global_ipv6 "$_h_l3")
 		fi
 		if [ -n "$_h_lip" ]; then
 			_h_2g=""
@@ -1227,7 +1268,8 @@ _teardown() {
 		[ -f "$_td_f" ] || continue
 		case "$_td_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto|*.last_event) continue ;; esac
 		_td_if="${_td_f##*/}"
-		_td_dev=$(iface_dev "$_td_if"); [ -n "$_td_dev" ] || _td_dev=$(iface_dev "${_td_if}_4")
+		[ ! -f "$HDIR/.dns_$_td_if" ] || _dns_restore "$_td_if"
+		_td_dev=$(iface_dev "$_td_if")
 		[ -n "$_td_dev" ] || continue
 		_move_defaults "$_td_dev" "$(base_metric "$_td_if")" "$_td_if"
 	done
