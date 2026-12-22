@@ -68,12 +68,12 @@ _hl_src() {
 	_srcip_for "$2" "$1"
 }
 
-# $4: source address already resolved by the caller.
+# Bind Huawei requests to the USB device. A source IP alone can still
+# route to another interface with the same gateway (e.g. Wi-Fi STA).
 _sess_new() {
 	_a="$1"; _d="$2"
-	_src="$4"; [ -n "$_src" ] || _src=$(_srcip_for "$3" "$_a"); [ -n "$_src" ] || _src="$_d"
 	_old_sid=$(cut -f1 "$(_sess_file "$_a" "$3")" 2>/dev/null)
-	_r=$(curl -s --max-time 6 --interface "$_src" -A "$UA" \
+	_r=$(curl -s --noproxy '*' --max-time 6 --interface "if!$_d" -A "$UA" \
 		-H "Cookie: $_old_sid" "http://$_a/api/webserver/SesTokInfo" 2>/dev/null)
 	_sid=$(echo "$_r" | sed -n 's|.*<SesInfo>\(.*\)</SesInfo>.*|\1|p')
 	_tok=$(echo "$_r" | sed -n 's|.*<TokInfo>\(.*\)</TokInfo>.*|\1|p')
@@ -98,7 +98,7 @@ api_get() {
 	_a="$_HC_A"; _d="$_HC_D"; _src="$_HC_S"
 	_s=$(_sess_get "$_a" "$_d" "$2" "$_src") || return 1
 	_sid=$(printf '%s' "$_s" | cut -f1); _tok=$(printf '%s' "$_s" | cut -f2)
-	_out=$(curl -s --max-time 6 --interface "$_src" -A "$UA" \
+	_out=$(curl -s --noproxy '*' --max-time 6 --interface "if!$_d" -A "$UA" \
 		-H "Cookie: $_sid" -H "__RequestVerificationToken: $_tok" \
 		"http://$_a$_ep" 2>/dev/null)
 	_rc=$?
@@ -109,7 +109,7 @@ api_get() {
 		''|*'<code>125002</code>'*|*'<code>125003</code>'*|*'<code>125001</code>'*)
 			_s=$(_sess_new "$_a" "$_d" "$2" "$_src") || return 1
 			_sid=$(printf '%s' "$_s" | cut -f1); _tok=$(printf '%s' "$_s" | cut -f2)
-			_out=$(curl -s --max-time 6 --interface "$_src" -A "$UA" \
+			_out=$(curl -s --noproxy '*' --max-time 6 --interface "if!$_d" -A "$UA" \
 				-H "Cookie: $_sid" -H "__RequestVerificationToken: $_tok" \
 				"http://$_a$_ep" 2>/dev/null)
 			;;
@@ -122,10 +122,9 @@ _hl_post_once() (
 	_a="$1"; _d="$2"; _p="$3"; _ep="$4"; _body="$5"
 	_s=$(cat "$(_sess_file "$_a" "$_p")") || return 1
 	_sid=$(printf '%s' "$_s" | cut -f1); _tok=$(printf '%s' "$_s" | cut -f2)
-	_src=$(_srcip_for "$_p" "$_a"); [ -n "$_src" ] || _src="$_d"
 	_hdr=$(mktemp "$CACHE_DIR/hlheaders.XXXXXX") || return 1
 	trap 'rm -f "$_hdr"' EXIT
-	_out=$(curl -s --max-time 10 --interface "$_src" -A "$UA" \
+	_out=$(curl -s --noproxy '*' --max-time 10 --interface "if!$_d" -A "$UA" \
 		-D "$_hdr" -H "Cookie: $_sid" -H "__RequestVerificationToken: $_tok" \
 		-H "X-Requested-With: XMLHttpRequest" -H "Referer: http://$_a/html/smsinbox.html" \
 		-H "Content-Type: text/xml; charset=UTF-8" \
@@ -152,8 +151,7 @@ _hl_login() (
 	fi
 	_s=$(cat "$(_sess_file "$_a" "$_p")") || return 1
 	_sid=$(printf '%s' "$_s" | cut -f1); _tok=$(printf '%s' "$_s" | cut -f2)
-	_src=$(_srcip_for "$_p" "$_a"); [ -n "$_src" ] || _src="$_d"
-	_state=$(curl -s --max-time 6 --interface "$_src" -A "$UA" \
+	_state=$(curl -s --noproxy '*' --max-time 6 --interface "if!$_d" -A "$UA" \
 		-H "Cookie: $_sid" -H "__RequestVerificationToken: $_tok" \
 		"http://$_a/api/user/state-login" 2>/dev/null)
 	_type=$(printf '%s' "$_state" | xval password_type)
@@ -1765,6 +1763,41 @@ netgear_metrics_json() {
 	printf '}\n'
 }
 
+# Shared by the pure web and AT+HiLink collectors. Never use the configured
+# LTEBand mask as evidence of the current band. Accept LTE channel zero.
+_huawei_radio() {
+	tr -d '\r' | awk -F '>' 'BEGIN { RS="<" }
+		function metric(x,lo,hi) {
+			sub(/dBm?$/, "", x)
+			return (x ~ /^-?[0-9]+([.][0-9]+)?$/ && x+0>=lo && x+0<=hi) ? x : ""
+		}
+		$1 ~ /^(mode|band|earfcn|pci|dlbandwidth|txpower|tac|cqi0|cell_id|rsrp|rsrq|rssi|sinr)$/ {
+			v=$2; sub(/[[:space:]]+$/, "", v); f[$1]=v
+		}
+		END {
+			if (f["mode"] ~ /^(0|1|2|3|4|5|6)$/) exit
+			b=f["band"]; ch=f["earfcn"]; p=f["pci"]; bw=f["dlbandwidth"]
+			t=f["tac"]; q=f["cqi0"]; cid=f["cell_id"]
+			sub(/^[bB]/,"",b)
+			if (b !~ /^[0-9]+$/ || b+0<1 || b+0>88) b=""
+			sub(/^DL: */,"",ch); sub(/ +UL:.*/,"",ch)
+			if (ch !~ /^[0-9]+$/ || ch+0>70645) ch=""
+			if (p !~ /^[0-9]+$/ || p+0>503) p=""
+			sub(/ *MHz$/,"",bw)
+			if (bw !~ /^[0-9]+([.][0-9]+)?$/ || bw+0<=0) bw=""
+			if (match(f["txpower"],/PPusch: *-?[0-9]+dBm/)) {
+				tx=substr(f["txpower"],RSTART,RLENGTH)
+				sub(/^PPusch: */,"",tx); sub(/dBm$/,"",tx)
+			}
+			if (t !~ /^[0-9]+$/ || t+0>65535) t=""
+			if (q !~ /^[0-9]+$/ || q+0>15) q=""
+			if (cid !~ /^[0-9]+$/ || cid+0>268435455) cid=""
+			print b "|" ch "|" p "|" bw "|" tx "|" t "|" q "|" cid "|" \
+				metric(f["rsrp"],-156,-20) "|" metric(f["rsrq"],-43,3) "|" \
+				metric(f["rssi"],-140,-1) "|" metric(f["sinr"],-30,50)
+		}'
+}
+
 metrics_json() {
 	_HLP=$(_hl_path "$1")
 	case "$(_web_api "$_HLP")" in
@@ -1821,7 +1854,9 @@ metrics_json() {
 	_rsrq=$(printf '%s' "$_sig" | xval rsrq | tr -cd '0-9.-')
 	_sinr=$(printf '%s' "$_sig" | xval sinr | tr -cd '0-9.-')
 	_rssi=$(printf '%s' "$_sig" | xval rssi | tr -cd '0-9-')
-	_pci=$(printf '%s' "$_sig" | xval pci)
+	IFS='|' read -r _lband _learfcn _pci _ldlbw _htx _htac _hcqi _hcid _other <<EOF
+$(printf '%s' "$_sig" | _huawei_radio)
+EOF
 	_cid=$(printf '%s' "$_sig" | xval cell_id | tr -cd '0-9')
 	_cid_hex=""; _enb=""; _sect=""
 	if [ -n "$_cid" ]; then
@@ -1830,9 +1865,6 @@ metrics_json() {
 		_sect=$(( _cid & 255 ))
 	fi
 
-	_lband=$(printf '%s' "$_sig" | xval band | tr -cd '0-9')
-	_learfcn=$(printf '%s' "$_sig" | xval earfcn | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')
-	_ldlbw=$(printf '%s' "$_sig" | xval dlbandwidth | tr -cd '0-9.')
 	_lpband=""; _lbw=""
 	if [ -n "$_lband" ]; then
 		_lpband="B$_lband"
@@ -1907,7 +1939,7 @@ metrics_json() {
 	printf '"signal":"%s",' "$_pct"
 	printf '"rsrp":"%s","rsrq":"%s","sinr":"%s","rssi":"%s",' \
 		"$_rsrp" "$_rsrq" "$_sinr" "$_rssi"
-	printf '"pci":"%s",' "$_pci"
+	printf '"pci":"%s","cqi":"%s","tac_dec":"%s","txpower":"%s",' "$_pci" "$_hcqi" "$_htac" "${_htx:+$_htx dBm}"
 	printf '"pband":"%s","earfcn":"%s","bandwidth":"%s",' "$_lpband" "$_learfcn" "$_lbw"
 	printf '"cid_dec":"%s","cid_hex":"%s",' "$_cid" "$_cid_hex"
 	printf '"enbid":"%s","sector":"%s",' "$_enb" "$_sect"
@@ -3441,6 +3473,7 @@ case "$1" in
 			api) _asr_api "$_a" GET "$3" "" "$5" ;;
 		esac ;;
 	addr)        _addr_for "$2" ;;
+	huawei-radio) api_get /api/device/signal "$2" | _huawei_radio ;;
 	get)         api_get "$2" "$3" ;;
 	connect)
 		case "$(_web_api "$2")" in

@@ -114,7 +114,7 @@ usb/12d114dc	-	web=mixed,hilink
 usb/12d11506	-	metrics=usb/12d11506 bands=12d11506
 usb/12d1155a	-	metrics=usb/12d1155a bands=12d1155a
 usb/12d1155e	-	metrics=usb/12d1155e bands=12d1155e
-usb/12d11566	-	metrics=usb/12d11566 bands=12d11566
+usb/12d11566	-	metrics=usb/12d11566 bands=12d11566 web=mixed,hilink
 usb/12d1156c	-	metrics=usb/12d1156c bands=12d1156c
 usb/12d11573	-	metrics=usb/12d11573 bands=12d11573
 usb/12d115bb	-	metrics=usb/12d115bb bands=12d115bb

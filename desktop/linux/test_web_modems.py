@@ -22,7 +22,7 @@ curl() {
     case "$*" in
         */api/webserver/SesTokInfo*) echo '<SesInfo>fake</SesInfo><TokInfo>fake</TokInfo>' ;;
         */api/device/information*) echo '<DeviceName>E0000</DeviceName><SoftwareVersion>1</SoftwareVersion>' ;;
-        */api/device/signal*) echo '<rsrp>-85dBm</rsrp><rssi>-61dBm</rssi><pci>23</pci><cell_id>65792</cell_id><earfcn>1650</earfcn><band>3</band>' ;;
+        */api/device/signal*) echo '<rsrp>-85dBm</rsrp><rssi>-61dBm</rssi><pci>23</pci><cell_id>65792</cell_id><earfcn>DL:1650 UL:19650</earfcn><band>3</band><cqi0>8</cqi0><tac>123</tac><txpower>PPusch:6dBm</txpower>' ;;
         */api/monitoring/status*) echo '<ConnectionStatus>901</ConnectionStatus><CurrentNetworkType>19</CurrentNetworkType><WanIPAddress>192.0.2.2</WanIPAddress>' ;;
         */api/monitoring/traffic-statistics*) echo '<CurrentConnectTime>100</CurrentConnectTime><CurrentDownload>2048</CurrentDownload><CurrentUpload>1000</CurrentUpload>' ;;
         */api/net/current-plmn*) echo '<Numeric>00101</Numeric><FullName>Example</FullName>' ;;
@@ -225,6 +225,16 @@ done'''
         self.assertEqual(modem['connection']['seconds'], 16055)
         row = metrics(modem, 0)
         self.assertEqual((row['pband'], row['earfcn'], row['csq']), ('B3', '1574', '26'))
+
+    def test_huawei_debug_signal(self):
+        device = self.device('12d1:1566')
+        row = metrics(device.read(), 2)
+        self.assertEqual(row['pband'], 'B3')
+        self.assertEqual(str(row['pci']), '23')
+        self.assertEqual(str(row['earfcn']), '1650')
+        self.assertEqual(row['cqi'], '8')
+        self.assertEqual(row['tac_dec'], '123')
+        self.assertEqual(row['txpower'], '6 dBm')
 
     def test_hilink_network(self):
         device = self.device()
@@ -721,6 +731,10 @@ _zte_sms_fetch() { echo '{"messages":[]}'; }
         route.write_text('Iface Destination Gateway Flags\nusb0 00000000 010200C0 0003\n')
         self.assertEqual(next(panels((), net, route)).address, '192.0.2.1')
         self.assertEqual(list(panels({'1-1'},net,route)), [])
+        (usb/'idProduct').write_text('1566')
+        (dev/'ttyUSB0').mkdir()
+        (dev/'bInterfaceClass').write_text('ff')
+        self.assertEqual(next(panels((), net, route)).interface, 'usb0')
         (dev/'usbmisc'/'cdc-wdm0').mkdir(parents=True)
         self.assertEqual(list(panels((),net,route)), [])
 

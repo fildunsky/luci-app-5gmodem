@@ -81,6 +81,39 @@ echo Cached > "/tmp/5gmodem/$CACHE"
                     self.assertEqual(result, '|' if reg.startswith('SIM ') else 'Cached|')
             (stick.root / 'tmp' / cache).unlink()
 
+    def test_hilink_ethernet_survives_debug_ports(self):
+        stick = self.stick('12d1:1566')
+        stick.ecm()
+        stick.serial()
+        row, = stick.listmodems()
+        self.assertTrue(row['tty'])
+        self.assertEqual(row['net'], ['usb0'])
+        self.assertEqual(self.route(stick), 'web')
+        port = stick.interface(4, 'ff', 'ff', 'ff', 'cdc_mbim')
+        (port / 'usbmisc/cdc-wdm0').mkdir(parents=True)
+        self.assertEqual(self.route(stick, 'hilink'), 'direct')
+
+    def test_huawei_signal_and_overlapping_gateway(self):
+        src = function('_huawei_radio', 'hilink.sh')
+        for data, result in [
+            ('<mode>7</mode><band>3</band><earfcn>DL:1300 UL:19300</earfcn>'
+             '<pci>0</pci><dlbandwidth>10MHz</dlbandwidth><txpower>PPusch:-5dBm PPucch:3dBm</txpower>'
+             '<tac>10</tac><cqi0>12</cqi0><cell_id>65792</cell_id>'
+             '<rsrp>-90dBm</rsrp><rsrq>-7.5dB</rsrq><sinr>10dB</sinr>',
+             '3|1300|0|10|-5|10|12|65792|-90|-7.5||10'),
+            ('<earfcn>0</earfcn><pci>504</pci><band>0</band>', '|0||||||||||'),
+            ('<mode>2</mode><band>1</band>', '')]:
+            proc = shell(src + "\necho '" + data + "' | _huawei_radio")
+            self.assertEqual(proc.stdout.strip(), result, proc.stderr)
+        proc = shell(function('api_get', 'hilink.sh') + r"""
+_hl_ctx() { _HC_A=192.0.2.1; _HC_D=usb0; _HC_S=192.0.2.2; }
+_sess_get() { echo mock; }
+curl() { echo "$*"; }
+api_get /api/device/signal 1-1
+""")
+        self.assertIn('--interface if!usb0', proc.stdout)
+        self.assertIn('--noproxy *', proc.stdout)
+
     def test_composite_zte_before_and_after_serial_binding(self):
         for vp in ('19d2:0536', '19d2:0581'):
             with self.subTest(vp=vp):

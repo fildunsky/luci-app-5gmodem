@@ -116,21 +116,25 @@ fi
       
 fi
 
-if [ -z "$PBAND" ] && [ "$_hl_kind" = hilink ]; then
-	_HS=$("$RES/hilink.sh" get /api/device/signal "$_POLL_AM" 2>/dev/null | tr -d '\r')
-	_HB=$(echo "$_HS" | sed -n 's|.*<band>\([0-9]*\)</band>.*|\1|p' | head -1)
+if [ "$_hl_kind" = hilink ] && { [ -z "$PBAND" ] || [ "$PBAND" = "-" ]; }; then
+	IFS='|' read -r _HB _HE _HP _HW _HT _HTAC _HQ _HCID _HRP _HRQ _HRI _HSN <<EOF
+$("$RES/hilink.sh" huawei-radio "$_POLL_AM" 2>/dev/null)
+EOF
 	if [ -n "$_HB" ]; then
-		_HW=$(echo "$_HS" | sed -n 's|.*<dlbandwidth>\([0-9.]*\)MHz</dlbandwidth>.*|\1|p' | head -1)
-		PBAND="$(band4g $_HB "")"
+		PBAND="$(band4g "$_HB" "")"
 		[ -n "$_HW" ] && { PBAND="$PBAND @$_HW MHz"; BANDWIDTH="$_HW MHz"; }
-		case "$MODE" in *LTE*) MODE="LTE | $(band4g $_HB "")" ;; esac
-		_HV=$(echo "$_HS" | sed -n 's|.*<earfcn>DL:\([0-9]*\).*|\1|p' | head -1)
-		[ -n "$_HV" ] && EARFCN="$_HV"
-		_HV=$(echo "$_HS" | sed -n 's|.*<pci>\([0-9]*\)</pci>.*|\1|p' | head -1)
-		[ -n "$_HV" ] && PCI="$_HV"
-		_HV=$(echo "$_HS" | sed -n 's|.*PPusch:\(-*[0-9]*\)dBm.*|\1|p' | head -1)
-		[ -n "$_HV" ] && TXPOWER="$_HV dBm"
+		case "$MODE" in *LTE*) MODE="LTE | $(band4g "$_HB" "")" ;; esac
 	fi
+	[ -n "$_HE" ] && EARFCN="$_HE"
+	[ -n "$_HP" ] && PCI="$_HP"
+	[ -n "$_HT" ] && TXPOWER="$_HT dBm"
+	[ -n "$_HQ" ] && CQI="$_HQ"
+	case "$RSRP" in ''|-) [ -z "$_HRP" ] || RSRP="$_HRP" ;; esac
+	case "$RSRQ" in ''|-) [ -z "$_HRQ" ] || RSRQ="$_HRQ" ;; esac
+	case "$RSSI" in ''|-) [ -z "$_HRI" ] || RSSI="$_HRI" ;; esac
+	case "$SINR" in ''|-) [ -z "$_HSN" ] || SINR="$_HSN" ;; esac
+	[ -n "$_HTAC" ] && { TAC_DEC="$_HTAC"; TAC_HEX=$(printf '%X' "$_HTAC"); }
+	[ -n "$_HCID" ] && { CID_DEC="$_HCID"; CID_HEX=$(printf '%X' "$_HCID"); }
 	if [ -z "$NR_ICCID" ]; then
 		_HV=$("$RES/hilink.sh" get /api/device/information "$_POLL_AM" 2>/dev/null \
 			| sed -n 's|.*<Iccid>\([0-9A-Fa-f]*\)</Iccid>.*|\1|p' | head -1)
