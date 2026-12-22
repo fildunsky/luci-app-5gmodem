@@ -615,6 +615,15 @@ class LuCIAdapter:
         mm = modem["transport"] == "mm"
         direct = modem["transport"] == "direct"
         readonly = "sms_write" not in modem["capabilities"]
+        if action == "status" and modem["transport"] == "hilink" and "sms_usage" in modem["capabilities"]:
+            try:
+                usage = self.call_device("sms.status", {}, modem)
+            except (OSError, ValueError):
+                usage = None
+            if usage:
+                used, capacity = usage
+                total = f", total: {capacity}" if capacity else ""
+                return f"Storage type: ME, used: {used}{total}, web: 1, read-only: {int(readonly)}"
         if action == "usb-import":
             if modem["transport"] != "hilink" or args != ["for=" + modem_path(modem)]:
                 raise ValueError("Select the target USB modem")

@@ -1333,15 +1333,17 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 			_u=$(printf '%s' "$_c" | sed -n 's|.*<LocalInbox>\(.*\)</LocalInbox>.*|\1|p')
 			_m=$(printf '%s' "$_c" | sed -n 's|.*<LocalMaxInbox>\(.*\)</LocalMaxInbox>.*|\1|p')
 			_st=$(printf '%s' "$_c" | sed -n 's|.*<LocalStore>\(.*\)</LocalStore>.*|\1|p')
-			[ -n "$_u" ] || _u=0
-			[ -n "$_m" ] || _m=100
+			case "$_u" in ''|*[!0-9]*) _u="" ;; esac
+			case "$_m" in ''|*[!0-9]*) _m="" ;; esac
+			[ -n "$_u" ] && [ "$_m" -gt 0 ] 2>/dev/null && [ "$_m" -ge "$_u" ] 2>/dev/null || _m=""
+			case "$_st" in SM|ME|MT) ;; *) _st=ME ;; esac
 			# web-API sticks keep SMS in their own memory (ZTE falls back to the SIM when that is
 			# empty); "web: 1" tells the page that the SIM/modem storage choice does not apply
 			_ro=""
 			if [ -n "$_openstick_sms" ] && [ -s "/etc/5gmodem-private/usb/$_TGT_SEC.json" ]; then
 				_ro=", read-only: 1, usb-paired: 1"
 			fi
-			echo "Storage type: ${_st:-ME}, used: $_u, total: $_m, web: 1$_ro"
+			echo "Storage type: $_st${_u:+, used: $_u}${_m:+, total: $_m}, web: 1$_ro"
 			;;
 		delete)
 			case "$DEL" in ''|*[!0-9]*) exit 2 ;; esac

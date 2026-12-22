@@ -136,6 +136,7 @@ case "$operation" in
             *) metrics_json "$USB_PATH" ;;
         esac ;;
     restart) api_post /api/device/control '<Control>1</Control>' "$USB_PATH" | xval response ;;
+    smscount) api_get /api/sms/sms-count "$USB_PATH" | _huawei_sms_usage ;;
     smsread) sms_list "$1" "$USB_PATH" ;;
     smssend) sms_send "$1" "$2" "$USB_PATH" ;;
     smsdel) sms_delete "$1" "$USB_PATH" ;;

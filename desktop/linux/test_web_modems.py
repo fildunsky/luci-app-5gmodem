@@ -38,6 +38,7 @@ curl() {
         */api/device/control*) echo '<response>OK</response>' ;;
         */api/user/state-login*) echo '<password_type>4</password_type>' ;;
         */api/user/login*) touch login_called; echo '<response>OK</response>' ;;
+        */api/sms/sms-count*) echo '<LocalInbox>230</LocalInbox><LocalMax>500</LocalMax><SimMax>15</SimMax>' ;;
         */api/sms/sms-list*)
             case "$*" in
                 *'<BoxType>2'*) echo '<response></response>' ;;
@@ -356,6 +357,17 @@ done'''
             device.bands('setall',['lte=7'])
         device.bands('setall',['lte=3'])
         self.assertEqual((Path(device.work.name)/'other').read_text().strip(),'400000')
+
+    def test_hilink_usage_without_reading_messages(self):
+        from luci_adapter import LuCIAdapter
+        device = self.device('12d1:1566')
+        class Adapter:
+            def call_device(self, op, args, modem):
+                return device.dispatch(op, args)
+        modem = device.read()
+        with patch.object(device, 'messages', side_effect=AssertionError):
+            self.assertEqual(LuCIAdapter.sms_call(Adapter(), 'status', [], modem),
+                             'Storage type: ME, used: 230, total: 500, web: 1, read-only: 0')
 
     def test_sms_index_is_not_identity(self):
         device = self.device()

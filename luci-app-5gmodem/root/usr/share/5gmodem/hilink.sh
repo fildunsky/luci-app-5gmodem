@@ -827,9 +827,30 @@ asr_sms_list() {
 	mv -f "$_al_map.n" "$_al_map" 2>/dev/null
 }
 
+# Only counts, never request the inbox to measure capacity. Some Huawei
+# versions share LocalMax across all folders, others expose a separate
+# inbox limit. Unread messages are already included in LocalInbox.
+_huawei_sms_usage() {
+	tr -d '\r' | awk -F '>' 'BEGIN { RS="<" }
+		$1 ~ /^Local(Inbox|Outbox|Draft|Deleted|MaxInbox|Max|Used)$/ {
+			v=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+			if (v ~ /^[0-9]+$/ && length(v)<=8) a[$1]=v+0
+		}
+		END {
+			if (!("LocalInbox" in a)) exit 1
+			used=a["LocalInbox"]; cap=a["LocalMaxInbox"]
+			if (cap+0<=0 && a["LocalMax"]+0>0) {
+				cap=a["LocalMax"]
+				used=("LocalUsed" in a && a["LocalUsed"]>=used) ? a["LocalUsed"] : used+a["LocalOutbox"]+a["LocalDraft"]+a["LocalDeleted"]
+			}
+			if (cap+0<=0 || used>cap) cap=""
+			printf "<LocalInbox>%d</LocalInbox><LocalMaxInbox>%s</LocalMaxInbox>\n",used,cap
+		}'
+}
+
 asr_sms_count() {
 	_ac_n=$(asr_sms_list in "$1" | jsonfilter -e '@.msg[*].index' 2>/dev/null | wc -l)
-	printf '<LocalInbox>%s</LocalInbox><LocalMaxInbox>100</LocalMaxInbox>\n' "${_ac_n:-0}"
+	printf '<LocalInbox>%s</LocalInbox>\n' "${_ac_n:-0}"
 }
 
 _asr_sms_raw() {
@@ -2176,7 +2197,7 @@ zte_sms_count() {
 		case "$_zc_su" in ''|0) ;; *) _zc_u="$_zc_su"; _zc_m=$(_zj "$_zc_r" sms_sim_total); _zc_s=SM ;; esac ;;
 	esac
 	printf '<LocalInbox>%s</LocalInbox><LocalMaxInbox>%s</LocalMaxInbox><LocalStore>%s</LocalStore>\n' \
-		"${_zc_u:-0}" "${_zc_m:-100}" "$_zc_s"
+		"${_zc_u:-0}" "$_zc_m" "$_zc_s"
 }
 
 _zte_ucs2hex() {
@@ -2381,7 +2402,7 @@ tenda_sms_list() {
 
 tenda_sms_count() {
 	_tc_n=$(tenda_sms_list in "$1" | jsonfilter -e '@.msg[*].index' 2>/dev/null | wc -l)
-	printf '<LocalInbox>%s</LocalInbox><LocalMaxInbox>100</LocalMaxInbox>\n' "${_tc_n:-0}"
+	printf '<LocalInbox>%s</LocalInbox>\n' "${_tc_n:-0}"
 }
 
 tenda_sms_send() {
@@ -3519,7 +3540,7 @@ case "$1" in
 	smscount)    case "$(_web_api "$2")" in
 			asr) asr_sms_count "$2" ;;
 			zte|mt60|yota-zte) if _is_tenda "$2"; then tenda_sms_count "$2"; else zte_sms_count "$2"; fi ;;
-			*) api_get /api/sms/sms-count "$2" ;;
+			*) api_get /api/sms/sms-count "$2" | _huawei_sms_usage ;;
 		esac ;;
 	smssend)     case "$(_web_api "$4")" in
 			asr) asr_sms_send "$2" "$3" "$4" ;;

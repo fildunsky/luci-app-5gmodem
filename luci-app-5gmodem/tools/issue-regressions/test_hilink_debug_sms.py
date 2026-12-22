@@ -32,6 +32,19 @@ hl_sms_web m_1_1 "$SMSPORT"
 '''
         return shell(source, dict(os.environ, **env)).returncode
 
+    def test_huawei_shared_capacity_and_inbox_limits(self):
+        src = function('_huawei_sms_usage', 'hilink.sh')
+        for extra, used, total in [
+                ('<LocalMax>500</LocalMax>', 235, 500),
+                ('<LocalMax>500</LocalMax><LocalMaxInbox>250</LocalMaxInbox>', 230, 250),
+                ('<LocalUsed>240</LocalUsed><LocalMax>500</LocalMax>', 240, 500),
+                ('<LocalMax>100</LocalMax>', 235, ''),
+                ('<SimMax>15</SimMax>', 230, '')]:
+            proc = shell(src + "\necho '<LocalInbox>230</LocalInbox><LocalUnread>200</LocalUnread>"
+                         "<LocalOutbox>3</LocalOutbox><LocalDraft>2</LocalDraft>" + extra + "' | _huawei_sms_usage")
+            self.assertEqual(proc.stdout.strip(), f'<LocalInbox>{used}</LocalInbox><LocalMaxInbox>{total}</LocalMaxInbox>')
+        self.assertNotEqual(shell(src + "\necho '<error/>' | _huawei_sms_usage").returncode, 0)
+
     def test_huawei_sms_uses_web_with_or_without_debug_port(self):
         for vidpid, port in [('12d1:1566', '/dev/null'), ('12d1:14db', '')]:
             self.assertEqual(self.decision(VIDPID=vidpid, ATPORT=port), 0)

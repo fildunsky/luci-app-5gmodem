@@ -109,7 +109,7 @@ function sms_mem_label(v, m) {
 	var count = function(template) {
 		return Number(m) > 0 ? template.format(v, m) : template.replace(/%s\s*\/\s*%s/, '%s').format(v);
 	};
-	if (uci.get('5gmodem', 'sms', 'archive') == '1' || smsViaMM()) {
+	if (!smsWeb && (uci.get('5gmodem', 'sms', 'archive') == '1' || smsViaMM())) {
 		return count(_('Router memory: %s/%s'));
 	}
 	if ((smsStoreSeen || sms_storage()) === 'SM') {
@@ -131,7 +131,7 @@ function sms_parse_status(res) {
 	if (smsWeb !== wasWeb && smsPaintStore) { smsPaintStore(); }
 	var u = String(res || '').match(/used:\s*(\d+)/i);
 	var t = String(res || '').match(/total:\s*(\d+)/i);
-	return { u: u ? u[1] : null, t: t ? t[1] : null };
+	return { u: u ? u[1] : null, t: t && u && Number(t[1]) >= Number(u[1]) ? t[1] : null };
 }
 
 function sms_cache_key() {
@@ -143,7 +143,7 @@ function sms_cache_save(list, u, t) {
 	if (L.env && L.env.standalone) { return; }
 	try {
 		window.localStorage.setItem(sms_cache_key(),
-			JSON.stringify({ list: list, u: u, t: t, read_only: smsReadOnly }));
+			JSON.stringify({ list: list, u: u, t: t, read_only: smsReadOnly, web: smsWeb, store: smsStoreSeen }));
 	} catch (e) {}
 }
 function sms_cache_load() {
@@ -1927,7 +1927,7 @@ return view.extend({
 				var st = sms_parse_status(res);
 				var t = st.t, u = st.u;
 				S.u = u; S.t = t;
-				if (u != null) { msg_bar(Math.floor(u), t); }
+				msg_bar(u == null ? null : Math.floor(u), t);
 				return receiveInbox(source, readArgs).then(function(res2) {
 					if (!res2 || S.deleting || source !== sms_cache_key()) { return; }
 					res2 = res2.replace(/\\u([0-9a-fA-F]{2})f{6}([0-9a-fA-F]{2})/g, '\\u$1$2');
@@ -2020,7 +2020,11 @@ return view.extend({
 			smsReadOnly = c.read_only === true;
 			setMessages(c.list);
 			sms_seen_sync(c.list);
-			if (c.u != null) { msg_bar(Math.floor(c.u), c.t); }
+			if (typeof c.web === 'boolean' && c.u != null) {
+				smsWeb = c.web;
+				smsStoreSeen = c.store;
+				msg_bar(Math.floor(c.u), c.t);
+			}
 			renderAll();
 		}
 

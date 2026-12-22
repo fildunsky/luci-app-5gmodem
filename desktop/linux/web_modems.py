@@ -412,6 +412,14 @@ class WebModem:
                 return {'text': usb_at.manual(self.panel, data['command'])}
             if operation == 'modem.restart':
                 return {'success': self.run('restart') == 'OK'}
+            if operation == 'sms.status':
+                if not self.huawei:
+                    return None
+                raw = self.run('smscount')
+                usage = re.fullmatch(r'<LocalInbox>(\d+)</LocalInbox><LocalMaxInbox>(\d*)</LocalMaxInbox>', raw.strip())
+                if usage:
+                    return usage.groups()
+                return None
             if operation in ('sms.list', 'sms.import'):
                 if operation == 'sms.list':
                     try:
@@ -543,7 +551,7 @@ class WebModem:
         if self.asr:
             capabilities.append('web_access')
         if self.huawei:
-            capabilities.extend(['ussd', 'bands'])
+            capabilities.extend(['ussd', 'bands', 'sms_usage'])
         if self.at_ready and controls:
             capabilities.append('at')
         row.update(path=p.key, modem=name, onbus='1', vidpid=p.vidpid, iface=p.interface,
