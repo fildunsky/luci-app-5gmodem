@@ -1984,23 +1984,55 @@ EOF
 	printf '}\n'
 }
 
-sms_list() {
-	case "$1" in out) _box=2 ;; *) _box=1 ;; esac
-	_r=$(api_post /api/sms/sms-list \
-		"<PageIndex>1</PageIndex><ReadCount>50</ReadCount><BoxType>$_box</BoxType>\
+# Page size is a request. Some firmware returns fewer rows even on a full
+# page. Use the folder count, never the capacity or all-folder usage.
+_huawei_sms_pages() {
+	local box tag total page=1 got=0 reply size first previous="" code advertised
+	case "$1" in out) box=2; tag=LocalOutbox ;; *) box=1; tag=LocalInbox ;; esac
+	total=$(api_get /api/sms/sms-count "$2" | xval "$tag")
+	case "$total" in ''|*[!0-9]*|?????????*) total="" ;; esac
+	while [ "$page" -le 100 ]; do
+		reply=$(api_post /api/sms/sms-list \
+			"<PageIndex>$page</PageIndex><ReadCount>50</ReadCount><BoxType>$box</BoxType>\
 <SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred>" "$2")
-	_code=$(printf '%s' "$_r" | xval code)
-	if [ -n "$_code" ]; then
-		printf '{"error":"Huawei SMS API: %s"}\n' "$(jsafe "$_code")"
-		return 0
-	fi
-	case "$_r" in
-		*'<response>'*'</response>'*) ;;
-		*) echo '{"error":"Invalid or empty Huawei SMS response"}'; return 0 ;;
-	esac
-	printf '%s' "$_r" | tr -d '\r' | sed 's|<|\
+		case "$reply" in
+			*'<response>'*'</response>'*) ;;
+			*) code=$(printf '%s' "$reply" | xval code)
+			   case "$code" in ''|*[!0-9a-zA-Z_-]*) ;; *) echo "<PageError>$code" ;; esac
+			   return 1 ;;
+		esac
+		size=$(printf '%s' "$reply" | awk 'BEGIN{RS="<"} /^Message>/{n++} END{print n+0}')
+		# Count may mean either page length or folder total.
+		if [ "$page" -eq 1 ] && [ -z "$total" ]; then
+			advertised=$(printf '%s' "$reply" | xval Count)
+			case "$advertised" in
+				''|*[!0-9]*|?????????*) ;;
+				*) [ "$advertised" -le "$size" ] || total=$advertised ;;
+			esac
+		fi
+		if [ "$size" -gt 0 ]; then
+			first=$(printf '%s' "$reply" | xval Index)
+			[ -n "$first" ] && [ "$first" != "$previous" ] || return 1
+			previous=$first
+		fi
+		printf '%s\n' "$reply"
+		got=$((got + size))
+		if [ -n "$total" ]; then
+			[ "$got" -eq "$total" ] && break
+			[ "$got" -lt "$total" ] && [ "$size" -gt 0 ] || return 1
+		elif [ "$size" -lt 50 ]; then
+			break
+		fi
+		page=$((page + 1))
+	done
+	[ "$page" -le 100 ] && echo "<PagesComplete>$got"
+}
+
+sms_list() {
+	_huawei_sms_pages "$1" "$2" | tr -d '\r' | sed 's|<|\
 <|g' | LC_ALL=C awk '
-		BEGIN { printf "{\"msg\":["; first = 1; inc = 0 }
+		/^<PagesComplete>[0-9]+$/ { sub(/^<PagesComplete>/, ""); expected=$0+0; complete=1 }
+		/^<PageError>[0-9a-zA-Z_-]+$/ { sub(/^<PageError>/, ""); err=$0 }
 		function esc(v,   o, i, c) {
 			o = ""
 			for (i = 1; i <= length(v); i++) {
@@ -2056,11 +2088,19 @@ sms_list() {
 		}
 		/^<\/Message>/ {
 			inc=0
-			if (idx == "" || idx ~ /[^0-9]/) next
-			if (!first) printf ",\n"; first = 0
-			printf "{\"index\":%s,\"sender\":\"%s\",\"timestamp\":\"%s\",\"reference\":0,\"part\":1,\"total\":1,\"content\":\"%s\"}", idx, esc(xdec(ph)), esc(dt), esc(xdec(txt))
+			if (idx !~ /^[0-9]+$/ || seen[idx+0]++) { bad=1; exit }
+			rows[++n]=sprintf("{\"index\":%s,\"sender\":\"%s\",\"timestamp\":\"%s\",\"reference\":0,\"part\":1,\"total\":1,\"content\":\"%s\"}", idx+0, esc(xdec(ph)), esc(dt), esc(xdec(txt)))
 		}
-		END { print "]}" }'
+		END {
+			if (bad || !complete || n != expected) {
+				if (err != "") printf "{\"error\":\"Huawei SMS API: %s\"}\n", err
+				else print "{\"error\":\"Incomplete or changing Huawei SMS list\"}"
+				exit
+			}
+			printf "{\"msg\":["
+			for (i=1; i<=n; i++) printf "%s%s", (i>1 ? ",\n" : ""), rows[i]
+			print "]}"
+		}'
 }
 
 sms_send() {

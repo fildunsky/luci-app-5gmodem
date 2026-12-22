@@ -38,7 +38,7 @@ curl() {
         */api/device/control*) echo '<response>OK</response>' ;;
         */api/user/state-login*) echo '<password_type>4</password_type>' ;;
         */api/user/login*) touch login_called; echo '<response>OK</response>' ;;
-        */api/sms/sms-count*) echo '<LocalInbox>230</LocalInbox><LocalMax>500</LocalMax><SimMax>15</SimMax>' ;;
+        */api/sms/sms-count*) echo "<LocalInbox>$(cat count 2>/dev/null || echo 1)</LocalInbox><LocalMax>500</LocalMax><SimMax>15</SimMax>" ;;
         */api/sms/sms-list*)
             case "$*" in
                 *'<BoxType>2'*) echo '<response></response>' ;;
@@ -364,6 +364,7 @@ done'''
         class Adapter:
             def call_device(self, op, args, modem):
                 return device.dispatch(op, args)
+        (Path(device.work.name)/'count').write_text('230')
         modem = device.read()
         with patch.object(device, 'messages', side_effect=AssertionError):
             self.assertEqual(LuCIAdapter.sms_call(Adapter(), 'status', [], modem),

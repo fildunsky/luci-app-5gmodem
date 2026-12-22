@@ -276,21 +276,23 @@ _kb_put() {
 }
 
 _kb_feed_json() {
-	_kf_n=$(printf '%s' "$1" | jsonfilter -e '@.msg[*].index' 2>/dev/null | wc -l)
-	case "$_kf_n" in ''|*[!0-9]*) return 0 ;; esac
-	_kf_i=0
-	while [ "$_kf_i" -lt "$_kf_n" ]; do
+	# jsonfilter emits one JSON object per line, escaping embedded newlines.
+	# Parse each row separately instead of reparsing the entire inbox N times.
+	local _kf_row
+	while IFS= read -r _kf_row; do
+		[ -n "$_kf_row" ] || continue
 		_kf_x=""; _kf_s=""; _kf_t=""; _kf_c=""; _kf_p=""; _kf_o=""; _kf_r=""; _kf_rd=""
-		eval "$(printf '%s' "$1" | jsonfilter \
-			-e "_kf_x=@.msg[$_kf_i].index" -e "_kf_s=@.msg[$_kf_i].sender" \
-			-e "_kf_t=@.msg[$_kf_i].timestamp" -e "_kf_c=@.msg[$_kf_i].content" \
-			-e "_kf_p=@.msg[$_kf_i].part" -e "_kf_o=@.msg[$_kf_i].total" \
-			-e "_kf_r=@.msg[$_kf_i].reference" -e "_kf_rd=@.msg[$_kf_i].native_read" 2>/dev/null)"
-		_kf_i=$((_kf_i + 1))
+		eval "$(printf '%s' "$_kf_row" | jsonfilter \
+			-e "_kf_x=@.index" -e "_kf_s=@.sender" \
+			-e "_kf_t=@.timestamp" -e "_kf_c=@.content" \
+			-e "_kf_p=@.part" -e "_kf_o=@.total" \
+			-e "_kf_r=@.reference" -e "_kf_rd=@.native_read" 2>/dev/null)"
 		[ "$BOX:$UL:$_kf_rd" != unseen:seen:1 ] || continue
 		[ -n "$_kf_s$_kf_c" ] || continue
 		_kb_put "$_kf_x" "$_kf_s" "$_kf_t" "$_kf_c" "$_kf_p" "$_kf_o" "$_kf_r" ""
-	done
+	done <<EOF
+$(printf '%s' "$1" | jsonfilter -e '@.msg[*]' 2>/dev/null)
+EOF
 }
 
 _kb_feed_arch_one() {
