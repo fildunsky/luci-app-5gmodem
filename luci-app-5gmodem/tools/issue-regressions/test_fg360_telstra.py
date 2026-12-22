@@ -10,6 +10,39 @@ import unittest
 from test_runtime_audit import SHARE, shell
 
 
+class Power(unittest.TestCase):
+    def test_only_explicit_native_restart(self):
+        src = (SHARE/'reboot_modem.sh').read_text()
+        branch = src[src.index('if [ "$_rb_am" = ccci ]; then'):src.index('_rb_if=""')]
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp)/'telstra-power'
+            marker = Path(tmp)/'ran'
+            tool.write_text(f'#!/bin/sh\necho "$1" > {marker}\n')
+            tool.chmod(0o755)
+            branch = (branch.replace('. /usr/share/5gmodem/lib.sh', ':')
+                      .replace('/usr/sbin/telstra-power', str(tool))
+                      .replace('/usr/libexec/telstra/telstra-power', str(tool)))
+            for target, port, native, airplane in [('ccci', '', 0, 0), ('', '', 0, 0),
+                                                   ('ccci', 'tty', 0, 0), ('ccci', '', 1, 0),
+                                                   ('ccci', '', 0, 1)]:
+                result = shell(f"""
+_fg=1
+_rb_am=ccci
+MODE=hard
+FOR={target}
+PORT={port}
+fg360_native() {{ return 0; }}
+fg360_telstra() {{ return {native}; }}
+uci() {{ echo {airplane}; }}
+""" + branch, os.environ.copy())
+                expected = bool(target and not (port or native or airplane))
+                self.assertEqual(json.loads(result.stdout)['success'], expected)
+                self.assertEqual(marker.exists(), expected)
+                if expected:
+                    self.assertEqual(marker.read_text().strip(), 'restart')
+                    marker.unlink()
+
+
 @unittest.skipUnless(shutil.which('ucode'), 'requires ucode with fs')
 class Status(unittest.TestCase):
     def setUp(self):
@@ -53,7 +86,9 @@ class Status(unittest.TestCase):
             script = root / 'status.uc'
             script.write_text((SHARE / 'fg360-telstra.uc').read_text().replace('/sys/class/thermal/', tmp + '/'))
             for idx, (name, value) in enumerate([('md_4g', '41633'), ('md_5g', '39217'),
-                                                  ('rf_ntc', '38000'), ('md_3g', 'invalid')]):
+                                                  ('rf_ntc', '38000'), ('md_3g', 'invalid'),
+                                                  ('pmic_temp', '45102'), ('pmic_vcore', '41000'),
+                                                  ('pmic_vproc', '40700'), ('pmic_vgpu', '-127000')]):
                 path = root / f'thermal_zone{idx}'
                 path.mkdir()
                 (path / 'type').write_text(name + '\n')
@@ -67,6 +102,10 @@ class Status(unittest.TestCase):
             self.assertEqual(result['mtemp'], '41.6 &deg;C')
             self.assertIn('rf_ntc=38', result['temps'])
             self.assertNotIn('md_3g', result['temps'])
+            self.assertIn('pmic=45.1', result['temps'])
+            self.assertIn('pmic_vcore=41', result['temps'])
+            self.assertIn('pmic_vproc=40.7', result['temps'])
+            self.assertNotIn('pmic_vgpu', result['temps'])
             (root / 'thermal_zone0/temp').write_text('999999')
             self.assertEqual(read()['mtemp'], '39.0 &deg;C')
 

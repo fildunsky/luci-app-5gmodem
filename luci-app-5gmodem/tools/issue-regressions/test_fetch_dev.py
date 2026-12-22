@@ -23,6 +23,16 @@ net_proxy_port() { return 1; }
 
 
 class FetchDev(unittest.TestCase):
+    def test_metadata_can_use_unbound_curl_with_a_longer_deadline(self):
+        src = STUBS + '\n' + function('_nf_remaining', 'lib.sh') + '\n' + function('net_fetch', 'lib.sh')
+        result = shell(src + r"""
+CURL=1 FEED=https://example.invalid
+curl() { echo "$*"; }
+net_fetch 7 "$FEED/latest.json" '' '' check
+""")
+        self.assertIn('-m 5 ', result.stdout)
+        self.assertNotIn('--interface', result.stdout)
+
     def run_fetch(self, dev='lo', bound='ok', wget='ok', curl='1'):
         with tempfile.TemporaryDirectory() as d:
             src = (f'D={d}; DEV="{dev}"; BOUND={bound}; WGET={wget}; CURL={curl}\n' + STUBS +

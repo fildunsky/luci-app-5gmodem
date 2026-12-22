@@ -10,7 +10,8 @@ local status = {
         tac_hex = "0001", cell_hex = "0002"
     } },
     carriers = {
-        { rat = "LTE", role = "LTE PCC", band = "B3", active = true, bandwidth = "20 MHz" },
+        { rat = "LTE", role = "LTE PCC", band = "B3", active = true, bandwidth = "20 MHz",
+          ul_bandwidth = "15 MHz", ul_mimo = "1", ul_modulation = "QPSK" },
         { rat = "LTE", role = "LTE SCC 1", band = "B7", active = true, bandwidth = "10 MHz",
           pci = "25", arfcn = "2850", rsrp = "-99 dBm", ul_ca = true },
         { rat = "LTE", role = "LTE SCC 2", band = "B1", active = false }
@@ -19,12 +20,15 @@ local status = {
     rx_chains = {
         { rat = "LTE", role = "PCC", index = 0, level = -95, active = true },
         { rat = "LTE", role = "PCC", index = 1, level = -101, active = true },
+        { rat = "LTE", role = "SCC 1", index = 2, level = -97, active = true },
         { rat = "NR", role = "PCC", index = 2, level = -103, active = true }
     },
     system = { temperature = "54.2 C" }
 }
 
 local result = normalize({ success = true, cellular = status }, { iface = "wan", netdev = "ccmni1" })
+assert(result.s1antports == "3:-97:")
+assert(result.pulbw == "15 MHz" and result.pulmimo == "1" and result.pulmod == "QPSK")
 assert(result.iface == "wan" and result.netdev == "ccmni1" and result.protocol == "mipc")
 assert(result.sim_state == "ready" and result.registration == "1")
 assert(result.mode == "LTE-A | B3 + B7" and result.pband == "B3 @ 20 MHz")

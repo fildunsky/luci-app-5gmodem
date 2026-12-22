@@ -341,6 +341,19 @@ fi
 if [ "$_rb_am" = ccci ]; then
 	. /usr/share/5gmodem/lib.sh 2>/dev/null
 	if fg360_native ccci; then
+		# Only a full restart explicitly addressed to the built-in modem.
+		# Never promote a watchdog reconnect or USB fallback to an MD reset.
+		if [ "$MODE" = hard ] && [ "$FOR" = ccci ] && [ -z "$PORT" ] &&
+		   fg360_telstra && [ -x /usr/sbin/telstra-power ] &&
+		   [ -x /usr/libexec/telstra/telstra-power ]; then
+			if [ "$(uci -q get 5gmodem.@5gmodem[0].airplane)" != 1 ] &&
+			   /usr/sbin/telstra-power restart >/dev/null; then
+				echo '{"success":true,"mode":"ccci-restart"}'
+			else
+				echo '{"success":false,"error":"CCCI restart failed"}'
+			fi
+			exit 0
+		fi
 		if [ "$MODE" != soft ]; then
 			echo '{"success":false,"error":"Only reconnect is available on the built-in modem"}'
 			exit 0

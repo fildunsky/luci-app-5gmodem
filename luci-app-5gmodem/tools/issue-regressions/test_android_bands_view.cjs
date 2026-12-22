@@ -174,3 +174,8 @@ const apply = async (poll, id) => { bandsContext._lastPoll = poll; modals.length
   assert.deepEqual(seen(), [['setmode', '4', 'for=2-1']]);
   console.log('PASS: Android band and mode controls, battery details, carrier aggregation and VoLTE rows');
 })().catch(error => { console.error(error); process.exit(1); });
+
+const fg360 = {backend:'fg360', protocol:'telstra'};
+assert.deepEqual(restart(fg360,false), {radio:true,full:false});
+assert.deepEqual(restart({...fg360,can_restart:true},false), {radio:true,full:true});
+assert.deepEqual(restart({...fg360,protocol:'stock',can_restart:true},false), {radio:true,full:false});

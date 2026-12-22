@@ -17,6 +17,23 @@ from web_access import Access
 
 
 class SharedProfiles(unittest.TestCase):
+    def test_shared_foxconn_compositions(self):
+        from profile_catalog import resolve
+        for key in ('usb/05c69025', 'usb/05c690d5'):
+            self.assertEqual(resolve(key, 'RXM-G1')['gps'], 'compal')
+            self.assertNotEqual(resolve(key, 'T99W368X').get('generic_label'), 'T99W368')
+            self.assertEqual(resolve(key, 'Qualcomm T99W368')['generic_label'], 'T99W368')
+            for model in ('T99W368', 'T99W175'):
+                spec = resolve(key, model, product='VOS_5G')
+                self.assertEqual(spec['metrics'], key)
+                self.assertEqual(spec['generic_label'], model)
+                replies = {'AT+CGMM': model,
+                           'AT+VZWRSRP?': '+VZWRSRP: 23,525,-820,15,1275,-980',
+                           'AT+VZWRSRQ?': '+VZWRSRQ: 15,1275,-90,23,525,-130'}
+                data = run_profile(key, lambda c: replies.get(c.upper()), model=model)
+                self.assertEqual([(n['pci'], n['rsrq']) for n in data['neighbors']],
+                                 [('23', '-13'), ('15', '-9')])
+
     def test_compal_lte_reads_the_fifth_qcsq_field_only_on_the_right_model(self):
         replies = {'AT+CESQ': '+CESQ: 99,99,255,255,20,45',
                    'AT+BINFO': '<LTE PCC INFO>\ntx_pwr: 19.5 dBm,pa_gain_state 0',

@@ -754,6 +754,11 @@ case "$1" in
 		_nc_drop
 		if _active_is_fg360_sms && [ -n "$1" ]; then
 			rm -f "$_fg360_sms_cache"
+			for _fg_arg in "$@"; do
+				shift
+				case "$_fg_arg" in 9000000??????*) ;; *) set -- "$@" "$_fg_arg" ;; esac
+			done
+			[ "$#" -gt 0 ] || { echo '{"success":true}'; exit 0; }
 			_fg360_sms_call markread "$@"
 			_fg_rc=$?
 			rm -f "$_fg360_sms_cache"
@@ -1178,10 +1183,73 @@ case "$BOX" in
 		_dj_write running ;;
 esac
 
+
+_fg_delete_confirmed() {
+	local response
+	response=$(_fg360_sms_call delete "$1") || return 1
+	[ "$(printf '%s' "$response" | jsonfilter -e '@.success')" = true ]
+}
+
+_fg_archive_delete() {
+	local id row db live ok="" failed="" success=true
+	db=$(_arch_file)
+	live=$(_fg360_sms_call list) || return 1
+	# Archived indices may be reused after a wipe. Require the exact
+	# revision displayed in the verification read for those rows.
+	local revision=$(_dj_archive_digest)
+	for id in $(printf '%s' "$DEL" | tr ',' ' '); do
+		case "$id" in
+			9000000??????*)
+				row=${id#9000000}
+				if [ "$revision" = "$_DJ_SNAPSHOT" ] && grep -q "^@$row|" "$db"; then
+					_arch_del_index "$row"
+					if [ -f "$db" ] && ! grep -q "^@$row|" "$db"; then
+						ok="${ok}${ok:+,}\"$id\""; continue
+					fi
+				fi ;;
+			*)
+				if _fg_delete_confirmed "$id"; then
+					_arch_del_live "$id" "$live"
+					ok="${ok}${ok:+,}\"$id\""; continue
+				fi ;;
+		esac
+		success=false
+		failed="${failed}${failed:+,}\"$id\""
+	done
+	printf '{"success":%s,"ok":[%s],"failed":[%s]}\n' "$success" "$ok" "$failed"
+}
+
+# Run after the shared archive helpers have been defined, before any generic AT I/O.
+_sms_transport() {
+_FG_ARCH=
 if _active_is_fg360_sms; then
+	# Serialize the native read/merge/purge cycle against user deletion.
+	# Commands and forwarding must never see historical messages.
+	case "$BOX" in
+		status|recv|unseen|archive-run|archive-why|delete|delete-run)
+			if { [ "$BOX" != unseen ] || [ "$UL" = seen ]; } && fg360_telstra && [ "$SMS_BG" != 1 ] && [ "$(uci -q get "$CFG.sms.archive")" = 1 ]; then
+				umask 077
+				mkdir -p /tmp/5gmodem || exit 1
+				exec 8>/tmp/5gmodem/fg360-archive.lock || exit 1
+				_fg_wait=0
+				until flock -n 8; do
+					[ "$BOX" != archive-run ] || exit 75
+					[ "$_fg_wait" -lt 6 ] || { echo '{"error":"busy"}'; exit 75; }
+					sleep 1
+					_fg_wait=$((_fg_wait+1))
+				done
+				_FG_ARCH=1
+				# Keep at least one full SIM before applying the retention limit.
+				[ "$ARCH_MAX" -ge 15 ] || ARCH_MAX=15
+			fi ;;
+	esac
 	case "$BOX" in
 		status)
 			_fg_result=$(_fg360_sms_list) || { echo 'FG360 SMS service is unavailable'; exit 0; }
+			if [ "$_FG_ARCH" = 1 ] && _arch_merge "$_fg_result"; then
+				printf 'Storage type: SM, used: %s, total: %s, sim-only\n' "$(_arch_count)" "$ARCH_MAX"
+				exit 0
+			fi
 			_fg_used=$(printf '%s' "$_fg_result" | jsonfilter -e '@.used')
 			_fg_total=$(printf '%s' "$_fg_result" | jsonfilter -e '@.capacity')
 			_fg_store=$(printf '%s' "$_fg_result" | jsonfilter -e '@.store')
@@ -1192,9 +1260,28 @@ if _active_is_fg360_sms; then
 				[ "$BOX" != unseen ] && echo '{"error":"FG360 SMS inbox is unavailable"}'
 				exit 1
 			}
-			_kb_out "$_fg_result" ;;
+			if [ "$_FG_ARCH" = 1 ]; then
+				_arch_merge "$_fg_result" || { _kb_out "$_fg_result"; exit 0; }
+				if [ -n "$_DJ_VERIFY" ]; then
+					_DJ_ARCH=$(_dj_archive_digest)
+					_arch_json
+				else
+					_arch_view
+				fi
+			else
+				_kb_out "$_fg_result"
+			fi ;;
 		sent) echo '{"msg":[]}' ;;
-		archive-run|archive-why) echo '{"result":"native"}' ;;
+		archive-run|archive-why)
+			[ "$_FG_ARCH" = 1 ] || { echo '{"result":"off"}'; exit 0; }
+			bg_at_off "$_TGT_PATH" && exit 0
+			_fg_result=$(_fg360_sms_call list) || exit 1
+			_arch_merge "$_fg_result" || exit 1
+			if [ "$BOX" = archive-why ]; then
+				_AP_WHY=1
+				echo "archived: $(_arch_count)"
+			fi
+			_arch_purge "$_fg_result" ;;
 		send)
 			_fg_result=$(_fg360_sms_call send "$(_norm_num "$SND_TO")" "$SND_TXT") || {
 				_fg_error=$(printf '%s' "$_fg_result" | jsonfilter -e '@.error' 2>/dev/null)
@@ -1207,7 +1294,11 @@ if _active_is_fg360_sms; then
 				''|*[!0-9,]*|,*|*,|*,,*) exit 2 ;;
 			esac
 			rm -f "$_fg360_sms_cache"
-			_fg_result=$(_fg360_sms_call delete $(printf '%s' "$DEL" | tr ',' ' ')); _fg_rc=$?
+			if [ "$_FG_ARCH" = 1 ]; then
+				_fg_result=$(_fg_archive_delete); _fg_rc=$?
+			else
+				_fg_result=$(_fg360_sms_call delete $(printf '%s' "$DEL" | tr ',' ' ')); _fg_rc=$?
+			fi
 			rm -f "$_fg360_sms_cache"
 			if [ "$BOX" = delete ]; then
 				printf '%s\n' "$_fg_result"
@@ -1361,6 +1452,8 @@ if [ "$_AT_LOCKED" != 0 ] && ! _via_mm; then
 		recv) [ "$SMS_BG" = 1 ] && _BG_SKIP=1 ;;
 	esac
 fi
+
+}
 
 _sms_run() {
 	_sr_t="$1"; shift
@@ -1628,7 +1721,17 @@ _arch_merge() {
 		_A_PART=""; _A_TOTAL=""; _A_REF=""
 		case "$_ampt$_amtt" in ''|*[!0-9]*) ;; *) _A_PART="$_ampt"; _A_TOTAL="$_amtt"; _A_REF="${_amrf:-0}" ;; esac
 		_A_TS="$_amt"; _A_FROM=$(printf '%s' "$_ams" | tr -d '\r\n'); _A_TEXT="$_amc"
-		_arch_rec "$_amnext" "$_amk" "$_amnow" >> "$_amd" 2>/dev/null
+		if [ "$_FG_ARCH" = 1 ]; then
+			if ! { { cat "$_amd" 2>/dev/null || [ ! -e "$_amd" ]; } &&
+				_arch_rec "$_amnext" "$_amk" "$_amnow"; } > "$_amd.new" ||
+				! mv -f "$_amd.new" "$_amd"; then
+				rm -f "$_amd.new"
+				_arch_unlock
+				return 1
+			fi
+		else
+			_arch_rec "$_amnext" "$_amk" "$_amnow" >> "$_amd" 2>/dev/null
+		fi
 		_amnext=$((_amnext + 1))
 	done
 	_arch_trim "$_amd"
@@ -1652,12 +1755,18 @@ _arch_index() {
 }
 
 _arch_json_one() {
-	_arch_index "$_A_IDX0" "$_A_KEY"
+	# Native PDU identifiers are decimal strings below 2^43. Keep archived
+	# rows in a disjoint namespace and avoid jshn signed integer narrowing.
+	if [ "$_FG_ARCH" = 1 ]; then
+		_arch_index "9000000$_A_IDX0" "$_A_KEY"
+	else
+		_arch_index "$_A_IDX0" "$_A_KEY"
+	fi
 	_aj_h=""
 	case "$_A_TOTAL" in ''|0|1|*[!0-9]*) _aj_h="$_A_KEY" ;; esac
 	_kb_put "$_A_IDX" "$_A_FROM" "$_A_TS" "$_A_TEXT" "$_A_PART" "$_A_TOTAL" "$_A_REF" "$_aj_h"
 	json_add_object ""
-	json_add_int index "$_A_IDX"
+	if [ "$_FG_ARCH" = 1 ]; then json_add_string index "$_A_IDX"; else json_add_int index "$_A_IDX"; fi
 	json_add_string sender "$_A_FROM"
 	json_add_string timestamp "$_A_TS"
 	[ -n "$_A_TZ" ] && json_add_string tz "$_A_TZ"
@@ -1692,7 +1801,7 @@ _arch_json() {
 		_aj_i=$((_aj_i + 1))
 		[ -n "$_aj_k" ] || continue
 		json_add_object ""
-		json_add_int index "$_aj_x"
+		if [ "$_FG_ARCH" = 1 ]; then json_add_string index "$_aj_x"; else json_add_int index "$_aj_x"; fi
 		json_add_string key "$_aj_k"
 		json_add_string old "$_aj_o"
 		json_close_object
@@ -1880,6 +1989,12 @@ _ap_why() {
 	printf '%s\t%s\n' "$1" "$2"
 }
 
+_fg_check_record() {
+	[ "$_A_IDX0" = "$_ap_fn" ] && [ "$_A_FROM" = "$_ap_s" ] &&
+		[ "$_A_TS" = "$_ap_t" ] && [ "$_A_TEXT" = "$_ap_c" ] && _fg_verified=1
+	return 0
+}
+
 _arch_purge() {
 	if [ "$(uci -q get "$CFG.sms.archive_purge")" = "0" ] && ! _fwd_del_on; then
 		_ap_why '-' "slot purge is disabled in settings"
@@ -1907,7 +2022,7 @@ _arch_purge() {
 		_nl_trim _ap_s; _nl_trim _ap_t; _nl_trim _ap_c
 		_ap_i=$((_ap_i + 1))
 		case "$_ap_x" in ''|*[!0-9]*) continue ;; esac
-		[ "$_ap_x" -ge "$ARCH_BASE" ] 2>/dev/null && continue
+		if [ "$_FG_ARCH" != 1 ]; then [ "$_ap_x" -ge "$ARCH_BASE" ] 2>/dev/null && continue; fi
 		if [ -z "$_ap_s$_ap_c" ]; then
 			_ap_stuck=$((_ap_stuck + 1))
 			_ap_why "$_ap_x" "PDU not parsed, not archived"
@@ -1969,6 +2084,20 @@ _arch_purge() {
 		[ "$_ap_late" = 1 ] && _ap_late_n=$((_ap_late_n + 1))
 		if [ -n "$_AP_WHY" ]; then
 			_ap_why "$_ap_x" "ready to delete"
+			continue
+		fi
+		if [ "$_FG_ARCH" = 1 ]; then
+			# Never purge based on a header alone (short write or full flash).
+			[ "$_ap_del" -lt 3 ] || break
+			[ "$(grep -c "^@[0-9]*|$_ap_k|" "$_apd")" = 1 ] || continue
+			_fg_verified=
+			_arch_each _fg_check_record
+			[ "$_fg_verified" = 1 ] || continue
+			sync || break
+			rm -f "$_fg360_sms_cache"
+			_fg_delete_confirmed "$_ap_x" || break
+			rm -f "$_fg360_sms_cache"
+			_ap_del=$((_ap_del + 1))
 			continue
 		fi
 		MM_MODEM_PATH="$_TGT_PATH" _sms_run 12 $(_smstool) -d "$PORT" delete "$_ap_x" >/dev/null 2>&1 \
@@ -2047,6 +2176,8 @@ _fwd_purge() {
 		logger -t 5gmodem "sms: forwarded messages deleted from the modem: $_fp_del"
 	return 0
 }
+
+_sms_transport "$@"
 
 case "$BOX" in
 recv|unseen|sent|status|dump|archive-run|archive-why)

@@ -53,6 +53,7 @@ usb/05c66000	-	metrics=usb/05c66000
 usb/05c6901f	-	probe=compal
 usb/05c6901f	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c69025	-	generic_label=T99W175 metrics=usb/05c69025 bands=05c69025 gps=foxconn slots=qmi esim_reset=1 prefer=modemmanager probe=compal esim=1 driver=option1 data=4 adb=1 coldplug=bind
+usb/05c69025	module=T99W368	generic_label=T99W368 label=Qualcomm_T99W368
 usb/05c69025	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli
 usb/05c69025	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c69025	family=compal,owner=direct	band_access=read
@@ -67,6 +68,7 @@ usb/05c69091	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c690b4	-	metrics=usb/05c690b4 bands=05c690b4 web=rndis,at driver=option1 newid=ff adb=1 coldplug=bind
 usb/05c690d5	-	generic_label=T99W175 metrics=usb/05c690d5 bands=05c690d5 gps=foxconn slots=qmi esim_reset=1 prefer=foxconn probe=compal esim=1 adb=1 coldplug=bind repair=modemmanager
 usb/05c690d5	proto=mbim|mbimp	mm_only=1 recovery_probe=compal
+usb/05c690d5	module=T99W368	generic_label=T99W368 label=Qualcomm_T99W368
 usb/05c690d5	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
 usb/05c690d5	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d5	family=compal,owner=direct	band_access=read

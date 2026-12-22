@@ -164,6 +164,49 @@ class ArchiveFile(unittest.TestCase):
         self.assertFalse(self.db.exists())
         self.assertEqual(self.run_sh('_arch_count').strip(), '0')
 
+    def test_fg360_purge_only_verified_live_messages(self):
+        messages = [dict(index=str(8000000000000+i), sender='S', timestamp='2026-01-01',
+                         content='text'+str(i)) for i in range(5)]
+        self.merge(messages)
+        src = '\n'.join(function(n, 'smsbridge.sh') for n in
+                        ('_arch_purge', '_fg_check_record', '_ap_why'))
+        body = src + f"""
+_fg360_sms_cache={self.d}/cache
+_FG_ARCH=1
+ARCH_GRACE_MIN=60
+_fwd_lists() {{ :; }}
+_seen_file() {{ :; }}
+sms_cmd_done_file() {{ :; }}
+_live_drop() {{ :; }}
+sync() {{ :; }}
+uci() {{ echo 0; }}
+_fwd_del_on() {{ return 0; }}
+_fg_delete_confirmed() {{ echo "$1"; }}
+_arch_purge "$(cat {self.d}/live.json)"
+"""
+        self.assertEqual(self.run_sh(body).split(), [m['index'] for m in messages[:3]])
+        self.db.write_text(self.db.read_text().replace(' text0',' tex'))
+        self.assertEqual(self.run_sh(body).split(), [m['index'] for m in messages[1:4]])
+        self.assertEqual(self.run_sh(body.replace('sync() { :;', 'sync() { return 1;')), '')
+
+    def test_fg360_archive_revision_and_live_identity(self):
+        self.merge([dict(index='7000000000000', sender='S', timestamp='2026-01-01', content='hello')])
+        src = '\n'.join(function(n, 'smsbridge.sh') for n in
+                        ('_dj_archive_digest', '_fg_archive_delete'))
+        body = src + """
+_fg360_sms_call() { [ "$1" = list ] && echo '{"msg":[]}'; }
+_fg_delete_confirmed() { exit 9; }
+DEL=9000000100000
+_DJ_SNAPSHOT=stale
+_fg_archive_delete
+_DJ_SNAPSHOT=$(_dj_archive_digest)
+_fg_archive_delete
+"""
+        first, second = map(json.loads, self.run_sh(body).splitlines())
+        self.assertFalse(first['success'])
+        self.assertEqual(second['ok'], ['9000000100000'])
+        self.assertEqual(self.records(), [])
+
     def test_record_cut_short_is_skipped(self):
         self.merge([{'index': 1, 'sender': 'S', 'timestamp': '2026-10-01 10:00', 'content': 'whole'}])
         with open(self.db, 'a') as f:

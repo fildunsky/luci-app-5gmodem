@@ -8,13 +8,18 @@ from openstick_qmi import chains, cells
 from qmi_bands import manage, selection, tlv, decode
 from openstick_loc import position, Receiver
 from openstick_radio import command
-from openstick import OpenStick, PATH
+from openstick import OpenStick, PATH, measurements
 from profile_probes import ProfileProbes, proxy_band, proxy_receivers
 from web_peer import Combined, BIN
 from test_web import FakePanel
 
 
 class RadioTests(unittest.TestCase):
+    def test_paired_carrier_details(self):
+        radio = dict(pulbw='15 MHz', pulmimo='1', pulmod='QPSK',
+                     s1ulbw='5 MHz', s1ulmimo='1', s1ulmod='16QAM', s1antports='1:-90:')
+        self.assertEqual(measurements(dict(radio, private_field='hidden', s1ulunknown='x')), radio)
+
     @patch('profile_probes.proxy_nas')
     def test_proxy_reads_only_tuned_chains_and_active_tx(self, nas):
         nas.return_value = """RX Chain 0:

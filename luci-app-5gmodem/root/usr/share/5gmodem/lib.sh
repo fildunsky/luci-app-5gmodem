@@ -2190,6 +2190,22 @@ net_fetch() {
 		fi
 		logger -t 5gmodem "net: fetch through $_nf_d failed - trying the default route"
 	fi
+	# A transparent VPN may need more than the short wget probe. Retry
+	# unbound even after an explicit interface failed. Keep the deadline.
+	if [ "$5" = check ] && [ -z "$_nf_o" ] && [ -z "$_nf_h" ] && [ "$_nf_t" -ge 5 ] &&
+	   { [ "$_nf_u" = "$FEED/latest.json" ] || [ "$_nf_u" = "$API" ]; }; then
+		_nf_m=$(_nf_remaining 8) || return 1
+		# Reserve time for the configured proxy after a slow direct attempt.
+		[ "$_nf_m" -le 2 ] || _nf_m=$((_nf_m - 2))
+		if command -v curl >/dev/null 2>&1; then
+			if _nf_b=$(curl -fsSL --connect-timeout 3 -m "$_nf_m" "$_nf_u" 2>>"$_nf_err") && [ -n "$_nf_b" ]; then
+				printf '%s' "$_nf_b"; return 0
+			fi
+			_nf_wait=1; _nf_limit=1
+		else
+			_nf_wait=$_nf_m; _nf_limit=$_nf_m
+		fi
+	fi
 	_nf_wait=$(_nf_remaining "$_nf_wait") || return 1
 	if [ -n "$_nf_o" ]; then
 		if [ -n "$_nf_download_opts" ] && command -v curl >/dev/null 2>&1; then

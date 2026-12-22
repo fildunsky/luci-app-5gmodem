@@ -563,11 +563,12 @@ function nbLockNote(json) {
 function nbLockCell(td, c, serving) {
 	var ear = c.earfcn, pci = c.pci;
 	var frequency = bandsui.earfcnOnly && bandsui.earfcnOnly();
-	var ok = c.rat !== 'nr' && ear != null && ear !== '' && ear !== '-' && (frequency || (pci != null && pci !== '' && pci !== '-'));
+	var ok = c.rat !== 'nr' && /^\d{1,5}$/.test(String(ear)) &&
+		(frequency || (/^\d{1,3}$/.test(String(pci)) && Number(pci) <= 503));
 	var lk = bandsui.lockedCell && bandsui.lockedCell();
 	var here = ok && lk && !lk.saved && _nbSame(lk, ear, pci);
 	var can = ok && bandsui.cellLockWritable && bandsui.cellLockWritable();
-	if (!can && !here) {
+	if (!can) {
 		if (td.getAttribute('data-lk')) { td.removeAttribute('data-lk'); dom.content(td, ''); }
 		return;
 	}
@@ -579,7 +580,12 @@ function nbLockCell(td, c, serving) {
 		'style': 'padding:1px 9px;display:inline-flex;align-items:center;justify-content:center;gap:.35em;white-space:nowrap',
 		'title': frequency ? (here ? _('Unlock') : _('Lock frequency')) + ' · EARFCN ' + ear : here ? _('Locked to this cell. Click to unlock')
 			: _('Lock to this cell (EARFCN %s, PCI %s)').format(ear, pci),
-		'click': function(ev) { ev.preventDefault(); if (here) { bandsui.unlockCell(); } else { bandsui.lockCell(ear, pci); } }
+		'click': function(ev) {
+			ev.preventDefault();
+			if (td.getAttribute('data-lk') !== key || !bandsui.cellLockWritable() ||
+			    frequency !== (bandsui.earfcnOnly && bandsui.earfcnOnly())) { return; }
+			if (here) { bandsui.unlockCell(); } else { bandsui.lockCell(String(ear), pci); }
+		}
 	});
 	btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none"><rect x="5" y="11" width="14" height="10" rx="1"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
 	btn.appendChild(E('span', {}, [ frequency ? (here ? _('Unlock') : _('Lock frequency')) : here ? _('Unlock cell') : _('Lock cell') ]));
@@ -607,6 +613,17 @@ function caTip(ca) {
 		: _('Carrier aggregation: %d carriers combined').format(ca.n);
 }
 
+// Never turn an inferred neighbour match or an NR channel into an LTE lock.
+function caLockTarget(json, slot, frequencyOnly) {
+	var key = 's' + slot, ear = json[key + 'earfcn'], pci = json[key + 'pci'];
+	if (!/^B[1-9]\d*\b/i.test(String(json[key + 'band'] || '').trim()) ||
+	    parseInt(json.age, 10) >= 30 || !/^\d{1,5}$/.test(String(ear)) ||
+	    (!frequencyOnly && (!/^\d{1,3}$/.test(String(pci)) || Number(pci) > 503))) {
+		return null;
+	}
+	return { rat: 'lte', earfcn: String(ear), pci: frequencyOnly ? '' : String(pci) };
+}
+
 function renderCaTable(json) {
 	var tbl = document.getElementById('ca-table');
 	var sec = document.getElementById('ca-comp');
@@ -629,6 +646,7 @@ function renderCaTable(json) {
 			rsrp: json.rsrp, rsrq: json.rsrq, rssi: json.rssi,
 			sinr: sinrUnmeasured(json.sinr, json.rsrq) ? '-' : json.sinr,
 			mimo: json.pmimo, mod: json.pmod,
+			ulbw: json.pulbw, ulmimo: json.pulmimo, ulmod: json.pulmod,
 			state: _('activated') };
 	}
 	[ '1', '2', '3', '4' ].forEach(function(i) {
@@ -642,6 +660,7 @@ function renderCaTable(json) {
 				rat: qualBandRat(sb.band),
 				rsrp: json['s' + i + 'rsrp'], rsrq: json['s' + i + 'rsrq'],
 				rssi: json['s' + i + 'rssi'], sinr: json['s' + i + 'sinr'],
+				ulbw: json[prefix + 'ulbw'], ulmimo: json[prefix + 'ulmimo'], ulmod: json[prefix + 'ulmod'],
 				mimo: json['s' + i + 'mimo'], mod: json['s' + i + 'mod'],
 				state: (st === 'activated') ? _('activated')
 					: (st === 'deactivated') ? _('deactivated') : '' };
@@ -653,6 +672,20 @@ function renderCaTable(json) {
 			data['SCC' + i] = component;
 		}
 	});
+	var rx = document.getElementById('ca-rx-chains');
+	if (rx) {
+		var lines = [];
+		[1, 2, 3, 4].forEach(function(i) {
+			var cc = data['SCC' + i], levels = [];
+			if (!cc) return;
+			String(json['s' + i + 'antports'] || '').split(/\s+/).forEach(function(port) {
+				var m = /^([1-4]):(-[0-9]{1,3}):$/.exec(port);
+				if (m && +m[2] > -140) levels.push('RX' + (m[1] - 1) + ' ' + m[2]);
+			});
+			if (levels.length) lines.push('SCC' + i + ' · ' + cc.band + ' · ' + levels.join(' / ') + ' dBm');
+		});
+		rx.textContent = lines.join('\n');
+	}
 	var note = document.getElementById('ca-neighbor-note');
 	if (note) {
 		note.hidden = !Object.keys(data).some(function(key) { return !!data[key].neighbor_metrics; });
@@ -674,7 +707,8 @@ function renderCaTable(json) {
 			networkcard.paintCarrierMetric(E, _, td, key, c, c.rat || qualBandRat(c.band), IS_PROTON);
 			return;
 		}
-		td.textContent = txt(c[key]);
+		var up = txt(c['ul' + key]);
+		td.textContent = up === '-' ? txt(c[key]) : '↓ ' + txt(c[key]) + ' ↑ ' + up;
 		td.style.color = '';
 		td.style.fontWeight = '';
 	}
@@ -686,6 +720,11 @@ function renderCaTable(json) {
 		cols.forEach(function(k, j) { if (tds[j + 1]) { paintCell(tds[j + 1], k, c); } });
 
 		if (cc === 'PCC') { return; }
+		var action = tds[0].querySelector('.ca-lock');
+		if (action) {
+			var target = data[cc] && bandsui.cellLockWritable() && caLockTarget(json, cc.slice(3), bandsui.earfcnOnly());
+			nbLockCell(action, target || {}, false);
+		}
 		var has = !!data[cc];
 		if (has) {
 			row.style.display = '';
@@ -1185,6 +1224,7 @@ function showFrequencyBlock(json) {
 }
 
 function modemRestarts(json, desktop) {
+	if (json.backend === 'fg360' && !desktop) { return { radio: true, full: json.protocol === 'telstra' && json.can_restart === true }; }
 	if (json.backend === 'android') { return { radio: false, full: false }; }
 	if (json.backend === 'router') { return { radio: !!(desktop && json.radio_restart), full: false }; }
 	if (json.backend === 'hilink') { return { radio: false, full: !desktop || !!json.can_restart }; }
@@ -1414,7 +1454,7 @@ function rebootModem(hard) {
 		var d = {}; try { d = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
 		if (d.success === false || (L.env.desktop && d.success !== true)) {
 			if (hard) { clearModemBusy(true); }
-			ui.addNotification(null, E('p', L.env.desktop ? _('Failed to restart the modem')
+			ui.addNotification(null, E('p', L.env.desktop || d.error === 'CCCI restart failed' ? _('Failed to restart the modem')
 				: d.error === 'AT port busy' ? _('The modem AT port is busy, try again') : _('Modem AT port not found')), 'error');
 			return;
 		}
@@ -2108,7 +2148,11 @@ function applyMetrics(json) {
 					var restarts = modemRestarts(json, L.env.desktop);
 					if (_rbb) { _rbb.style.display = restarts.radio || restarts.full ? '' : 'none'; }
 					var hardBtn = document.getElementById('rb-full-btn');
-					if (hardBtn) { hardBtn.style.display = restarts.full ? '' : 'none'; }
+					if (hardBtn) {
+						hardBtn.style.display = restarts.full ? '' : 'none';
+						if (!hardBtn.dataset.defaultTip) { hardBtn.dataset.defaultTip = hardBtn.getAttribute('data-tooltip'); }
+						hardBtn.setAttribute('data-tooltip', json.backend === 'fg360' ? _('Full restart') : hardBtn.dataset.defaultTip);
+					}
 					var radioBtn = document.getElementById('rb-radio-btn');
 					if (radioBtn) { radioBtn.style.display = restarts.radio ? '' : 'none'; }
 					if (_ttl) { _ttl.style.display = ''; }
@@ -3279,7 +3323,7 @@ simDialog: baseclass.extend({
 					]),
 				].concat([ 'PCC', 'SCC1', 'SCC2', 'SCC3', 'SCC4' ].map(function(cc) {
 					return E('tr', { 'class': 'tr ca-row', 'data-cc': cc }, [
-						E('td', { 'class': 'td left ca-cc' }, [ cc ]),
+						E('td', { 'class': 'td left ca-cc' }, cc === 'PCC' ? [ cc ] : [ cc, E('span', { 'class': 'ca-lock' }) ]),
 						E('td', { 'class': 'td left', 'data-l': 'Band' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': 'BW' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': 'PCI' }, [ '-' ]),
@@ -3315,7 +3359,8 @@ simDialog: baseclass.extend({
 				E('div', { 'id': 'cell-trial' }),
 				E('div', { 'id': 'antports-block', 'style': 'display:none;margin-top:.6em' }, [
 					E('h4', { 'id': 'antports-title', 'style': 'margin:.2em 0 .4em 0' }, _('Antenna ports')),
-					E('table', { 'class': 'table', 'id': 'antports-table' }, [])
+					E('table', { 'class': 'table', 'id': 'antports-table' }, []),
+					E('div', { 'id': 'ca-rx-chains', 'style': 'white-space:pre-line;font-size:90%' })
 				]),
 				E('div', { 'id': 'rxdiv-line',
 					'style': 'display:none;font-size:90%;padding:.4em 0 0 0' }, '')

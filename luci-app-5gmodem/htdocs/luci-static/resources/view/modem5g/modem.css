@@ -3145,3 +3145,6 @@ fieldset.netpri-visibility > legend { margin-bottom: .35em; padding: 0; }
   outline: 2px solid var(--tg-accent, currentColor); outline-offset: -2px;
 }
 .netpri-hidden-active { margin: .25rem 0 .5rem; }
+
+#ca-table .ca-lock:not(:empty) { display: block; margin-top: .3em; }
+#ca-table .ca-lock button { max-width: none; overflow: visible; text-overflow: clip; }

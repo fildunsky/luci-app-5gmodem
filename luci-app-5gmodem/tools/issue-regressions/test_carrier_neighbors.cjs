@@ -30,6 +30,7 @@ assert.equal(card.carrierFromNeighbor(nr, primary, [source], 0, false), nr);
 
 const detail = fs.readFileSync(path.join(dir, '5gdetail.js'), 'utf8');
 const cells = Array.from({ length: 12 }, () => ({ style: {} }));
+cells[0].querySelector = () => null;
 const row = {
   style: {}, attrs: {},
   getAttribute(key) { return key === 'data-cc' ? 'SCC1' : this.attrs[key]; },
@@ -65,3 +66,44 @@ context.renderCaTable({ ...fixture, age: '26' });
 assert.equal(cells[5].marked, false);
 assert.equal(note.hidden, true);
 console.log('PASS: Shared secondary-carrier matching and LuCI adapter');
+
+const action = {
+  attrs: {}, getAttribute(k) { return this.attrs[k]; },
+  setAttribute(k,v) { this.attrs[k]=v; }, removeAttribute(k) { delete this.attrs[k]; }
+};
+cells[0].querySelector = () => action;
+let writable = true, frequency = false, locked = null;
+const requests = [];
+context.bandsui = {
+  earfcnOnly: () => frequency, cellLockWritable: () => writable, lockedCell: () => locked,
+  lockCell: (...args) => requests.push(args), unlockCell: () => requests.push('unlock')
+};
+context.dom = {content(td, value) { td.button = value; }};
+context.E = (_, attrs) => ({...attrs, appendChild() {}});
+vm.runInContext('String.prototype.format = function() { return String(this); };' +
+  detail.slice(detail.indexOf('function _nbSame('), detail.indexOf('// One place for the lock')) +
+  detail.slice(detail.indexOf('function nbLockCell('), detail.indexOf('function caSummary(')) +
+  detail.slice(detail.indexOf('function caLockTarget('), detail.indexOf('function renderCaTable(')), context);
+const scc = {...fixture, s1earfcn: 1275, s1pci: 0, s1band: 'B3 (1800 MHz)'};
+const event = { preventDefault() {} };
+context.renderCaTable(scc);
+const previous = action.button;
+previous.click(event);
+for (const partial of [fixture, {...scc, age: 30}, {...scc, s1band: 'n3'},
+                       {...scc, s1pci: 504}, {...scc, s1earfcn: '-'}]) {
+  context.renderCaTable(partial);
+  assert.ok(!action.button);
+}
+previous.click(event);
+assert.deepEqual(requests, [['1275','0']]);
+frequency = true;
+context.renderCaTable({...scc, s1pci: '-'});
+action.button.click(event);
+locked = {ear:1275};
+context.renderCaTable(scc);
+action.button.click(event);
+writable = false;
+context.renderCaTable(scc);
+assert.ok(!action.button);
+assert.deepEqual(requests, [['1275','0'],['1275',''],'unlock']);
+console.log('PASS: SCC locks only use current explicit LTE identifiers');

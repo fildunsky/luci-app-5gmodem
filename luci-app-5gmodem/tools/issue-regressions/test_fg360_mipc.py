@@ -48,10 +48,13 @@ class Bridge(unittest.TestCase):
         payload = dict(modem=dict(sim='READY'), network=dict(act=7,registration='home network'),
                        wan=dict(up=False), lte=dict(band='B3',earfcn=1300,pci=3,rsrp=-89))
         raw = ('### AT+CGSN\n000000000000000\nOK\n### AT+CIMI\n123456789012345\nOK\n'
-               '### AT+EDMFAPP=6,4\n+EDMFAPP: 6,4,"LTE PCC",3,3,1300,5,0,2,0,4\n'
-               '+EDMFAPP: 6,4,"LTE SCC 1",1,1,7,5,2850,5,0,1,0,3\nOK\n'
-               '### AT+EDMFAPP=6,9\n+EDMFAPP: 6,9,"LTE PCC RX0",-95\nOK\n'
-               '### AT+EDMFAPP=6,10\n+EDMFAPP: 6,10,"LTE SCC 1",5,0,46,14,60,-140\nOK\n')
+               '### AT+EDMFAPP=6,4\n+EDMFAPP: 6,4,"LTE PCC",3,3,1300,5,4,2,1,4,2\n'
+               '+EDMFAPP: 6,4,"LTE SCC 1",1,1,7,5,2850,5,255,1,255,3,255\n'
+               '+EDMFAPP: 6,4,"NR PCC",78,10,640000,11,7,4,1,4,1\n'
+               '+EDMFAPP: 6,4,"NR SCC 1",1,0,77,11,650000,11,7,4,1,4,1\nOK\n'
+               '### AT+EDMFAPP=6,9\n+EDMFAPP: 6,9,"LTE PCC RX0",-95\n+EDMFAPP: 6,9,"LTE SCC 1 RX2",-91\nOK\n'
+               '### AT+EDMFAPP=6,10\n+EDMFAPP: 6,10,"LTE SCC 1",5,0,46,14,60,-140\n'
+               '+EDMFAPP: 6,10,"NR SCC 1",0,0,0,60,62,0,0,0,0,0,60,-80\nOK\n')
         with tempfile.TemporaryDirectory() as tmp:
             src = (SHARE/'fg360-telstra.uc').read_text()
             path = Path(tmp)/'read.uc'
@@ -61,9 +64,23 @@ class Bridge(unittest.TestCase):
             result = read()
             self.assertEqual(result['imsi'], '123456789012345')
             self.assertEqual(result['antports'], '1:-95:')
+            self.assertEqual(result['s1antports'], '3:-91:')
             self.assertEqual(result['s1rsrp'], '-94')
             self.assertEqual(result['pmimo'], '2')
+            self.assertEqual([result[k] for k in ('pulbw','pulmimo','pulmod')], ['15 MHz','1','16QAM'])
+            self.assertNotIn('s1ulbw',result)
+            payload['nr'] = dict(band='n78',arfcn=640000,pci=10)
+            mixed = read()
+            self.assertEqual(mixed['s1band'],'n78 @ 100 MHz')
+            self.assertEqual(mixed['s1ulmod'],'QPSK')
+            self.assertEqual(mixed['s3rsrp'],'-96')
+            self.assertNotIn('s3ulbw',mixed)
+            payload['nr']['pci'] = 12
+            self.assertNotIn('s1ulmod',read())
+            del payload['nr']
             payload['lte']['pci'] = 7
+            self.assertNotIn('pulbw',read())
+            self.assertNotIn('antports',read())
             self.assertNotIn('s1band',read())
             payload['modem']['sim'] = 'ABSENT'
             self.assertNotIn('imsi',read())

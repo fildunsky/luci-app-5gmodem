@@ -504,6 +504,9 @@ var FG360_TEMP_SENSORS = [
 	[ 'dramc', 'DRAM', TEMP_SENSOR_ICONS.board ],
 	[ 'soc_dram_ntc', 'DRAM NTC', TEMP_SENSOR_ICONS.board ],
 	[ 'pmic', 'PMIC', TEMP_SENSOR_ICONS.pmic ],
+	[ 'pmic_vcore', 'PMIC VCORE', TEMP_SENSOR_ICONS.pmic ],
+	[ 'pmic_vproc', 'PMIC VPROC', TEMP_SENSOR_ICONS.pmic ],
+	[ 'pmic_vgpu', 'PMIC VGPU', TEMP_SENSOR_ICONS.pmic ],
 	[ 'crystal', 'XO', TEMP_SENSOR_ICONS.crystal ],
 	[ 'conn_gps', 'GNSS', TEMP_SENSOR_ICONS.gnss ]
 ];

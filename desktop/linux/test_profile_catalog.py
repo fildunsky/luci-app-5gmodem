@@ -86,7 +86,7 @@ class Catalog(unittest.TestCase):
             if when != '-':
                 self.assertIn((key, '-'), rows)
                 for term in when.split(','):
-                    self.assertRegex(term, r'^(proto|owner|model|firmware|family|product)=[a-zA-Z0-9_|.-]+$')
+                    self.assertRegex(term, r'^(proto|owner|model|module|firmware|family|product)=[a-zA-Z0-9_|.-]+$')
             props = dict(v.split('=', 1) for v in values.split())
             self.assertEqual(len(values.split()), len(props))
             self.assertFalse(props.keys() - names, line)

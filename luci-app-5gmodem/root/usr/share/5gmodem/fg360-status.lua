@@ -125,7 +125,12 @@ local function connection_uptime(iface, netdev)
 end
 
 local function carrier_values(carrier)
+    local uplink = carrier.ul_ca == true or tostring(carrier.role or ""):match(" PCC$")
+    local layers = uint(carrier.ul_mimo)
     return {
+        ulbw = uplink and width(carrier.ul_bandwidth) or nil,
+        ulmimo = uplink and layers and layers:match("^[1-8]$") or nil,
+        ulmod = uplink and layers and layers:match("^[1-8]$") and modulation(carrier.ul_modulation) or nil,
         band = band(carrier.band), bandwidth = width(carrier.bandwidth),
         pci = uint(carrier.pci), earfcn = cell_channel(carrier),
         rsrp = measurement(carrier.rsrp), rsrq = measurement(carrier.rsrq),
@@ -244,6 +249,7 @@ local function normalize(status, options)
                 elseif role:find("SCC", 1, true) or (mixed and role == "NR PCC") then
                     local carrier = carrier_values(item)
                     carrier.rat, carrier.ul_ca = item.rat, item.ul_ca == true
+                    carrier.role = role
                     carrier.anchor = role == "NR PCC"
                     if carrier.band then secondary[#secondary + 1] = carrier end
                 end
@@ -260,6 +266,7 @@ local function normalize(status, options)
     primary.earfcn = serving.earfcn or primary.earfcn or (cell_fresh and uint(status.arfcn) or nil)
     output.pband, output.bandwidth = carrier_band(primary), primary.bandwidth
     output.pci, output.earfcn = primary.pci, primary.earfcn
+    output.pulbw, output.pulmimo, output.pulmod = primary.ulbw, primary.ulmimo, primary.ulmod
     output.pmimo, output.pmod = primary.mimo, primary.mod
     for _, key in ipairs({ "rsrp", "rsrq", "sinr", "rssi" }) do
         output[key] = (same_rat and measurement(status[key])) or serving[key] or primary[key]
@@ -290,7 +297,7 @@ local function normalize(status, options)
         local prefix = "s" .. i
         output[prefix .. "band"] = carrier_band(item)
         output[prefix .. "state"] = "activated"
-        for _, key in ipairs({ "pci", "earfcn", "rsrp", "rsrq", "sinr", "rssi", "mimo", "mod" }) do
+        for _, key in ipairs({ "pci", "earfcn", "rsrp", "rsrq", "sinr", "rssi", "mimo", "mod", "ulbw", "ulmimo", "ulmod" }) do
             output[prefix .. key] = item[key]
         end
         bands[#bands + 1] = item.band
@@ -359,17 +366,24 @@ local function normalize(status, options)
     if #neighbors > 0 then output.neighbors = neighbors end
 
     if options.rxchain ~= false then
-        local ports, seen = {}, {}
-        for _, chain in ipairs(table_or_empty(status.rx_chains)) do
-            local index, level = tonumber(uint(chain.index)), tonumber(measurement(chain.level))
-            if chain.rat == anchor and chain.role == "PCC" and chain.active == true and index
-                and level and level > -160 and level < 0 and not seen[index] then
-                ports[#ports + 1] = string.format("%d:%g:", index + 1, level)
-                seen[index] = true
+        local function chains(role)
+            local ports, seen = {}, {}
+            for _, chain in ipairs(table_or_empty(status.rx_chains)) do
+                local index, level = tonumber(uint(chain.index)), tonumber(measurement(chain.level))
+                if (chain.rat or "") .. " " .. (chain.role or "") == role and chain.active == true
+                    and index and index < 4 and level and level > -160 and level < 0 and not seen[index] then
+                    ports[#ports + 1] = string.format("%d:%g:", index + 1, level)
+                    seen[index] = true
+                end
             end
+            if #ports > 0 then return table.concat(ports, " "), #ports end
         end
-        if #ports > 0 then output.antports = table.concat(ports, " ") end
-        if #ports == 2 or #ports == 4 then output.rxdiv = tostring(#ports) .. "rx" end
+        local ports, count = chains((anchor or "") .. " PCC")
+        output.antports = ports
+        if count == 2 or count == 4 then output.rxdiv = tostring(count) .. "rx" end
+        for i = 1, math.min(#secondary, 4) do
+            output["s" .. i .. "antports"] = chains(secondary[i].role)
+        end
     end
     return output
 end

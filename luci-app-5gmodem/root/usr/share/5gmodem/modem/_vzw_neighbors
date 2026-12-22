@@ -1,0 +1,55 @@
+# Shared by the AT profiles on OpenWrt and in the Linux profile runner.
+# A busy port, boot-time timeout or SIM change is not a capability test.
+_vzw_neighbors() {
+	local unused port retry now retry_at power quality
+	[ -z "$NEIGHBORS" ] || return 0
+	port=${DEVICE##*/}
+	case "$port" in ''|*[!0-9A-Za-z._-]*) return 0 ;; esac
+	retry="/tmp/5gmodem/vzw_retry_$port"
+	read -r now unused </proc/uptime || now=0
+	now=${now%%.*}
+	if [ -s "$retry" ] && read -r retry_at <"$retry"; then
+		case "$retry_at" in ''|*[!0-9]*) ;; *)
+			[ "$retry_at" -gt "$now" ] && [ "$retry_at" -le $((now+300)) ] && return 0 ;;
+		esac
+	fi
+	power=$(_vzw_query 'VZWRSRP?')
+	case "$power" in
+		*VZWRSRP:*) ;;
+		*)
+			case "$power" in *ERROR*) retry_at=300 ;; *) retry_at=30 ;; esac
+			echo $((now+retry_at)) >"$retry" 2>/dev/null || :
+			return 0 ;;
+	esac
+	quality=$(_vzw_query 'VZWRSRQ?')
+	NEIGHBORS=$(printf '%s\n@@RSRQ@@\n%s\n' "$power" "$quality" | awk -v pci="$PCI" -v ear="$EARFCN" '
+	function num(v) {   # "-1082" -> -108.2 -> -108
+		gsub(/"/, "", v); gsub(/[ \t]/, "", v)
+		if (v !~ /^-?[0-9]+$/) return ""
+		return sprintf("%.0f", v / 10)
+	}
+	/@@RSRQ@@/ { part = 2; next }
+	{
+		line = $0
+		sub(/^.*VZWRSRP:[ \t]*/, "", line)
+		sub(/^.*VZWRSRQ:[ \t]*/, "", line)
+		gsub(/[ \t"]/, "", line)
+		if (line == "" || line == "OK") next
+		n = split(line, a, ",")
+		for (i = 1; i + 2 <= n; i += 3) {
+			pc = a[i]; ef = a[i+1]; vl = num(a[i+2])
+			if (pc !~ /^[0-9]+$/ || ef !~ /^[0-9]+$/ || vl == "") continue
+			key = pc "_" ef
+			if (part == 2) { rq[key] = vl; continue }
+			if (!(key in seen)) { seen[key] = ++cnt; kp[cnt] = pc; ke[cnt] = ef; kr[cnt] = vl }
+		}
+	}
+	END {
+		for (i = 1; i <= cnt; i++) {
+			key = kp[i] "_" ke[i]
+			printf "%s{\"band\":\"\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"\",\"serving\":%s}",
+				(o++ ? "," : ""), ke[i], kp[i], kr[i], (key in rq ? rq[key] : ""), ((pci ~ /^[0-9]+$/ && ear ~ /^[0-9]+$/) ? (kp[i] == pci && ke[i] == ear) : (i == 1))
+		}
+	}')
+}
+_vzw_neighbors

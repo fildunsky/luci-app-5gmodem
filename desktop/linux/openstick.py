@@ -46,7 +46,7 @@ class Expired(Exception):
 
 
 DISPLAY_FIELDS = frozenset("""
-signal csq rssi rsrp rsrq sinr rscp ecio pci earfcn pband pmimo pmod bandwidth ulcc rxdiv
+signal csq rssi rsrp rsrq sinr rscp ecio pci earfcn pband pmimo pmod pulbw pulmimo pulmod bandwidth ulcc rxdiv
 antports mtherm mtemp temps battery battery_charging txpower pathloss bs_distance cqi ri uecat
 maxdl maxul ambrdl ambrul qci volte enbid cid_dec cid_hex tac_dec tac_hex tac_h tac_d lac_dec
 lac_hex conn_time conn_time_sec registration registration_cs state simslot roaming mode
@@ -57,7 +57,7 @@ sim_state waiting_sim
 
 def measurements(row):
     return {k: v for k, v in row.items() if isinstance(v, (str, int, float))
-            and (k in DISPLAY_FIELDS or re.fullmatch(r"s[1-8](band|pci|earfcn|mimo|mod|state|rsrp|rsrq|sinr|rssi|bw)", k))}
+            and (k in DISPLAY_FIELDS or re.fullmatch(r"s[1-8](band|pci|earfcn|mimo|mod|ulbw|ulmimo|ulmod|antports|state|rsrp|rsrq|sinr|rssi|bw)", k))}
 
 
 class Panel:

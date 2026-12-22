@@ -46,6 +46,31 @@ proto_pkg() {
 		*) echo "$1" ;;
 	esac
 }
+# Report only the latest bearer attempt on this interface, without dumping
+# subscriber records. A successful retry must not hide an activation timeout.
+mbim_bearer_history() {
+	logread 2>/dev/null | awk -v iface="$1" '
+		index($0, "netifd: " iface " (") {
+			line = substr($0, index($0, "netifd: " iface " ("))
+			pid = line; sub(/^[^(]*\(/, "", pid); sub(/\).*/, "", pid)
+			if (line ~ /Device not managed by ModemManager/) unmanaged = 1
+			if (line ~ /mbim\[[0-9]+\] Connect to network/) {
+				last = pid; retry = failed; failed = timeout = recovered = 0
+			} else if (last && last == pid) {
+				if (line ~ /ERROR: mbim message timeout/) timeout = 1
+				if (timeout && line ~ /Failed to connect bearer/) failed = 1
+				if (line ~ /mbim\[[0-9]+\] Connected/) {
+					recovered = retry; failed = last = 0
+				}
+			}
+		}
+		END {
+			if (unmanaged) print "ModemManager previously reported an unmanaged device on this interface."
+			if (failed) print "MBIM: bearer activation timed out after attach."
+			else if (recovered) print "MBIM: bearer activation timed out, then connected on retry."
+		}'
+}
+
 mbim_verdict() {
 	echo ""
 	echo "----- Why MBIM did not come up (verdict) -----"
@@ -71,12 +96,13 @@ mbim_verdict() {
 				return
 			fi ;;
 	esac
+	mbim_bearer_history "$_mv_if"
 	_mv_err=$(ubus call network.interface."$_mv_if" status 2>/dev/null \
 		| sed -n 's/.*"code": *"\([^"]*\)".*/\1/p' | head -1)
 	_mv_log=$(logread 2>/dev/null | grep -c "Failed to attach to network")
 	_mv_pin=$(logread 2>/dev/null | grep -oE "required pin: [0-9]+ - [a-z0-9]+" | tail -1)
 	if ubus call network.interface."$_mv_if" status 2>/dev/null | grep -q '"up": true'; then
-		echo "the interface is up - mbim works on this modem, this check does not apply"
+		echo "the MBIM interface is currently up"
 		return
 	fi
 	[ -n "$_mv_err" ] && echo "interface error: $_mv_err"
@@ -2173,6 +2199,8 @@ _anon_rules() {
 		printf 's/(^|[^0-9.])%s([^0-9.]|$)/\\1<public-ip>\\2/g\n' "$(printf '%s' "$_an_v" | sed 's/\./\\./g')"
 	done
 	cat <<'ANON_EOF'
+s/([Nn][Uu][Mm][Bb][Ee][Rr]:[[:space:]]*)[+*0-9][*0-9-]{5,}/\1<phone>/g
+s/(_[Ss][Nn]:[[:space:]]*)[[:alnum:]_.-]+/\1<serial>/g
 s/(^|[^0-9])([0-9]{6})[0-9]{9,}/\1\2xxxxxxxxx/g
 s/\+[0-9]{10,14}/<phone>/g
 s/([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){2})(:[0-9A-Fa-f]{2}){3}/\1:xx:xx:xx/g

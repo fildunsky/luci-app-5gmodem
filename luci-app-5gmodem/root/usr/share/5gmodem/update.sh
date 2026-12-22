@@ -150,6 +150,36 @@ pages_valid() {
 	[ "$(version_gt "${CUR:-$PREV}" "${tag#v}")" != 1 ]
 }
 
+# A cached package index can show an available update, never freshness.
+# Keep the normal package signature checks. Never infer a companion version.
+cached_feed_release() {
+	local installed="$1" build name helper
+	[ -n "$installed" ] || return 1
+	case "$PKG" in luci-app-5gmodem|luci-app-5gmodem-lite) ;; *) return 1 ;; esac
+	case "$PM" in
+		apk)
+			build=$(apk --no-network policy "$PKG" 2>/dev/null | awk -v url="$FEED/apk" '
+				$1 ~ /:$/ { v=$1; sub(/:$/, "", v); next }
+				($1 == url || $1 == url "/" || $1 == url "/packages.adb") &&
+				    v ~ /^[0-9]+([.][0-9]+)+-r[0-9]+$/ { print v; exit }')
+			name="$PKG-$build.apk" ;;
+		opkg)
+			[ -r /var/opkg-lists/5gmodem ] || return 1
+			name=$(awk -v pkg="$PKG" '
+				/^Package: / { matchpkg=($2==pkg) }
+				/^$/ { matchpkg=0 }
+				matchpkg && /^Filename: / { print $2; exit }
+			' /var/opkg-lists/5gmodem)
+			build=$(printf '%s\n' "$name" | sed -n "s/^${PKG}_\([0-9][0-9.]*-r[0-9][0-9]*\)_all\.ipk$/\1/p") ;;
+		*) return 1 ;;
+	esac
+	printf '%s\n' "$build" | grep -Eq '^[0-9]+([.][0-9]+)+-r[0-9]+$' || return 1
+	[ "$(version_gt "${build%-r*}" "$installed")" = 1 ] || return 1
+	helper=$(mtk_helper_version "$PM") || return 1
+	[ -z "$helper" ] || return 1
+	printf '{"source":"pages","tag_name":"v%s","cached_feed":true,"assets":[{"name":"%s"}]}' "${build%-r*}" "$name"
+}
+
 release_json() {
 	local data errors rc=1 _nf_deadline="" budget=15 remaining
 	if [ "$1" != fresh ] && [ -s "$APIC" ] && [ -n "$(find "$APIC" -mmin -5 2>/dev/null)" ]; then
@@ -157,14 +187,22 @@ release_json() {
 	fi
 	[ "$1" != fresh ] || budget=10
 	_nf_deadline=$(check_deadline "$budget") || return 1
-	if ! data=$(net_fetch 6 "$FEED/latest.json" "" "" check 6>&-) || ! pages_valid "$data"; then
+	if ! data=$(net_fetch 7 "$FEED/latest.json" "" "" check 6>&-) || ! pages_valid "$data"; then
+		if [ -n "$data" ]; then
+			logger -t 5gmodem "update: invalid or stale Pages metadata for $PKG, trying API"
+		else
+			logger -t 5gmodem "update: Pages metadata request failed, trying API"
+		fi
 		remaining=$(_nf_remaining "$budget") || return 1
 		errors=$(mktemp "$TMP/api-errors.XXXXXX") || return 1
 		data=$(net_fetch "$remaining" "$API" "" "" check "$errors" 6>&-) || data=""
 		# A 403 can also be a policy refusal. Don't report a disconnected router.
 		grep -Eq '(HTTP[^0-9]*|error: |returned error: |response: |HTTP/[0-9.]+ )(403|429)([^0-9]|$)' "$errors" && rc=2
 		rm -f "$errors"
-		[ -n "$(release_tag "$data")" ] || return "$rc"
+		if [ -z "$(release_tag "$data")" ]; then
+			logger -t 5gmodem "update: API metadata unavailable (status $rc), checking cached $PM index"
+			data=$(cached_feed_release "${CUR:-$PREV}") || return "$rc"
+		fi
 	fi
 	printf '%s' "$data" > "$APIC.$$.tmp" && mv "$APIC.$$.tmp" "$APIC"
 	printf '%s' "$data"
@@ -362,8 +400,10 @@ check)
 	NOTES=$(printf '%s' "$J" | jsonfilter -e '@.body' 2>/dev/null)
 	case "$2" in
 		ru|id|ja|vi|zh_Hans|zh_Hant)
-			_nl_txt=$(release_fetch "notes-$2.txt" 7 "" check | head -c 8192)
-			[ -n "$_nl_txt" ] && NOTES="$_nl_txt"
+			if [ "$(printf '%s' "$J" | jsonfilter -e '@.cached_feed' 2>/dev/null)" != true ]; then
+				_nl_txt=$(release_fetch "notes-$2.txt" 7 "" check | head -c 8192)
+				[ -n "$_nl_txt" ] && NOTES="$_nl_txt"
+			fi
 			;;
 	esac
 	PUB=$(printf '%s' "$J" | jsonfilter -e '@.published_at' 2>/dev/null)

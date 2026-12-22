@@ -260,46 +260,8 @@ if [ -z "$ANTPORTS" ]; then
 	fi
 fi
 
-_MVC="/tmp/5gmodem/novzw_$(printf '%s' "${DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
-if [ -z "$NEIGHBORS" ] && [ ! -f "$_MVC" ]; then
-	_MVP=$(_mv32_at "VZWRSRP?")
-	case "$_MVP" in
-		*VZWRSRP:*) ;;
-		*) : > "$_MVC" 2>/dev/null ;;
-	esac
-	if printf '%s\n' "$_MVP" | grep -q "VZWRSRP:"; then
-		_MVQ=$(_mv32_at "VZWRSRQ?")
-		NEIGHBORS=$(printf '%s\n@@RSRQ@@\n%s\n' "$_MVP" "$_MVQ" | awk '
-			function num(v) {   # "-1082" -> -108.2 -> -108
-				gsub(/"/, "", v); gsub(/[ \t]/, "", v)
-				if (v !~ /^-?[0-9]+$/) return ""
-				return sprintf("%.0f", v / 10)
-			}
-			/@@RSRQ@@/ { part = 2; next }
-			{
-				line = $0
-				sub(/^.*VZWRSRP:[[:space:]]*/, "", line)
-				sub(/^.*VZWRSRQ:[[:space:]]*/, "", line)
-				gsub(/[ \t]/, "", line)
-				if (line == "" || line == "OK") next
-				n = split(line, a, ",")
-				for (i = 1; i + 2 <= n; i += 3) {
-					pc = a[i]; ef = a[i+1]; vl = num(a[i+2])
-					if (pc !~ /^[0-9]+$/ || ef !~ /^[0-9]+$/) continue
-					key = pc "_" ef
-					if (part == 2) { rq[key] = vl; continue }
-					if (!(key in seen)) { seen[key] = ++cnt; kp[cnt] = pc; ke[cnt] = ef; kr[cnt] = vl }
-				}
-			}
-			END {
-				for (i = 1; i <= cnt; i++) {
-					key = kp[i] "_" ke[i]
-					printf "%s{\"band\":\"\",\"earfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"rssi\":\"\",\"serving\":%s}",
-						(o++ ? "," : ""), ke[i], kp[i], kr[i], (key in rq ? rq[key] : ""), (i == 1 ? 1 : 0)
-				}
-			}')
-	fi
-fi
+_vzw_query() { _mv32_at "$1"; }
+. "$RES/modem/_vzw_neighbors"
 
 fi
 

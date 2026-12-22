@@ -54,12 +54,13 @@ let temps = [], readings = s.temps || {};
 // Some Telstra images expose modem zones only through Linux thermal sysfs.
 for (let path in fs.glob('/sys/class/thermal/thermal_zone*') || []) {
 	let key = trim(fs.readfile(path + '/type') || '');
-	if (!match(key, /^(md_4g|md_5g|md_3g|md_rf|rf_ntc)$/) || readings[key] != null) continue;
+	if (key == 'pmic_temp') key = 'pmic';
+	if (!match(key, /^(md_4g|md_5g|md_3g|md_rf|rf_ntc|pmic|pmic_vcore|pmic_vproc|pmic_vgpu)$/) || readings[key] != null) continue;
 	let raw = trim(fs.readfile(path + '/temp') || '');
 	if (match(raw, /^-?[0-9]+$/) && number(int(raw), -40000, 125000))
 		readings[key] = int(raw) / 1000.0;
 }
-for (let key in ['md_4g','md_5g','md_3g','md_rf','ltepa_ntc','nrpa_ntc','rf_ntc','soc_max']) {
+for (let key in ['md_4g','md_5g','md_3g','md_rf','ltepa_ntc','nrpa_ntc','rf_ntc','soc_max','pmic','pmic_vcore','pmic_vproc','pmic_vgpu']) {
 	let t = readings[key];
 	if (!number(t, -60, 160)) continue;
 	if (type(t) == 'double') t = sprintf('%.1f', t);
@@ -217,7 +218,12 @@ function extend(raw) {
 			break;
 		}
 	}
-	let carriers = [], matched = false;
+	let carriers = [], matched = false, secondaryNR = null;
+	let mods = ['BPSK','QPSK','16QAM','64QAM','256QAM','1024QAM'];
+	function upload(c, k) {
+		for (let key in ['ulbw','ulmimo','ulmod'])
+			if (c[key]) out[k+key] = c[key];
+	}
 	for (let line in split(fields['EDMFAPP=6,4'] || '', '\n')) {
 		let m = match(line, /^\+EDMFAPP: *6,4,"(LTE|NR) (PCC|SCC [0-9]+)",([0-9,-]+)$/);
 		if (!m) continue;
@@ -225,55 +231,95 @@ function extend(raw) {
 		let off = pcc ? 0 : 2;
 		if (length(row) < off+8 || !match(row[off], /^[1-9][0-9]{0,2}$/) ||
 		    !match(row[off+1], /^[0-9]{1,4}$/) || !match(row[off+2], /^[0-9]{1,7}$/)) continue;
-		let bw = (is5 ? [5,10,15,20,25,30,40,50,60,80,90,100,200,400] : [1.4,3,5,10,15,20])[int(row[off+3])];
+		let widths = (is5 ? [5,10,15,20,25,30,40,50,60,80,90,100,200,400] : [1.4,3,5,10,15,20]);
+		let bw = match(row[off+3], /^[0-9]+$/) ? widths[int(row[off+3])] : null;
 		let layers = int(row[off+5]);
 		let c = { band:(is5 ? 'n':'B') + row[off], pci:row[off+1], earfcn:row[off+2],
 			width:bw, ul:!pcc && row[1]=='1', role:m[1]+' '+m[2] };
 		if (layers >= 1 && layers <= 8) {
 			c.mimo = '' + layers;
-			c.mod = ['BPSK','QPSK','16QAM','64QAM','256QAM','1024QAM'][int(row[off+7])];
+			if (match(row[off+7], /^[0-5]$/)) c.mod = mods[int(row[off+7])];
+		}
+		if (pcc || c.ul) {
+			let w = match(row[off+4], /^[0-9]+$/) ? widths[int(row[off+4])] : null;
+			if (w) c.ulbw = w + ' MHz';
+			if (match(row[off+6], /^[1-8]$/)) {
+				c.ulmimo = row[off+6];
+				if (match(row[off+8] || '', /^[0-5]$/)) c.ulmod = mods[int(row[off+8])];
+			}
 		}
 		if (pcc && m[1] == anchor) {
 			if (out.earfcn != c.earfcn || out.pci != c.pci || primary != c.band) return;
 			matched = true;
+			upload(c, 'p');
 			if (c.mimo) out.ri = out.pmimo = c.mimo;
 			if (c.mod) out.pmod = c.mod;
 			if (bw) {
 				out.bandwidth = bw + ' MHz';
 				out.pband = primary + ' @ ' + out.bandwidth;
 			}
+		} else if (pcc && is5 && nr && !sa && out.s1band == c.band &&
+		           out.s1earfcn == c.earfcn && (nr.pci == null || nr.pci == c.pci)) {
+			secondaryNR = c;
 		} else if (!pcc && (is5 ? nr : !sa)) push(carriers,c);
 	}
-	let ports = [];
+	if (!matched) return;
+	let chains = {};
 	for (let line in split(fields['EDMFAPP=6,9'] || '', '\n')) {
-		let m = match(line, /^\+EDMFAPP: *6,9,"(LTE|NR) PCC RX([0-3])",(-[0-9]+)$/);
-		if (m && m[1] == anchor && int(m[3]) > -160 && int(m[3]) < 0)
-			push(ports, (int(m[2])+1)+':'+m[3]+':');
+		let m = match(line, /^\+EDMFAPP: *6,9,"((LTE|NR) (PCC|SCC [0-9]+)) RX([0-3])",(-[0-9]+)$/);
+		if (!m || int(m[5]) <= -160 || int(m[5]) >= 0) continue;
+		if (!chains[m[1]]) chains[m[1]] = [];
+		push(chains[m[1]], (int(m[4])+1)+':'+m[5]+':');
 	}
+	let ports = chains[anchor+' PCC'] || [];
 	if (length(ports)) out.antports = join(' ',ports);
 	if (length(ports)==2 || length(ports)==4) out.rxdiv = length(ports)+'rx';
-	if (!matched) return;
-	let signals = {};
+	let signals = {}, rssis = {};
 	for (let line in split(fields['EDMFAPP=6,10'] || '', '\n')) {
 		let m = match(line, /^\+EDMFAPP: *6,10,"(LTE SCC [0-9]+)",[0-9]+,[0-9]+,([0-9]+),([0-9]+),([0-9]+),/);
 		if (m) signals[m[1]] = [int(m[2]),int(m[3]),int(m[4])];
+		let r = match(line, /^\+EDMFAPP: *6,10,"(LTE SCC [0-9]+)",[0-9,]+,(-[0-9]+)$/);
+		if (r && int(r[2]) > -140 && int(r[2]) < 0) rssis[r[1]] = r[2];
+		let n = match(line, /^\+EDMFAPP: *6,10,"(NR SCC [0-9]+)",([0-9,-]+)$/);
+		if (n) {
+			let v = split(n[2], ',');
+			if (length(v) >= 11 && match(v[3], /^[0-9]+$/) && match(v[4], /^[0-9]+$/) && match(v[10], /^[0-9]+$/))
+				signals[n[1]] = [int(v[3]),int(v[4]),int(v[10])];
+		}
+	}
+	if (secondaryNR) {
+		let c = secondaryNR;
+		out.s1pci = c.pci;
+		if (c.width) out.s1band += ' @ '+c.width+' MHz';
+		if (c.mimo) out.s1mimo = c.mimo;
+		if (c.mod) out.s1mod = c.mod;
+		if (chains[c.role]) out.s1antports = join(' ', chains[c.role]);
+		upload(c, 's1');
 	}
 	let ul = [primary], idx = nr && !sa ? 1 : 0;
 	for (let c in carriers) {
 		if (idx >= 4) break;
+		if (!sa && substr(c.role,0,2) == 'NR' && !secondaryNR) continue;
 		let k = 's' + (++idx);
 		out[k+'band'] = c.band + (c.width ? ' @ '+c.width+' MHz' : '');
 		out[k+'state'] = 'activated';
 		out[k+'pci'] = c.pci;
 		out[k+'earfcn'] = c.earfcn;
 		let sig = signals[c.role];
-		if (sig) {
+		if (rssis[c.role]) out[k+'rssi'] = rssis[c.role];
+		if (sig && substr(c.role,0,2) == 'NR') {
+			if (sig[0] <= 127) out[k+'rsrp'] = '' + (sig[0]-156);
+			if (sig[1] <= 127) out[k+'rsrq'] = '' + (sig[1]*0.5-43);
+			if (sig[2] <= 127) out[k+'sinr'] = '' + (sig[2]*0.5-23);
+		} else if (sig) {
 			if (sig[0] <= 97) out[k+'rsrp'] = '' + (sig[0]-140);
 			if (sig[1] <= 34) out[k+'rsrq'] = '' + (sig[1]*0.5-19.5);
 			if (sig[2] <= 127) out[k+'sinr'] = '' + (sig[2]*0.5-23);
 		}
 		if (c.mimo) out[k+'mimo'] = c.mimo;
 		if (c.mod) out[k+'mod'] = c.mod;
+		if (chains[c.role]) out[k+'antports'] = join(' ', chains[c.role]);
+		upload(c,k);
 		if (c.ul) push(ul,c.band);
 		push(bands,c.band);
 	}
@@ -283,5 +329,7 @@ function extend(raw) {
 		out.mode = (!nr && !sa ? 'LTE-A' : mode) + ' | ' + join(' + ',bands);
 	}
 }
+if (fs.access('/usr/sbin/telstra-power', 'x') && fs.access('/usr/libexec/telstra/telstra-power', 'x'))
+	out.can_restart = true;
 if (extra) extend(extra);
 print(out, '\n');
