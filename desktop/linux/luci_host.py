@@ -249,10 +249,17 @@ L.require({json.dumps(module)}).catch(error => {{
                 return path
         return None
 
+    def execute(self, command, args, env=None):
+        if command == "/usr/share/5gmodem/smsbridge.sh" and args and args[0] == "target":
+            if len(args) < 3 or not args[1]:
+                raise ValueError("Missing SMS target")
+            return self.adapter.exec(command, args[2:], {"SMS_MODEM": args[1]})
+        return self.adapter.exec(command, args, env)
+
     def file(self, method, values):
         if method == "exec":
             try:
-                value = self.adapter.exec(values["command"], values.get("params"), values.get("env"))
+                value = self.execute(values["command"], values.get("params"), values.get("env"))
                 return {"code": 0, "stdout": output(value), "stderr": ""}
             except REQUEST_ERRORS as error:
                 return {"code": 1, "stdout": "", "stderr": str(error)}
@@ -380,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403)
             if path == "/cgi-bin/cgi-exec":
                 command, *args = split_command(form["command"][0])
-                return self.reply(200, output(host.adapter.exec(command, args)).encode())
+                return self.reply(200, output(host.execute(command, args)).encode())
             if path == "/cgi-bin/cgi-download":
                 result = host.file("read", {"path": form["path"][0]})
                 return self.reply(200, result["data"].encode())

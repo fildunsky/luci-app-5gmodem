@@ -59,7 +59,7 @@ hl_sms_web m_1_1 "$SMSPORT"
 
     def test_sms_actions_reach_web_api_with_debug_metrics(self):
         source = (SHARE / 'smsbridge.sh').read_text()
-        start = source.index('if [ -z "$PORT" ]; then', source.index('delete-start)'))
+        start = source.index('if [ -z "$PORT" ] && [ -z "$_sms_bound" ]; then', source.index('_sms_transport()'))
         stop = source.index('\n[ -n "$PORT" ] || PORT=', start)
         branch = source[start:stop]
         with tempfile.TemporaryDirectory() as temp:
@@ -169,3 +169,24 @@ _port
                                      ('/dev/ttyUSB0', 'at', 0), ('/dev/ttyUSB0;reboot', 'hilink', 1)]:
             result = shell(source, dict(os.environ, VALUE=value, KIND=kind))
             self.assertEqual(result.returncode, expected, value)
+
+
+class SmsPageRouting(unittest.TestCase):
+    def test_explicit_target_wins_over_global_selection(self):
+        src = (SHARE/'smsbridge.sh').read_text().split('_openstick_sms=""')[0]
+        src = src.replace('. "$RES/lib.sh" 2>/dev/null', '')
+        mock = """
+uci() {
+    case "$*" in
+        *active_modem) echo ccci ;;
+        *m_1_1.path) echo 1-1 ;;
+    esac
+}
+"""
+        src += 'echo "$_TGT_PATH/$1/$3"\n'
+        for args, result in [('target 1-1 send 000 target', '1-1/send/target'),
+                             ('send 000 target', 'ccci/send/target')]:
+            proc = shell(mock + 'set -- ' + args + '\n' + src)
+            self.assertEqual(proc.stdout.strip(), result)
+        for args in ('target 2-1 recv', 'target ../bad recv'):
+            self.assertNotEqual(shell(mock + 'set -- ' + args + '\n' + src).returncode, 0)

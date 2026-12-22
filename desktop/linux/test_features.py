@@ -9,7 +9,7 @@ from gi.repository import GLib
 
 from features import Features, NM, UPLOAD_SIZE, android_fix, network_inventory, routes, set_route_priority, speedtest, uplink_visible
 from luci_adapter import LuCIAdapter
-from luci_host import split_command
+from luci_host import LuCIHost, split_command
 
 CONFIG = "a{sa{sv}}"
 
@@ -241,6 +241,17 @@ class FeatureTest(unittest.TestCase):
                 self.assertEqual("0", json.loads((Path(path) / "luci.json").read_text())["main"]["widget_status"])
             finally:
                 adapter.close()
+
+    def test_sms_page_pins_target_without_parsing_message_text(self):
+        from unittest.mock import Mock
+        host = object.__new__(LuCIHost)
+        host.adapter = Mock()
+        cmd = '/usr/share/5gmodem/smsbridge.sh'
+        for args in (['recv'], ['send', '000', 'for=other', '/dev/5gmodem/test']):
+            host.execute(cmd, ['target', 'test'] + args)
+            host.adapter.exec.assert_called_with(cmd, args, {'SMS_MODEM': 'test'})
+        with self.assertRaises(ValueError):
+            host.execute(cmd, ['target', '', 'recv'])
 
     def test_cgi_preserves_literal_at_command(self):
         self.assertEqual(['/usr/share/5gmodem/atcmd.sh', '/dev/5gmodem/synthetic', 'AT+TEST="a b"'],

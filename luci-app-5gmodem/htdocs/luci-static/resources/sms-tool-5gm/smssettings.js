@@ -905,9 +905,10 @@ function injectStyle() {
 return baseclass.extend({
 	API: 40225,
 	// Resolves to the rendered form node (no wrapper); the caller adds its own collapsible block.
-	storageIsSimOnly: function(port) {
+	storageIsSimOnly: function(port, path) {
+		var args = port ? [ 'storage-options', port ] : [ 'storage-options' ];
 		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh',
-			port ? [ 'storage-options', port ] : [ 'storage-options' ]), '')
+			path ? [ 'target', path ].concat(args) : args), '')
 			.then(function(output) { return String(output).trim() === 'SM'; });
 	},
 	tabbedPanel: function(simOnly) {

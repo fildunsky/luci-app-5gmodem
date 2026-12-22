@@ -3,6 +3,17 @@
 RES=/usr/share/5gmodem
 CFG=5gmodem
 
+# Only a leading selector is routing metadata. Never inspect SMS text for it.
+_sms_bound=""
+if [ "$1" = target ]; then
+	case "$2" in ''|.*|*..*|*[!A-Za-z0-9_.:-]*) exit 2 ;; esac
+	SMS_MODEM="$2"
+	export SMS_MODEM
+	_sms_bound=1
+	shift 2
+	[ -n "$1" ] || exit 2
+fi
+
 if [ "$1" = queue-run ]; then
 	for _qe in /etc/5gmodem/smsq/*.sms; do [ -f "$_qe" ] && break; _qe=""; done
 	[ -n "$_qe" ] || exit 0
@@ -12,6 +23,10 @@ fi
 
 _TGT_PATH="${SMS_MODEM:-$(uci -q get "$CFG.@5gmodem[0].active_modem")}"
 _TGT_SEC="m_$(echo "$_TGT_PATH" | sed 's/[^A-Za-z0-9]/_/g')"
+if [ -n "$_sms_bound" ] && [ "$(uci -q get "$CFG.$_TGT_SEC.path")" != "$_TGT_PATH" ]; then
+	echo '{"error":"Selected modem unavailable"}'
+	exit 1
+fi
 _openstick_sms=""
 [ -z "$_TGT_PATH" ] || ! openstick_netdev "/sys/bus/usb/devices/$_TGT_PATH" >/dev/null || _openstick_sms=1
 
@@ -158,7 +173,8 @@ _via_mm() {
 
 if [ "$1" = storage-options ]; then
 	# Read-only probe for the settings; the rest of the SMS page renders independently.
-	PORT="${2:-$(uci -q get "$CFG.sms.readport")}"
+	PORT="$2"
+	if [ -z "$PORT" ] && [ -z "$_sms_bound" ]; then PORT=$(uci -q get "$CFG.sms.readport"); fi
 	if [ "$(_active_kind)" != hilink ] && ! _active_is_android && ! _active_is_fg360_sms &&
 	   ! _via_mm && ! _port_proxy_mm "$PORT" && sms_sim_only_storage "$PORT" probe; then
 		printf '%s\n' SM
@@ -1114,6 +1130,7 @@ _dj_digest() {
 _dj_snapshot() {
 	local _dj_json="$1"
 	case "$_dj_json" in
+		'{"error":"busy"}') echo "$_dj_json" ;;
 		*'"msg"'*'}') printf '%s,"snapshot":"%s"}\n' "${_dj_json%\}}" "$(_dj_digest "$_dj_json")" ;;
 		*) echo '{"error":"read"}' ;;
 	esac
@@ -1174,7 +1191,9 @@ case "$BOX" in
 		# The UI yields to the dialer between batches. Reject oversized jobs
 		# from a stale tab rather than holding the port for the whole inbox.
 		[ "$_DJ_TOTAL" -le 3 ] || { echo '{"state":"bad"}'; exit 2; }
-		( SMS_MODEM="$_TGT_PATH" exec "$0" delete-run "$DEL" "$STORE" "$PORT" "$_DJ_SNAPSHOT" ) >/dev/null 2>&1 </dev/null 6>&- &
+		( set -- delete-run "$DEL" "$STORE" "$PORT" "$_DJ_SNAPSHOT"
+		  [ -z "$_sms_bound" ] || set -- target "$_TGT_PATH" "$@"
+		  SMS_MODEM="$_TGT_PATH" exec "$0" "$@" ) >/dev/null 2>&1 </dev/null 6>&- &
 		printf '{"state":"running","pid":%s,"total":%s}\n' "$!" "$_DJ_TOTAL"
 		sleep 1
 		exit 0 ;;
@@ -1321,7 +1340,7 @@ if _active_is_fg360_sms; then
 	[ "${_fg_continue:-0}" = 1 ] || exit "$_fg_rc"
 fi
 
-if [ -z "$PORT" ]; then
+if [ -z "$PORT" ] && [ -z "$_sms_bound" ]; then
 	case "$BOX" in
 		send|queue-run|queue-list) PORT=$(uci -q get "$CFG.sms.sendport") ;;
 		*) PORT=$(uci -q get "$CFG.sms.readport") ;;
@@ -1355,11 +1374,17 @@ if [ -n "$_openstick_sms" ] || hl_sms_web "$_TGT_SEC" "$PORT"; then
 				_dr_o=$("$RES/hilink.sh" smsdel "$1" "$_TGT_PATH" 2>/dev/null)
 				case "$_dr_o" in
 					*'"success":true'*) _dj_ok "$1" ;;
+					'{"success":false,"unsent":true}') _dj_fail "$1" busy hilink-lock ;;
 					*) _dj_fail "$1" refused "$(printf '%s' "$_dr_o" | sed -n 's/.*"code":"\([0-9A-Za-z_-]*\)".*/\1/p')" ;;
 				esac
 				_dj_write running
 			}
 			_dr_json=$("$RES/hilink.sh" smsread in "$_TGT_PATH")
+			if [ "$_dr_json" = '{"error":"busy"}' ]; then
+				_dj_fail "${DEL%%,*}" busy hilink-lock
+				_dj_write done
+				exit 0
+			fi
 			if [ -z "$_DJ_SNAPSHOT" ] || [ "$(_dj_digest "$_dr_json")" != "$_DJ_SNAPSHOT" ]; then
 				for _dr_i in $(printf '%s' "$DEL" | tr ',' ' '); do _dj_fail "$_dr_i" changed ""; done
 				_dj_write done
@@ -1404,6 +1429,17 @@ if _via_mm && { [ ! -c "$PORT" ] || [ "$(tty_usbpath "$PORT" 2>/dev/null)" != "$
 	PORT="$_MM_PORT"
 	export MM_MODEM_PATH="$_TGT_PATH"
 fi
+if [ -n "$_sms_bound" ]; then
+	case "$PORT" in
+		'') echo '{"error":"Selected SMS port unavailable"}'; exit 1 ;;
+		/dev/ttyUSB*|/dev/ttyACM*)
+			if [ "$(tty_usbpath "$PORT" 2>/dev/null)" != "$_TGT_PATH" ]; then
+				echo '{"error":"SMS port belongs to another modem"}'
+				exit 1
+			fi ;;
+	esac
+fi
+
 [ -n "$PORT" ] || PORT=$(uci -q get 5gmodem.sms.readport)
 [ -n "$PORT" ] || PORT=$("$RES/detect.sh" 2>/dev/null)
 [ -n "$PORT" ] || [ "$BOX" = delete-run ] || { echo "[]"; exit 0; }

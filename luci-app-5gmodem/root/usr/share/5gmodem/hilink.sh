@@ -184,7 +184,18 @@ api_post() (
 	_d=$(_netdev_for "$_p") || return 1
 	_lock="$(_sess_file "$_a" "$_p").post.lock"
 	exec 7>"$_lock" || return 1
-	flock -n 7 || { echo '<error><code>busy</code></error>'; return 1; }
+	# Only this path returns 75, before sending any HTTP request.
+	# Short contention on an inbox read need not discard previous pages.
+	_wait=0
+	until flock -n 7; do
+		if [ "$_ep" = /api/sms/sms-list ] && [ "$_wait" -lt 2 ]; then
+			_wait=$((_wait + 1))
+			sleep 1
+			continue
+		fi
+		echo '<error><code>busy</code></error>'
+		return 75
+	done
 	_s=$(_sess_new "$_a" "$_d" "$_p") || return 1
 	_out=$(_hl_post_once "$_a" "$_d" "$_p" "$_ep" "$_body")
 	case "$(printf '%s' "$_out" | xval code)" in
@@ -1995,6 +2006,7 @@ _huawei_sms_pages() {
 		reply=$(api_post /api/sms/sms-list \
 			"<PageIndex>$page</PageIndex><ReadCount>50</ReadCount><BoxType>$box</BoxType>\
 <SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred>" "$2")
+		if [ "$?" = 75 ]; then echo '<PageError>locked'; return 1; fi
 		case "$reply" in
 			*'<response>'*'</response>'*) ;;
 			*) code=$(printf '%s' "$reply" | xval code)
@@ -2093,7 +2105,8 @@ sms_list() {
 		}
 		END {
 			if (bad || !complete || n != expected) {
-				if (err != "") printf "{\"error\":\"Huawei SMS API: %s\"}\n", err
+				if (err == "locked") print "{\"error\":\"busy\"}"
+				else if (err != "") printf "{\"error\":\"Huawei SMS API: %s\"}\n", err
 				else print "{\"error\":\"Incomplete or changing Huawei SMS list\"}"
 				exit
 			}
@@ -2118,6 +2131,7 @@ sms_send() {
 
 sms_delete() {
 	_r=$(api_post /api/sms/delete-sms "<Index>$1</Index>" "$2")
+	if [ "$?" = 75 ]; then echo '{"success":false,"unsent":true}'; return 1; fi
 	case "$_r" in
 		*'<response>OK</response>'*) echo '{"success":true}' ;;
 		*) printf '{"success":false,"code":"%s"}\n' "$(printf '%s' "$_r" | xval code)" ;;

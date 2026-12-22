@@ -32,6 +32,49 @@
 })();
 
 var BRIDGE = '/usr/share/5gmodem/smsbridge.sh';
+// The modem tabs remember a selection per browser tab. UCI is global and
+// can already point at another modem by the time the inbox request arrives.
+var smsPagePath = null;
+var smsPagePort = null;
+function smsPath() {
+	return smsPagePath || '';
+}
+function smsPort(key) {
+	return smsPagePort != null ? smsPagePort : uci.get('5gmodem', 'sms', key);
+}
+function smsBindPage() {
+	var active = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	var selected = '';
+	try { selected = window.sessionStorage.getItem('5gm-tab') || ''; } catch (e) {}
+	smsPagePath = active || null;
+	smsPagePort = active === 'ccci' && uci.get('5gmodem', 'm_ccci', 'kind') === 'fg360' ? '' : null;
+	if (selected && selected === active) { return Promise.resolve(); }
+	if (!selected && active) {
+		try { window.sessionStorage.setItem('5gm-tab', active); } catch (e) {}
+		return Promise.resolve();
+	}
+	return fs.exec_direct('/usr/share/5gmodem/listmodems.sh').then(function(raw) {
+		var devices = JSON.parse(raw);
+		if (!selected && !devices.length) { return; }
+		if (!selected) { selected = devices[0].path; }
+		var m = devices.find(function(item) { return item.path === selected; });
+		if (!m) {
+			try { window.sessionStorage.removeItem('5gm-tab'); } catch (e) {}
+			throw new Error(_('The selected device is not a modem'));
+		}
+		smsPagePath = selected;
+		var sec = 'm_' + selected.replace(/[^A-Za-z0-9]/g, '_');
+		smsPagePort = uci.get('5gmodem', sec, 'kind') === 'fg360' ? '' :
+			(uci.get('5gmodem', sec, 'at_port') || m.comm_port || '');
+	});
+}
+function smsExec(args, result) {
+	var path = smsPath();
+	if (!path) { return Promise.reject(new Error(_('No modem selected'))); }
+	var request = [ 'target', path ].concat(args);
+	return result ? fs.exec(BRIDGE, request) : fs.exec_direct(BRIDGE, request);
+}
+
 var PHONE_MQ = '(max-width: 700px)';
 
 var callForwardSMS = rpc.declare({
@@ -136,8 +179,8 @@ function sms_parse_status(res) {
 
 function sms_cache_key() {
 	var s = sms_storage();
-	var p = uci.get('5gmodem', 'sms', 'readport') || '';
-	return 'sms-last:' + s + ':' + p + ':' + (uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
+	var p = smsPort('readport') || '';
+	return 'sms-last:v2:' + s + ':' + p + ':' + (smsPath() || '');
 }
 function sms_cache_save(list, u, t) {
 	if (L.env && L.env.standalone) { return; }
@@ -380,38 +423,8 @@ function sms_msg_keys(item) {
 	return out;
 }
 
-var smsPortMapP = null;
-
-function sms_port_map() {
-	if (!smsPortMapP) {
-		smsPortMapP = L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/listmodems.sh'), '[]')
-			.then(function(out) {
-				var map = {};
-				try {
-					(JSON.parse(out || '[]') || []).forEach(function(m) {
-						(m && m.tty || []).forEach(function(t) { map[t] = m.path; });
-					});
-				} catch (e) {}
-				return map;
-			});
-	}
-	return smsPortMapP;
-}
-
-// The seen file belongs to the modem whose list is on screen, see sms.md#readunread-memory.
 function sms_seen_exec(args) {
-	var port = uci.get('5gmodem', 'sms', 'readport') || '';
-	var direct = function() {
-		return L.resolveDefault(fs.exec_direct(BRIDGE, args), '');
-	};
-	if (!port) { return direct(); }
-	return sms_port_map().then(function(map) {
-		var path = map[port] || '';
-		var active = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
-		if (!path || path === active) { return direct(); }
-		return fs.exec(BRIDGE, args, { SMS_MODEM: path })
-			.then(function(r) { return (r && r.stdout) || ''; }, direct);
-	});
+	return L.resolveDefault(smsExec(args), '');
 }
 
 function sms_seen_load() {
@@ -605,7 +618,7 @@ function format_with_modem_index(value) {
 	return uci.load('defmodems').then(function() {
 		var serialModems = serial_modems();
 		if (!serialModems.length) { return value; }
-		var currentPort = uci.get('5gmodem', 'sms', 'readport');
+		var currentPort = smsPort('readport');
 		for (var i = 0; i < serialModems.length; i++) {
 			if (serialModems[i].comm_port === currentPort) { return 'dfm' + (i + 1) + '_' + value; }
 		}
@@ -619,7 +632,7 @@ function update_sms_count_for_modem(newValue) {
 	return uci.load('defmodems').then(function() {
 		var serialModems = serial_modems();
 		if (!serialModems.length) { return newValue; }
-		var currentPort = uci.get('5gmodem', 'sms', 'readport');
+		var currentPort = smsPort('readport');
 		var currentModemIndex = -1;
 		for (var i = 0; i < serialModems.length; i++) {
 			if (serialModems[i].comm_port === currentPort) { currentModemIndex = i + 1; break; }
@@ -647,17 +660,17 @@ function update_sms_count_for_modem(newValue) {
 }
 
 function isFg360SmsModem() {
-	return uci.get('5gmodem', '@5gmodem[0]', 'active_modem') === 'ccci' &&
+	return smsPath() === 'ccci' &&
 		uci.get('5gmodem', 'm_ccci', 'kind') === 'fg360';
 }
 
 function isOpenStickSmsModem() {
-	var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	var path = smsPath() || '';
 	return !!path && mutil.isOpenStick(uci, 'm_' + path.replace(/[^A-Za-z0-9]/g, '_'));
 }
 
 function isPortlessSmsModem() {
-	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+	var p = smsPath();
 	if (!p) { return false; }
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
@@ -668,7 +681,7 @@ function isPortlessSmsModem() {
 // check in smsbridge.sh before hiding the AT storage controls.
 function smsViaMM() {
 	if (uci.get('5gmodem', 'sms', 'sms_via_mm') != '1') { return false; }
-	var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	var path = smsPath() || '';
 	var sec = 'm_' + String(path).replace(/[^A-Za-z0-9]/g, '_');
 	var iface = uci.get('5gmodem', sec, 'network') || uci.get('5gmodem', '@5gmodem[0]', 'network');
 	var proto = (iface && uci.get('network', iface, 'proto')) || uci.get('5gmodem', sec, 'iface_proto');
@@ -681,12 +694,12 @@ function smsCanSend(port) {
 
 // Short transport label for the header badge.
 function sms_transport() {
-	var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '';
+	var p = smsPath() || '';
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
 	if (uci.get('5gmodem', sec, 'usb_paired') === '1') { return '5gmodem USB'; }
 	if (mutil.isOpenStick(uci, sec)) { return 'AI OpenStick'; }
-	if (isFg360SmsModem() && !uci.get('5gmodem', 'sms', 'readport')) { return 'FG360'; }
+	if (isFg360SmsModem() && !smsPort('readport')) { return 'FG360'; }
 	if (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android') { return 'Android'; }
 	if (kind === 'hilink') { return 'HiLink'; }
 	if (smsViaMM()) { return 'ModemManager'; }
@@ -694,7 +707,7 @@ function sms_transport() {
 		var proto = uci.get('5gmodem', sec, 'proto');
 		if (proto === 'mbim' || proto === 'qmi') { return proto.toUpperCase(); }
 	}
-	var port = uci.get('5gmodem', 'sms', 'readport') || '';
+	var port = smsPort('readport') || '';
 	return 'sms_tool' + (port ? ' · ' + port : '');
 }
 
@@ -832,18 +845,20 @@ return view.extend({
 	_load5g: function() {
 		// render first: only the settings are waited for; the read marks and the phone book
 		// arrive while the page is already drawn (the list waits for the marks, see renderMain)
-		this._seenP = L.resolveDefault(sms_seen_load(), null);
 		this._bookP = L.resolveDefault(fs.read_direct('/etc/5gmodem/modem/phonebook.user'), null);
 		return Promise.all([
 			uci.load('5gmodem'),
 			L.resolveDefault(uci.load('defmodems')),
 			L.resolveDefault(uci.load('network'))
-		]);
+		]).then(function(data) {
+			return smsBindPage().then(function() { return data; });
+		});
 	},
 
 	render: function(data) {
 		var self = this;
 		smsSimOnly = false;
+		self._seenP = L.resolveDefault(sms_seen_load(), null);
 		// the settings form loads its own lists from the router: the block is drawn at once with
 		// placeholders and the form goes in when ready, so it never holds the page back
 		var holder = E('div', {}, [ E('span', { 'class': 'tg-skel blk', 'style': 'width:60%;margin:10px 0' }),
@@ -852,11 +867,11 @@ return view.extend({
 		var revision = 0;
 		self._loadSmsStorage = function(confirmed) {
 			var load = ++revision;
-			var port = uci.get('5gmodem', 'sms', 'readport') || '';
+			var port = smsPort('readport') || '';
 			smsStoragePending = true;
 			if (self._paintStore) { self._paintStore(); }
 			dom.content(holder, E('span', { 'class': 'tg-skel blk', 'style': 'width:60%;margin:10px 0' }));
-			var policy = confirmed ? Promise.resolve(true) : smssettings.storageIsSimOnly(port);
+			var policy = confirmed ? Promise.resolve(true) : smssettings.storageIsSimOnly(port, smsPath());
 			return policy.then(function(simOnly) {
 				if (load !== revision) { return; }
 				smsSimOnly = simOnly;
@@ -947,7 +962,7 @@ return view.extend({
 		var serialModems = serial_modems();
 		var curModem = null;
 		if (serialModems.length) {
-			var cp = uci.get('5gmodem', 'sms', 'readport');
+			var cp = smsPort('readport');
 			curModem = serialModems.filter(function(s) { return s.comm_port === cp; })[0] || serialModems[0];
 		}
 		var modemLabel = function(m) { return m ? m.modem + (m.user_desc ? ' (' + m.user_desc + ')' : '') : ''; };
@@ -1206,7 +1221,7 @@ return view.extend({
 				var qn = E('span', {}, '');
 				kids = [ icon('clock', 15), E('div', {}, [ E('b', {}, [ _('The message is queued.') ]), E('br'),
 					E('span', { 'class': 'tg-sms-note' }, [ _('It is sent in the background when the modem is free; you can close the page.'), ' ', qn ]) ]) ];
-				L.resolveDefault(fs.exec_direct(BRIDGE, [ 'queue-list' ]), '').then(function(out) {
+				L.resolveDefault(smsExec([ 'queue-list' ]), '').then(function(out) {
 					try {
 						var n = (JSON.parse(out || '{}').queued || []).filter(function(q) { return q.state === 'queued'; }).length;
 						if (n) { qn.textContent = _('In queue: %d').format(n); }
@@ -1773,14 +1788,14 @@ return view.extend({
 					var pn = String(uci.get('5gmodem', 'sms', 'pnumber') || '').replace(/[^0-9+]/g, '');
 					phn = pn + phn;
 				}
-				var port = uci.get('5gmodem', 'sms', 'sendport') || '';
+				var port = smsPort('sendport') || '';
 				if (phn.length < 3) { ui.addNotification(null, E('p', _('Please enter phone number')), 'info'); return; }
 				if (!smsCanSend(port)) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
 				c.setBusy(true);
 				c.status.innerHTML = '';
 				dom.content(c.status, E('div', { 'class': 'tg-sms-st q' }, [ E('span', { 'class': 'spinning' }, [ _('Sending…') ]) ]));
-				return fs.exec(BRIDGE, [ 'send', phn, text, port ]).then(function(res) {
+				return smsExec([ 'send', phn, text, port ], true).then(function(res) {
 					var out = String((res && res.stdout) || '').trim(), err = String((res && res.stderr) || '').trim();
 					var state = /sms sent sucessfully/i.test(out) ? 'ok' : /^sms queued/im.test(out) ? 'q' : 'err';
 					var key = addSent(phn, text, state);
@@ -1811,7 +1826,7 @@ return view.extend({
 			if (c.busy) { return; }
 			uci.unload('5gmodem');
 			return uci.load('5gmodem').then(function() {
-				var port = uci.get('5gmodem', 'sms', 'sendport') || '';
+				var port = smsPort('sendport') || '';
 				var dx = (uci.get('5gmodem', 'sms', 'delay') || 0) * 1000;
 				if (!smsCanSend(port)) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
@@ -1824,7 +1839,7 @@ return view.extend({
 				var chain = Promise.resolve();
 				xs.forEach(function(ent, i) {
 					chain = chain.then(function() {
-						return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'send', ent.code, text, port ]), null).then(function(r) {
+						return L.resolveDefault(smsExec([ 'send', ent.code, text, port ]), null).then(function(r) {
 							var t = String(r == null ? '' : r).trim();
 							var ok = /^sms sent sucessfully/.test(t);
 							var line = ok ? _('[Bot] Message sent to number:') + ' ' + ent.code : ent.code + ': ' + (t || _('Error'));
@@ -1851,7 +1866,7 @@ return view.extend({
 		};
 
 		/* ---------- reading (former Inbox) ---------- */
-		var portR0 = uci.get('5gmodem', 'sms', 'readport');
+		var portR0 = smsPort('readport');
 		var ledn = uci.get('5gmodem', 'sms', 'lednotify');
 		var ledt = uci.get('5gmodem', 'sms', 'ledtype');
 		var led = uci.get('5gmodem', 'sms', 'smsled');
@@ -1878,17 +1893,17 @@ return view.extend({
 		var usbImport = null;
 		function receiveInbox(source, readArgs) {
 			function receive() {
-				return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'recv' ].concat(readArgs)));
+				return L.resolveDefault(smsExec([ 'recv' ].concat(readArgs)));
 			}
 			if (!usbUnread || !L.env.usbInbox || document.hidden || !root.isConnected || S.screen === 'new') {
 				return receive();
 			}
-			var path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+			var path = smsPath();
 			if (!path || readArgs[1] !== '/dev/5gmodem/' + path) { return receive(); }
 			if (usbImport && usbImport.source === source) { return usbImport.promise; }
 			var request = { source: source };
 			usbImport = request;
-			request.promise = L.resolveDefault(fs.exec_direct(BRIDGE, [ 'usb-import', 'for=' + path ]), '').then(function(out) {
+			request.promise = L.resolveDefault(smsExec([ 'usb-import', 'for=' + path ]), '').then(function(out) {
 				if (usbImport === request) { usbImport = null; }
 				if (S.deleting || source !== sms_cache_key()) { return; }
 				var result;
@@ -1904,7 +1919,7 @@ return view.extend({
 			if (smsStoragePending) { return Promise.resolve(); }
 			var source = sms_cache_key();
 			var storeL = sms_storage();
-			var portR = uci.get('5gmodem', 'sms', 'readport');
+			var portR = smsPort('readport');
 			var _mv = uci.get('5gmodem', 'sms', 'mergesms');
 			var smsM = (_mv == null || _mv === '') ? '1' : (_mv == '1' ? '1' : '0');
 			var algo = uci.get('5gmodem', 'sms', 'algorithm');
@@ -1919,7 +1934,7 @@ return view.extend({
 			}
 			// LuCI's CGI transport stringifies arguments, including an unset port.
 			var readArgs = portR ? [ storeL, portR ] : [ storeL ];
-			return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'status' ].concat(readArgs))).then(function(res) {
+			return L.resolveDefault(smsExec([ 'status' ].concat(readArgs))).then(function(res) {
 				if (!res || S.deleting || source !== sms_cache_key()) { return; }
 				if (!smsSimOnly && /,\s*sim-only\s*$/i.test(res)) {
 					return self._loadSmsStorage(true).then(function() { return doRefreshInner(updateCount); });
@@ -2082,12 +2097,23 @@ return view.extend({
 		if (this._S.deleting) { return; }
 		var serialModems = serial_modems();
 		if (!serialModems.length) { return; }
-		var currentPort = uci.get('5gmodem', 'sms', 'readport');
+		var currentPort = smsPort('readport');
 		var currentIndex = serialModems.findIndex(function(s) { return s.comm_port === currentPort; });
 		if (currentIndex === -1) { currentIndex = 0; }
 		var direction = ev.currentTarget.classList.contains('next') ? 1 : -1;
 		var newModem = serialModems[(currentIndex + direction + serialModems.length) % serialModems.length];
 		if (!newModem || !newModem.comm_port) { return; }
+		if (smsPagePath) {
+			return fs.exec_direct('/usr/share/5gmodem/listmodems.sh').then(function(raw) {
+				var m = JSON.parse(raw).find(function(item) {
+					return item.comm_port === newModem.comm_port || (item.tty || []).includes(newModem.comm_port);
+				});
+				var tab = m && Array.from(document.querySelectorAll('.modemtab')).find(function(el) {
+					return el.getAttribute('data-path') === m.path;
+				});
+				if (tab) { tab.click(); }
+			});
+		}
 		// one pager for reading and sending: replies go out from the modem on screen
 		sms_persist({ 'readport': newModem.comm_port, 'sendport': newModem.comm_port }).then(function() {
 			var label = newModem.modem + (newModem.user_desc ? ' (' + newModem.user_desc + ')' : '');
@@ -2247,7 +2273,7 @@ return view.extend({
 				target !== sms_cache_key() || (source && source !== target) ||
 				(validateInbox && !validateInbox())) { return; }
 			var storeL = sms_storage();
-			var portR = uci.get('5gmodem', 'sms', 'readport') || '';
+			var portR = smsPort('readport') || '';
 
 			var picked = [], idx = [];
 			msgs.forEach(function(m) {
@@ -2312,7 +2338,7 @@ return view.extend({
 					}
 					return;
 				}
-				return L.resolveDefault(fs.exec_direct(BRIDGE, [ 'status', storeL, portR ]), '').then(function(res) {
+				return L.resolveDefault(smsExec([ 'status', storeL, portR ]), '').then(function(res) {
 					var st = sms_parse_status(res);
 					if (st.u != null) {
 						self._paintMem(Math.floor(st.u), st.t);
@@ -2339,10 +2365,10 @@ return view.extend({
 			function delay(ms) {
 				return new Promise(function(resolve) { window.setTimeout(resolve, ms); });
 			}
-			function runBatch() {
+			function runBatch(retries) {
 				if (stopped()) { return halt(); }
 				var batch = idx.slice(confirmed.length, confirmed.length + batchSize);
-				var started = Date.now(), busyRetries = 0, pid;
+				var started = Date.now(), busyRetries = retries || 0, pid;
 				function check(out) {
 					if (stopped()) { return halt(); }
 					var data = parse(out);
@@ -2358,7 +2384,7 @@ return view.extend({
 					}
 					var args = [ 'delete-start', batch.join(','), storeL, batchPort ];
 					if (data.snapshot) { args.push(data.snapshot); }
-					return Promise.resolve(fs.exec_direct(BRIDGE, args)).then(function(reply) {
+					return Promise.resolve(smsExec(args)).then(function(reply) {
 						var job = parse(reply);
 						if (job.state === 'changed') { return fail(_('The SMS list changed or could not be verified. Deletion stopped.')); }
 						if (job.state === 'busy') { return fail(_('The previous deletion is still running, try again in a minute')); }
@@ -2373,13 +2399,23 @@ return view.extend({
 					if (job.state === 'running' && Date.now() - started < 300000) {
 						showProgress(confirmed.length + Math.min(batch.length, Number(job.done) || 0));
 						return delay(750).then(function() {
-							return fs.exec_direct(BRIDGE, portR ? [ 'delete-status', storeL, portR ] : [ 'delete-status' ]);
+							return smsExec(portR ? [ 'delete-status', storeL, portR ] : [ 'delete-status' ]);
 						}).then(function(out) { return progress(parse(out)); });
 					}
 					if (job.state !== 'done') { return fail(_('Could not delete messages')); }
 					var ok = new Set((job.ok || []).map(Number));
 					var success = batch.filter(function(n) { return ok.has(n); });
+					// Only a local lock failure guarantees the next request was
+					// never sent. Recheck the remaining slots on a fresh snapshot.
+					var blocked = job.fail && job.fail.length === 1 && job.fail[0];
+					var retry = blocked && blocked.why === 'busy' && blocked.arg === 'hilink-lock' &&
+						Number(blocked.index) === batch[success.length] &&
+						success.every(function(n, i) { return n === batch[i]; });
 					confirmed = confirmed.concat(success);
+					if (retry && busyRetries < 3 && !stopped()) {
+						showProgress(confirmed.length);
+						return delay(1000).then(function() { return runBatch(busyRetries + 1); });
+					}
 					if (success.length !== batch.length || confirmed.length === idx.length) {
 						return finish({ ok: confirmed, fail: job.fail });
 					}
@@ -2389,7 +2425,7 @@ return view.extend({
 				}
 				function runCheck() {
 					if (stopped()) { return halt(); }
-					return Promise.resolve(fs.exec_direct(BRIDGE, [ 'recv', storeL, batchPort, 'verify' ])).then(check);
+					return Promise.resolve(smsExec([ 'recv', storeL, batchPort, 'verify' ])).then(check);
 				}
 				return runCheck();
 			}

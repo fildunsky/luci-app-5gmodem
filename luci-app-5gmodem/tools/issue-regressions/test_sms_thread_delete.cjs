@@ -46,7 +46,7 @@ function fixture() {
 	};
 	const context = vm.createContext({
 		S: state, self, smsReadOnly: false, smsStoragePending: false, currentSource: state.msgSource,
-		BRIDGE: 'smsbridge', sms_cache_key: () => context.currentSource,
+		smsPort: () => '', smsExec: args => context.fs.exec_direct('smsbridge', args), sms_cache_key: () => context.currentSource,
 		sms_storage: () => 'ME', sms_parse_status: () => ({}),
 		uci: { load: () => Promise.resolve(), get: () => undefined },
 		L: { resolveDefault: value => Promise.resolve(value) },
@@ -138,6 +138,7 @@ function usbInbox() {
 	c.root = { isConnected: true };
 	c.L.env = { usbInbox: {} };
 	c.uci.get = () => path;
+	c.smsPath = () => path;
 	c.usbUnread = 11;
 	c.fs.exec_direct = (_, args) => {
 		f.calls.push(Array.from(args));
@@ -446,4 +447,59 @@ test('persistent dialer contention stops without issuing another read or a delet
 	assert.equal(refreshes, 0);
 	assert.equal(f.state.deleting, false);
 	assert.deepEqual(f.removed, []);
+});
+
+test('260 SMS: HiLink lock before dispatch retries only unconfirmed slots on a fresh read', async () => {
+	const f = fixture();
+	f.records.splice(0, f.records.length, ...Array.from({ length: 260 }, (_, index) =>
+		({ index, sender: 'Fixture', timestamp: '09:00', content: 'item' + index })));
+	f.state.slots = f.context.sms_slots(f.records);
+	f.state.msgs = f.records.map(m => ({ index: String(m.index) }));
+	f.context.window.confirm = () => true;
+	const exec = f.context.fs.exec_direct;
+	const submitted = [];
+	let batch, checks = 0, lock = true;
+	f.context.fs.exec_direct = (_, args) => {
+		const reply = exec(_, args);
+		if (args[0] === 'recv') checks++;
+		if (args[0] === 'delete-start') batch = args[1].split(',').map(Number);
+		if (args[0] === 'delete-status') {
+			if (lock && submitted.length === 24) {
+				lock = false;
+				submitted.push(batch[0]);
+				return JSON.stringify({state: 'done', ok: [batch[0]], fail: [
+					{index: batch[1], why: 'busy', arg: 'hilink-lock'}]});
+			}
+			submitted.push(...batch);
+		}
+		return reply;
+	};
+	await f.context.lp.bDelAll.attrs.click();
+	assert.equal(lock, false);
+	assert.equal(checks, 88);
+	assert.deepEqual(submitted, f.records.map(m => m.index).reverse());
+	assert.equal(f.removed.length, 260);
+});
+
+test('local lock retries stop on a changed slot, Stop, or continued contention', async () => {
+	for (const scenario of ['changed', 'stop', 'persistent', 'unknown']) {
+		const f = fixture();
+		f.context.window.confirm = () => true;
+		const exec = f.context.fs.exec_direct;
+		let attempts = 0;
+		f.context.fs.exec_direct = (_, args) => {
+			const reply = exec(_, args);
+			if (args[0] === 'delete-start') attempts++;
+			if (args[0] === 'delete-status') {
+				if (scenario === 'changed') f.records.forEach(r => { r.content = 'new incoming'; });
+				if (scenario === 'stop') f.state.stopDelete = true;
+				return JSON.stringify({state: 'done', ok: [], fail: [{index: 9, why: 'busy',
+					arg: scenario === 'unknown' ? 'unknown' : 'hilink-lock'}]});
+			}
+			return reply;
+		};
+		await f.context.lp.bDelAll.attrs.click();
+		assert.equal(attempts, scenario === 'persistent' ? 4 : 1, scenario);
+		assert.deepEqual(f.removed, []);
+	}
 });

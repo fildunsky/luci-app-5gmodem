@@ -18,6 +18,7 @@ function page(proto, selected, stored, standalone) {
 		'network.modem.proto': proto
 	};
 	const ctx = vm.createContext({
+		smsPath: () => '1-1', smsPort: key => entries['5gmodem.sms.' + key],
 		uci: { get: (...args) => entries[args.join('.')] },
 		L: { env: { standalone } }, isFg360SmsModem: () => false, isOpenStickSmsModem: () => false
 	});
@@ -51,4 +52,27 @@ test('portless sending requires the selected ModemManager transport', () => {
 	assert.equal(page('modemmanager', false).smsCanSend(''), false);
 	assert.equal(page('qmi', true).smsCanSend(''), false);
 	assert.equal(page('qmi', false).smsCanSend('/dev/ttyUSB0'), true);
+});
+
+test('SMS page pins the selected tab even if another browser changes global UCI', async () => {
+	const calls = [];
+	const entries = {active_modem: 'ccci', readport: 'fg360', sendport: 'fg360'};
+	const exec = (_, args) => {
+		if (!args) return Promise.resolve('[{"path":"1-1","comm_port":"/dev/ttyUSB0"}]');
+		calls.push(Array.from(args));
+		return Promise.resolve('');
+	};
+	const ctx = vm.createContext({
+		window: {sessionStorage: {getItem: () => '1-1'}},
+		uci: {get: (_, sec, key) => entries[key]}, fs: {exec, exec_direct: exec}, _: s => s
+	});
+	vm.runInContext(sms.slice(sms.indexOf('var BRIDGE'), sms.indexOf('var PHONE_MQ')), ctx);
+	await ctx.smsBindPage();
+	assert.equal(ctx.smsPort('readport'), '/dev/ttyUSB0');
+	assert.equal(ctx.smsPort('sendport'), '/dev/ttyUSB0');
+	entries.active_modem = '2-2';
+	for (const op of ['status', 'recv', 'seen', 'markread', 'delete-start', 'delete-status', 'send']) {
+		await ctx.smsExec([op, '000', 'target'], op === 'send');
+		assert.deepEqual(calls.pop(), ['target', '1-1', op, '000', 'target']);
+	}
 });

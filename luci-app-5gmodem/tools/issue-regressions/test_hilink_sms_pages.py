@@ -66,3 +66,24 @@ class HuaweiPages(unittest.TestCase):
             result = self.read(mode=mode)
             self.assertIn('error', result, mode)
             self.assertNotIn('msg', result)
+
+    def test_only_local_lock_failure_is_known_unsent(self):
+        import tempfile
+        src = (SHARE/'hilink.sh').read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            program = src[src.index('api_post() ('):src.index('jsafe() {')]
+            program += function('sms_delete', 'hilink.sh') + r'''
+_addr_for() { echo example; }
+_netdev_for() { echo fixture; }
+_sess_file() { echo "$WORK/file"; }
+flock() { [ "$MODE" != lock ]; }
+_sess_new() { echo mock; }
+_hl_post_once() { echo call >&2; echo '<error><code>busy</code></error>'; }
+sms_delete 1 test
+'''
+            refused = shell(program, dict(os.environ, WORK=folder, MODE='remote'))
+            self.assertEqual(refused.stderr, 'call\n')
+            self.assertEqual(json.loads(refused.stdout), {'success': False, 'code': 'busy'})
+            locked = shell(program, dict(os.environ, WORK=folder, MODE='lock'))
+            self.assertEqual(locked.stderr, '')
+            self.assertEqual(json.loads(locked.stdout), {'success': False, 'unsent': True})
