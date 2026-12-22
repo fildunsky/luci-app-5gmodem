@@ -242,6 +242,7 @@ judge() {
 	[ -f "$HDIR/$_j_if" ] && read -r _j_st _j_f _j_o _j_lms _j_since < "$HDIR/$_j_if"
 	_j_new="$_j_st"
 	if [ "$_j_ok" = 1 ]; then
+		[ ! -f "$HDIR/.silent_$_j_if" ] || rm -f "$HDIR/.silent_$_j_if"
 		_j_f=0; _j_o=$((_j_o + 1)); _j_lms="$_j_ms"
 		case "$_j_st" in unknown|gone) _j_new=up ;; esac
 		[ "$_j_st" = down ] && [ "$_j_o" -ge "$H_OKN" ] && _j_new=up
@@ -725,9 +726,75 @@ _heal_reconnect() {
 	_heal_cmd iface_up "$1"
 }
 
+# The native protocol owns the modem, registration and PDP lifecycle.
+# Only recover a stable but silent data session. Never enter the USB ladder.
+_telstra_session() {
+	local status
+	status=$(ubus call "network.interface.$1" status 2>/dev/null) || return 1
+	set -- $(printf '%s' "$status" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' \
+		-e '@.autostart' -e '@.l3_device' -e '@.uptime' 2>/dev/null)
+	[ "$#" = 6 ] && [ "$1 $2 $3 $4" = "telstra true false true" ] || return 1
+	case "$5" in ccmni[0-9]*) ;; *) return 1 ;; esac
+	case "${5#ccmni}$6" in *[!0-9]*) return 1 ;; esac
+	[ "$6" -ge "$GONE_HEAL_MIN" ] || return 1
+	[ "$(cat "/sys/class/net/$5/carrier" 2>/dev/null)" = 1 ] || return 1
+	printf '%s\n' "$5"
+}
+
+_heal_telstra() {
+	local iface="$1" file="$HDIR/$1" sec dev rx now since prev last count reg
+	[ "$H_HEAL" = 1 ] && [ "$2" = down ] && [ "$3" -ge "$H_FAILN" ] || return 0
+	fg360_telstra || return 0
+	uplink_manual_blocked "$iface" "$4" "$H_MAN" && return 0
+	[ "$(uci -q get "network.$iface.auto")" != 0 ] || return 0
+	[ "$(uci -q get "network.$iface.disabled")" != 1 ] || return 0
+	[ "$(uci -q get "$CFG.@5gmodem[0].airplane")" != 1 ] || return 0
+	sec=$(sec_for_iface_h "$iface") || return 0
+	[ "$(uci -q get "$CFG.$sec.path")" = ccci ] || return 0
+	[ "$(uci -q get "$CFG.$sec.heal")" != none ] || return 0
+	cell_trial_active ccci changing && return 0
+	# Without the configured HTTPS fallback a ping-only failure is ambiguous.
+	[ -z "$H_RTGT" ] || command -v curl >/dev/null 2>&1 || return 0
+	dev=$(_telstra_session "$iface") || return 0
+	[ "$dev" = "$(iface_dev "$iface")" ] || return 0
+	now=$(uptime_s)
+	rx=$(cat "/sys/class/net/$dev/statistics/rx_packets") || return 0
+	case "$rx" in ''|*[!0-9]*) return 0 ;; esac
+	if ! [ -s "$HDIR/.silent_$iface" ] || ! read -r since prev < "$HDIR/.silent_$iface" ||
+	   [ "$prev" != "$dev:$rx" ] || [ "$since" -lt "$5" ]; then
+		printf '%s %s\n' "$now" "$dev:$rx" > "$HDIR/.silent_$iface"
+		return 0
+	fi
+	[ $((now - since)) -ge 60 ] || return 0
+	last=0; count=0
+	if [ -f "$file.heal" ]; then
+		read -r _ last count < "$file.heal" || return 0
+		case "$last:$count" in *[!0-9:]*|:*|*:) return 0 ;; esac
+	fi
+	[ "$count" -lt "$HEAL_MAX" ] && [ $((now - last)) -ge "$HEAL_COOLDOWN" ] || return 0
+	# A proxy on a different live uplink says nothing about this session.
+	# The common guard covers the last uplink. RX covers an active tunnel.
+	reg=$(TELSTRA_WAIT=1 telstra-cli --check_nw_status 2>/dev/null) || return 0
+	case "$reg" in *MIPC_NW_REGISTER_STATE_HOME*|*MIPC_NW_REGISTER_STATE_ROAMING*) ;; *) return 0 ;; esac
+	[ "$dev" = "$(_telstra_session "$iface")" ] || return 0
+	[ "$rx" = "$(cat "/sys/class/net/$dev/statistics/rx_packets")" ] || return 0
+	standby_active && return 0
+	# netifd stops its own monitor before teardown. ifup would reload all networks.
+	ubus call "network.interface.$iface" down >/dev/null || return 0
+	if ! ubus call "network.interface.$iface" up >/dev/null; then
+		# Retry only a rejected request, never a successful or pending setup.
+		iface_up_or_dialing "$iface" || ubus call "network.interface.$iface" up >/dev/null ||
+			_ev "failed to start $iface after Telstra teardown"
+	fi
+	count=$((count + 1))
+	printf '1 %s %s\n' "$now" "$count" > "$file.heal"
+	rm -f "$HDIR/.silent_$iface"
+	_ev "healing $iface: reconnecting silent Telstra session ($count/$HEAL_MAX)"
+}
+
 heal() {
 	[ "$H_HEAL" = "1" ] || [ "$H_HEALWIFI" = "1" ] || return 0
-	local native_iface best_up="$1" selected="$2" priority
+	local failures native_iface best_up="$1" selected="$2" priority
 	fg360_native && native_iface=$(fg360_native_iface)
 	_h_cnt=0; _h_anyup=""
 	for _h_f in "$HDIR"/*; do
@@ -775,8 +842,11 @@ heal() {
 	for _h_f in "$HDIR"/*; do
 		[ -f "$_h_f" ] || continue; case "$_h_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
 		_h_if="${_h_f##*/}"
-		[ "$_h_if" != "$native_iface" ] || continue
-		read -r _h_st _ _ _ _h_since < "$_h_f" || continue
+		read -r _h_st failures _ _ _h_since < "$_h_f" || continue
+		if [ "$_h_if" = "$native_iface" ]; then
+			_heal_telstra "$_h_if" "$_h_st" "$failures" "$selected" "$_h_since"
+			continue
+		fi
 		if [ "$H_HEALWIFI" = "1" ] && is_wifi_iface "$_h_if"; then
 			case "$_h_st" in down|gone) ;; *) continue ;; esac
 			uplink_manual_blocked "$_h_if" "$selected" "$H_MAN" && continue

@@ -198,6 +198,26 @@ A device power manager creates `/tmp/5gmodem/standby` before taking its selected
 - `sessionwatch.sh` pauses automatic registration, redial, SIM wake, snapshot polling, Telegram, telemetry and station parking. SMS mirroring, commands, archiving and sending keep running.
 - Independent of the flag, `heal` honours `auto=0` / `disabled=1` of an interface that netifd no longer lists. A disabled interface disappears from the dump at the next `network reload` (`ifup` and `wifi up` both reload), and the old check, nested under `autostart=false`, was skipped for it: the ladder went on to reboot the modem.
 
+### Native FG360 on the Telstra port
+
+Keep the firmware monitor running. It owns modem state, protected data,
+registration and local link loss. The stock MIPC profile stays outside
+5gmodem recovery. On the Telstra port the only action is a mobile interface
+restart through netifd. Even the power policy stops at this step.
+
+The current probe must still be failing. A restricted response or the first
+success during recovery clears the silent interval immediately. With the
+restricted fallback configured, missing curl suppresses the restart.
+After at least 60 seconds with no RX progress on the same CCMNI device,
+check registration and recheck netifd and RX. Require an active automatic
+session at least 180 seconds old. Respect the common proxy and outage
+guards, attempt limit, cooldown, manual exclusions and cell trials.
+Call only the selected interface's down and up methods. The shell ifup
+utility can also reload unrelated networks.
+
+Older firmware that tears down a session on failed ICMP alone still needs
+a firmware fix. A package update cannot change that independent decision.
+
 ## stapark.sh: Wi-Fi client parking (one radio)
 
 On a radio with one channel (`iw phy`: `#channels <= 1`, for example wcn36xx), the access point has to follow the channel of the station. When the station loses its network, wpa_supplicant scans every channel and the access point stays down until the network returns.
