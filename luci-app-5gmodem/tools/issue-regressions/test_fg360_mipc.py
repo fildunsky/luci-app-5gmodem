@@ -255,6 +255,9 @@ class Services(unittest.TestCase):
             self.assertEqual(run('caps')['family'],'fg360')
             (base/'sleep').write_text('#!/bin/sh\nexit 0\n')
             (base/'sleep').chmod(0o755)
+            # Minimal OpenWrt images have BusyBox date -r but no stat applet.
+            (base/'stat').write_text('#!/bin/sh\nexit 127\n')
+            (base/'stat').chmod(0o755)
             nmea.write_text('stale')
             self.assertEqual(run('on')['ok'], 0)
             self.assertFalse((base/'on').exists())

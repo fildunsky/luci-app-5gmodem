@@ -1006,7 +1006,7 @@ _status() {
 		if /etc/init.d/fg360-gnss running >/dev/null 2>&1; then
 			_st=on
 			_file=/var/run/fg360-gnss/nmea
-			_mtime=$(stat -c %Y "$_file" 2>/dev/null)
+			_mtime=$(date -r "$_file" +%s 2>/dev/null)
 			if [ -n "$_mtime" ]; then
 				_age=$(( $(date +%s) - _mtime ))
 				if [ "$_age" -ge 0 ] && [ "$_age" -le 8 ]; then
@@ -1202,7 +1202,7 @@ _power() {
 		fi
 		# A running HAL does not imply the receiver powered up. Even without
 		# a satellite fix it should publish new NMEA frames within seconds.
-		_before=$(stat -c %Y "$_file" 2>/dev/null)
+		_before=$(date -r "$_file" +%s 2>/dev/null)
 		_started=0
 		if ! /etc/init.d/fg360-gnss running >/dev/null 2>&1; then
 			/etc/init.d/fg360-gnss start >/dev/null 2>&1 || { _reply 0 "GNSS service failed"; return; }
@@ -1211,7 +1211,7 @@ _power() {
 		for _try in 1 2 3 4 5 6 7 8 9 10; do
 			sleep 1
 			[ -s "$_file" ] || continue
-			_stamp=$(stat -c %Y "$_file" 2>/dev/null)
+			_stamp=$(date -r "$_file" +%s 2>/dev/null)
 			if [ -n "$_stamp" ] && [ "$_stamp" != "$_before" ]; then
 				_reply 1 on
 				return
