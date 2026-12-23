@@ -544,12 +544,7 @@ stop)  for pf in "$RUN"/*.pid; do [ -f "$pf" ] && kill "$(cat "$pf")" 2>/dev/nul
 *)
 	_last_pid=""
 	_n=99
-	while :; do
-		if [ ! -x /usr/sbin/ModemManager ]; then
-			_last_pid=""; _n=99
-			sleep 3
-			continue
-		fi
+	while [ -x /usr/sbin/ModemManager ]; do
 		_pid=""
 		if [ -n "$_last_pid" ]; then
 			_pc=""

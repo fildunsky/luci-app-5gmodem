@@ -704,10 +704,27 @@ _sw_sms_queue() {
 	done
 }
 
+# Reconcile package changes on the existing tick. A stopped ModemManager
+# is still installed, and may be started on demand by the dialer.
+_sw_mm_package() {
+	local present=0 svc=/etc/init.d/5gmodem-mm-inhibit
+	[ -x /usr/sbin/ModemManager ] && present=1
+	[ "$present" != "$_sw_mm_installed" ] || return 0
+	_sw_mm_installed=$present
+	[ -x "$svc" ] || return 0
+	if [ "$present" = 0 ]; then
+		"$svc" stop >/dev/null 2>&1
+	elif "$svc" enabled && ! "$svc" running; then
+		"$svc" start >/dev/null 2>&1
+	fi
+}
+
 case "$1" in
 	*)
 		_sweep_n=0
+		_sw_mm_installed=0
 		while :; do
+			_sw_mm_package
 			_start_protoguard
 			_recover_stray_proxy
 			_sl=0
