@@ -69,6 +69,11 @@ class Bridge(unittest.TestCase):
             self.assertEqual(result['pmimo'], '2')
             self.assertEqual([result[k] for k in ('pulbw','pulmimo','pulmod')], ['15 MHz','1','16QAM'])
             self.assertNotIn('s1ulbw',result)
+            payload['network']['act'] = 13
+            self.assertEqual(read()['mode'], '5G NSA | B3 + n78 + B7 + n77')
+            payload['lte']['pci'] = 7
+            self.assertEqual(read()['mode'], 'LTE | B3')
+            payload['lte']['pci'] = 3
             payload['nr'] = dict(band='n78',arfcn=640000,pci=10)
             mixed = read()
             self.assertEqual(mixed['s1band'],'n78 @ 100 MHz')
@@ -130,6 +135,16 @@ int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x)
     def invoke(self, action, data='', **env):
         return subprocess.run(['./mipc',action],cwd=self.root,input=data+'\n',timeout=3,
                               env=env,capture_output=True,text=True)
+
+    def test_radio_commands(self):
+        for command in ['AT+EMMCHLCK=1,7,0,1200,0','AT+EMMCHLCK=0','AT+E5GOPT=7',
+                        'AT+EFMAXPWR=7,2,3,78,184,208,1']:
+            self.assertEqual(self.invoke(command).returncode,0)
+        for command in ['AT+EMMCHLCK=1,7,0,1,504','AT+EMMCHLCK=1,7,0,1,0;AT',
+                        'AT+EMMCHLCK=1,11,0,1,0','AT+E5GOPT=0','AT+E5GOPT=3\rAT',
+                        'AT+EFMAXPWR=7,1,78,233,1','AT+EFMAXPWR=7,2,78,78,184,208,1',
+                        'AT+EFMAXPWR=7,2,78,184,1','AT+EFMAXPWR=4,1,3,184,1']:
+            self.assertEqual(self.invoke(command).returncode,3)
 
     def test_only_selected_message(self):
         for op in ('delete','markread'):

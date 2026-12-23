@@ -328,7 +328,6 @@ function applyPureModes(modes) {
 }
 
 function applyMgmtMM(j) {
-			renderFg360Power(false);
 		bandSource = 'mmcli';
 		renderSplitNr();
 		bandsReadOnly = false; bandsTakeover = false;
@@ -515,15 +514,27 @@ function renderUlca(state, saved) {
 		_('Upload often sits at 1-2 Mbit/s until this is on. The choice is kept and applied again after a modem restart; the gain depends on the operator.')));
 }
 
-function render5gMode(state) {
+function render5gMode(state, selectable) {
 	var row = document.getElementById('mode5gn');
 	var cell = document.getElementById('mode5g-cell');
 	if (!row || !cell) { return; }
 	if (!state) { row.style.display = 'none'; return; }
 	row.style.display = '';
-	if (ctx.sameRender(cell, '5g|' + state)) { return; }
+	if (ctx.sameRender(cell, '5g|' + state + '|' + !!selectable)) { return; }
 	cell.innerHTML = '';
 
+	if (selectable) {
+		[ ['sa', 'SA'], ['nsa', 'NSA'], ['sa+nsa', 'SA + NSA'] ].forEach(function(pair) {
+			cell.appendChild(E('button', {
+				'type': 'button', 'class': 'btn cbi-button' + (state === pair[0] ? ' cbi-button-apply' : ''),
+				'disabled': state === pair[0], 'aria-pressed': String(state === pair[0]),
+				'click': ui.createHandlerFn(this, function() {
+					_bandsOpStart([ 'set5gmode', pair[0] ], _('Applying network mode...'));
+				})
+			}, pair[1]));
+		});
+		return;
+	}
 	var full = (state === 'sa+nsa');
 	var txt = ({
 		'sa+nsa': _('Enabled (SA + NSA)'),
@@ -787,61 +798,6 @@ function mtkPackagePrompt() {
 	]);
 }
 
-function renderFg360Power(enabled) {
-	var row = document.getElementById('nrpowern');
-	if (!enabled) {
-		if (row) { row.style.display = 'none'; }
-		var old = document.getElementById('nrpower-cell');
-		if (old) { old.textContent = ''; old.removeAttribute('data-sig'); }
-		return;
-	}
-	row = _ensureRow('nrpowern', 'nrpower-cell', '5G ' + _('TX power') + ' (max.)', 'celllockn');
-	var cell = document.getElementById('nrpower-cell');
-	if (!row || !cell) { return; }
-	row.style.display = '';
-	if (ctx.sameRender(cell, 'fg360-power')) { return; }
-	var controls = E('span', { 'style': 'margin-right:.6em' });
-	var read = E('button', { 'class': 'btn cbi-button', 'type': 'button',
-		'click': ui.createHandlerFn(this, load) }, _('Refresh'));
-	cell.replaceChildren(controls, read);
-
-	function load() {
-		read.disabled = true;
-		controls.textContent = '…';
-		return L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', [ 'txpowerjson' ]), {}).then(ctx.forPage(function(res) {
-			var data = {};
-			try { data = JSON.parse(res.stdout || '{}'); } catch (e) {}
-			read.disabled = false;
-			var live = data.current_nr_bands || [];
-			if (!live.length) { controls.textContent = _('unavailable'); return; }
-			var selected = E('select', { 'class': 'cbi-input-select', 'aria-label': _('5G bands') },
-				live.map(function(band) { return E('option', { 'value': String(band) }, 'n' + band); }));
-			var limits = E('select', { 'class': 'cbi-input-select', 'aria-label': _('TX power') },
-				[ 23, 26, 29 ].map(function(dbm) { return E('option', { 'value': String(dbm) }, dbm + ' dBm'); }));
-			var values = (data.groups || {}).nr || [];
-			var display = E('span', {});
-			function showCurrent() {
-				var value = values.filter(function(entry) { return String(entry.band) === selected.value; })[0];
-				display.textContent = value ? value.dbm + ' dBm' : '—';
-				limits.selectedIndex = value && [ 23, 26, 29 ].indexOf(value.dbm) >= 0 ? [ 23, 26, 29 ].indexOf(value.dbm) : 0;
-			}
-			selected.addEventListener('change', showCurrent);
-			var apply = E('button', { 'class': 'btn cbi-button cbi-button-action', 'type': 'button',
-				'click': ui.createHandlerFn(this, function() {
-					apply.disabled = true;
-					return L.resolveDefault(execW('/usr/share/5gmodem/bands.sh', [ 'settxpower', selected.value, limits.value ]), {}).then(ctx.forPage(function(reply) {
-						if (reply.code !== 0) {
-							ui.addNotification(null, E('p', [ _('TX power') + ' · ' + (reply.stdout || _('unavailable')) ]), 'error');
-						}
-						return load();
-					}));
-				}) }, _('Apply'));
-			controls.replaceChildren(display, ' ', selected, ' ', limits, ' ', apply);
-			showCurrent();
-		}));
-	}
-}
-
 function hideBandSwitches() {
 	[ 'bandnote-mm-btn', 'bandnote-xmm-btn', 'bandnote-dbg-btn' ].forEach(function(id) {
 		var b = document.getElementById(id); if (b) { b.style.display = 'none'; }
@@ -851,8 +807,7 @@ function hideBandSwitches() {
 function applyVendorJson(j) {
 		if (j.pending) { return; }
 		var note = document.getElementById('bandnote');
-		renderFg360Power(j.fg360 && !j.readonly);
-		render5gMode(j.mode5g);
+		render5gMode(j.mode5g, j.select5g);
 		renderCaEnabled(j.ca_enabled, j.ca_switch);
 		applyCellPolicy(j);
 		renderCellLock5g(j.celllock5g);
@@ -1478,23 +1433,59 @@ function trialTick(json) {
 	if (Date.now() < trialAt) { return; }
 	var targets = trialTargets(json, earfcnOnly);
 	if (!trialForm) {
-		var choice = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:.6em' });
-		var mode = E('select', {}, [
-			E('option', { value: 'scan' }, _('Compare LTE cells')),
-			E('option', { value: 'soft' }, _('Prefer with fallback')),
-			E('option', { value: 'hard' }, _('Hold until stopped'))
-		]);
-		var frequency = E('input', { type: 'checkbox' });
-		var speed = E('input', { type: 'checkbox' });
-		var sync = E('input', { type: 'checkbox' });
+		var choice = E('div', { 'class': 'trial-buttons' });
 		var report = E('div', { 'style': 'overflow-x:auto' });
-		var start = E('button', { type: 'button', 'class': 'btn cbi-button' }, _('Start'));
-		var stop = E('button', { type: 'button', 'class': 'btn cbi-button' }, _('Stop and restore'));
-		var form = trialForm = E('fieldset', { 'style': 'margin:.6em 0;min-width:0;display:grid;gap:.45em;grid-template-columns:minmax(0,1fr)' }, [
-			E('legend', {}, _('Compare LTE cells')), choice, mode,
-			E('label', { style: supportsBoth ? '' : 'display:none' }, [ frequency, ' ', _('Lock frequency') + ' · EARFCN' ]),
-			E('label', { style: trialMask ? '' : 'display:none' }, [ sync, ' ', _('Limit LTE to the target band') ]),
-			E('label', {}, [ speed, ' ', _('Speed test (about 6 MB per sample)') ]), start, stop, report
+		function action(text, kind) {
+			return E('button', { type: 'button', 'class': 'btn cbi-button ' + kind }, text);
+		}
+		var start = action(_('Start'), 'cbi-button-apply');
+		var stop = action(_('Stop and restore'), 'cbi-button-reset');
+		function select(button, on) {
+			button.setAttribute('aria-pressed', String(on));
+			button.classList.toggle('cbi-button-action', on);
+			button.classList.toggle('important', on);
+		}
+		function toggle(text, on) {
+			var button = action(text, '');
+			select(button, on);
+			button.onclick = function() {
+				if (!trialBusy) { select(button, button.getAttribute('aria-pressed') !== 'true'); updateStart(); }
+			};
+			return button;
+		}
+		function selectedCells() {
+			return Array.prototype.map.call(choice.querySelectorAll('button[aria-pressed="true"]'), function(n) { return n.value; });
+		}
+		function row(label, buttons, flag) {
+			return E('tr', { 'class': flag ? 'tr trial-flag' : 'tr' }, [
+				E('td', { 'class': 'td left', width: '33%' }, label),
+				E('td', { 'class': 'td left tginfo-modesw' }, buttons)
+			]);
+		}
+		var statusKnown = false;
+		function updateStart() {
+			start.disabled = !statusKnown || !trialWritable || trialBusy || !selectedCells().length;
+		}
+		var mode = new ui.Dropdown('scan', {
+			scan: _('Compare'), soft: _('Prefer with fallback'), hard: _('Hold until stopped')
+		}, { id: 'trial-mode', sort: [ 'scan', 'soft', 'hard' ] });
+		var frequency = new ui.Checkbox('0', { id: 'trial-frequency' });
+		var sync = new ui.Checkbox('0', { id: 'trial-band' });
+		var speed = new ui.Checkbox('0', { id: 'trial-speed' });
+		var fields = [
+			row(earfcnOnly ? 'EARFCN' : 'EARFCN / PCI', [ choice ]),
+			row(_('Mode'), [ mode.render() ])
+		];
+		if (supportsBoth) { fields.push(row(_('Lock frequency') + ' · EARFCN', [ frequency.render() ], true)); }
+		if (trialMask) { fields.push(row(_('Limit LTE to the target band'), [ sync.render() ], true)); }
+		fields.push(row([
+			_('Speed test'), E('span', { 'class': 'trial-cost' }, _('Cloudflare · ≈6 MB'))
+		], [ speed.render() ], true));
+		fields.push(row('', [ start, stop ]));
+		var form = trialForm = E('div', { 'class': 'cell-trial-form' }, [
+			E('h4', {}, _('Compare LTE cells')),
+			E('table', { 'class': 'table' }, fields),
+			report
 		]);
 		box.appendChild(form);
 		function request(args) {
@@ -1518,7 +1509,8 @@ function trialTick(json) {
 				};
 				trialBusy = /^(preparing|applying|waiting|measuring|restoring|fallback|hard|soft)$/.test(state);
 				stop.style.display = trialBusy ? '' : 'none';
-				start.disabled = !trialWritable || trialBusy || !choice.children.length;
+				statusKnown = true;
+				updateStart();
 				if (!trialBusy && peerTrial && peerTrial.flags && peerTrial.flags.active) { peerTrial = null; }
 				report.textContent = labels[state] || '';
 				var rows = trialRows(lines);
@@ -1554,31 +1546,32 @@ function trialTick(json) {
 			});
 		}
 		start.onclick = function() {
-			var selected = Array.prototype.map.call(choice.querySelectorAll('input:checked'), function(n) { return n.value; });
-			if (supportsBoth && frequency.checked) {
+			var selected = selectedCells(), method = mode.getValue();
+			if (supportsBoth && frequency.isChecked()) {
 				selected = selected.map(function(v) { return v.split(':')[0] + ':-'; })
 					.filter(function(v, i, a) { return a.indexOf(v) === i; });
 			}
-			if (!selected.length || selected.length > (mode.value === 'scan' ? 6 : 1)) {
+			if (!selected.length || selected.length > (method === 'scan' ? 6 : 1)) {
 				report.textContent = _('Choose one cell to hold or up to six to compare.'); return;
 			}
 			if (!window.confirm(_('The modem may restart several times. Keep a backup connection and do not power off during the test.') +
-				(mode.value === 'soft' ? '\n' + _('After 10 minutes without registration on the target, restore settings and retry once in an hour.') : '') +
-				(speed.checked ? '\nCloudflare · ' + _('Speed test (about 6 MB per sample)') : ''))) { return; }
-			request([ mode.value, speed.checked ? 'speed' : 'ping', sync.checked ? 'band' : 'keep' ].concat(selected));
+				(method === 'soft' ? '\n' + _('After 10 minutes without registration on the target, restore settings and retry once in an hour.') : '') +
+				(speed.isChecked() ? '\nCloudflare · ' + _('Speed test (about 6 MB per sample)') : ''))) { return; }
+			request([ method, speed.isChecked() ? 'speed' : 'ping', sync.isChecked() ? 'band' : 'keep' ].concat(selected));
 		};
 		stop.onclick = function() { request([ 'stop' ]); };
 		start.disabled = true;
 		stop.style.display = 'none';
 		form.poll = function(items) {
 			if (!trialBusy && choice.dataset.targets !== items.join(',')) {
-				var checked = Array.prototype.map.call(choice.querySelectorAll('input:checked'), function(n) { return n.value; });
+				var checked = selectedCells();
 				choice.textContent = ''; choice.dataset.targets = items.join(',');
 				items.forEach(function(id) {
-					var input = E('input', { type: 'checkbox', value: id });
-					input.checked = checked.indexOf(id) >= 0;
-					choice.appendChild(E('label', {}, [ input, ' ', id.replace(':', ' / ') ]));
+					var button = toggle(earfcnOnly ? id.split(':')[0] : id.replace(':', ' / '), checked.indexOf(id) >= 0);
+					button.value = id;
+					choice.appendChild(button);
 				});
+				updateStart();
 			}
 			request([ 'status' ]);
 		};
@@ -1661,7 +1654,7 @@ return baseclass.extend({
 		window.setTimeout(loadBands, 300);
 		if (_modeRequest && _modeRequest.pending) { ui.hideModal(); }
 		_modeRequest = _lockRequest = null;
-		render5gMode(null); renderCaEnabled(null); renderCellLock(null);
-		renderFg360Power(false);
+		render5gMode(null);
+		renderCaEnabled(null); renderCellLock(null);
 	}
 });

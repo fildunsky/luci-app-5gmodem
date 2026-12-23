@@ -26,10 +26,23 @@ assert.deepEqual(targets({neighbors:[{band:'n78', pci:1, earfcn:1900}]}, false),
 
 // Reopening a paired device during a hold must expose Stop without
 // waiting for the local modem or a new list of neighbours.
+function widgets() {
+    const fields = {};
+    class Field {
+        constructor(value, opts) { this.value = value; fields[opts.id] = this; }
+        render() { return this; }
+        getValue() { return this.value; }
+        isChecked() { return this.value === '1'; }
+    }
+    return { fields, Checkbox:Field, Dropdown:class extends Field {
+        constructor(value, choices, opts) { super(value,opts); }
+    }};
+}
 async function reopen() {
-    const calls = [], buttons = [];
+    const calls = [], buttons = [], tags = [];
     function E(tag, attrs, content) {
-        const node = { children: [], style: {}, dataset: {},
+        tags.push(tag);
+        const node = { attrs, classList: {toggle() {}}, setAttribute(k,v) {attrs[k]=v;}, getAttribute(k) {return attrs[k];}, children: [], style: {}, dataset: {},
             contains(item) { return this.children.includes(item); },
             appendChild(item) { this.children.push(item); },
             querySelectorAll() { return []; }
@@ -38,10 +51,10 @@ async function reopen() {
         return node;
     }
     const box = E('div');
-    const tick = new Function('document', 'ctx', 'execW', 'L', 'E', '_',
+    const tick = new Function('ui','document', 'ctx', 'execW', 'L', 'E', '_',
         'var _supportsBoth=false,_earfcnOnly=false,_trialMask=false,_trialWritable=false;\n' +
         src.slice(src.indexOf('var trialPage ='), src.indexOf('function hwTick(')) + 'return trialTick;')(
-            {getElementById: () => box}, {pagePath: () => '1-1'},
+            widgets(), {getElementById: () => box}, {pagePath: () => '1-1'},
             async (_, args) => {
                 calls.push(args.join(' '));
                 return {code:0, stdout:args[1] === 'info' ? 'active' : 'hard'};
@@ -54,6 +67,11 @@ async function reopen() {
     await Promise.resolve();
     tick(row);
     await Promise.resolve();
+    assert.ok(tags.includes('h4') && !tags.includes('fieldset'));
+    assert.ok(tags.includes('table') && !tags.includes('select'));
+
+    assert.match(buttons[0].attrs.class, /cbi-button-apply/);
+    assert.doesNotMatch(src, /imsquery-cell|nrpower-cell/);
     assert.equal(buttons[0].disabled, true);
     assert.equal(buttons[1].style.display, '');
     buttons[1].onclick();
@@ -61,3 +79,44 @@ async function reopen() {
     assert.deepEqual(calls, ['celltrial info','celltrial status','celltrial stop','celltrial status']);
 }
 reopen().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Exercise the same button state and command arguments without a live modem.
+async function actions() {
+    const buttons = {}, calls = [], ui = widgets();
+    function E(tag, attrs = {}, text) {
+        const node = {
+            children: [], style: {}, dataset: {}, classList: { toggle() {} },
+            setAttribute(k,v) {attrs[k]=v;}, getAttribute(k) {return attrs[k];},
+            appendChild(n) { this.children.push(n); },
+            contains(n) { return this.children.includes(n); },
+            querySelectorAll(selector) {
+                assert.equal(selector, 'button[aria-pressed="true"]');
+                return this.children.filter(n => n.getAttribute('aria-pressed') === 'true');
+            }
+        };
+        if (tag === 'button') buttons[text] = node;
+        return node;
+    }
+    const box = E('div');
+    const tick = new Function('ui','document','ctx','execW','L','E','_','window',
+        'var _supportsBoth=true,_earfcnOnly=false,_trialMask=true,_trialWritable=true;\n' +
+        src.slice(src.indexOf('var trialPage ='), src.indexOf('function hwTick(')) + 'return trialTick;')(
+            ui, {getElementById: () => box}, {pagePath: () => '1-1'},
+            async (_,args) => { calls.push(args.join(' ')); return {code:0, stdout:'idle'}; },
+            {resolveDefault:p=>p}, E, t=>t, {confirm:()=>true});
+    tick({earfcn:1900,pci:0,neighbors:[{earfcn:1900,pci:3}]});
+    await Promise.resolve();
+    assert.equal(buttons.Start.disabled,true);
+    buttons['1900 / 0'].onclick();
+    assert.equal(buttons.Start.disabled,false);
+    buttons['1900 / 3'].onclick();
+    ui.fields['trial-mode'].value = 'soft';
+    buttons.Start.onclick();
+    assert.deepEqual(calls,['celltrial status']);
+    ui.fields['trial-frequency'].value = '1';
+    ui.fields['trial-speed'].value = '1';
+    ui.fields['trial-band'].value = '1';
+    buttons.Start.onclick();
+    assert.equal(calls[1],'celltrial soft speed band 1900:-');
+}
+actions().catch(error => { console.error(error); process.exitCode = 1; });

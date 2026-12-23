@@ -27,7 +27,7 @@ const ctx = {
   mutil: { bandTitle: () => '' },
   E: (tag, attrs, label) => ({ label, band: Number(attrs['data-band']), active: attrs.class.split(' ').includes('cbi-button-action') })
 };
-for (const name of ['renderFg360Power', 'render5gMode', 'renderCaEnabled', 'applyCellPolicy',
+for (const name of ['render5gMode', 'renderCaEnabled', 'applyCellPolicy',
                     'renderCellLock5g', 'render256qam', 'renderUlca', 'renderSplitNr',
                     'renderNetModes', 'applyBandsReadOnly', 'bandFilterAll', '_bandsRemember']) {
   ctx[name] = () => {};

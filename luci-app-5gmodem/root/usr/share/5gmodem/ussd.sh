@@ -148,7 +148,19 @@ _fg_ussd() {
 		return
 	fi
 	case "$2" in ''|*[!0-9*#]*) return 1 ;; esac
-	raw=$(printf '%s\n' "$2" | LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" ussd) || return 1
+	if [ "$1" = send ] && [ "$(_need3g ccci)" = 1 ]; then
+		_st running switching
+		raw=$(printf '%s\n' "$2" | sh "$RES/fg360-telstra-bands.sh" ussd3g) || {
+			case $? in
+				31) echo '{"error":"No 3G registration. USSD was not sent."}' ;;
+				32) echo '{"error":"Could not restore the previous network mode. Check the modem before retrying."}' ;;
+				30) echo '{"error":"Cannot switch to 3G. USSD was not sent."}' ;;
+			esac
+			return 1
+		}
+	else
+		raw=$(printf '%s\n' "$2" | LD_LIBRARY_PATH=/opt/telstra/lib "$RES/fg360-mipc" ussd) || return 1
+	fi
 	printf '%s' "$raw" | ucode -e '
 		import * as fs from "fs";
 		let m = match(fs.stdin.read("all"), /\+CUSD: *([01]), *"[^"]+"(, *[0-9]+)?/);

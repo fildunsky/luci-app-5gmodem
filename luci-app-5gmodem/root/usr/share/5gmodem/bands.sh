@@ -34,7 +34,7 @@ for _fa in "$@"; do
 done
 
 case "$1" in
-	json|jsonrefresh|mgmtinfo|mgmtjson|nratjson|getmode|getsupportedmodes|getcelllock|getcelllock5g|applyresult|txpowerjson)
+	json|jsonrefresh|mgmtinfo|mgmtjson|nratjson|getmode|getsupportedmodes|getcelllock|getcelllock5g|applyresult|imsjson|txpowerjson)
 		case "$2" in
 			'') : ;;
 			*[!0-9A-Za-z.:_-]*) : ;;   # letters too: SoC and PCI modem paths (ccci, *.remoteproc, hex)
@@ -149,7 +149,7 @@ if [ "$(active_modem)" = ccci ] && ( . /usr/share/5gmodem/lib.sh; fg360_native c
 	case "$1" in
 		json|jsonrefresh|mgmtinfo|mgmtjson|applyresult|getbands|getsupportedbands|\
 		getbands5gnsa|getbands5gsa|getsupportedbands5gnsa|getsupportedbands5gsa|\
-		getmode|getsupportedmodes|get5gmode|getcelllock|getcelllock5g|txpowerjson|settxpower|\
+		getmode|getsupportedmodes|get5gmode|getcelllock|getcelllock5g|imsjson|txpowerjson|settxpower|\
 		setall|setbands|setbands5gnsa|setbands5gsa|setmode|setmodelive|set5gmode|setcelllock|setcelllock5g)
 			. /usr/share/5gmodem/lib.sh
 			if fg360_telstra; then

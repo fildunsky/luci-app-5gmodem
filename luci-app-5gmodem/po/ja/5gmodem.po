@@ -7991,3 +7991,36 @@ msgstr "ローカルネットワーク上のペアリング済みデバイスに
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr "印字可能な ASCII 文字を 1～63 文字使用してください"
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr "FG360 から USSD の応答がありません。受信 SMS を確認してください。"
+
+msgid "No 3G registration. USSD was not sent."
+msgstr "3G に登録できません。USSD は送信されませんでした。"
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr "元のネットワークモードに戻せませんでした。再試行する前にモデムを確認してください。"
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr "3G に切り替えられません。USSD は送信されませんでした。"
+
+msgid "Mode"
+msgstr "モード"
+
+msgid "Cloudflare · ≈6 MB"
+msgstr "Cloudflare · ≈6 MB"
+
+msgid "Timeout"
+msgstr "タイムアウト"
+
+msgid "Connection failed"
+msgstr "接続に失敗しました"
+
+msgid "Invalid response"
+msgstr "無効な応答"
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr "%s の DNS と VPN ルーティングを確認してください。リリースのダウンロード先が %s にリダイレクトされる場合があります。"
+
+msgid "Compare"
+msgstr "比較"

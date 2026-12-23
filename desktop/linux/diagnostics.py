@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import BoundedSemaphore
 import json
+import platform
 import re
 
 from diagnostic_system import SystemChecks, net_name, number, port_access, port_name, system, token, usb_rows
@@ -22,6 +23,12 @@ def ports(root=Path('/dev')):
         return sorted(path.name for path in root.iterdir() if port_name(path.name))
     except OSError:
         return []
+
+
+def report_header():
+    # The server collects the report, regardless of the browser's OS.
+    os_name = platform.system()
+    return '5gmodem Web · ' + ('macOS' if os_name == 'Darwin' else os_name or 'Unknown')
 
 
 def version():
@@ -239,7 +246,7 @@ def report(reading, modem, row, anonymous, context):
                 'Connectivity': checks, 'Services': services, 'Events': logs, 'Unavailable checks': runner.failures}
     usb = collect('USB', lambda: devices(selected=selected))
     serial_ports = collect('Ports', ports)
-    lines = ['5gmodem Web · Linux', datetime.now(timezone.utc).isoformat(timespec='seconds'),
+    lines = [report_header(), datetime.now(timezone.utc).isoformat(timespec='seconds'),
              'Anonymous' if anonymous else 'Extended (operator and cell identifiers included)',
              'Network routes: main table. Probes: modem interface. DNS lookup: system resolver.',
              'Events: recent boot journal, classified and redacted. No raw messages or active AT/eSIM commands.']

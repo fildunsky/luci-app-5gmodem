@@ -150,7 +150,23 @@ class DiagnosticReportTest(unittest.TestCase):
             self.assertIn('02/0e/00=cdc_mbim', row)
             self.assertNotIn('private', row)
 
-    def test_native_download_is_private_never_overwrites_or_accepts_paths(self):
+    @patch('diagnostic_system.probe', return_value=('up', 7))
+    @patch.object(SystemChecks, 'command', side_effect=report_command)
+    def test_collector_platform_and_native_download(self, commands, probe):
+        with TemporaryDirectory() as tmp:
+            for os_name, label in [('Linux', 'Linux'), ('Windows', 'Windows'), ('Darwin', 'macOS')]:
+                with self.subTest(os=os_name), patch('diagnostics.platform.system', return_value=os_name):
+                    for mode in ('anon', 'full'):
+                        text = self.report(mode)
+                        self.assertEqual(text.splitlines()[0], '5gmodem Web · ' + label)
+                        suffix = '-anon' if mode == 'anon' else ''
+                        name = '5gmodem-diag-20000101-0000' + suffix + '.txt'
+                        self.assertEqual(save_diagnostic(Path(tmp), text, name).read_text(), text)
+                        with self.assertRaises(ValueError):
+                            save_diagnostic(Path(tmp), text.replace(label, 'Other', 1), name)
+
+    @patch('diagnostics.platform.system', return_value='Linux')
+    def test_native_download_is_private_never_overwrites_or_accepts_paths(self, platform_system):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp) / 'Downloads'
             name = '5gmodem-diag-20000101-0000-anon.txt'

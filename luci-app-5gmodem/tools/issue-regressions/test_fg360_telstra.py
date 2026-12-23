@@ -62,6 +62,22 @@ class Status(unittest.TestCase):
             ['ucode', SHARE / 'fg360-telstra.uc', device, '21', '2001:db8::1'],
             input=json.dumps(self.data), text=True, timeout=5))
 
+    def test_act13_without_serving_nr(self):
+        for nr in (None, {}, dict(rsrp=None, band='n?', arfcn=None)):
+            self.data['nr'] = nr
+            self.data['lte']['carriers'] = 1
+            self.assertEqual(self.status()['mode'], 'LTE | B3')
+            self.data['lte']['carriers'] = 2
+            self.assertEqual(self.status()['mode'], 'LTE-A | B3')
+
+    def test_utran_ignores_stale_lte(self):
+        for act in (2, 4, 5, 6):
+            self.data['network']['act'] = act
+            result = self.status()
+            self.assertEqual(result['mode'], '3G')
+            self.assertNotIn('pband', result)
+            self.assertNotIn('s1band', result)
+
     def test_nsa(self):
         s = self.status()
         self.assertEqual(s['mode'], '5G NSA | B3 + n78')
@@ -151,9 +167,9 @@ case "$1" in
 esac
 ''')
             (self.root / f).chmod(0o755)
-        self.script = (SHARE / 'fg360-telstra-bands.sh').read_text()
-        for path in ('/usr/sbin/', '/usr/libexec/telstra/', '/tmp/5gmodem/'):
-            self.script = self.script.replace(path, str(self.root) + '/')
+        self.script = (SHARE / 'fg360-telstra-bands.sh').read_text().replace('/usr/share/5gmodem/fg360-radio.sh', str(SHARE / 'fg360-radio.sh'))
+        for path in ('/usr/share/5gmodem/fg360-mipc', '/usr/sbin/', '/usr/libexec/telstra/', '/tmp/5gmodem/'):
+            self.script = self.script.replace(path, str(self.root) + ('/fg360-mipc' if path.endswith('fg360-mipc') else '/'))
 
     def invoke(self, *args, **env):
         return shell('''
@@ -166,7 +182,14 @@ uci() {
     esac
 }
 ubus() { echo "$*" >> "$ROOT/writes"; echo true; }
-jsonfilter() { cat; }
+jsonfilter() {
+    if [ "$#" -gt 2 ]; then cat; return; fi
+    case "$2" in
+        @.up) cut -d' ' -f1 ;;
+        @.l3_device) cut -d' ' -f4 ;;
+        *) cat ;;
+    esac
+}
 set -- "$ACTION" "$VALUE"
 ''' + self.script, dict(os.environ, ROOT=str(self.root), ACTION=args[0], VALUE=args[1] if len(args)>1 else '', **env))
 
@@ -174,6 +197,8 @@ set -- "$ACTION" "$VALUE"
         j = json.loads(self.invoke('mgmtjson').stdout)['bands']
         self.assertEqual(j['enabled'], [1, 3, 7, 32, 38])
         self.assertEqual(j['currentmode'], '19')
+        self.assertEqual([m['label'] for m in j['modes']], ['Auto','3G','4G','4G+5G','5G'])
+        self.assertIn('1:3G', self.invoke('getsupportedmodes').stdout.split())
         for bad in ['lte=0', 'lte=4', 'lte=1 65', 'sa=78', 'lte=']:
             self.assertTrue(json.loads(self.invoke('setall', bad).stdout)['failed'])
         self.assertFalse((self.root / 'attempt').exists())
@@ -200,6 +225,114 @@ set -- "$ACTION" "$VALUE"
         self.assertFalse((self.root / 'attempt').exists())
         self.assertNotEqual(self.invoke('setbands', '3', IGNORE='1').returncode, 0)
         self.assertFalse((self.root / 'writes').exists())
+
+    def test_radio(self):
+        helper = self.root/'fg360-mipc'
+        helper.write_text(r'''#!/bin/sh
+echo "$1" >> "$ROOT/trace"
+case "$1" in
+ radio-version) echo 1; exit ;;
+ 'AT+EMMCHLCK?') echo "+EMMCHLCK: $(cat "$ROOT/cell")" ;;
+ AT+EMMCHLCK=*) [ -n "$IGNORE" ] || echo "${1#*=}" > "$ROOT/cell" ;;
+ 'AT+E5GOPT?') printf '+E5GOPT: %s\r\n' "$(cat "$ROOT/arch")" ;;
+ AT+E5GOPT=*) [ -n "$IGNORE" ] || echo "${1#*=}" > "$ROOT/arch" ;;
+ 'AT+EFMAXPWR?') echo '+EFMAXPWR: 1,(),()'; echo '+EFMAXPWR: 4,(),()'
+    echo "+EFMAXPWR: 7,(77,78),(184,$(cat "$ROOT/dbm"))" ;;
+ 'AT+EFMAXPWR=7,2,77,78,184,208,1') [ -n "$IGNORE" ] || echo 208 > "$ROOT/dbm" ;;
+ 'AT+EDMFAPP=6,4') echo '+EDMFAPP: 6,4,"LTE PCC",1,10,100,5'
+    [ -n "$LTE" ] || echo '+EDMFAPP: 6,4,"NR PCC",78,10,640000,11' ;;
+ *) exit 2 ;;
+esac
+echo OK
+''')
+        helper.chmod(0o755)
+        (self.root/'cell').write_text('0')
+        (self.root/'arch').write_text('5')
+        (self.root/'dbm').write_text('184')
+        def run(*cmd, **env):
+            prefix = "set -- " + ' '.join(cmd) + '\n'
+            before = self.script
+            self.script = prefix + before
+            try:
+                return self.invoke('unused', **env)
+            finally:
+                self.script = before
+        view = json.loads(run('json').stdout)
+        self.assertEqual((view['celllock'],view['mode5g']), ('off','nsa'))
+        self.assertTrue(view['select5g'])
+        for cmd in [('setcelllock','cell','46590','22'), ('setcelllock','cell','1200','504'),
+                    ('set5gmode','9'), ('settxpower','78','40')]:
+            self.assertNotEqual(run(*cmd).returncode,0)
+        self.assertNotEqual(run('setcelllock','cell','1200','22',IGNORE='1').returncode,0)
+        self.assertEqual(run('setcelllock','cell','1200','22').returncode,0)
+        self.assertEqual(run('getcelllock').stdout.strip(),'cell 1200 22')
+        self.assertNotEqual(run('setcelllock','off',CELL_TRIAL_OWNER='1',CELL_TRIAL_EXPECTED='cell 1200 21').returncode,0)
+        self.assertEqual(run('setcelllock','off').returncode,0)
+        (self.root/'cell').write_text('1,11,0,640000,1')
+        self.assertNotEqual(run('setcelllock','off').returncode,0)
+        self.assertNotEqual(run('setcelllock','cell','1200','22').returncode,0)
+        self.assertNotEqual(run('set5gmode','sa',IGNORE='1').returncode,0)
+        for mode in ('sa','sa+nsa','nsa'):
+            self.assertEqual(run('set5gmode',mode).returncode,0)
+            self.assertEqual(run('get5gmode').stdout.strip(),mode)
+        self.assertNotEqual(run('set5gmode','sa',STEER='1').returncode,0)
+        self.assertEqual(json.loads(run('txpowerjson').stdout)['current_nr_bands'],[78])
+        self.assertNotEqual(run('settxpower','78','26',LTE='1').returncode,0)
+        self.assertNotIn('AT+EFMAXPWR=', (self.root/'trace').read_text())
+        self.assertNotEqual(run('settxpower','78','26',IGNORE='1').returncode,0)
+        self.assertEqual(run('settxpower','78','26').returncode,0)
+        self.assertFalse((self.root/'writes').exists())
+
+    def test_temporary_3g(self):
+        self.script = (self.script.replace('/sys/class/net/', str(self.root)+'/')
+                       .replace(' -lt 35 ', ' -lt 0 '))
+        for name, body in {
+            'telstra-at': """
+case "$1" in
+ AT+ERAT?) echo "+ERAT: 13,0,$(cat "$ROOT/rat"),0,0" ;;
+ AT+CREG?) echo '+CREG: 0,1' ;;
+ AT+COPS?) if [ "$(cat "$ROOT/rat")" = 1 ]; then echo "+COPS: 0,2,00000,${ACT:-2}"; else echo '+COPS: 0,2,00000,13'; fi ;;
+esac""",
+            'fg360-mipc': 'echo submit >> "$ROOT/trace"; echo OK; exit "${RESULT:-0}"',
+        }.items():
+            f = self.root/name
+            f.write_text('#!/bin/sh\n'+body+'\n')
+            f.chmod(0o755)
+        (self.root/'ccmni1').mkdir()
+        (self.root/'ccmni1/operstate').write_text('down')
+        self.script = """
+sleep() { :; }
+ifstatus() { echo 'true false true ccmni1'; }
+timeout() {
+    echo "$4" >> "$ROOT/trace"
+    [ "$4" != "$FAIL" ] || return 1
+    echo "$4" > "$ROOT/rat"
+}
+""" + self.script
+        for args, code, steps in [
+                ({}, 0, ['1','submit','19']),
+                (dict(ACT='13'), 31, ['1','19']),
+                (dict(FAIL='1'), 30, ['1','19']),
+                (dict(RESULT='75'), 75, ['1','submit','19']),
+                (dict(FAIL='19'), 32, ['1','submit','19','19'])]:
+            (self.root/'rat').write_text('19')
+            (self.root/'trace').write_text('')
+            (self.root/'writes').write_text('')
+            result = self.invoke('ussd3g', **args)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertEqual((self.root/'trace').read_text().splitlines(), steps)
+            writes = (self.root/'writes').read_text()
+            self.assertNotIn('commit', writes)
+            if code != 32:
+                self.assertIn('network.interface.wan up', writes)
+        (self.root/'rat').write_text('1')
+        (self.root/'trace').write_text('')
+        self.assertEqual(self.invoke('ussd3g').returncode, 0)
+        self.assertEqual((self.root/'trace').read_text().splitlines(), ['submit'])
+        self.assertEqual(self.invoke('setmodelive','3').returncode,0)
+        self.assertNotIn('commit', (self.root/'writes').read_text())
+        self.assertEqual(self.invoke('setmode','1').returncode,0)
+        self.assertIn('network.wan.rat_mode=1', (self.root/'writes').read_text())
 
     def test_mode_allowlist(self):
         self.assertNotEqual(self.invoke('setmode', '17').returncode, 0)

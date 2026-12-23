@@ -23,9 +23,17 @@ report() {
     if [ -f hold ]; then
         for n in $(seq 1 200); do [ -f hold ] || break; sleep 0.02; done
     fi
+    _report_header
     echo "SIM 123456789012345"
+    echo '+CGDCONT: 0,"IP","example","198.51.100.40",0,0'
+    echo '+CGPADDR: 1,"192.0.2.3","2001:db8::1"'
+    echo '+CGCONTRDP: 1,4,"example",203.0.113.8.255.255.255.0,203.0.113.1'
+    echo '+XDNS: 1,"192.0.2.53","2001:db8::"'
+    echo 'Firmware: 1.2.3.4'
     [ ! -f truncate ] && echo "===== end of report ====="
 }
+apk() { [ ! -f opkg ] && echo 'luci-app-5gmodem-lite-4.2.0-r1 noarch'; }
+opkg() { echo 'luci-app-5gmodem - 4.2.0-r1'; }
 ip() { :; }
 uci() { :; }
 '''
@@ -98,6 +106,20 @@ uci() { :; }
         other = self.start('full')
         self.wait(other, 'full')
         self.deny(new, 'anon')
+
+    def test_unassigned_pdp_addresses_and_source(self):
+        for mode in ('full', 'anon'):
+            job = self.start(mode)
+            self.wait(job, mode)
+            text = self.call('download', job, mode).stdout
+            variant = 'Lite' if mode == 'full' else 'Full'
+            self.assertIn('OpenWrt · LuCI · ' + variant, text)
+            self.assertIn('4.2.0-r1', text)
+            (self.root / 'opkg').touch()
+            self.assertIn('Firmware: 1.2.3.4', text)
+            self.assertIn('+CGDCONT: 0,"IP","example"', text)
+            for address in ('198.51.100.40', '192.0.2.3', '203.0.113.8', '203.0.113.1', '192.0.2.53', '2001:db8:'):
+                self.assertEqual(address in text, mode == 'full', address)
 
     def test_no_legacy_or_partial_download(self):
         (self.root / 'diag.txt').write_text('legacy')

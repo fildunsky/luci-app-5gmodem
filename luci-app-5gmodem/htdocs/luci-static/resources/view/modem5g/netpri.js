@@ -1222,9 +1222,9 @@ function visibilityCards(choices, uplinks, rank) {
 			rankEl(idx, card, rank),
 			E('span', { 'class': 'netpri-visibility-preview' }, [
 				E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
-				nameEl(card),
-				L.env.desktop && !o.has_route ? E('span', { 'class': 'netpri-sub' }, _('No default route')) : null
-			]),
+				nameEl(card)
+			].concat(L.env.desktop && !o.has_route
+				? [ E('span', { 'class': 'netpri-sub' }, _('No default route')) ] : [])),
 			E('span', { 'class': 'netpri-visibility-control' }, [ input ])
 		]) };
 	});

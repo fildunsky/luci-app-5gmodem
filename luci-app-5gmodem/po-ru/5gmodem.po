@@ -8263,13 +8263,13 @@ msgid "Hold until stopped"
 msgstr "Удерживать до остановки"
 
 msgid "Limit LTE to the target band"
-msgstr "Разрешить только диапазон выбранной соты LTE"
+msgstr "Только диапазон выбранной соты"
 
 msgid "Measuring"
 msgstr "Замер"
 
 msgid "Prefer with fallback"
-msgstr "Предпочитать с автоматическим возвратом"
+msgstr "С автовозвратом"
 
 msgid "Preparing"
 msgstr "Подготовка"
@@ -8278,7 +8278,7 @@ msgid "Restoring settings"
 msgstr "Восстановление настроек"
 
 msgid "Speed test (about 6 MB per sample)"
-msgstr "Тест скорости (около 6 МБ на замер)"
+msgstr "Тест скорости (≈6 МБ за замер)"
 
 msgid "Start"
 msgstr "Начать"
@@ -8339,3 +8339,36 @@ msgstr "Разрешить привязанным устройствам в ло
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr "Используйте от 1 до 63 печатных символов ASCII"
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr "FG360 не передал ответ USSD. Проверьте входящие SMS."
+
+msgid "No 3G registration. USSD was not sent."
+msgstr "Нет регистрации в 3G. USSD-запрос не отправлен."
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr "Не удалось вернуть прежний режим сети. Проверьте модем перед повторной попыткой."
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr "Не удалось переключиться на 3G. USSD-запрос не отправлен."
+
+msgid "Mode"
+msgstr "Режим"
+
+msgid "Cloudflare · ≈6 MB"
+msgstr "Cloudflare · ≈6 МБ"
+
+msgid "Timeout"
+msgstr "Время ожидания истекло"
+
+msgid "Connection failed"
+msgstr "Не удалось подключиться"
+
+msgid "Invalid response"
+msgstr "Некорректный ответ"
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr "Проверьте DNS и маршрутизацию VPN для %s. При скачивании файлов релиза возможна переадресация на %s."
+
+msgid "Compare"
+msgstr "Сравнить"

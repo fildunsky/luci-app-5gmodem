@@ -1730,9 +1730,22 @@ _sum_verdict() {
 	esac
 }
 
+_report_header() {
+	echo "===== luci-app-5gmodem: diagnostic report ====="
+	local pkg edition
+	pkg=$( (apk list -I 2>/dev/null || opkg list-installed 2>/dev/null) \
+		| sed -n 's/^\(luci-app-5gmodem[a-z-]*\)\( - \|-\)\([0-9][^ ]*\).*/\1 \3/p' | head -1)
+	case "$pkg" in
+		luci-app-5gmodem-lite" "*) edition=" · Lite" ;;
+		luci-app-5gmodem" "*) edition=" · Full" ;;
+	esac
+	echo "Source:    OpenWrt · LuCI$edition"
+	echo "Package:   ${pkg:-unknown}"
+}
+
 report() {
 	: > "$SESS" 2>/dev/null
-	echo "===== luci-app-5gmodem: diagnostic report ====="
+	_report_header
 	echo "Collected: $(date)"
 	echo ""
 	if [ -n "$ANON" ]; then
@@ -1749,8 +1762,6 @@ report() {
 	echo "----- THE SHORT STORY -----"
 	echo "Router:    $(cat /tmp/sysinfo/model 2>/dev/null | head -1)"
 	echo "Firmware:  $(sed -n "s/^DISTRIB_DESCRIPTION='\(.*\)'/\1/p" /etc/openwrt_release 2>/dev/null | head -1)"
-	echo "Package:   $( (apk list -I 2>/dev/null || opkg list-installed 2>/dev/null) \
-		| sed -n 's/^\(luci-app-5gmodem[a-z-]*\)\( - \|-\)\([0-9][^ ]*\).*/\1 \3/p' | head -1)"
 	_sum_m=$("$RES/listmodems.sh" 2>/dev/null)
 	echo "Modem:     $(printf '%s' "$_sum_m" | jsonfilter -e '@[0].model' 2>/dev/null) $(printf '%s' "$_sum_m" | jsonfilter -e '@[0].vidpid' 2>/dev/null)"
 	echo "Operator:  $(printf '%s' "$_sum_m" | jsonfilter -e '@[0].operator' 2>/dev/null)"
@@ -2173,7 +2184,8 @@ _proto_names() {
 # "Anonymous" report: a sed filter over the finished text. Values known to the router (phone
 # numbers, serials, its public addresses) are replaced by name; everything else by shape:
 # digit runs of 15+ (IMEI, IMSI, ICCID, EID) keep 6 digits, MAC addresses keep the vendor half,
-# global IPv6 addresses keep the first two groups, coordinates are dropped.
+# PDP replies may contain addresses never installed on the router. Mask them inline.
+# Other global IPv6 addresses keep the first two groups, coordinates are dropped.
 _anon_rules() {
 	# phone numbers: uci options and the metrics snapshots
 	{ uci -q show 5gmodem 2>/dev/null | sed -n "s/^[^=]*\(phone\|msisdn\)[^=]*='\(.*\)'\$/\2/p"
@@ -2199,6 +2211,10 @@ _anon_rules() {
 		printf 's/(^|[^0-9.])%s([^0-9.]|$)/\\1<public-ip>\\2/g\n' "$(printf '%s' "$_an_v" | sed 's/\./\\./g')"
 	done
 	cat <<'ANON_EOF'
+/\+(CGDCONT|CGPADDR|CGCONTRDP|CGACTDATA|CGEV|XDNS|GTDNS):/ {
+s/([0-9]{1,3}\.){3,15}[0-9]{1,3}/<ip>/g
+s/([0-9A-Fa-f]{0,4}:){2,}[0-9A-Fa-f:]*/<ip>/g
+}
 s/([Nn][Uu][Mm][Bb][Ee][Rr]:[[:space:]]*)[+*0-9][*0-9-]{5,}/\1<phone>/g
 s/(_[Ss][Nn]:[[:space:]]*)[[:alnum:]_.-]+/\1<serial>/g
 s/(^|[^0-9])([0-9]{6})[0-9]{9,}/\1\2xxxxxxxxx/g

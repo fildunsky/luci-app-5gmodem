@@ -7991,3 +7991,36 @@ msgstr "Cho phép các thiết bị đã ghép nối trong mạng cục bộ đi
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr "Dùng từ 1 đến 63 ký tự ASCII in được"
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr "Không có phản hồi USSD từ FG360. Hãy kiểm tra SMS đến."
+
+msgid "No 3G registration. USSD was not sent."
+msgstr "Không đăng ký được mạng 3G. Chưa gửi USSD."
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr "Không thể khôi phục chế độ mạng trước đó. Hãy kiểm tra modem trước khi thử lại."
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr "Không thể chuyển sang 3G. Chưa gửi USSD."
+
+msgid "Mode"
+msgstr "Chế độ"
+
+msgid "Cloudflare · ≈6 MB"
+msgstr "Cloudflare · ≈6 MB"
+
+msgid "Timeout"
+msgstr "Hết thời gian chờ"
+
+msgid "Connection failed"
+msgstr "Kết nối thất bại"
+
+msgid "Invalid response"
+msgstr "Phản hồi không hợp lệ"
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr "Kiểm tra DNS và định tuyến VPN cho %s. Khi tải bản phát hành, bạn có thể được chuyển hướng đến %s."
+
+msgid "Compare"
+msgstr "So sánh"

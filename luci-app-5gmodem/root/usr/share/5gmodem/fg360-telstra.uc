@@ -123,11 +123,18 @@ if (match(code, /^[0-9]{5,6}$/)) {
 }
 else if (!out.operator_name && code) out.operator_name = code;
 
-let lte = s.lte || {}, nr = s.nr;
+// COPS can report UTRAN, HSDPA, HSUPA or HSPA while rpcd still
+// carries cached LTE data. Those cells cannot be the serving anchor.
+let umts = n.act == 2 || n.act == 4 || n.act == 5 || n.act == 6;
+let lte = umts ? {} : (s.lte || {}), nr = umts ? null : s.nr;
+// AcT 13 can persist with only an LTE anchor. Require a serving NR
+// measurement or a matching MIPC carrier report before advertising NSA.
+if (nr && !number(nr.rsrp, -160, -1) && !band(nr, true) &&
+    !number(nr.arfcn ?? nr.earfcn, 1, 3279165)) nr = null;
 let sa = nr && !number(lte.rsrp, -160, -1) && n.act == 11;
 let main = sa ? nr : lte;
-let mode = sa ? '5G SA' : (nr || n.act == 13) ? '5G NSA' :
-	(lte.carriers > 1 ? 'LTE-A' : (n.act == 7 || lte.rsrp != null ? 'LTE' : n.act == 2 ? '3G' : ''));
+let mode = sa ? '5G SA' : nr ? '5G NSA' :
+	(lte.carriers > 1 ? 'LTE-A' : (n.act == 7 || n.act == 13 || lte.rsrp != null ? 'LTE' : umts ? '3G' : ''));
 let bands = [];
 radio(out, main, sa, '');
 let primary = band(main, sa);
@@ -258,10 +265,13 @@ function extend(raw) {
 				out.bandwidth = bw + ' MHz';
 				out.pband = primary + ' @ ' + out.bandwidth;
 			}
+		} else if (pcc && is5 && !nr && n.act == 13 && int(c.earfcn) > 0 &&
+		           int(c.earfcn) <= 3279165 && int(c.pci) <= 1007 && bw) {
+			secondaryNR = c;
 		} else if (pcc && is5 && nr && !sa && out.s1band == c.band &&
 		           out.s1earfcn == c.earfcn && (nr.pci == null || nr.pci == c.pci)) {
 			secondaryNR = c;
-		} else if (!pcc && (is5 ? nr : !sa)) push(carriers,c);
+		} else if (!pcc && (is5 ? (nr || n.act == 13) : !sa)) push(carriers,c);
 	}
 	if (!matched) return;
 	let chains = {};
@@ -286,6 +296,16 @@ function extend(raw) {
 			if (length(v) >= 11 && match(v[3], /^[0-9]+$/) && match(v[4], /^[0-9]+$/) && match(v[10], /^[0-9]+$/))
 				signals[n[1]] = [int(v[3]),int(v[4]),int(v[10])];
 		}
+	}
+	if (secondaryNR && !nr) {
+		nr = secondaryNR;
+		mode = '5G NSA';
+		out.s1band = nr.band;
+		out.s1earfcn = nr.earfcn;
+		out.s1state = 'activated';
+		push(bands, nr.band);
+		out.ca_active_count = length(bands);
+		out.mode = mode + ' | ' + join(' + ', bands);
 	}
 	if (secondaryNR) {
 		let c = secondaryNR;
@@ -324,7 +344,7 @@ function extend(raw) {
 		push(bands,c.band);
 	}
 	if (length(ul)>1) out.ulcc = join('+',ul);
-	if (length(carriers)) {
+	if (idx > (nr && !sa ? 1 : 0)) {
 		out.ca_active_count = length(bands);
 		out.mode = (!nr && !sa ? 'LTE-A' : mode) + ' | ' + join(' + ',bands);
 	}

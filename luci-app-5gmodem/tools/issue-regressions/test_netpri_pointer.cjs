@@ -42,6 +42,9 @@ for (const desktop of [false, true]) {
     assert.equal(cards[0].row.children[1].children[1], 'Test Wi-Fi');
     assert.match(cards[0].row.attrs.class, / active$/);
     assert.equal(cards[1].row.children[1].children[1], 'WireGuard');
+    // LuCI stringifies null in a child array.
+    assert.equal(cards[0].row.children[1].children.length, 2);
+    assert.equal(cards[1].row.children[1].children.length, desktop ? 3 : 2);
     assert.equal(Boolean(cards[1].row.children[1].children[2]), desktop);
 }
 const body = source.slice(source.indexOf('function _npEnd('), source.indexOf('function _npEnableReorder('));

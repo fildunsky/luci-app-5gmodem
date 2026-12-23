@@ -159,6 +159,11 @@ net_fetch() {
   "$API")
    case "$OUTAGE" in
     403|429) echo "HTTP error $OUTAGE" >> "$6"; return 1 ;;
+    dns|tls|timeout|connect)
+      echo "curl: ($OUTAGE) $OUTAGE private.example.invalid" >> "$6"
+      case "$OUTAGE" in dns) echo 'Could not resolve host' >> "$6";; connect) echo 'Failed to connect' >> "$6";; esac
+      return 1 ;;
+    metadata) echo '<html>private.example.invalid</html>'; return 0 ;;
     network) return 1 ;;
    esac ;;
   https://api.example/*)
@@ -281,6 +286,14 @@ sleep() { /bin/sleep 0.01; }
         self.assertEqual(status['error'], 'download_incomplete')
         status, *_ = self.update('apk', outage='403', previous='99.0-r2')
         self.assertEqual(status['error'], 'version_mismatch')
+
+    def test_safe_metadata_diagnostics(self):
+        for reason in ('dns', 'tls', 'timeout', 'connect', 'metadata', '403', '429'):
+            with self.subTest(reason=reason):
+                status = self.update('apk', outage=reason, failure='offline', check=True)
+                self.assertFalse(status['success'])
+                self.assertEqual(status['api_reason'], 'denied' if reason.isdigit() else reason)
+                self.assertNotIn('private.example.invalid', str(status))
 
     def test_api_denial_is_distinct_from_offline(self):
         for outage in ('403', '429', 'network'):

@@ -384,6 +384,8 @@ var CELL_ROWS = [
 		var label = j.backend === 'fg360' ? '5QI' : 'QCI';
 		var q = mutil.cellVal(j.backend === 'fg360' ? j.qos_5qi : j.qci);
 		return (d && u) ? (d + ' / ' + u + ' ' + _('Mbps') + (q ? ' · ' + label + ' ' + q : '')) : ''; } },
+	{ id: 'imsreg', text: function(j) {
+		return j.ims_registration === '1' ? _('Registered') : j.ims_registration === '0' ? _('Not registered') : ''; } },
 	{ id: 'volte',    text: function(j) {
 		if (j.backend === 'android') { return j.volte === '1' ? _('Yes') : (j.volte === '0' ? _('No') : ''); }
 		return mutil.cellVal(j.volte); } },
@@ -3243,6 +3245,10 @@ simDialog: baseclass.extend({
 				E('tr', { 'id': 'ambrn', 'class': 'tr', 'style': 'display:none' }, [
 					E('td', { 'class': 'td left', 'width': '33%' }, [ gl('Operator limit') ]),
 					E('td', { 'class': 'td left', 'id': 'ambr' }, [ '-' ]),
+					]),
+				E('tr', { 'id': 'imsregn', 'class': 'tr', 'style': 'display:none' }, [
+					E('td', { 'class': 'td left', 'width': '33%' }, [ 'IMS' ]),
+					E('td', { 'class': 'td left', 'id': 'imsreg' }, [ '-' ]),
 					]),
 				E('tr', { 'id': 'volten', 'class': 'tr', 'style': 'display:none' }, [
 					E('td', { 'class': 'td left', 'width': '33%' }, [ gl('VoLTE') ]),

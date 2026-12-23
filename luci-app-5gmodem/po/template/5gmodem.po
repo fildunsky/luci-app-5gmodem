@@ -2372,3 +2372,36 @@ msgstr ""
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr ""
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr ""
+
+msgid "No 3G registration. USSD was not sent."
+msgstr ""
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr ""
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr ""
+
+msgid "Mode"
+msgstr ""
+
+msgid "Cloudflare · ≈6 MB"
+msgstr ""
+
+msgid "Timeout"
+msgstr ""
+
+msgid "Connection failed"
+msgstr ""
+
+msgid "Invalid response"
+msgstr ""
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr ""
+
+msgid "Compare"
+msgstr ""

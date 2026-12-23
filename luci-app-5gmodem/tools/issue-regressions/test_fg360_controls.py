@@ -73,7 +73,7 @@ case "$1" in
 esac
 ''')
         self.driver = self.root / 'fg360-bands.sh'
-        self.driver.write_text((SHARE / 'fg360-bands.sh').read_text()
+        self.driver.write_text((SHARE / 'fg360-bands.sh').read_text().replace('/usr/share/5gmodem/fg360-radio.sh', str(SHARE / 'fg360-radio.sh'))
                                .replace('/usr/share/fg360-modem', str(self.root / 'vendor'))
                                .replace('/usr/share/5gmodem/lib.sh', str(self.root / 'mock-lib.sh'))
                                .replace('/tmp/fg360-status-cache', str(self.cache))

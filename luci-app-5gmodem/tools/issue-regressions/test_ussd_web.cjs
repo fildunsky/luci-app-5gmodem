@@ -109,3 +109,7 @@ async function checkLinux3gOption() {
     assert.equal(options.children.length, 1);
 }
 checkLinux3gOption().catch(err => { console.error(err); process.exitCode = 1; });
+
+const fgHead = renderHead({ supported: 1, native: 'fg360', rat: 'LTE | B1' }, { native: true });
+assert.match(JSON.stringify(fgHead.head), /Ready to send/);
+assert.doesNotMatch(JSON.stringify(fgHead.head), /USSD works/);

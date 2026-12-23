@@ -155,7 +155,8 @@ function updErrText(e, fb, pk) {
 	case 'no_space':
 		return _('Not enough free space in /tmp to download the update.');
 	case 'download_failed':
-		return _('Could not download the update from GitHub. Check the internet connection and try again.');
+		return _('Check DNS and VPN routing for %s. Release downloads may redirect to %s.')
+			.format('fildunsky.github.io, api.github.com, github.com', '*.githubusercontent.com');
 	case 'download_incomplete':
 		return _('The download was interrupted: the file is incomplete. Try again.');
 	case 'install_failed':
@@ -277,10 +278,16 @@ function updIdle() {
 function updCheckFail(err) {
 	updProgress(null);
 	upd.avail = false;
-	// a check that ran out of time (the RPC timeout) means GitHub did not answer either
-	if (err === 'Could not reach GitHub' || /timed out/i.test(String(err || '')) || navigator.onLine === false) {
-		updPill('bad', _('Offline'));
-		updLines(_('GitHub is not reachable'), _('Check the internet connection or pick another interface in "Download through" below.'));
+	if (err === 'Could not reach GitHub' || err === 'github_api_denied' || /timed out/i.test(String(err || ''))) {
+		var causes = { dns: 'DNS', tls: 'TLS', timeout: _('Timeout'), connect: _('Connection failed'),
+			metadata: _('Invalid response'), denied: 'HTTP 403 / 429' };
+		var reason = err === 'github_api_denied' ? 'denied' : upd.apiReason;
+		var cause = Object.prototype.hasOwnProperty.call(causes, reason) ? causes[reason] : '';
+		updPill('bad', _('Error'));
+		updLines(_('Could not check for updates'), cause ? 'api.github.com · ' + cause :
+			(/timed out/i.test(String(err)) ? _('Timeout') : _('Could not reach GitHub')));
+		updDetail(_('Check DNS and VPN routing for %s. Release downloads may redirect to %s.')
+			.format('fildunsky.github.io, api.github.com, github.com', '*.githubusercontent.com'));
 	} else {
 		var msg = updErrText(err, _('Could not check for updates'));
 		updPill('bad', _('Error'));
@@ -354,6 +361,7 @@ function checkUpdate() {
 		if (latest && d.release_url) { updRelUrl[latest] = d.release_url; }
 		upd.ok = !!d.success;
 		upd.err = d.error || '';
+		upd.apiReason = d.api_reason || '';
 		upd.avail = upd.ok && (d.update_available == 1 || d.update_available === true);
 		upd.pub = updDate(d.published);
 		apn.ok = !!a.ok;

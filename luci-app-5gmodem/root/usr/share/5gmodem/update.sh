@@ -198,6 +198,15 @@ release_json() {
 		data=$(net_fetch "$remaining" "$API" "" "" check "$errors" 6>&-) || data=""
 		# A 403 can also be a policy refusal. Don't report a disconnected router.
 		grep -Eq '(HTTP[^0-9]*|error: |returned error: |response: |HTTP/[0-9.]+ )(403|429)([^0-9]|$)' "$errors" && rc=2
+		# Return only a fixed diagnostic category. curl output may include private URLs.
+		if [ -n "$data" ]; then rc=7
+		elif [ "$rc" != 2 ]; then
+			if grep -Eqi 'could not resolve|bad address|name resolution|curl: [(]6[)]' "$errors"; then rc=3
+			elif grep -Eqi 'certificate|TLS|SSL|curl: [(](35|60)[)]' "$errors"; then rc=4
+			elif grep -Eqi 'timed out|timeout|curl: [(]28[)]' "$errors"; then rc=5
+			elif grep -Eqi 'failed to connect|connection refused|curl: [(]7[)]' "$errors"; then rc=6
+			fi
+		fi
 		rm -f "$errors"
 		if [ -z "$(release_tag "$data")" ]; then
 			logger -t 5gmodem "update: API metadata unavailable (status $rc), checking cached $PM index"
@@ -387,7 +396,11 @@ check)
 	J=$(release_json fresh) || api_rc=$?
 	LAT=$(printf '%s' "$J" | jsonfilter -e '@.tag_name' 2>/dev/null)
 	if [ -z "$LAT" ]; then
-		printf '{"success":false,"error":"%s","pm":"%s","current":"%s"}\n' "$(api_error "$api_rc")" "$PM" "$(json_esc "$CUR")"
+		case "$api_rc" in
+			2) reason=denied ;; 3) reason=dns ;; 4) reason=tls ;; 5) reason=timeout ;;
+			6) reason=connect ;; 7) reason=metadata ;; *) reason=unknown ;;
+		esac
+		printf '{"success":false,"error":"%s","api_reason":"%s","pm":"%s","current":"%s"}\n' "$(api_error "$api_rc")" "$reason" "$PM" "$(json_esc "$CUR")"
 		exit 0
 	fi
 	LATV=${LAT#v}

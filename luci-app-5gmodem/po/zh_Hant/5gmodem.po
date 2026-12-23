@@ -7991,3 +7991,36 @@ msgstr "允許區域網路中已配對的裝置控制此數據機"
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr "請使用 1 至 63 個可列印的 ASCII 字元"
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr "FG360 未傳回 USSD 回覆。請查看收到的簡訊。"
+
+msgid "No 3G registration. USSD was not sent."
+msgstr "未註冊至 3G 網路。未傳送 USSD。"
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr "無法還原先前的網路模式。請檢查數據機後再試。"
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr "無法切換至 3G。未傳送 USSD。"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Cloudflare · ≈6 MB"
+msgstr "Cloudflare · ≈6 MB"
+
+msgid "Timeout"
+msgstr "逾時"
+
+msgid "Connection failed"
+msgstr "連線失敗"
+
+msgid "Invalid response"
+msgstr "回應無效"
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr "請檢查 %s 的 DNS 和 VPN 路由。下載發行檔案時可能會重新導向至 %s。"
+
+msgid "Compare"
+msgstr "比較"

@@ -495,7 +495,14 @@ return view.extend({
 					return;
 				}
 				if (st.native === 'fg360') {
-					ex.answer(self.formatReply('', { stdout: ussdReadReply(body) || body, stderr: decB64(st.err) }));
+					var fgError = decB64(st.err);
+					if (fgError === 'No 3G registration. USSD was not sent.') { fgError = _('No 3G registration. USSD was not sent.'); }
+					else if (fgError === 'Could not restore the previous network mode. Check the modem before retrying.') { fgError = _('Could not restore the previous network mode. Check the modem before retrying.'); }
+					else if (fgError === 'Cannot switch to 3G. USSD was not sent.') { fgError = _('Cannot switch to 3G. USSD was not sent.'); }
+					else if (fgError === 'No USSD reply from FG360. Check incoming SMS.') {
+						fgError = _('No USSD reply from FG360. Check incoming SMS.');
+					}
+					ex.answer(self.formatReply('', { stdout: ussdReadReply(body) || body, stderr: fgError }));
 					self.setSession(st.continue === true);
 					if (self.ussdSessionActive) { ex.waiting(); }
 					return;
@@ -858,6 +865,10 @@ return view.extend({
 			kind = 'warn'; pillText = _('SMS only'); isub = '!';
 			main = _('The network registered this SIM for SMS only');
 			alert = _('The network registered this SIM for SMS only, so USSD is unavailable right now: it is a voice-domain service. The modem itself supports USSD - requests will simply stay unanswered until the registration changes.');
+		} else if (st.native === 'fg360') {
+			// A successful CUSD submission does not establish a working reply path.
+			kind = 'acc';
+			pillText = via3g ? _('via 3G') : (rat || 'MIPC');
 		} else if (csfb && via3g) {
 			pillText = rat + ' · ' + _('via 3G');
 			main = _('The request goes through 3G and returns to %s').format(rat);

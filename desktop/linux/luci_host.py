@@ -44,8 +44,9 @@ CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' http
 
 def save_diagnostic(directory, text, name):
     """Create a private report, without accepting paths or replacing earlier files."""
+    from diagnostics import report_header
     if (not re.fullmatch(r'5gmodem-diag-[0-9]{8}-[0-9]{4}(?:-anon)?\.txt', name)
-            or not text.startswith("5gmodem Web · Linux\n") or len(text) > 512 * 1024):
+            or not text.startswith(report_header() + "\n") or len(text) > 512 * 1024):
         raise ValueError("Invalid report")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     for index in range(1000):

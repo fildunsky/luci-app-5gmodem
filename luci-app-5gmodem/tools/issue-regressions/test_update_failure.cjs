@@ -63,3 +63,18 @@ test('timeout keeps retry when app version did not change',async()=>{
  assert.equal(f.calls.length,1);assert.ok(!f.events.some(e=>e[0]==='finish'));
  assert.ok(f.events.some(e=>e[0]==='button' && e[2]==='install'));
 });
+
+test('update diagnostics distinguish a blocked API from DNS and RPC timeouts', () => {
+ const lines = [], details = [];
+ const ctx = vm.createContext({upd:{}, _:s=>s, updProgress(){}, updLines:(a,b)=>lines.push(b),
+   updDetail:s=>details.push(s), updPill(){}, btnState(){}});
+ vm.runInContext("String.prototype.format = function(...args) { let i=0; return this.replace(/%s/g,()=>String(args[i++])); };",ctx);
+ vm.runInContext(source.slice(source.indexOf('function updCheckFail('),source.indexOf('function execJson(')),ctx);
+ ctx.upd.apiReason='dns';
+ ctx.updCheckFail('Could not reach GitHub');
+ ctx.updCheckFail('github_api_denied');
+ ctx.upd.apiReason='';
+ ctx.updCheckFail('Request timed out');
+ assert.deepEqual(lines,['api.github.com · DNS','api.github.com · HTTP 403 / 429','Timeout']);
+ assert.ok(details.every(s=>s.includes('*.githubusercontent.com') && s.includes('fildunsky.github.io')));
+});

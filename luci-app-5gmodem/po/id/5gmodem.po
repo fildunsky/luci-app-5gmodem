@@ -7991,3 +7991,36 @@ msgstr "Izinkan perangkat yang dipasangkan di jaringan lokal mengontrol modem in
 
 msgid "Use 1 to 63 printable ASCII characters"
 msgstr "Gunakan 1 hingga 63 karakter ASCII yang dapat dicetak"
+
+msgid "No USSD reply from FG360. Check incoming SMS."
+msgstr "Tidak ada balasan USSD dari FG360. Periksa SMS masuk."
+
+msgid "No 3G registration. USSD was not sent."
+msgstr "Tidak terdaftar di 3G. USSD tidak dikirim."
+
+msgid "Could not restore the previous network mode. Check the modem before retrying."
+msgstr "Mode jaringan sebelumnya gagal dipulihkan. Periksa modem sebelum mencoba lagi."
+
+msgid "Cannot switch to 3G. USSD was not sent."
+msgstr "Gagal beralih ke 3G. USSD tidak dikirim."
+
+msgid "Mode"
+msgstr "Mode"
+
+msgid "Cloudflare · ≈6 MB"
+msgstr "Cloudflare · ≈6 MB"
+
+msgid "Timeout"
+msgstr "Waktu habis"
+
+msgid "Connection failed"
+msgstr "Koneksi gagal"
+
+msgid "Invalid response"
+msgstr "Respons tidak valid"
+
+msgid "Check DNS and VPN routing for %s. Release downloads may redirect to %s."
+msgstr "Periksa DNS dan perutean VPN untuk %s. Unduhan rilis dapat dialihkan ke %s."
+
+msgid "Compare"
+msgstr "Bandingkan"
