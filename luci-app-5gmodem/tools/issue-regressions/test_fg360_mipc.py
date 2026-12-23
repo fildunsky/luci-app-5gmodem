@@ -149,7 +149,15 @@ void *mipc_msg_sync_timeout(void *r) {
 void *mipc_msg_get_val_ptr(void *r,uint16_t t,uint16_t *n) { if(!t) return NULL; *n=strlen(r); return r; }
 void mipc_msg_deinit(void *r) {}
 int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x) {
-    if (s==0x20) cb("+CUSD: 0,\"sample\",15",NULL);
+    if (getenv("FRAME")) {
+        if (s==0x10) {
+            if (!getenv("NO_START")) cb("+CIREPI:0\r\n",u);
+            cb(getenv("FRAME"),getenv("WRONG_CHANNEL") ? NULL : u);
+            if (getenv("EXTRA")) cb("+OTHER: 1",u);
+            if (!getenv("NO_END")) cb("+CIREPI:1\r\n",u);
+        }
+    }
+    if (s==0x20) cb(getenv("URC") ? getenv("URC") : "+CUSD: 0,\"sample\",15",u);
     return 0;
 }
 '''.replace('@PDU@', PDU))
@@ -211,8 +219,23 @@ int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x)
         self.assertNotEqual(refused.returncode,0)
         self.assertEqual(self.invoke('send','0011000281000008AA020041').returncode,0)
 
+    def test_framed_ucs2_on_primary_channel(self):
+        frame = '\r\n041F04400438043204350442\r\n'
+        result = self.invoke('ussd', '*000#', FRAME=frame)
+        self.assertIn('+CUSD: 0,"041F04400438043204350442",72', result.stdout)
+        self.assertEqual(result.stdout.count('+CUSD:'), 1)
+        self.assertEqual(result.stderr.count('AT+CUSD='), 1)
+        for flag in ('NO_START','NO_END','WRONG_CHANNEL','EXTRA'):
+            self.assertIn('sample', self.invoke('ussd','*000#',FRAME=frame,**{flag:'1'}).stdout)
+        for invalid in ('041F', '\r\n123456\r\n', '\r\nZZZZ\r\n', '\r\n'+'0041'*257+'\r\n'):
+            self.assertIn('sample', self.invoke('ussd','*000#',FRAME=invalid).stdout)
+
     def test_async_ussd_and_rejections(self):
         self.assertIn('+CUSD:', self.invoke('ussd','*000#').stdout)
+        merged = self.invoke('ussd','*000#',URC='+OTHER: 0\r\n +CUSD: 2,"a\nb",15\r\n+NEXT: 1')
+        self.assertIn('+CUSD: 2,"a\nb",15',merged.stdout)
+        self.assertNotIn('+OTHER',merged.stdout)
+        self.assertNotIn('+NEXT',merged.stdout)
         for action,data in [('ussd','1;AT'),('AT+CMGD=1',''),('send','0'),('delete','all')]:
             result = self.invoke(action,data)
             self.assertNotEqual(result.returncode,0)
@@ -234,6 +257,14 @@ class Services(unittest.TestCase):
                                       capture_output=True,text=True,timeout=3)
             self.assertNotEqual(run('OK').returncode,0)
             self.assertTrue(json.loads(run('OK\n+CUSD: 1,"menu",15').stdout)['actionRequired'])
+
+            terminal = json.loads(run('OK\r\n+CUSD: 2, "message\nline"').stdout)
+            self.assertFalse(terminal['actionRequired'])
+            self.assertIn('message\nline', terminal['reply'])
+            for code in (2,3,4,5):
+                result = run(f'OK\n+CUSD: {code}')
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('error',json.loads(result.stdout))
 
     def test_firmware_gps(self):
         with tempfile.TemporaryDirectory() as tmp:

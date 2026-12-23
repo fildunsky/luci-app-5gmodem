@@ -163,9 +163,20 @@ _fg_ussd() {
 	fi
 	printf '%s' "$raw" | ucode -e '
 		import * as fs from "fs";
-		let m = match(fs.stdin.read("all"), /\+CUSD: *([01]), *"[^"]+"(, *[0-9]+)?/);
-		if (!m) exit(1);
-		print({reply:m[0], actionRequired:m[1]=="1"});'
+		let raw = fs.stdin.read("all");
+		let m = match(raw, /(^|[\r\n])[ \t]*\+CUSD:[ \t]*([012])[ \t]*,[ \t]*"([^"]+)"([ \t]*,[ \t]*([0-9]+))?[ \t]*([\r\n]|$)/s);
+		if (m) {
+			print({reply: "+CUSD: " + m[2] + ", \"" + m[3] + "\"" + (m[5] ? "," + m[5] : ""), actionRequired:m[2]=="1"});
+			exit(0);
+		}
+		let code = match(raw, /(^|[\r\n])[ \t]*\+CUSD:[ \t]*([2345])[ \t]*(,|[\r\n]|$)/);
+		if (code) print({error:({
+			"2":"USSD session ended by the network.",
+			"3":"Another local client responded to the USSD request.",
+			"4":"USSD is not supported by the network.",
+			"5":"USSD network timeout."
+		})[code[2]]});
+		exit(1);'
 }
 
 _native_ussd() {

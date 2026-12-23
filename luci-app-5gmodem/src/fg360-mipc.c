@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,17 +76,75 @@ static int radio_command(const char *s)
 static int notices[2];
 static void *(*get_value)(void *, uint16_t, uint16_t *);
 
-static void on_indication(void *msg, void *unused)
+// Some FG360 builds send a bare UCS2 result on the primary channel
+// between two CIREPI notifications. Never treat arbitrary hex as USSD.
+static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER;
+static int primary, waiting, delivered;
+static char pending[1025];
+
+static void deliver(const char *p, size_t n)
 {
-    (void)unused;
+    if (!delivered && write(notices[1], p, n) == (ssize_t)n) delivered = 1;
+}
+
+static void indication(const char *p, size_t len, int is_primary)
+{
+    if (is_primary) {
+        while (len && !p[len-1]) len--;
+        if (len >= 9 && !memcmp(p, "+CIREPI:", 8)) {
+            const char *v = p + 8;
+            size_t n = len - 8;
+            if (n && *v == ' ') { v++; n--; }
+            while (n && (v[n-1] == '\r' || v[n-1] == '\n')) n--;
+            if (n == 1 && *v == '1' && waiting && pending[0]) {
+                char out[sizeof(pending) + 24];
+                int size = snprintf(out, sizeof(out), "+CUSD: 0,\"%s\",72", pending);
+                deliver(out, size);
+            }
+            waiting = n == 1 && *v == '0';
+            pending[0] = 0;
+            return;
+        }
+        if (waiting && !pending[0] && len >= 8 && len % 4 == 0 &&
+            len - 4 < sizeof(pending) && !memcmp(p, "\r\n", 2) &&
+            !memcmp(p + len - 2, "\r\n", 2)) {
+            size_t i = 2;
+            while (i < len - 2 && p[i] && strchr("0123456789ABCDEFabcdef", p[i])) i++;
+            if (i == len - 2) {
+                memcpy(pending, p + 2, len - 4);
+                pending[len - 4] = 0;
+                return;
+            }
+        }
+        waiting = 0;
+    }
+    // Several unsolicited responses can share an AT result. Forward only
+    // the CUSD record, never another notification that precedes it.
+    while (len) {
+        while (len && (*p == '\r' || *p == '\n' || *p == ' ' || *p == '\t')) { p++; len--; }
+        if (len >= 6 && !memcmp(p, "+CUSD:", 6)) {
+            size_t n = 0;
+            int quoted = 0;
+            while (n < len && p[n]) {
+                if (p[n] == '"') quoted = !quoted;
+                if (!quoted && (p[n] == '\r' || p[n] == '\n')) break;
+                n++;
+            }
+            deliver(p, n);
+            break;
+        }
+        while (len && *p != '\r' && *p != '\n') { p++; len--; }
+    }
+}
+
+static void on_indication(void *msg, void *channel)
+{
     uint16_t len = 0;
     const char *p = get_value(msg, 0x8100, &len);
-    if (!p || len > 2048) return;
-    while (len && (*p == '\r' || *p == '\n')) { p++; len--; }
-    if (len >= 6 && !memcmp(p, "+CUSD:", 6)) {
-        ssize_t sent = write(notices[1], p, len);
-        (void)sent;
-    }
+    if (!p || !len || len > 2048) return;
+    pthread_mutex_lock(&notice_lock);
+    indication(p, len, channel == &primary);
+    pthread_mutex_unlock(&notice_lock);
 }
 
 int main(int argc, char **argv)
@@ -149,7 +208,7 @@ int main(int argc, char **argv)
         LOAD(int, mipc_msg_register_ind_api, (int, int, void (*)(void *, void *), void *, int));
         get_value = mipc_msg_get_val_ptr;
         if (pipe(notices) || fcntl(notices[1], F_SETFL, O_NONBLOCK) < 0) return 8;
-        mipc_msg_register_ind_api(0x10, 0x4001, on_indication, NULL, 0);
+        mipc_msg_register_ind_api(0x10, 0x4001, on_indication, &primary, 0);
         mipc_msg_register_ind_api(0x20, 0x4001, on_indication, NULL, 0);
     }
     int rc = 0, submitting = 0;
@@ -206,7 +265,7 @@ int main(int argc, char **argv)
                     // A later MIPC call may hit the batch alarm before normal exit.
                     fflush(stdout);
                 }
-                if (ussd && len >= 2 && len < 32 && memmem(data, len, "OK", 2) && !memchr(data, '+', len)) {
+                if (ussd && len >= 2 && memmem(data, len, "OK", 2) && !memmem(data, len, "+CUSD:", 6)) {
                     struct pollfd fd = { .fd = notices[0], .events = POLLIN };
                     char buf[2048];
                     if (poll(&fd, 1, 15000) > 0) {

@@ -79,8 +79,9 @@ function ussdDecodeHex(hex, dcs) {
 
 function ussdReadReply(stdout) {
 	var txt = String(stdout || '');
-	var m = txt.match(/\+CUSD:\s*(\d+)\s*,\s*"([^"]*)"\s*,\s*(\d+)/);
+	var m = txt.match(/\+CUSD:\s*(\d+)\s*,\s*"([^"]*)"(?:\s*,\s*(\d+))?/);
 	if (m) {
+		if (m[3] == null) return m[2];
 		var d = ussdDecodeHex(m[2], parseInt(m[3], 10));
 		return (d != null) ? d : m[2];
 	}
