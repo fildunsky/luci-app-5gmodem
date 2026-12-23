@@ -6,6 +6,12 @@ the position and the track on a map. The backend is `gps.sh`. Nothing runs in th
 the page asks `gps.sh status` every 5 s while it is open and visible. The only other caller is
 telemetry, and only with `tele.publish_gps=1`.
 
+Opening the visible GPS tab requests GNSS once per selected modem when its
+receiver reports that it is off. Passive sources, locked receivers and switches
+that require a modem restart stay manual. Turning GNSS off or a failed start
+prevents automatic retries until the page is opened again. Leaving the page
+does not stop the receiver. Existing telemetry and forwarding settings still apply.
+
 ## Source order
 
 `gps.sh status` takes the first source that applies (`source` in the answer):

@@ -54,6 +54,15 @@ var PHONE_MQ = '(max-width: 700px)';
 
 var pageModemPath = '';
 
+// Only a visible GPS page may start the receiver. Consume the first known
+// state even if already on, so manual shutdown sticks until the next visit.
+function gpsAutoStart(seen, path, j) {
+	if (seen[path] || !j || j.busy || j.error || j.supported !== 1 || !j.state) { return false; }
+	seen[path] = true;
+	return j.state === 'off' && !+j.fix && !!j.source && j.source !== 'ugps' && j.source !== 'usbgps' &&
+		(j.reboot === 0 || j.reboot === '0' || (j.reboot == null && L.env.desktop && j.family !== 'foxconn'));
+}
+
 function args(a) {
 	a = a.slice();
 	if (pageModemPath) { a.push('for=' + pageModemPath); }
@@ -587,6 +596,7 @@ return view.extend({
 
 		/* ---------- actions ---------- */
 		var powerBtns = [ hd.power, hd.powerM ];
+		var powerSeen = Object.create(null);
 		function setBusy(on) {
 			st.busy = on;
 			powerBtns.concat([ rx.restart, rx.antSel ]).forEach(function(b) { b.disabled = on; });
@@ -619,6 +629,7 @@ return view.extend({
 
 		powerBtns.forEach(function(b) {
 			b.addEventListener('click', function() {
+				powerSeen[pageModemPath] = true;
 				var j = st.last || {};
 				var on = j.state !== 'on';
 				var go = (+j.reboot === 1) ? confirmReboot(on) : Promise.resolve(true);
@@ -946,7 +957,9 @@ return view.extend({
 			rx.radioNote.style.display = (src === 'at' && j.family === 'compal' && running) ? '' : 'none';
 		}
 
+		var pollId = 0;
 		function tick() {
+			var id = ++pollId;
 			if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
 			if (!document.body.contains(root)) {
 				setLayersOpen(false);
@@ -967,7 +980,14 @@ return view.extend({
 			// an answer for the modem shown before an in-place switch must not paint over the new one
 			var forPath = pageModemPath;
 			if (externalLayers) { externalLayers.updateServingCell(); }
-			run([ 'status' ]).then(function(j) { if (forPath === pageModemPath) { return show(j); } }).finally(next);
+			run([ 'status' ]).then(function(j) {
+				if (id !== pollId || forPath !== pageModemPath || document.hidden || !document.body.contains(root) || st.busy) { return; }
+				show(j);
+				if (gpsAutoStart(powerSeen, forPath, j)) { return act([ 'on' ]); }
+			}).finally(function() {
+				// act() already schedules an immediate refresh after the command.
+				if (id === pollId) { next(); }
+			});
 		}
 
 		window.__5gmInPlaceSwitch = function(path) {
