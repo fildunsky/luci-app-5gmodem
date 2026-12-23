@@ -5,8 +5,7 @@
 # The Telstra port recreates modem data in RAM on each boot. This
 # preference is independent of saving individual band selections.
 if [ "$INTERFACE" = wan ] && [ -d /sys/kernel/ccci ] &&
-   [ ! -e /tmp/5gmodem/fg360-ca.boot ] &&
-   [ "$(uci -q get 5gmodem.m_ccci.fg360_extended_ca)" = 1 ]; then
+   [ ! -e /tmp/5gmodem/fg360-ca.boot ]; then
 	( exec 1000>&- 7>&- 8>&- 9>&-
 	  exec /bin/sh /usr/share/5gmodem/fg360-ca.sh restore ) </dev/null >/dev/null 2>&1 &
 fi

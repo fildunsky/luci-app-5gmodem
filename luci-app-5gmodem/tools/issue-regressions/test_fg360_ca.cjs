@@ -25,6 +25,7 @@ async function test() {
     assert.equal(create(true,'usb','wan'), undefined);
     const [select,,apply] = create(true,'ccci','wan',E,api,win).children;
     await Promise.resolve();
+    assert.equal(select.children[1].children[0],'Extended aggregation (default)');
     assert.equal(select.value,'0');
     assert.ok(apply.disabled);
     select.value='1';
@@ -43,21 +44,21 @@ async function test() {
     assert.equal(select.disabled,false);
     assert.ok(apply.disabled);
 
-    // A previous installation may already have the bit enabled in RAM.
-    // Save that choice without requiring a radio change or confirmation.
+    // A modem may still be on the factory profile before automatic restore.
+    // Users can opt out without disconnecting the working WAN.
     const writes = [];
     const existing = {exec:async (_, args) => {
         writes.push(args[1]);
-        return {code:0, stdout:args[1] === 'status' ? '1 unsaved' : '1'};
+        return {code:0, stdout:args[1] === 'status' ? '0 unsaved' : '0'};
     }};
     const [active,,save] = create(true,'ccci','wan',E,existing,
         {confirm:()=>assert.fail('saving only must not prompt for disconnection')}).children;
     await Promise.resolve();
-    assert.equal(active.value,'1');
+    assert.equal(active.value,'0');
     assert.equal(save.disabled,false);
     save.click();
     await Promise.resolve();
-    assert.deepEqual(writes,['status','1']);
+    assert.deepEqual(writes,['status','0']);
     assert.ok(save.disabled);
 }
 test().catch(err=>{console.error(err);process.exitCode=1;});

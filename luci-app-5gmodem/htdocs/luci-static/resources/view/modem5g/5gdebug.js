@@ -1851,7 +1851,7 @@ return view.extend({
 				var actual = null, deadline = 0, unsaved = false;
 				var select = E('select', { 'class': 'cbi-input-select', 'aria-label': _('LTE carrier aggregation') }, [
 					E('option', { value: '0' }, [ _('Factory profile') ]),
-					E('option', { value: '1' }, [ _('Extended aggregation') ])
+					E('option', { value: '1' }, [ _('Extended aggregation') + ' (' + _('default') + ')' ])
 				]);
 				var apply = E('button', { type: 'button', 'class': 'btn cbi-button cbi-button-action' }, [ _('Apply') ]);
 				var feedback = E('div', { role: 'status', 'class': 'tg-modem-zapn-st' });

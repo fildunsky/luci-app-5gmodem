@@ -22,11 +22,12 @@ fg360_telstra() { [ "$MODE" != stock ]; }
 uci() {
     case "$*" in
         *active_modem*|*m_ccci.path) echo ccci;;
+        *m_ccci.kind) [ "$MODE" = other ] || echo fg360;;
         *m_ccci.network) echo wan;;
         *changes*) [ "$MODE" != dirty ] || echo change;;
         *"get 5gmodem.m_ccci.fg360_extended_ca") cat saved 2>/dev/null;;
         *"set 5gmodem.m_ccci.fg360_extended_ca=1") echo 1 >"$3/5gmodem";;
-        *"delete 5gmodem.m_ccci.fg360_extended_ca") echo 0 >"$3/5gmodem";;
+        *"set 5gmodem.m_ccci.fg360_extended_ca=0") echo 0 >"$3/5gmodem";;
         *"commit 5gmodem") [ "$MODE" != full ] && cp "$3/5gmodem" saved;;
     esac
 }
@@ -81,7 +82,7 @@ echo OK
         self.fail('worker still running')
 
     def test_roundtrip(self):
-        self.assertEqual(self.call('status'),'0')
+        self.assertEqual(self.call('status'),'0 unsaved')
         self.assertEqual(self.apply('1'),'1 applied')
         self.assertEqual(self.call('1'),'1')
         self.assertEqual(self.apply('0'),'0 applied')
@@ -97,6 +98,7 @@ echo OK
         self.assertFalse((self.root/'trace').exists())
 
     def test_rollback(self):
+        (self.root/'saved').write_text('0')
         for mode in ('lost','late'):
             self.assertEqual(self.apply('1',mode),'0 reverted')
             self.assertEqual((self.root/'radio').read_text().strip(),'ON')
@@ -104,7 +106,7 @@ echo OK
 
     def test_save_existing_and_restore_once(self):
         (self.root/'flag').write_text('1')
-        self.assertEqual(self.call('status'), '1 unsaved')
+        self.assertEqual(self.call('status'), '1')
         self.assertEqual(self.call('1'), '1')
         self.assertEqual((self.root/'saved').read_text().strip(), '1')
         self.assertFalse((self.root/'trace').exists())
@@ -134,11 +136,44 @@ echo OK
         self.assertEqual(self.call('status'), '0 reverted')
 
     def test_uci_commit_failure(self):
-        self.assertEqual(self.apply('1', 'full'), '0 reverted')
+        self.assertEqual(self.apply('1', 'full'), '0 unsaved')
         self.assertFalse((self.root/'saved').exists())
         self.assertFalse(list(self.root.glob('ca-uci.*')))
 
-    def test_hotplug_only_saved_mobile_wan(self):
+    def test_defaults_only_on_compatible_connected_modem(self):
+        for mode in ('stock', 'dirty', 'other', 'down', 'rf'):
+            self.call('auto', mode)
+        (self.root/'board').write_text('other')
+        self.call('auto')
+        self.assertFalse((self.root/'trace').exists())
+        self.assertFalse((self.root/'fg360-ca.boot').exists())
+
+    def test_explicit_factory_before_first_restore(self):
+        self.assertEqual(self.call('0'), '0')
+        self.assertEqual((self.root/'saved').read_text().strip(), '0')
+        (self.root/'fg360-ca.boot').unlink()
+        self.call('restore')
+        self.assertEqual(self.call('status'), '0')
+        self.assertFalse((self.root/'trace').exists())
+
+    def test_default_failure_rolls_back_once(self):
+        self.call('restore', 'lost')
+        self.call('restore')
+        self.assertEqual((self.root/'flag').read_text().strip(), '0')
+        self.assertEqual((self.root/'radio').read_text().strip(), 'ON')
+        self.assertEqual((self.root/'trace').read_text().splitlines(),
+                         ['write 1','down wan','up wan','write 0','down wan','up wan'])
+        self.assertFalse((self.root/'saved').exists())
+
+    def test_postinst_on_running_wan(self):
+        script = (SHARE/'postinst-bg.sh').read_text().split('_pb_step done')[0]
+        script = script[script.rindex('if [ -d /sys/kernel/ccci'):].replace('/sys/kernel/ccci', str(self.root))
+        script = script.replace('/tmp/5gmodem', str(self.root)).replace('$RES/fg360-ca.sh',str(self.root/'run'))
+        subprocess.run(['sh','-c',script+'\nwait'],cwd=self.root,check=True,timeout=4)
+        self.assertEqual(self.call('status'),'1 applied')
+        self.assertFalse((self.root/'saved').exists())
+
+    def test_hotplug_default_mobile_wan(self):
         hook = (SHARE.parents[2]/'etc/hotplug.d/iface/31-5gmodem-bands').read_text()
         # Run the boot dispatch only. The existing band restore is independent.
         hook = hook.split('CFG=5gmodem')[0]
@@ -148,8 +183,9 @@ echo OK
         def event(action, interface):
             subprocess.run(['sh','-c',hook],cwd=self.root,check=True,timeout=4,
                            env=dict(os.environ,ACTION=action,INTERFACE=interface))
+        (self.root/'saved').write_text('0')
         event('ifup','wan')
-        (self.root/'saved').write_text('1')
+        (self.root/'saved').unlink()
         event('ifdown','wan')
         event('ifup','wanb')
         self.assertFalse((self.root/'trace').exists())

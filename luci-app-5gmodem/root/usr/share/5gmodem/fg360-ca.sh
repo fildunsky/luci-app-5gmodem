@@ -67,23 +67,23 @@ allowed() {
 	[ "$(uci -q get network.wan.band_steer)" != 1 ]
 }
 option=5gmodem.m_ccci.fg360_extended_ca
-saved() { [ "$(uci -q get "$option")" = 1 ]; }
+# Missing means extended on this board only. Preserve an explicit factory choice.
+extended() {
+	case "$(uci -q get "$option")" in
+		''|1) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 persist() (
 	[ "$automatic" = 0 ] || return 0
-	if saved; then [ "$1" != 1 ] || return 0
-	else [ "$1" != 0 ] || return 0
-	fi
+	[ "$(uci -q get "$option")" != "$1" ] || return 0
 	[ -z "$(uci -q changes 5gmodem)" ] || return 1
 	# Keep pending edits out of this commit and discard our delta on failure.
 	dir=$(mktemp -d "$tmp/ca-uci.XXXXXX") || return 1
 	trap 'rm -f "$dir/5gmodem"; rmdir "$dir"' EXIT
-	if [ "$1" = 1 ]; then
-		uci -q -t "$dir" set "$option=1" || return 1
-	else
-		uci -q -t "$dir" delete "$option" || return 1
-	fi
+	uci -q -t "$dir" set "$option=$1" || return 1
 	uci -q -t "$dir" commit 5gmodem || return 1
-	if [ "$1" = 1 ]; then saved; else ! saved; fi
+	[ "$(uci -q get "$option")" = "$1" ]
 )
 apply_ca() {
 	# A lost reply can still mean the modem accepted the write.
@@ -104,6 +104,7 @@ apply_ca() {
 }
 
 [ "$(cat /tmp/sysinfo/board_name)" = telstra,meteor2 ] && fg360_telstra ccci &&
+	[ "$(uci -q get 5gmodem.m_ccci.kind)" = fg360 ] &&
 	[ "$(uci -q get 5gmodem.m_ccci.path)" = ccci ] &&
 	[ "$(uci -q get 5gmodem.m_ccci.network)" = wan ] || exit 1
 result=$tmp/fg360-ca.result
@@ -116,7 +117,7 @@ case "$1" in
 		exec 6>"$tmp/fg360-ca.restore" || exit 1
 		flock -n 6 || exit 0
 		for n in $(seq 1 60); do
-			[ ! -e "$once" ] && saved || exit 0
+			[ ! -e "$once" ] && extended || exit 0
 			sleep 4
 			if [ -x /usr/sbin/bootguard-ok ] && [ ! -e /tmp/bootguard.ok ]; then continue; fi
 			connected && allowed || continue
@@ -131,13 +132,13 @@ esac
 exec 8>"$tmp/fg360-ca.lock" || exit 1
 flock -n 8 || { [ "$automatic" = 0 ] || exit 1; echo pending; exit 0; }
 if [ "$automatic" = 1 ]; then
-	[ ! -e "$once" ] && saved || exit 0
+	[ ! -e "$once" ] && extended || exit 0
 	[ -z "$(uci -q changes 5gmodem)" ] || exit 1
 fi
 prior=$(read_ca "$profile") || exit 1
 if [ "$1" = status ]; then
 	state=$(cat "$result" 2>/dev/null)
-	if saved; then desired=1; else desired=0; fi
+	if extended; then desired=1; else desired=0; fi
 	[ "$desired" = "$prior" ] || state=unsaved
 	printf '%s %s\n' "$prior" "$state"
 	exit 0

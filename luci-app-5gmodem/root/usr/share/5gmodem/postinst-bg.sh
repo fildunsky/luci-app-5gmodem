@@ -74,5 +74,10 @@ if "$RES/antenna.sh" detect | grep -q '"available":1'; then
 	/etc/init.d/5gmodem-antenna restart
 fi
 
+# A running WAN may predate installation and never emit another ifup.
+if [ -d /sys/kernel/ccci ] && [ ! -e /tmp/5gmodem/fg360-ca.boot ]; then
+	sh "$RES/fg360-ca.sh" restore </dev/null >/dev/null 2>&1 &
+fi
+
 _pb_step done
 exit 0
