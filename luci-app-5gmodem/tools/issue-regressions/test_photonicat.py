@@ -67,8 +67,8 @@ class PhotonicatInstall(unittest.TestCase):
 
     def test_documented_hashes(self):
         self.assertIn(hashlib.sha256(KEY.read_bytes()).hexdigest(), SCRIPT.read_text())
-        for file in ('README.md', 'README.ru.md'):
-            text = (ROOT.parent / file).read_text()
+        for file in sorted(ROOT.parent.glob('README*.md')):
+            text = file.read_text()
             self.assertIn(hashlib.sha256(SCRIPT.read_bytes()).hexdigest(), text)
             self.assertIn('master/' + SCRIPT.name, text)
 

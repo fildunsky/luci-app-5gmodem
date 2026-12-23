@@ -10,7 +10,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SHARE = ROOT / 'luci-app-5gmodem/root/usr/share/5gmodem'
-READMES = (ROOT / 'README.md', ROOT / 'README.ru.md')
+READMES = [ROOT / name for name in ('README.md', 'README.ru.md', 'README.id.md', 'README.ja.md',
+                                   'README.vi.md', 'README.zh-CN.md', 'README.zh-TW.md')]
 
 
 def build():

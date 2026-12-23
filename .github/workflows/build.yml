@@ -139,7 +139,7 @@ jobs:
           OPKG_KEY_SHA256: ${{ vars.OPKG_KEY_SHA256 }}
         run: |
           set -eu
-          for readme in README.md README.ru.md; do
+          for readme in docs/installation.md docs/installation.ru.md; do
             grep -Fx "  key_sha256=$APK_KEY_SHA256" "$readme"
             grep -Fx "  key_sha256=$OPKG_KEY_SHA256" "$readme"
           done

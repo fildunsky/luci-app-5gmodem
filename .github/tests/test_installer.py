@@ -85,8 +85,8 @@ cat download > "$2"
 [ ! -f fail ]''')
         self.stub('sh', 'cmp "$1" download && echo "$2" >> "$LOG"')
         digest = hashlib.sha256(self.script.encode()).hexdigest()
-        for path in ('README.md', 'README.ru.md'):
-            lines = [line for line in (ROOT / path).read_text().splitlines() if FEED + '/install.sh' in line]
+        for path in sorted(ROOT.glob('README*.md')):
+            lines = [line for line in path.read_text().splitlines() if FEED + '/install.sh' in line]
             self.assertEqual(len(lines), 2)
             for edition, command in zip(('full', 'lite'), lines):
                 self.assertIn(digest, command)

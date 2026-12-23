@@ -1,16 +1,38 @@
 # luci-app-5gmodem
 
-*[English](README.md) · [Русская версия](README.ru.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Tiếng Việt](README.vi.md)*
+*[Русский](README.ru.md) · [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Tiếng Việt](README.vi.md) · [繁體中文](README.zh-TW.md)*
 
-Aplikasi LuCI untuk modem 4G/5G di OpenWrt. Aplikasi ini menggabungkan [`3ginfo-lite`](https://github.com/4IceG/luci-app-3ginfo-lite), [`sms-tool-js`](https://github.com/4IceG/luci-app-sms-tool-js) dan sebagian dari `modemband` menjadi satu aplikasi.
+Aplikasi untuk mengelola modem di OpenWrt, Linux dan Windows.
 
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
-## Instalasi
+## Instalasi di OpenWrt
 
-Tambahkan repositori sesuai [petunjuk instalasi dari repositori bertanda tangan](README.md#installation), lalu pasang atau perbarui melalui pengelola paket. Pengguna lama cukup menambahkan repositori sekali dan tetap memakai nama paket Full atau Lite yang terpasang. Paket bahasa Indonesia adalah `luci-i18n-5gmodem-id`.
+Hubungkan ke router melalui SSH. Pada OpenWrt standar 25.12 (APK) atau 24.10 (OPKG), jalankan satu perintah sesuai edisi yang dipilih. Untuk PhotonicatWrt, ikuti [petunjuk Photonicat 2](#photonicat-2--photonicatwrt-26100-apk).
 
-[Instalasi dengan satu perintah melalui SSH](README.md#one-command-installation-over-ssh) · [Penghapusan dan instalasi ulang](README.md#removal-and-reinstallation)
+**Full**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" full)
+```
+
+**Lite**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" lite)
+```
+
+### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh && echo "c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c  $f" | sha256sum -c - && sh "$f" luci-app-5gmodem)
+```
+
+Setelah repositori bertanda tangan ditambahkan, perbarui aplikasi melalui pengaturan 5gmodem atau pengelola paket.
+
+Full menyertakan ModemManager dan paket QMI/MBIM. Lite cocok untuk perangkat dengan ruang penyimpanan terbatas dan menggunakan port AT untuk membaca metrik, mengelola SMS dan memilih pita frekuensi. Pertahankan Full jika koneksi memerlukan paket tersebut.
+
+[Instalasi manual, penghapusan dan instalasi ulang](docs/installation.md)
 
 > **Ingin menarik data dari aplikasi ini ke layanan Anda sendiri?** Rumah pintar,
 > layar eksternal, dasbor milik orang lain, skrip buatan sendiri - semuanya ada
@@ -28,14 +50,14 @@ Kirimkan laporan diagnostik: dengan cara itulah modem baru ditambahkan dan bug d
    ```
 2. [Buka issue](../../issues/new) dengan model modem dan penjelasan apa yang salah, lalu lampirkan file tersebut.
 
-Laporan berisi IMEI, IMSI, ICCID dan nama operator, tetapi tidak berisi kata sandi atau kunci Wi-Fi. Jika Anda tidak ingin memublikasikan pengenal tersebut, kosongkan di dalam file sebelum melampirkannya.
+Sebelum mengunggah laporan, periksa dan hapus data pribadi seperti IMEI, IMSI, ICCID dan nomor telepon.
 
 ## Fitur
 
 - Tombol **Easy create modem interface** (Modem Settings) — menyiapkan antarmuka `network` untuk modem secara otomatis.
 - **Mode modem ganda dan pengalih uplink**
 - **Peralihan dual SIM dan eSIM** sudah diuji dan berfungsi dengan Fibocom FM350-GL (AT) dan Foxconn T99W175 / Thales MV31-W (MBIM) — pasang `lpac` versi tambalan kami untuk platform Anda dari [rilis lpac-build](https://github.com/fildunsky/lpac-build/releases/latest) (lihat bagian [eSIM / lpac](#esim--lpac) di bawah)!
-- **Jaringan** — level sinyal lanjutan, operator, teknologi dengan carrier aggregation (misalnya `LTE-A | B1 + B40 / B7 / B3`), IPv4/IPv6 antarmuka, statistik koneksi, dan suhu modem (jika modem melaporkannya).
+- **Jaringan** — level sinyal lanjutan, operator, teknologi dengan carrier aggregation (misalnya `4G+ | B1 + B40 / B7 / B3`), IPv4/IPv6 antarmuka, statistik koneksi, dan suhu modem (jika modem melaporkannya).
 - **Manajemen band & mode** — pilih mode jaringan (Auto / 2G / 3G / 4G / 4G+5G / 5G) dan aktifkan/nonaktifkan band LTE/NR satu per satu.
 - **Perbaikan TTL** — paksa TTL IPv4 dan hop-limit IPv6 masuk/keluar pada antarmuka modem (melalui include `nftables` di `fw4`).
 - **Peta menara seluler** — Cell ID adalah tombol yang membuka menara tersebut di [4cells.ru](https://4cells.ru).
@@ -49,81 +71,49 @@ Laporan berisi IMEI, IMSI, ICCID dan nama operator, tetapi tidak berisi kata san
 - **Telemetri untuk rumah pintar** — JSON datar di `/tmp/5gmodem/tele.json` (sinyal, operator, mode, aggregation, kecepatan, jumlah SMS) ditambah publikasi MQTT opsional dengan auto-discovery Home Assistant; lihat [docs/telemetry.md](docs/telemetry.md).
 - **`5gtop`** — dasbor terminal dengan data yang sama, untuk saat Anda berada di SSH dan bukan di browser.
 
+## Beberapa modem yang didukung
 
-## Sudah diuji:
-Saya menambahkan fitur baru untuk modem-modem ini (dibandingkan dengan 3ginfo dan modemband)
+Fitur bergantung pada firmware dan mode koneksi. Modem USB HiLink tanpa port AT juga didukung.
+
+- Altair ALT3100 / ALT3800
+- Compal RXM-G1
+- Dell DW5821e / Foxconn T77W968
+- Dell DW5829e
+- Dell DW5930e
+- Fibocom FG360
 - Fibocom FM350-GL
-- Fibocom L850 (Intel XMM)
-- Fibocom L860 (Intel XMM)
-- Compal RXM-G1 (SG500M2-X)
-- Telit LM960A18
-- SIMCOM SIM7100E
-- SIMCOM SIM7600E-H
+- Fibocom L850 / L860
+- Fibocom NL668-EAU
+- Foxconn T99W175 / Thales MV31-W
+- Foxconn T99W368
+- Foxconn T99W373 / Thales MV32-W
+- Gemtek WLTUBA-107/115 / WLTUBQ-108
+- HP lt4120 / Foxconn T77W595
+- Huawei E3372 / E3372h / E3372h-320
+- MeigLink SLM770A-R
+- NTmore JMR814
+- NTmore NTLM-500 (Altair ALT3800)
+- Olax F90
+- Qualcomm MDM9600 / MDM9610 (Android)
 - Quectel EC21-E
 - Quectel EP06-E
-- MeigLink SLM770A-R
-- Foxconn T99W175 / Thales MV31-W (Snapdragon X55)
-- Dell DW5821e / Foxconn T77W968 (Snapdragon X20)
-- HP lt4120 / Foxconn T77W595 (Snapdragon X5)
-- Sierra Wireless EM9190
-- Huawei E3372 (HiLink)
-- Tenda MF6 (ZTE ZX297520V3 Mi-Fi, USB 19d2:1557) — sinyal, baterai, SMS, dan reboot melalui web API-nya; band dan mode jaringan melalui AT dalam mode debug
-- Stik Android Qualcomm MDM9600 / MDM9610 murah (PIXLINK, ALEKA UV310 dan sejenisnya), termasuk mode "modem only" (QMI)
-- UFI003 (stik Android Qualcomm MSM8916, USB 05c6:90b4) — sinyal lewat AT, suhu dan SINR lewat ADB, mode jaringan; juga stik yang sama dengan OpenWrt, modem bawaannya dikendalikan lewat ModemManager (band, mode jaringan, SMS, pemilihan jaringan manual)
-- Masih banyak lagi yang belum diuji, tetapi seharusnya mendukung semua modem yang ditangani oleh fork upstream.
-
-### Diperbaiki dari laporan pengguna
-Saya tidak memiliki perangkat ini. Pemiliknya mengirimkan log dan keluaran AT, dan perbaikannya sudah dirilis:
-- Telit FN990A28 — start bersih tanpa loop power-cycle "SIM in illegal state", kontrol band dan mode jaringan, carrier aggregation
-- Quectel RM520N-GL — string model dan firmware
-- Foxconn T99W373 — carrier aggregation di 5G NSA
-- NTmore NTLM-500 (Altair ALT3800, dari router rumah Skylink H1) — sinyal, sel yang melayani dan sel tetangga, level per antena, suhu, daya TX, path loss, pemilihan band
-- Tri Cascade VOS 5G / SG500M2-X (Compal RXM-G1, USB 05c6:9091, ModemManager melalui QMI) — dikenali berdasarkan model, sehingga antarmuka dibangun dengan `proto=modemmanager` alih-alih jalur `uqmi` yang tidak dilayani firmware-nya; antarmuka ADB dilepaskan dari driver serial. Keterbatasan yang diketahui: default IPv6 spesifik sumber (`default from …`) tetap dikelola netifd dan tidak diurutkan ulang oleh fitur prioritas internet
-- Fibocom NL668-EAU (USB 2cb7:0110) — metrik sinyal dan sel, band LTE, mode jaringan termasuk 2G
-- SIMCom SIM7906 / SIM7912 (USB 1e0e:9001) — sinyal, band, carrier aggregation
-
-### Ditambahkan dari dokumentasi vendor
-Belum ada perangkat keras maupun laporan untuk modem-modem ini: profilnya mengikuti panduan perintah AT dari vendor dan sudah dicocokkan dengan contoh jawaban yang tercetak di dalamnya. Log dari pemilik sangat diharapkan.
-- Foxconn T99W373 / Thales MV32-W (Snapdragon X62) — band untuk LTE, 5G NSA, 5G SA dan WCDMA, cell lock, mode jaringan, mode 5G, metrik sel dan antena lengkap
-- Modem Altair ALT3100 / ALT3800 lainnya (vendor USB 216f): Yota 4G LTE (Swift WLTUBA-107), NTmore JMR814 — profil NTLM-500, digunakan setiap kali stik menyediakan port AT
-
-### Ditambahkan dari laporan forum 4pda
-Tidak ada perangkat kerasnya di sini: profilnya mengikuti balasan stik dan halaman status yang diunggah pemiliknya di forum 4pda.
-- Huawei E3372h dalam mode stik HiLink "Gateway NCM" (USB 12d1:155a) — profil AT E3372: sinyal, band, EARFCN, suhu
-- Stik Yota tanpa port AT: Gemtek WLTUBA-107/115 dan WLTUBQ-108 (USB 15a9:002d, 15a9:003a), Yota LU150 dengan GCT GDM7240 (USB 1076:8002) — data sinyal, sel, dan SIM dari halaman status stik itu sendiri
-- Mode flashing dan boot (Qualcomm EDL dan crash dump, mode needle dan fastboot Huawei, Sierra QDL, MediaTek BootROM, port updater Alcatel) tidak lagi ditampilkan sebagai modem
+- Quectel RG500Q-EA
+- Quectel RM520N-GL
+- Sierra EM9190
+- SIMCom SIM7100E
+- SIMCom SIM7600E-H
+- SIMCom SIM7906 / SIM7912
+- Telit FN990A28
+- Telit LM960A18
+- Tenda MF6
+- Tri Cascade VOS 5G / SG500M2-X
+- UFI003 (Qualcomm MSM8916)
+- Yota 4G LTE (Swift WLTUBA-107)
+- Yota LU150
+- ZTE GW510-U
+- ZTE MF286 / MF286A / MF289F
 
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
-### Stik USB tanpa port AT (HiLink)
-
-Stik seperti Huawei E3372 menjalankan tumpukan IP sendiri: router hanya melihat
-sebuah kartu Ethernet, dan semua hal lainnya berada di balik antarmuka web milik
-stik itu. Tidak ada port AT sama sekali, sehingga polling biasa tidak punya
-lawan bicara.
-
-Aplikasi ini tetap menanganinya:
-
-- modem dikenali dari deskriptor USB-nya (stik yang sekadar belum terikat ke
-  driver *tidak* dikira sebagai stik semacam ini) dan mendapat antarmuka DHCP;
-- metrik, SMS, dan nama operator dibaca melalui HTTP API stik;
-- jika stik bisa menyediakan port serial (Huawei menyebutnya *debug mode*),
-  aplikasi otomatis mengalihkannya ke mode itu lalu mengendalikannya seperti
-  modem lain — dari situlah TAC, band, EARFCN, USSD, dan konsol AT berasal. Mode
-  ini direset setiap kali modem reboot, jadi diterapkan ulang setiap kali modem
-  muncul. Ada kotak centang di Modem Settings jika Anda tidak menginginkannya.
-
-Band dan mode jaringan untuk stik seperti ini diubah melalui API-nya, bukan
-`AT^SYSCFGEX`: jalur AT membuat modem kehilangan komposisi USB-nya dan keluar
-dari debug mode.
-
-Stik berbasis ZTE (Tenda MF6 dan sejenisnya) berbeda: debug mode diaktifkan
-dengan perintah web dan bertahan setelah reboot, dan band diatur melalui AT (`AT+ZLTEBAND`)
-— web API-nya tidak punya pengaturan band. Jika antarmuka web stik memiliki
-kata sandi, masukkan di halaman Modem: tanpa itu stik ini tidak memberikan apa pun.
-
-## Tombol
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
 ## API OpenStick untuk Debian
 
@@ -138,23 +128,14 @@ sama dengan halaman web, backend-nya sama — tanpa polling tambahan ke modem.
 5gtop        # English
 5gtop ru     # Russian
 ```
+
 <img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
 
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1" />
-
-Tab: **Network**, **Cell info**, **Modem**, **SMS**, **USSD**, **AT console**,
-dan **eSIM** jika ada eUICC. Tombol cukup ditekan sekali (tanpa Enter): huruf
-yang disorot di setiap nama tab beralih ke tab itu, `Tab` berganti antar modem
-pada konfigurasi modem ganda, `t` menjalankan uji kecepatan, `r` menyegarkan,
-`q` keluar. Tata letak mengikuti lebar terminal dan beralih ke mode sempit di
-layar kecil.
-
+<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
 
 ## eSIM / lpac
 
 Tab eSIM (unduh / aktifkan / nonaktifkan / hapus profil, notifikasi) membutuhkan [`lpac`](https://github.com/estkme-group/lpac). `lpac` resmi OpenWrt 25.12 (2.3.0) memiliki backend stdio yang rusak, jadi kami menyertakan **build tambalan** — [`fildunsky/lpac-build`](https://github.com/fildunsky/lpac-build) — dengan PR ketahanan driver AT native, dukungan bare-CCHO, dan perbaikan loader untuk OpenWrt. Ini adalah build serbaguna yang membawa semua backend APDU (AT, QMI, uqmi, MBIM), sehingga aplikasi memilih transport yang tepat untuk setiap modem: AT untuk **Fibocom FM350-GL**, MBIM/QMI untuk modul Qualcomm SDX55 seperti **Foxconn T99W175 / Thales MV31-W**.
-
-File `.apk` dinamai `lpac-<openwrt>-<target>-<subtarget>.apk`; build 24.10.x berupa `.ipk`. Rilis lama menggunakan awalan `lpac-fm350-*`.
 
 Unduh `.apk` **untuk platform Anda** dari [rilis lpac-build terbaru](https://github.com/fildunsky/lpac-build/releases/latest):
 
@@ -171,31 +152,6 @@ Unduh `.apk` **untuk platform Anda** dari [rilis lpac-build terbaru](https://git
 
 Verifikasi paket lpac sesuai petunjuk penerbit sebelum memasangnya.
 
-### Modem yang sudah diuji
-
-| Modem | Transport APDU | Apa yang diverifikasi |
-|-------|----------------|-------------------|
-| Fibocom FM350-GL | `at` (driver AT native) | siklus penuh — baca eUICC, unduh / aktifkan / nonaktifkan / hapus profil, notifikasi |
-| Foxconn T99W175 / Thales MV31-W | `mbim` (melalui mbim-proxy) | baca eUICC: EID, info chip, daftar profil, memori kosong. Unduh profil belum terkonfirmasi |
-
-Transport dipilih otomatis berdasarkan protokol antarmuka, jadi biasanya Anda tidak perlu mengaturnya secara manual. Pada jalur MBIM, eUICC bisa dijangkau terlepas dari slot SIM mana yang aktif, sehingga SIM fisik tetap online selama Anda bekerja dengan eSIM.
-
-`lpac` adalah dependensi **opsional** — tab eSIM hanya muncul jika `lpac` terpasang dan ada eUICC; bagian lain aplikasi tetap berfungsi tanpanya.
-
-## Build dari sumber
-
-Paket ini dibangun dengan OpenWrt SDK standar. Sebagai feed:
-
-```sh
-# in your OpenWrt — "modem" here is just a feed name you pick
-echo "src-git modem https://github.com/fildunsky/luci-app-5gmodem.git" >> feeds.conf.default
-./scripts/feeds update modem
-./scripts/feeds install luci-app-5gmodem
-make package/luci-app-5gmodem/compile V=s
-```
-
-CI (`.github/workflows/build.yml`) membangun `.ipk`/`.apk` pada setiap tag dan melampirkannya ke rilis; CI juga bisa dijalankan manual dari tab Actions.
-
 ## Izin akses
 
 Aplikasi berjalan sebagai **root** dan membuka kemampuannya melalui grup ACL
@@ -206,18 +162,9 @@ dan hal ini penting sebelum memberikannya kepada siapa pun selain administrator 
   AT memang membutuhkannya). Binary `sms_tool` sendiri sudah tidak ada lagi di
   ACL: melaluinya browser juga bisa menjalankan `send`, `delete all` dan menjangkau
   `/dev/*` lain, tanpa ada yang bisa memeriksa argumennya;
-- ~~menulis `/etc/crontabs/root`~~ — **dihapus**. Hak itu hanya ada untuk
-  jadwal restart notifikasi SMS; sekarang `smscron.sh` yang mengurusnya, hanya menyentuh
-  barisnya sendiri dan memvalidasi intervalnya. Tugas cron lain tidak dibaca maupun diubah. Administrator penuh tetap memiliki
-  kemampuan itu - melalui halaman "Scheduled Tasks" milik LuCI sendiri, yang memang tempatnya;
 - membaca konfigurasi `5gmodem` akan memperlihatkan kata sandi SMTP untuk penerusan SMS jika
   diatur (OpenWrt menyimpan kata sandi di `/etc/config` dalam teks biasa, sama
   seperti menyimpan kunci Wi-Fi).
-
-Jangan berikan grup ini kepada peran terbatas seperti "operator yang hanya boleh
-melihat modem". Tidak ada jalan keluarnya: penyaringan argumen berada di
-halaman, dan halaman berjalan di browser pengguna. Peran seperti itu membutuhkan
-set panggilan sempit sendiri, bukan subset dari grup ini.
 
 ## Kredit
 

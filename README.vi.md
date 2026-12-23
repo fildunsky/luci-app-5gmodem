@@ -1,16 +1,38 @@
 # luci-app-5gmodem
 
-*[English](README.md) · [Русская версия](README.ru.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Bahasa Indonesia](README.id.md)*
+*[Русский](README.ru.md) · [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Bahasa Indonesia](README.id.md) · [繁體中文](README.zh-TW.md)*
 
-Ứng dụng LuCI dành cho modem 4G/5G trên OpenWrt. Ứng dụng gộp [`3ginfo-lite`](https://github.com/4IceG/luci-app-3ginfo-lite), [`sms-tool-js`](https://github.com/4IceG/luci-app-sms-tool-js) và một số phần của `modemband` vào một ứng dụng duy nhất.
+Ứng dụng quản lý modem trên OpenWrt, Linux và Windows.
 
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
 
-## Cài đặt
+## Cài đặt trên OpenWrt
 
-Hãy thêm kho theo [hướng dẫn cài đặt từ kho đã ký](README.md#installation), rồi cài hoặc nâng cấp bằng trình quản lý gói. Người dùng hiện tại chỉ cần thêm kho một lần và giữ nguyên tên gói Full hoặc Lite. Gói tiếng Việt là `luci-i18n-5gmodem-vi`.
+Kết nối với bộ định tuyến qua SSH. Trên OpenWrt 25.12 (APK) hoặc 24.10 (OPKG) tiêu chuẩn, chạy một lệnh cho phiên bản bạn chọn. Với PhotonicatWrt, xem [hướng dẫn cho Photonicat 2](#photonicat-2--photonicatwrt-26100-apk).
 
-[Cài đặt bằng một lệnh qua SSH](README.md#one-command-installation-over-ssh) · [Gỡ và cài đặt lại](README.md#removal-and-reinstallation)
+**Full**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" full)
+```
+
+**Lite**
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://fildunsky.github.io/luci-app-5gmodem/install.sh && echo "2726f841b697b071c320f6c8b3ec5a32f05dfb4a922b99994ef539cb7679e2e3  $f" | sha256sum -c - && sh "$f" lite)
+```
+
+### Photonicat 2 · PhotonicatWrt 26.10.0 (APK)
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -O "$f" https://raw.githubusercontent.com/fildunsky/luci-app-5gmodem/master/install-photonicat2.sh && echo "c11ae8232d41cc3fd21db0f2e6d3f1f203d5c433a42ced9094be4aca6eca757c  $f" | sha256sum -c - && sh "$f" luci-app-5gmodem)
+```
+
+Sau khi thêm kho gói có chữ ký, bạn có thể cập nhật từ phần cài đặt 5gmodem hoặc trình quản lý gói.
+
+Full bao gồm ModemManager và các gói QMI/MBIM. Lite dành cho thiết bị ít dung lượng lưu trữ, dùng cổng AT để đọc thông số, xử lý SMS và chọn băng tần. Hãy giữ Full nếu kết nối cần các gói này.
+
+[Cài đặt thủ công, gỡ và cài đặt lại](docs/installation.md)
 
 > **Muốn lấy dữ liệu từ ứng dụng cho dịch vụ của riêng bạn?** Nhà thông minh,
 > màn hình ngoài, bảng điều khiển của người khác, một script tự viết — tất cả
@@ -28,14 +50,14 @@ Hãy gửi báo cáo chẩn đoán: nhờ đó chúng tôi thêm modem mới và
    ```
 2. [Tạo issue](../../issues/new), ghi rõ model modem và lỗi gặp phải, rồi đính kèm tệp.
 
-Báo cáo có chứa IMEI, IMSI, ICCID và tên nhà mạng, nhưng không có mật khẩu hay khóa Wi-Fi. Nếu không muốn công khai các mã định danh này, hãy xóa chúng khỏi tệp trước khi đính kèm.
+Trước khi đăng, hãy kiểm tra báo cáo và xóa dữ liệu cá nhân như IMEI, IMSI, ICCID và số điện thoại.
 
 ## Tính năng
 
 - Nút **tạo giao diện modem dễ dàng** (Cài đặt modem) — tự động thiết lập một giao diện `network` cho modem.
 - **Chế độ hai modem và bộ chuyển đường lên (uplink)**
 - **Chuyển đổi hai SIM và eSIM** đã được kiểm tra và hoạt động với Fibocom FM350-GL (AT) và Foxconn T99W175 / Thales MV31-W (MBIM) — hãy cài bản `lpac` đã vá cho nền tảng của bạn từ [các bản phát hành lpac-build](https://github.com/fildunsky/lpac-build/releases/latest) (xem mục [eSIM / lpac](#esim--lpac) bên dưới)!
-- **Mạng** — mức tín hiệu chi tiết, nhà mạng, công nghệ kèm gộp sóng mang (ví dụ `LTE-A | B1 + B40 / B7 / B3`), IPv4/IPv6 của giao diện, thống kê kết nối và nhiệt độ modem (nếu modem có báo).
+- **Mạng** — mức tín hiệu chi tiết, nhà mạng, công nghệ kèm gộp sóng mang (ví dụ `4G+ | B1 + B40 / B7 / B3`), IPv4/IPv6 của giao diện, thống kê kết nối và nhiệt độ modem (nếu modem có báo).
 - **Quản lý băng tần và chế độ** — chọn chế độ mạng (Tự động / 2G / 3G / 4G / 4G+5G / 5G) và bật/tắt từng băng tần LTE/NR.
 - **Cố định TTL** — ép TTL IPv4 và hop-limit IPv6 cho lưu lượng vào/ra trên giao diện modem (qua một include `nftables` trong `fw4`).
 - **Bản đồ trạm phát sóng** — Cell ID là một nút mở trạm trên [4cells.ru](https://4cells.ru).
@@ -49,82 +71,49 @@ Báo cáo có chứa IMEI, IMSI, ICCID và tên nhà mạng, nhưng không có m
 - **Telemetry cho nhà thông minh** — một tệp JSON phẳng tại `/tmp/5gmodem/tele.json` (tín hiệu, nhà mạng, chế độ, gộp sóng mang, tốc độ, số SMS) cùng tùy chọn xuất bản qua MQTT với tự động nhận diện Home Assistant; xem [docs/telemetry.md](docs/telemetry.md).
 - **`5gtop`** — bảng điều khiển trong terminal với cùng dữ liệu, dành cho khi bạn đang ở SSH chứ không phải trong trình duyệt.
 
+## Một số modem được hỗ trợ
 
-## Đã kiểm tra:
-Tôi đã bổ sung tính năng mới cho các modem này (so với 3ginfo và modemband)
+Tính năng phụ thuộc vào firmware và chế độ kết nối. Ứng dụng cũng hỗ trợ modem USB HiLink không có cổng AT.
+
+- Altair ALT3100 / ALT3800
+- Compal RXM-G1
+- Dell DW5821e / Foxconn T77W968
+- Dell DW5829e
+- Dell DW5930e
+- Fibocom FG360
 - Fibocom FM350-GL
-- Fibocom L850 (Intel XMM)
-- Fibocom L860 (Intel XMM)
-- Compal RXM-G1 (SG500M2-X)
-- Telit LM960A18
-- SIMCOM SIM7100E
-- SIMCOM SIM7600E-H
+- Fibocom L850 / L860
+- Fibocom NL668-EAU
+- Foxconn T99W175 / Thales MV31-W
+- Foxconn T99W368
+- Foxconn T99W373 / Thales MV32-W
+- Gemtek WLTUBA-107/115 / WLTUBQ-108
+- HP lt4120 / Foxconn T77W595
+- Huawei E3372 / E3372h / E3372h-320
+- MeigLink SLM770A-R
+- NTmore JMR814
+- NTmore NTLM-500 (Altair ALT3800)
+- Olax F90
+- Qualcomm MDM9600 / MDM9610 (Android)
 - Quectel EC21-E
 - Quectel EP06-E
-- MeigLink SLM770A-R
-- Foxconn T99W175 / Thales MV31-W (Snapdragon X55)
-- Dell DW5821e / Foxconn T77W968 (Snapdragon X20)
-- HP lt4120 / Foxconn T77W595 (Snapdragon X5)
-- Sierra Wireless EM9190
-- Huawei E3372 (HiLink)
-- Tenda MF6 (Mi-Fi dùng ZTE ZX297520V3, USB 19d2:1557) — tín hiệu, pin, SMS và khởi động lại qua web API; băng tần và chế độ mạng qua AT ở debug mode
-- Các USB Android giá rẻ Qualcomm MDM9600 / MDM9610 (PIXLINK, ALEKA UV310 và các loại tương tự), kể cả chế độ "chỉ modem" (QMI) của chúng
-- UFI003 (USB Android Qualcomm MSM8916, USB 05c6:90b4) — tín hiệu qua AT, nhiệt độ và SINR qua ADB, chế độ mạng; cùng thiết bị đó chạy OpenWrt thì modem tích hợp được điều khiển qua ModemManager (băng tần, chế độ mạng, SMS, chọn mạng thủ công)
-- Nhiều modem khác chưa được kiểm tra, nhưng sẽ hỗ trợ mọi modem mà các bản fork gốc hỗ trợ.
-
-### Đã sửa theo báo cáo của người dùng
-Tôi không sở hữu các modem này. Chủ sở hữu đã gửi log và kết quả AT, và các bản sửa đã được phát hành:
-- Telit FN990A28 — khởi động sạch, không còn vòng lặp ngắt nguồn "SIM in illegal state", điều khiển băng tần và chế độ mạng, gộp sóng mang
-- Quectel RM520N-GL — chuỗi tên model và firmware
-- Foxconn T99W373 — gộp sóng mang ở 5G NSA
-- NTmore NTLM-500 (Altair ALT3800, từ router gia đình Skylink H1) — tín hiệu, ô phục vụ và ô lân cận, mức tín hiệu theo từng ăng-ten, nhiệt độ, công suất phát, suy hao đường truyền, chọn băng tần
-- Tri Cascade VOS 5G / SG500M2-X (Compal RXM-G1, USB 05c6:9091, ModemManager qua QMI) — được nhận diện theo model, nên giao diện được dựng trên `proto=modemmanager` thay vì đường `uqmi` mà firmware của nó không phục vụ; giao diện ADB được giải phóng khỏi driver serial. Hạn chế đã biết: các tuyến mặc định IPv6 theo nguồn (`default from …`) vẫn do netifd quản lý và không được tính năng ưu tiên internet sắp xếp lại
-- Fibocom NL668-EAU (USB 2cb7:0110) — tín hiệu và thông tin cell, băng tần LTE, chế độ mạng kể cả 2G
-- SIMCom SIM7906 / SIM7912 (USB 1e0e:9001) — tín hiệu, băng tần, carrier aggregation
-
-### Bổ sung theo tài liệu của nhà sản xuất
-Chưa có phần cứng và chưa có báo cáo cho các modem này: các profile dựa theo hướng dẫn lệnh AT của nhà sản xuất và đã được đối chiếu với các câu trả lời mẫu in trong đó. Rất hoan nghênh log từ chủ sở hữu.
-- Foxconn T99W373 / Thales MV32-W (Snapdragon X62) — băng tần cho LTE, 5G NSA, 5G SA và WCDMA, khóa ô, chế độ mạng, chế độ 5G, đầy đủ thông số ô và ăng-ten
-- Các modem Altair ALT3100 / ALT3800 khác (USB vendor 216f): Yota 4G LTE (Swift WLTUBA-107), NTmore JMR814 — dùng profile NTLM-500 bất cứ khi nào USB có cổng AT
-
-### Bổ sung theo báo cáo trên diễn đàn 4pda
-Không có phần cứng ở đây: các profile dựa theo câu trả lời của USB và các trang trạng thái mà chủ sở hữu đã đăng trên diễn đàn 4pda.
-- Huawei E3372h ở chế độ USB HiLink "Gateway NCM" (USB 12d1:155a) — profile AT của E3372: tín hiệu, băng tần, EARFCN, nhiệt độ
-- Các USB Yota không có cổng AT: Gemtek WLTUBA-107/115 và WLTUBQ-108 (USB 15a9:002d, 15a9:003a), Yota LU150 trên GCT GDM7240 (USB 1076:8002) — dữ liệu tín hiệu, ô và SIM từ trang trạng thái riêng của USB
-- Các chế độ nạp firmware và khởi động (Qualcomm EDL và crash dump, chế độ kim và fastboot của Huawei, Sierra QDL, MediaTek BootROM, cổng cập nhật của Alcatel) không còn bị hiển thị như modem
+- Quectel RG500Q-EA
+- Quectel RM520N-GL
+- Sierra EM9190
+- SIMCom SIM7100E
+- SIMCom SIM7600E-H
+- SIMCom SIM7906 / SIM7912
+- Telit FN990A28
+- Telit LM960A18
+- Tenda MF6
+- Tri Cascade VOS 5G / SG500M2-X
+- UFI003 (Qualcomm MSM8916)
+- Yota 4G LTE (Swift WLTUBA-107)
+- Yota LU150
+- ZTE GW510-U
+- ZTE MF286 / MF286A / MF289F
 
 <img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
-### USB modem không có cổng AT (HiLink)
-
-Các USB như Huawei E3372 tự giữ ngăn xếp IP: router chỉ thấy
-một card Ethernet, mọi thứ khác nằm sau giao diện web riêng của USB.
-Hoàn toàn không có cổng AT, nên cơ chế thăm dò thông thường không có gì để
-giao tiếp.
-
-Ứng dụng vẫn xử lý được chúng:
-
-- modem được nhận diện qua mô tả USB (một USB chỉ đơn giản là chưa được gắn
-  driver sẽ *không* bị nhầm là loại này) và được cấp một giao diện DHCP;
-- thông số, SMS và tên nhà mạng được đọc qua HTTP API của USB;
-- nếu USB có thể mở cổng serial (Huawei gọi là *debug mode*), ứng dụng
-  tự động chuyển nó sang chế độ đó rồi điều khiển như mọi modem khác —
-  đó là nguồn của TAC, băng tần, EARFCN, USSD và bảng điều khiển AT. Chế độ
-  này bị đặt lại mỗi khi modem khởi động lại, nên nó được áp dụng lại mỗi lần modem xuất hiện.
-  Có một ô đánh dấu trong Cài đặt modem nếu bạn không muốn điều đó.
-
-Băng tần và chế độ mạng của USB loại này được thay đổi qua API của nó thay vì
-`AT^SYSCFGEX`: đường AT khiến modem bỏ cấu hình USB composition và thoát
-khỏi debug mode.
-
-USB dùng chip ZTE (Tenda MF6 và các loại tương tự) thì khác: debug mode được bật
-bằng một lệnh web và vẫn giữ sau khi khởi động lại, còn băng tần được đặt qua AT
-(`AT+ZLTEBAND`) — web API của chúng không có cài đặt băng tần. Nếu giao diện web
-của USB có mật khẩu, hãy nhập ở trang Modem: không có mật khẩu, các USB này không
-trả về gì cả.
-
-## Nút bấm
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-03-18" src="https://github.com/user-attachments/assets/60a6dce9-6723-45ae-99f0-2c0ae4b7e725" />
 
 ## API OpenStick cho Debian
 
@@ -139,22 +128,14 @@ dữ liệu với các trang web, cùng backend — không thăm dò modem thêm
 5gtop        # English
 5gtop ru     # Russian
 ```
+
 <img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
 
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1" />
-
-Các thẻ: **Network**, **Cell info**, **Modem**, **SMS**, **USSD**, **AT console**,
-và **eSIM** khi có eUICC. Phím bấm một lần (không cần Enter): chữ cái
-được tô sáng trong tên mỗi thẻ sẽ chuyển sang thẻ đó, `Tab` luân chuyển giữa các modem khi dùng
-hai modem, `t` chạy kiểm tra tốc độ, `r` làm mới, `q` thoát. Bố cục
-theo chiều rộng terminal và chuyển sang chế độ hẹp trên màn hình nhỏ.
-
+<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
 
 ## eSIM / lpac
 
 Thẻ eSIM (tải xuống / bật / tắt / xóa profile, thông báo) cần [`lpac`](https://github.com/estkme-group/lpac). `lpac` chính thức của OpenWrt 25.12 (2.3.0) có backend stdio bị lỗi, nên chúng tôi cung cấp một **bản dựng đã vá** — [`fildunsky/lpac-build`](https://github.com/fildunsky/lpac-build) — với các PR tăng độ ổn định cho driver AT gốc, hỗ trợ CCHO trần và bản sửa trình nạp cho OpenWrt. Đây là bản dựng đa dụng mang mọi backend APDU (AT, QMI, uqmi, MBIM), nên ứng dụng chọn đúng phương thức truyền cho từng modem: AT cho **Fibocom FM350-GL**, MBIM/QMI cho các module Qualcomm SDX55 như **Foxconn T99W175 / Thales MV31-W**.
-
-Các tệp `.apk` được đặt tên theo dạng `lpac-<openwrt>-<target>-<subtarget>.apk`; bản dựng cho 24.10.x là `.ipk`. Các bản phát hành cũ dùng tiền tố `lpac-fm350-*`.
 
 Tải `.apk` cho **nền tảng của bạn** từ [bản phát hành lpac-build mới nhất](https://github.com/fildunsky/lpac-build/releases/latest):
 
@@ -171,31 +152,6 @@ Tải `.apk` cho **nền tảng của bạn** từ [bản phát hành lpac-build
 
 Hãy xác minh gói lpac theo hướng dẫn của nhà phát hành trước khi cài đặt.
 
-### Modem đã kiểm tra
-
-| Modem | Phương thức truyền APDU | Đã xác minh |
-|-------|----------------|-------------------|
-| Fibocom FM350-GL | `at` (driver AT gốc) | trọn chu trình — đọc eUICC, tải xuống / bật / tắt / xóa profile, thông báo |
-| Foxconn T99W175 / Thales MV31-W | `mbim` (qua mbim-proxy) | đọc eUICC: EID, thông tin chip, danh sách profile, bộ nhớ trống. Việc tải profile chưa được xác nhận |
-
-Phương thức truyền được chọn tự động theo giao thức của giao diện, nên thông thường bạn không cần đặt thủ công. Trên đường MBIM, eUICC truy cập được bất kể khe SIM nào đang hoạt động, nên SIM vật lý vẫn trực tuyến trong khi bạn làm việc với eSIM.
-
-`lpac` là phụ thuộc **tùy chọn** — thẻ eSIM chỉ xuất hiện khi nó đã được cài và có eUICC; phần còn lại của ứng dụng hoạt động không cần nó.
-
-## Dựng từ mã nguồn
-
-Gói được dựng bằng OpenWrt SDK tiêu chuẩn. Dưới dạng một feed:
-
-```sh
-# in your OpenWrt — "modem" here is just a feed name you pick
-echo "src-git modem https://github.com/fildunsky/luci-app-5gmodem.git" >> feeds.conf.default
-./scripts/feeds update modem
-./scripts/feeds install luci-app-5gmodem
-make package/luci-app-5gmodem/compile V=s
-```
-
-CI (`.github/workflows/build.yml`) dựng `.ipk`/`.apk` mỗi khi có tag và đính kèm chúng vào bản phát hành; cũng có thể chạy thủ công từ thẻ Actions.
-
 ## Quyền hạn
 
 Ứng dụng chạy với quyền **root** và cung cấp các khả năng của mình qua nhóm ACL
@@ -206,19 +162,9 @@ CI (`.github/workflows/build.yml`) dựng `.ipk`/`.apk` mỗi khi có tag và đ
   AT cần điều đó theo thiết kế). Bản thân tệp nhị phân `sms_tool` không còn nằm trong
   ACL: qua nó trình duyệt còn có thể chạy `send`, `delete all` và truy cập
   `/dev/*` không liên quan, mà không có gì kiểm tra được các tham số;
-- ~~ghi `/etc/crontabs/root`~~ — **đã bỏ**. Quyền đó chỉ tồn tại cho lịch
-  khởi động lại trình thông báo SMS; giờ `smscron.sh` đảm nhận việc này, chỉ động vào
-  dòng của chính nó và kiểm tra khoảng thời gian. Các tác vụ cron khác không bị đọc hay thay đổi. Quản trị viên đầy đủ vẫn có
-  khả năng đó — qua trang "Scheduled Tasks" của chính LuCI, đúng là nơi
-  nó thuộc về;
 - đọc cấu hình `5gmodem` sẽ làm lộ mật khẩu SMTP cho việc chuyển tiếp SMS nếu
   có đặt (OpenWrt giữ mật khẩu trong `/etc/config` dưới dạng văn bản thuần, giống
   như cách nó giữ khóa Wi-Fi).
-
-Đừng cấp nhóm này cho một vai trò bị giới hạn, chẳng hạn "người vận hành chỉ được
-xem các modem". Không có cách nào lách được: việc lọc tham số nằm trong
-trang, và trang chạy trong trình duyệt của người dùng. Một vai trò như vậy cần bộ
-lệnh gọi hẹp riêng, không phải một tập con của nhóm này.
 
 ## Ghi công
 
