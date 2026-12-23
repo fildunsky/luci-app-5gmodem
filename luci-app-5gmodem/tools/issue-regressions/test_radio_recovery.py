@@ -9,7 +9,11 @@ from test_runtime_audit import SHARE, function, shell
 class RadioRecovery(unittest.TestCase):
     def test_partial_number_and_product_serial(self):
         with tempfile.TemporaryDirectory() as tmp:
-            src = function('_anon_rules', 'collect.sh').replace('/tmp/5gmodem/', tmp + '/')
+            # The sed heredoc contains a standalone "}" before the function ends.
+            source = (SHARE / 'collect.sh').read_text()
+            start = source.index('_anon_rules() {')
+            end = source.index('\n_anon() {', start)
+            src = source[start:end].replace('/tmp/5gmodem/', tmp + '/')
             res = shell(src + f"""
 uci() {{ :; }}
 ip() {{ :; }}
