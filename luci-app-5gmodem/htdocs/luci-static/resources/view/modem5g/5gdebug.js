@@ -1844,6 +1844,72 @@ return view.extend({
 			o.write = function(section_id, value) { if (value) { return saveWebPass('set', value); } };
 			o.remove = function() {};
 		}
+		if (nativeTelstra && activePath === 'ccci' && mIfName === 'wan') {
+			o = s.taboption('expert', form.DummyValue, '_fg360_ca', _('LTE carrier aggregation'),
+				_('Extended mode offers more LTE combinations to the network. The network chooses which carriers to use.'));
+			o.renderWidget = function() {
+				var actual = null, deadline = 0, unsaved = false;
+				var select = E('select', { 'class': 'cbi-input-select', 'aria-label': _('LTE carrier aggregation') }, [
+					E('option', { value: '0' }, [ _('Factory profile') ]),
+					E('option', { value: '1' }, [ _('Extended aggregation') ])
+				]);
+				var apply = E('button', { type: 'button', 'class': 'btn cbi-button cbi-button-action' }, [ _('Apply') ]);
+				var feedback = E('div', { role: 'status', 'class': 'tg-modem-zapn-st' });
+				function update() { apply.disabled = select.disabled || (!unsaved && actual === select.value); }
+				function retry() {
+					actual = null;
+					select.disabled = true;
+					select.selectedIndex = -1;
+					apply.disabled = false;
+					apply.textContent = _('Retry');
+					feedback.textContent = _('Could not verify the aggregation profile. Check the mobile connection.');
+				}
+				function request(action, wanted) {
+					select.disabled = apply.disabled = true;
+					feedback.textContent = wanted == null ? _('Reading…') : _('Reconnecting…');
+					L.resolveDefault(fs.exec('/usr/share/5gmodem/bands.sh', [ 'fg360ca', action, 'for=ccci' ]), null).then(function(res) {
+						var reply = res && !res.code ? String(res.stdout || '').trim() : '';
+						if (reply === 'pending') {
+							if (Date.now() >= deadline) { retry(); return; }
+							feedback.textContent = _('Reconnecting…');
+							window.setTimeout(function() { request('status', wanted); }, 2000);
+							return;
+						}
+						if (reply === 'busy' || reply === 'blocked') {
+							feedback.textContent = reply === 'busy' ? _('The modem is busy') :
+								_('Extended aggregation requires an active mobile connection and RF capability checks.');
+							select.disabled = false;
+							update();
+							return;
+						}
+						var match = /^([01])(?: (applied|unchanged|reverted|failed|unsaved))?$/.exec(reply);
+						if (!match || match[2] === 'failed' && wanted != null) { retry(); return; }
+						unsaved = match[2] === 'unsaved';
+						actual = select.value = match[1];
+						select.disabled = false;
+						apply.textContent = _('Apply');
+						update();
+						feedback.textContent = wanted != null && wanted !== actual ?
+							_('The change failed. The previous profile is still active.') :
+							unsaved ? _('The active profile differs from the saved one. Apply to save your choice for startup.') : '';
+					});
+				}
+				function start(action) {
+					deadline = Date.now() + 240000;
+					request(action, action === 'status' ? null : action);
+				}
+				select.addEventListener('change', update);
+				apply.addEventListener('click', function() {
+					if (actual == null) { start('status'); return; }
+					if (!apply.disabled && (select.value === actual || window.confirm(_('Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?')))) {
+						start(select.value);
+					}
+				});
+				select.selectedIndex = -1;
+				start('status');
+				return E('div', {}, [ select, ' ', apply, feedback ]);
+			};
+		}
 		if (atDebugHl) {
 		o = s.taboption('expert', form.Flag, '_at_debug', _('AT ports (debug mode)'),
 			_('Such a modem normally exposes only its web interface: no TAC, no band, no EARFCN, no USSD. In this mode it also shows serial ports and is driven like any other modem, keeping its network card and internet. The mode is reset when the modem reboots, so it is applied again every time the modem appears.'));

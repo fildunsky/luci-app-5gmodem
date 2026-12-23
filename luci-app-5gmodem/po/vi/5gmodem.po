@@ -8024,3 +8024,30 @@ msgstr "Kiểm tra DNS và định tuyến VPN cho %s. Khi tải bản phát hà
 
 msgid "Compare"
 msgstr "So sánh"
+
+msgid "LTE carrier aggregation"
+msgstr "Gộp sóng mang LTE"
+
+msgid "Extended mode offers more LTE combinations to the network. The network chooses which carriers to use."
+msgstr "Chế độ mở rộng cung cấp thêm tổ hợp băng tần LTE cho mạng. Mạng quyết định sử dụng sóng mang nào."
+
+msgid "Factory profile"
+msgstr "Cấu hình xuất xưởng"
+
+msgid "Extended aggregation"
+msgstr "Gộp sóng mang mở rộng"
+
+msgid "Could not verify the aggregation profile. Check the mobile connection."
+msgstr "Không thể xác minh cấu hình. Hãy kiểm tra kết nối di động."
+
+msgid "Extended aggregation requires an active mobile connection and RF capability checks."
+msgstr "Chế độ mở rộng cần kết nối di động đang hoạt động và bật kiểm tra khả năng RF."
+
+msgid "The change failed. The previous profile is still active."
+msgstr "Thay đổi thất bại. Cấu hình trước vẫn đang hoạt động."
+
+msgid "Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?"
+msgstr "Đổi cấu hình gộp sóng mang LTE sẽ ngắt Internet di động trong giây lát. Tiếp tục?"
+
+msgid "The active profile differs from the saved one. Apply to save your choice for startup."
+msgstr "Cấu hình hiện tại khác với cấu hình đã lưu. Nhấn Áp dụng để lưu lựa chọn cho lần khởi động sau."

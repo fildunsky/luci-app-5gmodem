@@ -8024,3 +8024,30 @@ msgstr "请检查 %s 的 DNS 和 VPN 路由。下载发布文件时可能会重�
 
 msgid "Compare"
 msgstr "比较"
+
+msgid "LTE carrier aggregation"
+msgstr "LTE 载波聚合"
+
+msgid "Extended mode offers more LTE combinations to the network. The network chooses which carriers to use."
+msgstr "扩展模式会向网络报告更多 LTE 频段组合。由网络选择使用哪些载波。"
+
+msgid "Factory profile"
+msgstr "出厂配置"
+
+msgid "Extended aggregation"
+msgstr "扩展聚合"
+
+msgid "Could not verify the aggregation profile. Check the mobile connection."
+msgstr "无法验证聚合配置。请检查移动网络连接。"
+
+msgid "Extended aggregation requires an active mobile connection and RF capability checks."
+msgstr "扩展聚合需要有效的移动网络连接，并启用射频能力检查。"
+
+msgid "The change failed. The previous profile is still active."
+msgstr "更改失败。原配置仍然有效。"
+
+msgid "Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?"
+msgstr "更改 LTE 聚合配置会暂时断开移动网络连接。是否继续？"
+
+msgid "The active profile differs from the saved one. Apply to save your choice for startup."
+msgstr "当前配置与已保存的配置不同。点击“应用”保存选择，以便下次启动时使用。"

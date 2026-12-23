@@ -33,6 +33,11 @@ for _fa in "$@"; do
 	esac
 done
 
+if [ "$1" = fg360ca ]; then
+	[ "$BANDS_ACTIVE_MODEM" = ccci ] && [ "$#" = 2 ] || exit 1
+	case "$2" in status|0|1) exec /bin/sh /usr/share/5gmodem/fg360-ca.sh "$2" ;; *) exit 1 ;; esac
+fi
+
 case "$1" in
 	json|jsonrefresh|mgmtinfo|mgmtjson|nratjson|getmode|getsupportedmodes|getcelllock|getcelllock5g|applyresult|imsjson|txpowerjson)
 		case "$2" in

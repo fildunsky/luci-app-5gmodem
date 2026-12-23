@@ -19,6 +19,10 @@ static const char *const metrics[] = {
 };
 static const char *const inbox[] = {"AT+CPMS?", "AT+CMGF?", "AT+CMGL=4,1", NULL};
 static const char *const extra[] = {
+    "AT+ESBP=7,\"SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION\"",
+    "AT+ESBP=7,\"SBP_CHECKING_CA_WITH_RF_CAP\"",
+    "AT+ESBP=5,\"SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION\",0",
+    "AT+ESBP=5,\"SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION\",1",
     "AT+CCID", "AT+CPMS?", "AT+CMGF?", "AT+CUSD?", "AT+E5GOPT?",
     "AT+EMMCHLCK?", "AT+EDMFAPP=6,3", "AT+EFMAXPWR?", "AT+CAVIMS?", NULL
 };

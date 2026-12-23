@@ -136,6 +136,16 @@ int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x)
         return subprocess.run(['./mipc',action],cwd=self.root,input=data+'\n',timeout=3,
                               env=env,capture_output=True,text=True)
 
+    def test_profile_allowlist(self):
+        for value in (0, 1):
+            self.assertEqual(self.invoke(f'AT+ESBP=5,"SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION",{value}').returncode, 0)
+        for name in ('SBP_CHECKING_CA_WITH_RF_CAP', 'SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION'):
+            self.assertEqual(self.invoke(f'AT+ESBP=7,"{name}"').returncode, 0)
+        for cmd in ('AT+ESBP=5,"SBP_CHECKING_CA_WITH_RF_CAP",0',
+                    'AT+ESBP=5,"SBP_SKIP_CA_CUSTOMIZATION",1',
+                    'AT+ESBP=5,"SBP_SKIP_GLOBAL_SKU_CA_BAND_CUSTOMIZATION",2'):
+            self.assertEqual(self.invoke(cmd).returncode, 3)
+
     def test_radio_commands(self):
         for command in ['AT+EMMCHLCK=1,7,0,1200,0','AT+EMMCHLCK=0','AT+E5GOPT=7',
                         'AT+EFMAXPWR=7,2,3,78,184,208,1']:

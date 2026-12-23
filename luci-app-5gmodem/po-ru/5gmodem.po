@@ -8372,3 +8372,30 @@ msgstr "Проверьте DNS и маршрутизацию VPN для %s. Пр
 
 msgid "Compare"
 msgstr "Сравнить"
+
+msgid "LTE carrier aggregation"
+msgstr "Агрегация частот LTE"
+
+msgid "Extended mode offers more LTE combinations to the network. The network chooses which carriers to use."
+msgstr "В расширенном режиме модем предлагает сети больше сочетаний диапазонов LTE. Какие несущие использовать, решает сеть."
+
+msgid "Factory profile"
+msgstr "Заводской профиль"
+
+msgid "Extended aggregation"
+msgstr "Расширенная агрегация"
+
+msgid "Could not verify the aggregation profile. Check the mobile connection."
+msgstr "Не удалось проверить профиль агрегации. Проверьте мобильное подключение."
+
+msgid "Extended aggregation requires an active mobile connection and RF capability checks."
+msgstr "Для расширенной агрегации нужны активное мобильное подключение и включённая проверка возможностей радиотракта."
+
+msgid "The change failed. The previous profile is still active."
+msgstr "Изменить профиль не удалось. Действует прежний профиль."
+
+msgid "Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?"
+msgstr "При смене профиля агрегации LTE мобильный интернет ненадолго отключится. Продолжить?"
+
+msgid "The active profile differs from the saved one. Apply to save your choice for startup."
+msgstr "Активный профиль отличается от сохранённого. Нажмите «Применить», чтобы сохранить выбор для следующих запусков."

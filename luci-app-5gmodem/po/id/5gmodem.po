@@ -8024,3 +8024,30 @@ msgstr "Periksa DNS dan perutean VPN untuk %s. Unduhan rilis dapat dialihkan ke 
 
 msgid "Compare"
 msgstr "Bandingkan"
+
+msgid "LTE carrier aggregation"
+msgstr "Agregasi operator LTE"
+
+msgid "Extended mode offers more LTE combinations to the network. The network chooses which carriers to use."
+msgstr "Mode diperluas menawarkan lebih banyak kombinasi pita LTE ke jaringan. Jaringan memilih frekuensi yang digunakan."
+
+msgid "Factory profile"
+msgstr "Profil pabrik"
+
+msgid "Extended aggregation"
+msgstr "Agregasi diperluas"
+
+msgid "Could not verify the aggregation profile. Check the mobile connection."
+msgstr "Profil agregasi tidak dapat diverifikasi. Periksa koneksi seluler."
+
+msgid "Extended aggregation requires an active mobile connection and RF capability checks."
+msgstr "Agregasi diperluas memerlukan koneksi seluler aktif dan pemeriksaan kemampuan RF."
+
+msgid "The change failed. The previous profile is still active."
+msgstr "Perubahan gagal. Profil sebelumnya masih aktif."
+
+msgid "Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?"
+msgstr "Mengubah profil agregasi LTE akan memutus internet seluler sebentar. Lanjutkan?"
+
+msgid "The active profile differs from the saved one. Apply to save your choice for startup."
+msgstr "Profil aktif berbeda dari yang tersimpan. Klik Terapkan untuk menyimpan pilihan saat perangkat dinyalakan."

@@ -8024,3 +8024,30 @@ msgstr "%s の DNS と VPN ルーティングを確認してください。リ�
 
 msgid "Compare"
 msgstr "比較"
+
+msgid "LTE carrier aggregation"
+msgstr "LTE キャリアアグリゲーション"
+
+msgid "Extended mode offers more LTE combinations to the network. The network chooses which carriers to use."
+msgstr "拡張モードでは、より多くの LTE バンドの組み合わせをネットワークに通知します。使用する搬送波はネットワークが選択します。"
+
+msgid "Factory profile"
+msgstr "工場出荷時のプロファイル"
+
+msgid "Extended aggregation"
+msgstr "拡張アグリゲーション"
+
+msgid "Could not verify the aggregation profile. Check the mobile connection."
+msgstr "プロファイルを確認できません。モバイル接続を確認してください。"
+
+msgid "Extended aggregation requires an active mobile connection and RF capability checks."
+msgstr "拡張モードにはモバイル接続と RF 機能チェックの有効化が必要です。"
+
+msgid "The change failed. The previous profile is still active."
+msgstr "変更できませんでした。以前のプロファイルが有効です。"
+
+msgid "Changing the LTE aggregation profile briefly disconnects mobile Internet. Continue?"
+msgstr "LTE アグリゲーションのプロファイルを変更すると、モバイル通信が一時的に切断されます。続行しますか？"
+
+msgid "The active profile differs from the saved one. Apply to save your choice for startup."
+msgstr "現在のプロファイルは保存済みの設定と異なります。「適用」で次回起動時の設定を保存します。"
