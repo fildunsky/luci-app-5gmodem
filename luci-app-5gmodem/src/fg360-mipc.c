@@ -203,6 +203,8 @@ int main(int argc, char **argv)
                 } else {
                     fwrite(data, 1, len, stdout);
                     putchar('\n');
+                    // A later MIPC call may hit the batch alarm before normal exit.
+                    fflush(stdout);
                 }
                 if (ussd && len >= 2 && len < 32 && memmem(data, len, "OK", 2) && !memchr(data, '+', len)) {
                     struct pollfd fd = { .fd = notices[0], .events = POLLIN };

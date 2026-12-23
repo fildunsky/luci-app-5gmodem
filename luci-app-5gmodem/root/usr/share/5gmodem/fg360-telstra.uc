@@ -76,15 +76,18 @@ for (let key in [preferred, 'md_rf']) {
 if (length(temps)) out.temps = join(' ', temps);
 let extra = '';
 if (ARGV[4] == '1') {
-	let pipe = fs.popen('LD_LIBRARY_PATH=/opt/telstra/lib /usr/share/5gmodem/fg360-mipc metrics', 'r');
+	let pipe = fs.popen('LD_LIBRARY_PATH=/opt/telstra/lib exec /usr/share/5gmodem/fg360-mipc metrics', 'r');
 	if (pipe) {
 		let raw = pipe.read('all');
-		if (pipe.close() == 0 && raw) extra = raw;
+		// exec exposes SIGALRM directly. Only complete, OK-terminated
+		// replies are usable when the metrics batch runs out of time.
+		let status = pipe.close();
+		if (raw && (status == 0 || status == -14)) extra = raw;
 	}
 }
 if (out.sim_state == 'absent' || out.sim_state == 'locked') {
 	if (out.sim_state == 'absent') out.registration = 'SIM not inserted';
-	let id = match(replace(extra, /\r/g, ''), /### AT\+CGSN\n+([0-9]{15})\n+OK\b/);
+	let id = match(replace(extra, /\r/g, ''), /### AT\+CGSN\n+([0-9]{15})\n+OK(\n|$)/);
 	if (id) out.imei = id[1];
 	print(out);
 	exit(0);

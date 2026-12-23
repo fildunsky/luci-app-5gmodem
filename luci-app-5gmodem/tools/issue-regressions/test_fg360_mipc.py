@@ -1,6 +1,7 @@
 """Offline FG360 tests. Only synthetic identifiers and PDUs."""
 import json
 import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +26,27 @@ RAW = ('+CPMS: "SM", 1, 15, "SM", 1, 15\r\nOK\r\n+CMGF: 0\r\nOK\r\n'
 
 @unittest.skipUnless(shutil.which('ucode'), 'requires ucode')
 class Bridge(unittest.TestCase):
+    def test_metrics_timeout_preserves_only_completed_blocks(self):
+        payload = dict(modem=dict(sim='READY'), network=dict(act=7), wan=dict(up=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'read.uc'
+            helper = Path(tmp)/'mipc'
+            path.write_text((SHARE/'fg360-telstra.uc').read_text().replace(
+                '/usr/share/5gmodem/fg360-mipc', str(helper)))
+            def read(end):
+                helper.write_text('#!/bin/sh\n'
+                                  'printf "### AT+CGSN\\n000000000000000\\nOK\\n"\n'
+                                  'printf "### AT+CIMI\\n123456789012345\\n"\n' + end + '\n')
+                helper.chmod(0o755)
+                return json.loads(subprocess.check_output(
+                    ['ucode', path, '', '', '', '', '1'], input=json.dumps(payload),
+                    text=True, timeout=3))
+            result = read('kill -ALRM $$')
+            self.assertEqual(result.get('imei'), '000000000000000')
+            self.assertNotIn('imsi', result)
+            for failure in ('exit 75', 'exit 7', 'kill -TERM $$'):
+                self.assertNotIn('imei', read(failure))
+
     def inbox(self, data, *args):
         return subprocess.run(['ucode', SHARE / 'fg360-inbox.uc', *args], input=data,
                               capture_output=True, text=True, timeout=4)
@@ -106,6 +128,7 @@ class Native(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <signal.h>
 static char command[600];
 int mipc_init(const char *s) { return 0; }
 void mipc_deinit(void) {}
@@ -115,6 +138,7 @@ int mipc_msg_add_tlv(void *r,uint16_t t,uint16_t n,const void *s) {
 }
 void mipc_msg_set_timeout_once(uint32_t t) {}
 void *mipc_msg_sync_timeout(void *r) {
+    if (getenv("ALARM_AT") && !strcmp(command,getenv("ALARM_AT"))) raise(SIGALRM);
     if (!strcmp(command,"AT+CPMS?")) return "+CPMS: \"SM\", 1, 15,\r\nOK\r\n";
     if (!strcmp(command,"AT+CMGF?")) return "+CMGF: 0\r\nOK\r\n";
     if (!strncmp(command,"AT+CMGR=",8)) return "+CMGR: 0,,16\r\n@PDU@\r\nOK\r\n";
@@ -135,6 +159,13 @@ int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x)
     def invoke(self, action, data='', **env):
         return subprocess.run(['./mipc',action],cwd=self.root,input=data+'\n',timeout=3,
                               env=env,capture_output=True,text=True)
+
+    def test_alarm_in_metrics_batch(self):
+        result = self.invoke('metrics', ALARM_AT='AT+ICCID')
+        self.assertEqual(result.returncode, -signal.SIGALRM)
+        self.assertEqual(result.stdout, '### AT+CGSN\nOK\n\n### AT+CIMI\nOK\n\n')
+        self.assertEqual(self.invoke('metrics', ALARM_AT='AT+CGSN').stdout, '')
+        self.assertEqual(self.invoke('metrics').returncode, 0)
 
     def test_profile_allowlist(self):
         for value in (0, 1):
