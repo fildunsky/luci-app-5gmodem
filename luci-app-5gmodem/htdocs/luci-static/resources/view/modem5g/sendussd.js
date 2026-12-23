@@ -500,6 +500,9 @@ return view.extend({
 					if (fgError === 'No 3G registration. USSD was not sent.') { fgError = _('No 3G registration. USSD was not sent.'); }
 					else if (fgError === 'Could not restore the previous network mode. Check the modem before retrying.') { fgError = _('Could not restore the previous network mode. Check the modem before retrying.'); }
 					else if (fgError === 'Cannot switch to 3G. USSD was not sent.') { fgError = _('Cannot switch to 3G. USSD was not sent.'); }
+					else if (fgError === 'USSD is not supported by the network.') {
+						fgError = _('USSD unavailable') + ' (+CUSD: 4)';
+					}
 					else if (fgError === 'No USSD reply from FG360. Check incoming SMS.') {
 						fgError = _('No USSD reply from FG360. Check incoming SMS.');
 					}

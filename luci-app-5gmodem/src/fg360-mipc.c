@@ -189,7 +189,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "inbox")) batch = inbox;
     else if (!listed(argv[1], metrics) && !listed(argv[1], extra) && !radio_command(argv[1])) return 3;
 
-    alarm(ussd || send ? 24 : batch == metrics ? 4 : 9);
+    alarm(ussd ? 38 : send ? 24 : batch == metrics ? 4 : 9);
     int lock = open("/tmp/telstra/cli.lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | (batch == metrics || ussd || send ? LOCK_NB : 0))) return 75;
     void *lib = dlopen("/opt/telstra/lib/libmipc_msg.so", RTLD_NOW);
@@ -268,7 +268,8 @@ int main(int argc, char **argv)
                 if (ussd && len >= 2 && memmem(data, len, "OK", 2) && !memmem(data, len, "+CUSD:", 6)) {
                     struct pollfd fd = { .fd = notices[0], .events = POLLIN };
                     char buf[2048];
-                    if (poll(&fd, 1, 15000) > 0) {
+                    // A network refusal can arrive about 25 seconds after OK.
+                    if (poll(&fd, 1, 30000) > 0) {
                         ssize_t n = read(fd.fd, buf, sizeof(buf));
                         if (n > 0) fwrite(buf, 1, n, stdout);
                     }

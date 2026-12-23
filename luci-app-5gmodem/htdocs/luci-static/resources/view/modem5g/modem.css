@@ -3180,5 +3180,18 @@ fieldset.netpri-visibility > legend { margin-bottom: .35em; padding: 0; }
 }
 .netpri-hidden-active { margin: .25rem 0 .5rem; }
 
-#ca-table .ca-lock:not(:empty) { display: block; margin-top: .3em; }
-#ca-table .ca-lock button { max-width: none; overflow: visible; text-overflow: clip; }
+#ca-table .tr .ca-action { display: none; }
+#ca-table.ca-has-action .tr .ca-action {
+  display: table-cell; width: 3rem; padding-right: 0; text-align: right;
+}
+#ca-table .ca-lock button { min-width: 0; max-width: none; width: auto; margin: 0; }
+@media (min-width: 801px) {
+  #ca-table .ca-lock button span { display: none; }
+}
+@media (max-width: 800px) {
+  #ca-table .ca-row .td.ca-action { display: none; }
+  #ca-table.ca-has-action .ca-row .td.ca-action {
+    display: block; grid-row: 1; grid-column: 2; justify-self: end; align-self: center;
+  }
+  #ca-table .ca-row .td.ca-cc { grid-row: 1; align-self: center; }
+}

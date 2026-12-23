@@ -385,7 +385,7 @@ var CELL_ROWS = [
 		var q = mutil.cellVal(j.backend === 'fg360' ? j.qos_5qi : j.qci);
 		return (d && u) ? (d + ' / ' + u + ' ' + _('Mbps') + (q ? ' · ' + label + ' ' + q : '')) : ''; } },
 	{ id: 'imsreg', text: function(j) {
-		return j.ims_registration === '1' ? _('Registered') : j.ims_registration === '0' ? _('Not registered') : ''; } },
+		return j.ims_registration === '1' ? _('Yes') : j.ims_registration === '0' ? _('No') : ''; } },
 	{ id: 'volte',    text: function(j) {
 		if (j.backend === 'android') { return j.volte === '1' ? _('Yes') : (j.volte === '0' ? _('No') : ''); }
 		return mutil.cellVal(j.volte); } },
@@ -591,6 +591,7 @@ function nbLockCell(td, c, serving) {
 	});
 	btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex:none"><rect x="5" y="11" width="14" height="10" rx="1"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>';
 	btn.appendChild(E('span', {}, [ frequency ? (here ? _('Unlock') : _('Lock frequency')) : here ? _('Unlock cell') : _('Lock cell') ]));
+	btn.setAttribute('aria-label', btn.title);
 	dom.content(td, btn);
 }
 
@@ -715,6 +716,7 @@ function renderCaTable(json) {
 		td.style.fontWeight = '';
 	}
 	var cols = [ 'band', 'bw', 'pci', 'earfcn', 'rsrp', 'rsrq', 'rssi', 'sinr', 'mimo', 'mod', 'state' ];
+	var canLockScc = false;
 	tbl.querySelectorAll('tr.ca-row').forEach(function(row) {
 		var cc = row.getAttribute('data-cc');
 		var c = data[cc] || {};
@@ -722,10 +724,11 @@ function renderCaTable(json) {
 		cols.forEach(function(k, j) { if (tds[j + 1]) { paintCell(tds[j + 1], k, c); } });
 
 		if (cc === 'PCC') { return; }
-		var action = tds[0].querySelector('.ca-lock');
+		var action = row.querySelector('.ca-lock');
 		if (action) {
 			var target = data[cc] && bandsui.cellLockWritable() && caLockTarget(json, cc.slice(3), bandsui.earfcnOnly());
 			nbLockCell(action, target || {}, false);
+			if (target) { canLockScc = true; }
 		}
 		var has = !!data[cc];
 		if (has) {
@@ -735,6 +738,7 @@ function renderCaTable(json) {
 			row.style.display = 'none';
 		}
 	});
+	tbl.classList.toggle('ca-has-action', canLockScc);
 }
 
 function detectBoxedHeading() {
@@ -3326,10 +3330,11 @@ simDialog: baseclass.extend({
 						E('th', { 'class': 'th' }, [ gl('MIMO') ]),
 						E('th', { 'class': 'th' }, [ gl('Mod') ]),
 						E('th', { 'class': 'th' }, [ _('State') ]),
+						E('th', { 'class': 'th ca-action' }),
 					]),
 				].concat([ 'PCC', 'SCC1', 'SCC2', 'SCC3', 'SCC4' ].map(function(cc) {
 					return E('tr', { 'class': 'tr ca-row', 'data-cc': cc }, [
-						E('td', { 'class': 'td left ca-cc' }, cc === 'PCC' ? [ cc ] : [ cc, E('span', { 'class': 'ca-lock' }) ]),
+						E('td', { 'class': 'td left ca-cc' }, [ cc ]),
 						E('td', { 'class': 'td left', 'data-l': 'Band' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': 'BW' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': 'PCI' }, [ '-' ]),
@@ -3341,6 +3346,7 @@ simDialog: baseclass.extend({
 						E('td', { 'class': 'td', 'data-l': 'MIMO' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': 'Mod' }, [ '-' ]),
 						E('td', { 'class': 'td', 'data-l': _('State') }, [ '-' ]),
+						E('td', { 'class': 'td ca-action' }, cc === 'PCC' ? [] : [ E('span', { 'class': 'ca-lock' }) ]),
 					]);
 				}))),
 					E('p', { 'id': 'ca-neighbor-note', 'class': 'tg-ca-neighbor-note', 'hidden': true },

@@ -729,21 +729,22 @@ _heal_reconnect() {
 # The native protocol owns the modem, registration and PDP lifecycle.
 # Only recover a stable but silent data session. Never enter the USB ladder.
 _telstra_session() {
-	local status
+	local status minimum="${2:-$GONE_HEAL_MIN}"
 	status=$(ubus call "network.interface.$1" status 2>/dev/null) || return 1
 	set -- $(printf '%s' "$status" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' \
 		-e '@.autostart' -e '@.l3_device' -e '@.uptime' 2>/dev/null)
 	[ "$#" = 6 ] && [ "$1 $2 $3 $4" = "telstra true false true" ] || return 1
 	case "$5" in ccmni[0-9]*) ;; *) return 1 ;; esac
 	case "${5#ccmni}$6" in *[!0-9]*) return 1 ;; esac
-	[ "$6" -ge "$GONE_HEAL_MIN" ] || return 1
+	[ "$6" -ge "$minimum" ] || return 1
 	[ "$(cat "/sys/class/net/$5/carrier" 2>/dev/null)" = 1 ] || return 1
 	printf '%s\n' "$5"
 }
 
 _heal_telstra() {
 	local iface="$1" file="$HDIR/$1" sec dev rx now since prev last count reg
-	[ "$H_HEAL" = 1 ] && [ "$2" = down ] && [ "$3" -ge "$H_FAILN" ] || return 0
+	local min_age="$GONE_HEAL_MIN" quiet=60 window="$5" swap age snapshot="/tmp/5gmodem/metrics_ccci_.json"
+	[ "$H_HEAL" = 1 ] && [ "$3" -gt 0 ] || return 0
 	fg360_telstra || return 0
 	uplink_manual_blocked "$iface" "$4" "$H_MAN" && return 0
 	[ "$(uci -q get "network.$iface.auto")" != 0 ] || return 0
@@ -755,17 +756,34 @@ _heal_telstra() {
 	cell_trial_active ccci changing && return 0
 	# Without the configured HTTPS fallback a ping-only failure is ambiguous.
 	[ -z "$H_RTGT" ] || command -v curl >/dev/null 2>&1 || return 0
-	dev=$(_telstra_session "$iface") || return 0
-	[ "$dev" = "$(iface_dev "$iface")" ] || return 0
 	now=$(uptime_s)
+	# Start observing RX on the first failure after a confirmed SIM change.
+	# Only accelerate a PDP that predates the new SIM by a safe margin.
+	if [ -s "$snapshot" ]; then
+		swap=$(jsonfilter -i "$snapshot" -e '@.sim_since' 2>/dev/null)
+		case "$swap" in
+			''|*[!0-9]*) ;;
+			*)
+				age=$((now - swap))
+				if [ "$age" -ge 0 ] && [ "$age" -le 180 ]; then
+					min_age=$((age + 10))
+					window=$swap
+					quiet=10
+				fi ;;
+		esac
+	fi
+	[ "$quiet" = 10 ] || { [ "$2" = down ] && [ "$3" -ge "$H_FAILN" ]; } || return 0
+	dev=$(_telstra_session "$iface" "$min_age") || return 0
+	[ "$dev" = "$(iface_dev "$iface")" ] || return 0
 	rx=$(cat "/sys/class/net/$dev/statistics/rx_packets") || return 0
 	case "$rx" in ''|*[!0-9]*) return 0 ;; esac
 	if ! [ -s "$HDIR/.silent_$iface" ] || ! read -r since prev < "$HDIR/.silent_$iface" ||
-	   [ "$prev" != "$dev:$rx" ] || [ "$since" -lt "$5" ]; then
+	   [ "$prev" != "$dev:$rx" ] || [ "$since" -lt "$window" ]; then
 		printf '%s %s\n' "$now" "$dev:$rx" > "$HDIR/.silent_$iface"
 		return 0
 	fi
-	[ $((now - since)) -ge 60 ] || return 0
+	[ "$2" = down ] && [ "$3" -ge "$H_FAILN" ] || return 0
+	[ $((now - since)) -ge "$quiet" ] || return 0
 	last=0; count=0
 	if [ -f "$file.heal" ]; then
 		read -r _ last count < "$file.heal" || return 0
@@ -776,7 +794,7 @@ _heal_telstra() {
 	# The common guard covers the last uplink. RX covers an active tunnel.
 	reg=$(TELSTRA_WAIT=1 telstra-cli --check_nw_status 2>/dev/null) || return 0
 	case "$reg" in *MIPC_NW_REGISTER_STATE_HOME*|*MIPC_NW_REGISTER_STATE_ROAMING*) ;; *) return 0 ;; esac
-	[ "$dev" = "$(_telstra_session "$iface")" ] || return 0
+	[ "$dev" = "$(_telstra_session "$iface" "$min_age")" ] || return 0
 	[ "$rx" = "$(cat "/sys/class/net/$dev/statistics/rx_packets")" ] || return 0
 	standby_active && return 0
 	# netifd stops its own monitor before teardown. ifup would reload all networks.

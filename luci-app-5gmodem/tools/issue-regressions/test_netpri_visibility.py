@@ -129,6 +129,18 @@ uci() {
         args = ' '.join(command)
         return shell(f"set -- {args}\n{script}", dict(os.environ, HIDDEN=hidden))
 
+    def test_native_redial_keeps_card_but_not_lease(self):
+        src = (SHARE/'netpri.sh').read_text()
+        start = src.index('if [ "$_np_hst" = gone ]')
+        block = src[start:src.index('_np_gr=120',start)]
+        for proto,iface,health,want in [('telstra','wan','gone','down:'),
+                                        ('telstra','wan','up','up:lease'),
+                                        ('telstra','usb','gone','gone:lease'),
+                                        ('qmi','wan','gone','gone:lease')]:
+            code = 'fg360_telstra() { [ "$PROTO" = telstra ]; }\n' + block + 'echo "$_np_hst:$ip"'
+            res = shell(code,dict(os.environ,PROTO=proto,n=iface,t='modem',ip='lease',_np_hst=health))
+            self.assertEqual(res.stdout.strip(),want)
+
     def test_api_filters_before_sampling_and_rejects_direct_selection(self):
         source = (SHARE / 'netpri.sh').read_text()
         cases = source[source.index('\ncase "$1" in\nvisibility)'):]

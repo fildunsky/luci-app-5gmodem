@@ -30,13 +30,14 @@ assert.equal(card.carrierFromNeighbor(nr, primary, [source], 0, false), nr);
 
 const detail = fs.readFileSync(path.join(dir, '5gdetail.js'), 'utf8');
 const cells = Array.from({ length: 12 }, () => ({ style: {} }));
-cells[0].querySelector = () => null;
+
 const row = {
-  style: {}, attrs: {},
+  style: {}, attrs: {}, querySelector: () => null,
   getAttribute(key) { return key === 'data-cc' ? 'SCC1' : this.attrs[key]; },
   setAttribute(key, value) { this.attrs[key] = value; },
   querySelectorAll(selector) { assert.equal(selector, 'td'); return cells; },
 };
+let hasAction;
 const note = { hidden: true };
 const context = {
   _: value => value, E: () => {}, IS_PROTON: false, qualBandRat: () => 'lte', sinrUnmeasured: () => false,
@@ -47,7 +48,7 @@ const context = {
   }},
   document: {
     getElementById(id) {
-      if (id === 'ca-table') return { querySelectorAll: () => [row] };
+      if (id === 'ca-table') return { querySelectorAll: () => [row], classList: { toggle(k,v) { hasAction = v; } } };
       return id === 'ca-neighbor-note' ? note : null;
     },
   },
@@ -71,7 +72,7 @@ const action = {
   attrs: {}, getAttribute(k) { return this.attrs[k]; },
   setAttribute(k,v) { this.attrs[k]=v; }, removeAttribute(k) { delete this.attrs[k]; }
 };
-cells[0].querySelector = () => action;
+row.querySelector = selector => selector === '.ca-lock' ? action : null;
 let writable = true, frequency = false, locked = null;
 const requests = [];
 context.bandsui = {
@@ -79,7 +80,7 @@ context.bandsui = {
   lockCell: (...args) => requests.push(args), unlockCell: () => requests.push('unlock')
 };
 context.dom = {content(td, value) { td.button = value; }};
-context.E = (_, attrs) => ({...attrs, appendChild() {}});
+context.E = (_, attrs) => ({...attrs, appendChild() {}, setAttribute(k,v) { this[k] = v; }});
 vm.runInContext('String.prototype.format = function() { return String(this); };' +
   detail.slice(detail.indexOf('function _nbSame('), detail.indexOf('// One place for the lock')) +
   detail.slice(detail.indexOf('function nbLockCell('), detail.indexOf('function caSummary(')) +
@@ -87,12 +88,18 @@ vm.runInContext('String.prototype.format = function() { return String(this); };'
 const scc = {...fixture, s1earfcn: 1275, s1pci: 0, s1band: 'B3 (1800 MHz)'};
 const event = { preventDefault() {} };
 context.renderCaTable(scc);
+assert.equal(hasAction, true);
 const previous = action.button;
+assert.ok(previous['aria-label']);
+assert.match(detail, /'class': 'td ca-action'.*'class': 'ca-lock'/);
+assert.doesNotMatch(detail, /ca-cc.*ca-lock/);
+assert.match(detail, /ims_registration === '0' \? _\('No'\)/);
 previous.click(event);
 for (const partial of [fixture, {...scc, age: 30}, {...scc, s1band: 'n3'},
                        {...scc, s1pci: 504}, {...scc, s1earfcn: '-'}]) {
   context.renderCaTable(partial);
   assert.ok(!action.button);
+  assert.equal(hasAction, false);
 }
 previous.click(event);
 assert.deepEqual(requests, [['1275','0']]);

@@ -1079,6 +1079,12 @@ list)
 		_np_h=""
 		if [ "$_HEALTH_ON" = "1" ] && [ -f "/tmp/5gmodem/health/$n" ]; then
 			if read -r _np_hst _np_hf _np_ho _np_hms _np_hs 2>/dev/null < "/tmp/5gmodem/health/$n"; then
+				# netifd temporarily removes ccmni during a redial. The built-in
+				# modem is still present, so retain its card without stale IPs.
+				if [ "$_np_hst" = gone ] && [ "$n" = wan ] && [ "$t" = modem ] && fg360_telstra; then
+					_np_hst=down
+					ip=""
+				fi
 				_np_gr=120
 				[ -f "/tmp/5gmodem/health/$n.heal" ] && _np_gr=600
 				if [ "$_np_hst" = "gone" ] && [ "$t" != modem ] && [ $(( _NOW_S - ${_np_hs:-0} )) -gt "$_np_gr" ]; then

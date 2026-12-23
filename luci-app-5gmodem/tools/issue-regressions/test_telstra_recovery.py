@@ -14,6 +14,7 @@ class TelstraRecovery(unittest.TestCase):
                             ('heal', '_heal_telstra', '_telstra_session', 'judge'))
             src += '\n' + function('uplink_manual_blocked', 'lib.sh')
             src = src.replace('/sys/class/net/', '$HDIR/.net/').replace('/tmp/5gmodem/health.', '$HDIR/.')
+            src = src.replace('/tmp/5gmodem/metrics_ccci_.json', '$HDIR/.snapshot')
             src += r"""
 CFG=5gmodem H_HEAL=1 H_HEALWIFI=0 H_FAILN=3 H_OKN=5 H_PG=1
 GONE_HEAL_MIN=180 HEAL_MAX=6 HEAL_COOLDOWN=300
@@ -41,7 +42,9 @@ standby_active() { test -n "$STANDBY"; }
 cell_trial_active() { test -n "$TRIAL"; }
 iface_dev() { echo ccmni1; }
 iface_up_or_dialing() { test -n "$DIALING"; }
-jsonfilter() { cat; }
+jsonfilter() { if [ "$1" = -i ]; then cat "$2"; else cat; fi; }
+[ -z "$SWAP" ] || echo "$SWAP" > "$HDIR/.snapshot"
+[ -z "$EARLY" ] || echo "up 1 0 0 900" > "$HDIR/wan"
 ubus() {
     case "$3" in
         status) echo "${STATUS-telstra true false true ccmni1 600}";;
@@ -64,6 +67,19 @@ clock_now=1061
             self.assertEqual(result.stdout, '')
             calls = Path(tmp)/".calls"
             return (calls.read_text().splitlines() if calls.exists() else []), (Path(tmp)/'wan.heal').exists()
+
+    def test_swap_only_recovers_failed_old_session(self):
+        failed = 'clock_now=1020; echo "down 3 0 0 1019" > "$HDIR/wan"'
+        old = 'telstra true false true ccmni1 90'
+        self.assertEqual(self.exercise(failed, SWAP='990', EARLY='1', STATUS=old),
+                         (['network.interface.wan down', 'network.interface.wan up'], True))
+        for swap in ('', 'bad', '500', '1050'):
+            self.assertEqual(self.exercise(failed, SWAP=swap, EARLY='1', STATUS=old), ([],False))
+        for flag in ('BUSY','TRAFFIC','DISABLED','STANDBY','TRIAL','AIR'):
+            self.assertEqual(self.exercise(failed, SWAP='990', EARLY='1', STATUS=old, **{flag:'1'}), ([],False))
+        for script in ('clock_now=1020', failed+'; rx 11', failed+'; clock_now=1005',
+                       failed+'; STATUS="telstra true false true ccmni1 22"',failed+'; judge wan 1 5'):
+            self.assertEqual(self.exercise(script, SWAP='990', EARLY='1', STATUS=old), ([],False))
 
     def test_registered_silent_session_only(self):
         for state in ('HOME', 'ROAMING'):

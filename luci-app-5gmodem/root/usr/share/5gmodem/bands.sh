@@ -152,10 +152,10 @@ esac
 
 if [ "$(active_modem)" = ccci ] && ( . /usr/share/5gmodem/lib.sh; fg360_native ccci ); then
 	case "$1" in
-		json|jsonrefresh|mgmtinfo|mgmtjson|applyresult|getbands|getsupportedbands|\
+		json|jsonrefresh|mgmtinfo|mgmtjson|applyresult|getbands|getsupportedbands|getbands2g|getsupportedbands2g|getbands3g|getsupportedbands3g|\
 		getbands5gnsa|getbands5gsa|getsupportedbands5gnsa|getsupportedbands5gsa|\
 		getmode|getsupportedmodes|get5gmode|getcelllock|getcelllock5g|imsjson|txpowerjson|settxpower|\
-		setall|setbands|setbands5gnsa|setbands5gsa|setmode|setmodelive|set5gmode|setcelllock|setcelllock5g)
+		setall|setbands|setbands2g|setbands3g|setbands5gnsa|setbands5gsa|setmode|setmodelive|set5gmode|setcelllock|setcelllock5g)
 			. /usr/share/5gmodem/lib.sh
 			if fg360_telstra; then
 				exec /bin/sh /usr/share/5gmodem/fg360-telstra-bands.sh "$@"

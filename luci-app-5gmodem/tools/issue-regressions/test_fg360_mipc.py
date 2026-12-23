@@ -230,6 +230,15 @@ int mipc_msg_register_ind_api(int s,int t,void (*cb)(void*,void*),void *u,int x)
         for invalid in ('041F', '\r\n123456\r\n', '\r\nZZZZ\r\n', '\r\n'+'0041'*257+'\r\n'):
             self.assertIn('sample', self.invoke('ussd','*000#',FRAME=invalid).stdout)
 
+    def test_late_network_refusal(self):
+        # Exercise the actual wait budget without sleeping in the test.
+        code = (self.root/'main.c').read_text()
+        self.assertIn('poll(&fd, 1, 30000)',code)
+        self.assertIn('alarm(ussd ? 38',code)
+        result = self.invoke('ussd','*000#',URC='+CUSD: 4\r\n')
+        self.assertIn('+CUSD: 4',result.stdout)
+        self.assertEqual(result.stderr.count('AT+CUSD='),1)
+
     def test_async_ussd_and_rejections(self):
         self.assertIn('+CUSD:', self.invoke('ussd','*000#').stdout)
         merged = self.invoke('ussd','*000#',URC='+OTHER: 0\r\n +CUSD: 2,"a\nb",15\r\n+NEXT: 1')

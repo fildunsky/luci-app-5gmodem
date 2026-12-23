@@ -298,6 +298,15 @@ _snapshot_age() {
 	printf '%s' "$_a"
 }
 
+# USSD owns the single MIPC channel until the network replies. Avoid
+# queuing an AT batch or replacing a valid snapshot with empty CPIN data.
+_fg360_ussd_busy() {
+	local lock=/tmp/5gmodem/ussd.lock.fg360
+	[ -f "$lock" ] && [ -s /tmp/5gmodem/ussd.json ] || return 1
+	[ "$(jsonfilter -i /tmp/5gmodem/ussd.json -e '@.status' 2>/dev/null)" = running ] || return 1
+	! (flock -n 8) 8<"$lock" 2>/dev/null
+}
+
 _fg360_csq() (
 	file=/tmp/5gmodem/fg360-csq
 	now=$(uptime_s)
@@ -447,9 +456,16 @@ if fg360_native "$_POLL_AM"; then
 	fi
 	_fg_iface=$(fg360_native_iface)
 	_fg_netdev=$(fg360_native_netdev "$_fg_iface")
+	if [ -n "$_fg_netdev" ] && fg360_telstra && _fg360_ussd_busy &&
+	   _fg_age=$(_snapshot_age) && [ "$_fg_age" -lt 40 ] &&
+	   [ "$(jsonfilter -i "$CACHE" -e '@.netdev' 2>/dev/null)" = "$_fg_netdev" ] &&
+	   [ "$(cat "/sys/class/net/$_fg_netdev/carrier" 2>/dev/null)" = 1 ]; then
+		serve_cache "$_fg_age"
+		exit 0
+	fi
 	_fg_snapshot() {
 		if fg360_telstra; then
-			local csq ip6 status rat key pct
+			local csq ip6 status rat key pct carrier
 			local extended=0
 			if ! bg_at_off ccci; then
 				csq=$(_fg360_csq)
@@ -464,7 +480,13 @@ if fg360_native "$_POLL_AM"; then
 			fi
 			pct=$(sig_percent "$rat" "$(jsonfilter -s "$status" -e "@.$key.rsrp")" \
 				"$(jsonfilter -s "$status" -e "@.$key.rsrq")" "$(jsonfilter -s "$status" -e "@.$key.sinr")")
-			printf '%s\n' "$status" | ucode "$RES/fg360-telstra.uc" "$_fg_netdev" "$csq" "$ip6" "$pct" "$extended"
+			# After a SIM swap netifd can still report the previous PDP uptime.
+			case "$_fg_netdev" in
+				ccmni[0-9]*)
+					read -r carrier < "/sys/class/net/$_fg_netdev/carrier" || carrier=
+					;;
+			esac
+			printf '%s\n' "$status" | ucode "$RES/fg360-telstra.uc" "$_fg_netdev" "$csq" "$ip6" "$pct" "$extended" "$carrier" "$CACHE" "$(uptime_s)"
 		else
 			FG360_STATUS_LIBRARY=1 /usr/bin/lua "$RES/fg360-status.lua" "$_fg_iface" "$_fg_netdev" "$(_fg360_csq)"
 		fi
@@ -473,7 +495,11 @@ if fg360_native "$_POLL_AM"; then
 	   && [ "$(jsonfilter -i "$CACHE.p$$" -e '@.backend' 2>/dev/null)" = fg360 ]; then
 		mv "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP"
 		_fg_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
-		[ -z "$_fg_iface" ] || [ -z "$_fg_operator" ] || operator_clean "$_fg_operator" > "/tmp/5gmodem/op_$_fg_iface" 2>/dev/null
+		if [ "$_fg_iface" = wan ] && fg360_telstra && [ -z "$_fg_operator" ]; then
+			rm -f /tmp/5gmodem/op_wan /tmp/5gmodem/netpri_op_wan
+		elif [ -n "$_fg_iface" ] && [ -n "$_fg_operator" ]; then
+			operator_clean "$_fg_operator" > "/tmp/5gmodem/op_$_fg_iface" 2>/dev/null
+		fi
 		serve_cache 0
 	else
 		rm -f "$CACHE.p$$"
