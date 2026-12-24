@@ -6,7 +6,8 @@ from shutil import copyfile, copy2
 from subprocess import run
 from tempfile import TemporaryDirectory
 
-from profile_catalog import RES, recovery_ids, stage_profiles
+from profile_catalog import stage_profiles
+from radio_common import RES, recovery_ids
 
 HERE = Path(__file__).resolve().parent
 MODULES = """direct_service direct_link direct_radio direct_fibocom direct_sms direct_ussd direct_client direct_bands mm_observer

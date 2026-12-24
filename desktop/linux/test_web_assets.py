@@ -3,6 +3,8 @@ import gzip
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -60,6 +62,13 @@ class SharedWebAssets(unittest.TestCase):
                     # The external LuCI checkout and translated catalog are independent
                     # of the application's own views, images and styles.
                     stage(dest, root / 'vendor', linux=linux)
+                    # A clean interpreter must not pick up Linux-only imports from
+                    # the checkout when starting the Windows / standalone payload.
+                    result = subprocess.run(
+                        [sys.executable, '-I', '-B', '-c',
+                         "import sys; sys.path.insert(0, 'desktop/linux'); import web"],
+                        cwd=dest, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     rule = Path('desktop/linux/udev/qmi/89-5gmodem-03f09d1d.rules')
                     self.assertTrue((dest / 'desktop/linux/qmi_bands.py').is_file())
                     self.assertTrue((dest / 'desktop/linux/diagnostic_system.py').is_file())

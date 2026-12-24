@@ -1,6 +1,5 @@
 """Fixed, time-limited Linux diagnostics. Never return command lines, raw logs or stderr."""
 from collections import Counter
-from profile_catalog import recovery_ids
 from ipaddress import ip_address
 import json
 import os
@@ -11,6 +10,7 @@ from shutil import which
 from subprocess import DEVNULL, run, TimeoutExpired
 from time import monotonic
 
+from radio_common import recovery_ids
 from uplink_health import TARGETS, probe
 
 

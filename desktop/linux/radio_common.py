@@ -2,6 +2,7 @@
 from functools import lru_cache
 from subprocess import DEVNULL, SubprocessError, run
 from pathlib import Path
+import re
 
 RES = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
 BANDS = [tuple(map(int, row.split())) for row in (RES / "lte-earfcn.tsv").read_text().splitlines()]
@@ -11,6 +12,25 @@ SENSOR_NAMES = {
     'cpu': 'CPU', 'gpu': 'GPU', 'camera': 'Camera', 'pa': 'PA', 'pmic': 'PMIC',
     'bat': 'Battery', 'charger': 'Charger', 'board': 'Board',
 }
+
+
+@lru_cache(maxsize=1)
+def recovery_ids():
+    """Map bootloader USB IDs to normal IDs, never to a dialable profile."""
+    result = {}
+    catalog = RES / 'modem/catalog.tsv'
+    if not catalog.is_file():
+        return result
+    for line in catalog.read_text().splitlines():
+        if not line.startswith('usb/'):
+            continue
+        key, when, fields = line.split('\t')
+        if when == '-':
+            for field in fields.split():
+                if re.fullmatch('fastboot=[0-9a-f]{8}', field):
+                    value = field.split('=')[1]
+                    result[value[:4] + ':' + value[4:]] = key[4:8] + ':' + key[8:]
+    return result
 
 
 def lte_details(source):

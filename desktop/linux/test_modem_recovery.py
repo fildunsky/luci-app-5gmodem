@@ -9,7 +9,8 @@ from unittest.mock import patch, Mock
 
 from diagnostic_system import usb_rows
 from direct_link import Owner
-from profile_catalog import recovery_ids, RES, resolve
+from profile_catalog import resolve
+from radio_common import RES, recovery_ids
 
 
 class Recovery(unittest.TestCase):

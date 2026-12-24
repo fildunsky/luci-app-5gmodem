@@ -57,25 +57,6 @@ def reported_model(modem):
     return modem.get('details', {}).get('reported_model') or modem.get('name') or ''
 
 
-@lru_cache(maxsize=1)
-def recovery_ids():
-    """Map bootloader USB IDs to normal IDs, never to a dialable profile."""
-    result = {}
-    catalog = RES / 'modem/catalog.tsv'
-    if not catalog.is_file():
-        return result
-    for line in catalog.read_text().splitlines():
-        if not line.startswith('usb/'):
-            continue
-        key, when, fields = line.split('\t')
-        if when == '-':
-            for field in fields.split():
-                if re.fullmatch('fastboot=[0-9a-f]{8}', field):
-                    value = field.split('=')[1]
-                    result[value[:4] + ':' + value[4:]] = key[4:8] + ':' + key[8:]
-    return result
-
-
 def stage_profiles(target, *, udev=None):
     """Include new profile files, aliases, parsers and band helpers automatically."""
     target.mkdir(parents=True, exist_ok=True)
