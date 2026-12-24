@@ -107,6 +107,30 @@ apply_ca() {
 	[ "$(uci -q get 5gmodem.m_ccci.kind)" = fg360 ] &&
 	[ "$(uci -q get 5gmodem.m_ccci.path)" = ccci ] &&
 	[ "$(uci -q get 5gmodem.m_ccci.network)" = wan ] || exit 1
+# Recent Telstra builds own CA in netifd. Never run a second restore on
+# ifup, even when the previous 5gmodem preference still exists.
+native=/usr/libexec/telstra/set-ca
+if [ -x "$native" ] && [ -x /usr/sbin/telstra-ca ] && [ "$(uci -q get network.wan.proto)" = telstra ]; then
+	case "$1" in restore|auto) exit 0 ;; status|0|1) ;; *) exit 1 ;; esac
+	[ "$(uci -q get '5gmodem.@5gmodem[0].active_modem')" = ccci ] || exit 1
+	if [ "$1" = status ]; then
+		actual=$(/usr/sbin/telstra-ca) || { echo pending; exit 0; }
+		case "$actual" in extended) value=1 ;; factory) value=0 ;; *) exit 1 ;; esac
+		desired=$(uci -q get network.wan.lte_ca)
+		[ "$desired" = extended ] || desired=factory
+		if [ "$desired" = "$actual" ]; then echo "$value"; else echo "$value unsaved"; fi
+		exit 0
+	fi
+	exec 7>"$tmp/telstra-write.lock" || exit 1
+	flock -n 7 && allowed || { echo busy; exit 0; }
+	target=factory
+	if [ "$1" = 1 ]; then
+		connected && [ "$(read_ca SBP_CHECKING_CA_WITH_RF_CAP)" = 1 ] || { echo blocked; exit 0; }
+		target=extended
+	fi
+	if "$native" "$target"; then echo pending; else echo busy; fi
+	exit 0
+fi
 result=$tmp/fg360-ca.result
 once=$tmp/fg360-ca.boot
 automatic=0

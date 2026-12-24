@@ -21,6 +21,8 @@ class Aggregation(unittest.TestCase):
 fg360_telstra() { [ "$MODE" != stock ]; }
 uci() {
     case "$*" in
+        *network.wan.proto) echo telstra;;
+        *network.wan.lte_ca) cat native 2>/dev/null;;
         *active_modem*|*m_ccci.path) echo ccci;;
         *m_ccci.kind) [ "$MODE" = other ] || echo fg360;;
         *m_ccci.network) echo wan;;
@@ -88,6 +90,28 @@ echo OK
         self.assertEqual(self.apply('0'),'0 applied')
         self.assertEqual((self.root/'trace').read_text().splitlines(),
                          ['write 1','down wan','up wan','write 0','down wan','up wan'])
+
+    def test_native_netifd_owns_profile(self):
+        run = self.root/'run'
+        run.write_text(run.read_text().replace('/usr/libexec/telstra/set-ca', './save-ca')
+                      .replace('/usr/sbin/telstra-ca', './read-ca'))
+        for name, body in [('save-ca', 'echo "$1" >native'), ('read-ca', 'cat actual')]:
+            path = self.root/name
+            path.write_text('#!/bin/sh\n' + body + '\n')
+            path.chmod(0o755)
+        (self.root/'saved').write_text('1')
+        (self.root/'actual').write_text('factory')
+        self.assertEqual(self.call('restore'), '')
+        self.assertEqual(self.call('status'), '0')
+        self.assertEqual(self.call('1', 'dirty'), 'busy')
+        self.assertEqual(self.call('1', 'rf'), 'blocked')
+        self.assertEqual(self.call('1'), 'pending')
+        self.assertEqual(self.call('status'), '0 unsaved')
+        (self.root/'actual').write_text('extended')
+        self.assertEqual(self.call('status'), '1')
+        self.assertEqual(self.call('0'), 'pending')
+        self.assertEqual((self.root/'native').read_text().strip(), 'factory')
+        self.assertFalse((self.root/'trace').exists())
 
     def test_guard(self):
         for mode in ('stock','dirty','down','rf'):
