@@ -301,6 +301,30 @@ DNS and roaming policy across reboots. It matches the USB profile, protocol and 
 falling back to the physical port if the serial is unavailable. It waits
 when the match is ambiguous. The Web app and tray can be closed independently.
 
+#### Optional USB modem recovery
+
+On an explicitly enabled direct connection, the Linux helper checks compatible
+Foxconn profiles before dialing. ModemManager users can opt in per **normal**
+USB ID if radio enable fails and the distribution has no working hook.
+For example, for a DW5821e reporting `413c:81e0`:
+
+```sh
+sudo mkdir -p /etc/ModemManager/fcc-unlock.d
+sudo ln -s /usr/lib/5gmodem-direct/fcc-unlock /etc/ModemManager/fcc-unlock.d/413c:81e0
+```
+
+Leave existing hooks intact. ModemManager retries radio enable after the helper
+returns. Check the current power state in diagnostics. A disabled radio alone
+does not establish an FCC lock.
+
+If the modem instead starts in **Fastboot** (for example `413c:81e1`),
+install the distribution's `fastboot` tool and enable recovery once with
+`sudo touch /etc/5gmodem-direct/fastboot-rescue`. It applies on subsequent USB
+attachments to all known bootloader pairs with the Fastboot interface.
+Before any firmware update, disable it with
+`sudo unlink /etc/5gmodem-direct/fastboot-rescue` and wait for any active
+recovery to finish. EDL and factory test mode require separate diagnosis.
+
 #### Temporary foreground test
 
 For a one-off test without the service, use `--borrow` for a device

@@ -1,129 +1,178 @@
 #!/bin/sh
-
-LOGTAG=5gmodem
-is_foxconn_x20() {
-	[ "$(profile_get "$1" fcc)" = foxconn ]
-}
-
-send_auth() {
-	command -v qmicli >/dev/null 2>&1 || { echo "qmicli is not installed"; return 2; }
-	_sa_px=""
-	if pidof ModemManager >/dev/null 2>&1 || pidof qmi-proxy >/dev/null 2>&1 || pidof mbim-proxy >/dev/null 2>&1; then
-		_sa_px="-p"
-	fi
-	_sa_mb=""
-	case "$(readlink -f "/sys/class/usbmisc/${1##*/}/device/driver" 2>/dev/null)" in
-		*/cdc_mbim) _sa_mb="--device-open-mbim" ;;
-	esac
-	case "$1" in *mbim*) _sa_mb="--device-open-mbim" ;; esac
-	_sa_out="/tmp/5gmodem/fcc.$$"
-	qmicli $_sa_px $_sa_mb -d "$1" --dms-foxconn-set-fcc-authentication=0 > "$_sa_out" 2>&1 &
-	_sa_p=$!
-	_sa_n=0
-	while kill -0 "$_sa_p" 2>/dev/null && [ "$_sa_n" -lt "${2:-15}" ]; do
-		sleep 1; _sa_n=$((_sa_n + 1))
-	done
-	kill -9 "$_sa_p" 2>/dev/null
-	wait "$_sa_p" 2>/dev/null
-	_sa_txt=$(tr '\n' ' ' < "$_sa_out" 2>/dev/null)
-	rm -f "$_sa_out"
-	echo "$_sa_txt"
-	case "$_sa_txt" in
-		*[Ss]uccessfully*) return 0 ;;
-		*InvalidQmiCommand*|*[Nn]ot\ supported*|*NotSupported*|*InvalidOperation*) return 3 ;;
-	esac
-	return 1
-}
-
-wdm_of_path() {
-	for _wp in /sys/bus/usb/devices/"$1":*/usbmisc/cdc-wdm* /sys/bus/usb/devices/"$1":*/usbmisc/wdm*; do
-		[ -e "$_wp" ] && { echo "/dev/${_wp##*/}"; return 0; }
-	done
-	return 1
-}
-
-radio_already_on() {
-	_ro_sec=$(secname "$1")
-	_ro_if=$(uci -q get "5gmodem.$_ro_sec.network")
-	_ro_st=""
-	[ -n "$_ro_if" ] && _ro_st=$(ubus call "network.interface.$_ro_if" status 2>/dev/null)
-	case "$_ro_st" in
-		*'"up": true'*) echo "interface $_ro_if is up"; return 0 ;;
-	esac
-	_ro_at=$(uci -q get "5gmodem.$_ro_sec.at_port")
-	if [ -n "$_ro_at" ] && [ -c "$_ro_at" ] && [ "$(tty_usbpath "$_ro_at")" = "$1" ]; then
-		_ro_cf=$(at_query "$_ro_at" "AT+CFUN?" 6 | sed -n 's/.*+CFUN: *\([0-9]*\).*/\1/p' | head -1)
-		[ "$_ro_cf" = 1 ] && { echo "CFUN=1 on $_ro_at"; return 0; }
-		[ -n "$_ro_cf" ] && return 1
-	fi
-	case "$_ro_st" in
-		*'"pending": true'*) return 2 ;;
-	esac
-	pgrep -f "umbim .*cdc-wdm" >/dev/null 2>&1 && return 2
-	pgrep -f "uqmi .*cdc-wdm" >/dev/null 2>&1 && return 2
-	return 1
-}
-
-case "$1" in
-kernel)
-	. /usr/share/5gmodem/lib.sh
-	P="$2"
-	[ -n "$P" ] && [ -f "/sys/bus/usb/devices/$P/idVendor" ] || exit 0
-	VP="$(cat "/sys/bus/usb/devices/$P/idVendor"):$(cat "/sys/bus/usb/devices/$P/idProduct")"
-	is_foxconn_x20 "$VP" || exit 0
-	DEVNUM=$(cat "/sys/bus/usb/devices/$P/devnum" 2>/dev/null)
-	MARK="/tmp/5gmodem/fcc_$(printf '%s' "$P" | tr -c 'A-Za-z0-9' '_')_$DEVNUM"
-	[ -f "$MARK" ] && exit 0
-	[ -f "$MARK.run" ] && kill -0 "$(cat "$MARK.run" 2>/dev/null)" 2>/dev/null && exit 0
-	for _om in "${MARK%_*}"_[0-9]*; do
-		[ -f "$_om" ] || continue
-		[ "$_om" = "$MARK" ] && continue
-		case "${_om#"${MARK%_*}"_}" in *[!0-9]*) continue ;; esac
-		rm -f "$_om" "$_om.run"
-	done
-	echo $$ > "$MARK.run"
-	_try=0
-	while [ "$_try" -lt 15 ]; do
-		_try=$((_try + 1))
-		[ "$(cat "/sys/bus/usb/devices/$P/devnum" 2>/dev/null)" = "$DEVNUM" ] || break
-		WHY=$(radio_already_on "$P"); RC=$?
-		if [ "$RC" = 0 ]; then
-			logger -t "$LOGTAG" "fcc: $VP on $P - radio is already on ($WHY), FCC authentication not needed"
-			: > "$MARK"; break
-		elif [ "$RC" = 2 ] && [ "$_try" -lt 10 ]; then
-			OUT="the connection is being set up"
-			sleep 3; continue
-		fi
-		W=$(wdm_of_path "$P")
-		OUT="no control channel (cdc-wdm) found for $P"
-		if [ -n "$W" ] && [ -c "$W" ]; then
-			OUT=$(send_auth "$W" 15); RC=$?
-			if [ "$RC" = 0 ]; then
-				logger -t "$LOGTAG" "fcc: $VP on $P - FCC authentication sent via $W (attempt $_try)"
-				: > "$MARK"; break
-			elif [ "$RC" = 2 ] || [ "$RC" = 3 ]; then
-				logger -t "$LOGTAG" "fcc: $VP on $P - not needed or not possible: $OUT"
-				: > "$MARK"; break
-			fi
-		fi
-		sleep 3
-	done
-	[ -f "$MARK" ] || logger -t "$LOGTAG" "fcc: $VP on $P - FCC authentication did not go through after $_try attempts: $OUT"
-	rm -f "$MARK.run"
-	exit 0
-	;;
+# MM calls synchronously after an enable failure. Never call mmcli or take
+# over power management in that callback. Direct owners have no MM retry.
+export LC_ALL=C
+_catalog_dir=$(dirname "$(readlink -f "$0")")/modem
+. "$_catalog_dir/catalog.sh"
+usb=/sys/bus/usb/devices
+mode=$1
+case "$mode" in
+	kernel)
+		path=$2
+		case "$path" in ''|*[!0-9.-]*|.*|-*) exit 0 ;; esac
+		dev=$usb/$path
+		iface=$(uci -q get "5gmodem.m_$(echo "$path" | tr '.-' '__').network") || exit 0
+		[ -n "$iface" ] || exit 0 ;;
+	direct|/org/freedesktop/ModemManager1/Modem/*)
+		[ "$mode" = direct ] || mode=mm
+		shift
+		for arg in "$@"; do
+			port=${arg#/dev/}
+			case "$port" in cdc-wdm[0-9]*|wdm[0-9]*) break ;; *) port= ;; esac
+		done
+		case "$port" in ''|*[!a-z0-9-]*) exit 2 ;; esac
+		link=$(readlink -f "/sys/class/usbmisc/$port/device") || exit 2
+		parent=${link%/*}
+		path=${parent##*/}
+		dev=$usb/$path ;;
+	*) exit 2 ;;
 esac
-
-[ $# -ge 2 ] || exit 1
-shift
-PORT=""
-for _p in "$@"; do
-	case "$_p" in
-		cdc-wdm*|wdm*|*mbim*|*qmi*) PORT="$_p"; break ;;
+pair() { echo "$(cat "$dev/idVendor"):$(cat "$dev/idProduct")"; }
+vp=$(pair)
+[ "$(profile_get "$vp" fcc)" = foxconn ] || exit 1
+num=$(cat "$dev/devnum") || exit 1
+if [ "$mode" = direct ]; then
+	[ "$1" = "$port" ] && [ "$2" = "$num" ] && [ "$3" = "usb/${vp%:*}${vp#*:}" ] || exit 1
+elif [ "$mode" = mm ]; then
+	case "${0##*/}" in ????:????) [ "${0##*/}" = "$vp" ] || exit 1 ;; esac
+fi
+log() { logger -t 5gmodem "fcc: $vp on $path - $*"; }
+state=/run/5gmodem-direct
+[ ! -e /etc/openwrt_release ] || state=/tmp/5gmodem
+mkdir -p "$state" || exit 1
+case "$num" in ''|*[!0-9]*) exit 1 ;; esac
+mark=$state/fcc_${path}_${num}
+# Expose only a power-state label to the unprivileged diagnostic collector.
+observed() {
+	(umask 022; echo "$1" > "$mark.power")
+}
+same() {
+	[ "$(cat "$dev/devnum")" = "$num" ] && [ "$(pair)" = "$vp" ] &&
+		[ -c "/dev/$port" ] && [ -d "$dev"/*:*/usbmisc/"$port" ] &&
+		[ "$(readlink -f "/sys/class/usbmisc/$port/device")" = "$link" ]
+}
+blocked() {
+	for sw in /sys/class/rfkill/rfkill*; do
+		[ -f "$sw/type" ] && [ "$(cat "$sw/type")" = wwan ] || continue
+		[ "$(cat "$sw/state")" = 1 ] || return 0
+	done
+	return 1
+}
+idle() {
+	[ "$(uci -q get "network.$iface.auto")" != 0 ] &&
+		[ "$(uci -q get "network.$iface.disabled")" != 1 ] || return 1
+	case "$(uci -q get "network.$iface.proto")" in mbim|mbimp|qmi|qmiraw) ;; *) return 1 ;; esac
+	status=$(ubus call "network.interface.$iface" status 2>/dev/null) || return 1
+	echo "$status" | grep -Eq '"(up|pending)"[[:space:]]*:[[:space:]]*true|"autostart"[[:space:]]*:[[:space:]]*false' && return 1
+	! pgrep -f "(umbim|uqmi|qmicli|mbimcli).*[/ ]$port( |$)" >/dev/null 2>&1
+}
+if [ "$mode" = kernel ]; then
+	for delay in 1 1 1 2 2 2 2 2; do
+		[ ! -f "$mark" ] && [ "$(cat "$dev/devnum")" = "$num" ] || exit 0
+		set -- "$dev"/*:*/usbmisc/*wdm*
+		port=${1##*/}
+		link=$(readlink -f "/sys/class/usbmisc/$port/device")
+		[ "$#" = 1 ] && same && idle && break
+		sleep "$delay"
+	done
+	[ "$#" = 1 ] && idle || exit 0
+fi
+same || exit 1
+blocked && { observed rfkill; log "WWAN blocked by rfkill"; exit 1; }
+mkdir "$mark.lock" 2>/dev/null || exit 1
+trap 'rmdir "$mark.lock"' EXIT
+# An accepted request is not proof of radio power. MM still has to enable it.
+if [ -f "$mark" ]; then
+	[ "$mode" = mm ] && [ "$(cat "$mark")" = accepted ]
+	exit $?
+fi
+proxy=
+if [ "$mode" != kernel ] || pidof qmi-proxy >/dev/null || pidof mbim-proxy >/dev/null; then proxy=-p; fi
+mbim=
+case "$(readlink -f "$link/driver")" in
+	*/cdc_mbim) mbim=--device-open-mbim ;;
+	*/qmi_wwan*) ;;
+	*) exit 1 ;;
+esac
+command -v qmicli >/dev/null || { log "qmicli unavailable"; exit 2; }
+# BusyBox builds without timeout also need a bounded dispatcher.
+bounded() {
+	if [ "$mode" = mm ]; then
+		# The dispatcher kills its helper at five seconds. No background jobs.
+		same || return 1
+		case "$*" in *--dms-foxconn-*) limit=2 ;; *) limit=1 ;; esac
+		if command -v timeout >/dev/null; then timeout "$limit" "$@" 2>/dev/null
+		else "$@" 2>/dev/null; fi
+		return
+	fi
+	same || return 1
+	if command -v timeout >/dev/null; then timeout 4 "$@" 2>/dev/null; return; fi
+	"$@" 2>/dev/null &
+	pid=$!
+	(sleep 4; kill -9 "$pid" 2>/dev/null) >/dev/null 2>&1 &
+	timer=$!
+	wait "$pid" 2>/dev/null; rc=$?
+	kill "$timer" 2>/dev/null
+	return "$rc"
+}
+qmi() { bounded qmicli $proxy $mbim -d "/dev/$port" "$1"; }
+radio() {
+	report=$(qmi --dms-get-operating-mode) || { echo unknown; return; }
+	case "$report" in
+		*"HW restricted: 'yes'"*) echo hardware-disabled ;;
+		*"Mode: 'online'"*) echo online ;;
+		*"Mode: 'factory-test'"*) echo factory-test ;;
+		*"Mode: 'low-power'"*) echo low-power ;;
+		*) echo offline-or-unknown ;;
 	esac
-done
-[ -n "$PORT" ] || exit 2
-OUT=$(send_auth "/dev/$PORT" 4); RC=$?
-logger -t "$LOGTAG" "fcc: ModemManager requested FCC unlock on $PORT - rc $RC: $OUT"
-[ "$RC" = 3 ] && exit 0
-exit $RC
+}
+power=$(radio)
+observed "$power"
+case "$power" in
+	online) log "radio already online"; exit 0 ;;
+	low-power) ;;
+	*) log "$power, no authentication attempted"; exit 1 ;;
+esac
+if [ -n "$mbim" ] && command -v mbimcli >/dev/null; then
+	info=$(bounded mbimcli $proxy -d "/dev/$port" --query-radio-state) || exit 1
+	case "$info" in
+		*"Hardware radio state: 'off'"*) observed hardware-disabled; log "hardware-disabled"; exit 1 ;;
+		*"Hardware radio state: 'on'"*"Software radio state: 'off'"*) ;;
+		*) log "MBIM radio not available for recovery"; exit 1 ;;
+	esac
+fi
+enable_radio() {
+	if [ -n "$mbim" ]; then bounded mbimcli -p -d "/dev/$port" --set-radio-state=on
+	else qmi --dms-set-operating-mode=online; fi >/dev/null
+}
+if [ "$mode" = direct ]; then
+	# Explicit connect on the reserved Linux port. Try normal enable first.
+	blocked && exit 1
+	enable_radio
+	power=$(radio)
+	observed "$power"
+	[ "$power" != online ] || exit 0
+	[ "$power" = low-power ] || exit 1
+elif [ "$mode" = kernel ]; then
+	idle || exit 0
+fi
+same && ! blocked || exit 1
+echo attempted > "$mark" || exit 1
+if ! qmi --dms-foxconn-set-fcc-authentication=0 >/dev/null; then
+	log "authentication failed or unsupported"
+	exit 1
+fi
+echo accepted > "$mark"
+if [ "$mode" = mm ]; then
+	log "authentication accepted, awaiting ModemManager power check"
+	exit 0
+fi
+if [ "$mode" = direct ] && ! blocked; then enable_radio; fi
+if [ "$mode" = kernel ]; then
+	sleep 2
+	idle || { log "authentication accepted, netifd owns verification"; exit 0; }
+fi
+power=$(radio)
+observed "$power"
+log "after authentication radio=$power"
+[ "$power" = online ]

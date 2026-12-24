@@ -41,9 +41,9 @@ usb/03f00a57	-	label=HP_lt4220 metrics=usb/03f00a57 bands=03f00a57 gps=foxconn d
 usb/03f0581d	-	metrics=usb/03f0581d bands=03f0581d
 usb/03f09d1d	-	label=HP_lt4120 metrics=usb/03f09d1d prefer=modemmanager PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=2 PROFILE_USB_MBIM_CONFIG=3 PROFILE_QMI_AT_CONFIG=1 PROFILE_USB_QMI_IFACE=1 PROFILE_USB_AT_IFACE=3 PROFILE_USB_SERIAL=option1 PROFILE_USB_ECM_IFACE=0 PROFILE_MBIM_NAS=1 PROFILE_IDLE_MBIM_RESET=1 PROFILE_TS_SENSORS=pa,pa_1 usbmode_fix=1
 usb/03f0a31d	-	metrics=usb/03f0a31d bands=03f0a31d
-usb/0489e0b4	-	metrics=usb/0489e0b4 bands=0489e0b4 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn carrier_note=1
+usb/0489e0b4	-	metrics=usb/0489e0b4 bands=0489e0b4 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn carrier_note=1 fastboot=0489e0b7
 usb/0489e0b4	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/0489e0b5	-	metrics=usb/0489e0b5 bands=0489e0b5 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn carrier_note=1
+usb/0489e0b5	-	metrics=usb/0489e0b5 bands=0489e0b5 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn carrier_note=1 fastboot=0489e0b8
 usb/0489e0b5	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/0489e0ee	-	metrics=usb/0489e0ee bands=0489e0ee
 usb/0489e0f0	-	metrics=usb/0489e0f0 bands=0489e0f0 slots=qmi esim_reset=1 esim=1
@@ -98,7 +98,7 @@ usb/11999054	-	metrics=usb/11999054
 usb/11999055	-	metrics=usb/11999055
 usb/11999056	-	metrics=usb/11999056
 usb/11999063	-	metrics=usb/11999063
-usb/11999071	-	metrics=usb/11999071 bands=11999071
+usb/11999071	-	metrics=usb/11999071 bands=11999071 fastboot=11999070
 usb/11999078	-	metrics=usb/11999078 bands=11999078
 usb/11999079	-	metrics=usb/11999079 bands=11999079
 usb/1199907b	-	metrics=usb/1199907b bands=1199907b
@@ -285,12 +285,12 @@ usb/413c81cc	-	metrics=usb/413c81cc bands=413c81cc
 usb/413c81cf	-	metrics=usb/413c81cf bands=413c81cf
 usb/413c81d0	-	metrics=usb/413c81d0 bands=413c81d0
 usb/413c81d2	-	metrics=usb/413c81d2 bands=413c81d2
-usb/413c81d7	-	metrics=usb/413c81d7 bands=413c81d7 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 fcc=foxconn usbmode_fix=1 carrier_note=1
+usb/413c81d7	-	metrics=usb/413c81d7 bands=413c81d7 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81d6
 usb/413c81d7	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/413c81d8	-	metrics=usb/413c81d8 bands=413c81d8 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi driver=option1 newid=ff coldplug=bind fcc=foxconn usbmode_fix=1
 usb/413c81d8	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/413c81d9	-	xmm_switch=1 metrics=usb/413c81d9 bands=413c81d9 gps=foxconn
-usb/413c81e0	-	metrics=usb/413c81e0 bands=413c81e0 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1 carrier_note=1
+usb/413c81e0	-	metrics=usb/413c81e0 bands=413c81e0 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81e1
 usb/413c81e0	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/413c81e4	-	metrics=usb/413c81e4 bands=413c81e4 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1
 usb/413c81e4	proto=qmi|qmiraw|mbim|mbimp	mm_only=1

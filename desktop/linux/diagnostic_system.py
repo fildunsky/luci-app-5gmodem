@@ -1,5 +1,6 @@
 """Fixed, time-limited Linux diagnostics. Never return command lines, raw logs or stderr."""
 from collections import Counter
+from profile_catalog import recovery_ids
 from ipaddress import ip_address
 import json
 import os
@@ -74,7 +75,7 @@ def port_access(names, root=Path('/dev')):
     return data
 
 
-def usb_rows(root, selected=''):
+def usb_rows(root, selected='', recovery=Path('/run/5gmodem-direct')):
     rows = []
     for path in sorted(root.glob('*')):
         if not re.fullmatch(r'usb\d+|\d+-\d+(?:\.\d+)*', path.name):
@@ -95,6 +96,16 @@ def usb_rows(root, selected=''):
         rows.append(f'{mark}{path.name} {pair} config={value("bConfigurationValue")}/{value("bNumConfigurations")} '
                     f'speed_Mbps={value("speed")} max_power={value("bMaxPower")} '
                     f'power={value("power/control")}/{value("power/runtime_status")} ' + ' '.join(functions))
+        normal = recovery_ids().get(pair.lower())
+        if normal:
+            rows.append(f'  Possible Fastboot mode, expected {normal}. Check boot pins if repeated.')
+        elif pair.lower() == '05c6:9008':
+            rows.append('  EDL download mode. Automatic restart disabled.')
+        generation = read(path / 'devnum')
+        if generation.isdigit():
+            power = read(recovery / f'fcc_{path.name}_{generation}.power')
+            if power in ('hardware-disabled', 'factory-test', 'low-power', 'offline-or-unknown', 'rfkill', 'online'):
+                rows.append(f'  Radio at last recovery check: {power}. Low power alone does not prove an FCC lock.')
     return rows
 
 

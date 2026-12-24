@@ -185,11 +185,18 @@ Registers our netifd proto handlers (fibocom.sh, qmiraw.sh) after package instal
 - ICMPv6 is excluded from hop-limit rewriting (`meta l4proto != ipv6-icmp`): Neighbor Discovery requires hop limit 255.
 
 ## fcc-unlock.sh
-FCC unlock for Dell DW5821e / Foxconn T77W968 (Snapdragon X20): 413c:81d7, 413c:81e0, 413c:81e4, 413c:81e6, 413c:81d8, 0489:e0b5, 0489:e0b4. The firmware waits for the Foxconn QMI "FCC authentication" command (`qmicli --dms-foxconn-set-fcc-authentication=0`) and does not enable the radio without it; per a 2026-09-14 field report (WH3000, 413c:81e0) it also resets USB about every five minutes. An unlocked modem just acknowledges or errors, no reboot.
-- `fcc-unlock.sh <dbus-path> <port>...`: called by ModemManager from /etc/ModemManager/fcc-unlock.d/<vid:pid>, only when the modem refused to enable radio (MM_CORE_ERROR_RETRY), once per attempt. MM waits at most 5 s (MAX_FCC_UNLOCK_EXEC_TIME_SECS), so the qmicli wait is 4 s. The stock Foxconn "105b" script does not work here: it looks for an MBIM port, but in QMI composition there is only cdc-wdm on qmi_wwan, so it exited 2 without sending anything.
-- `fcc-unlock.sh kernel <usb-path>`: interface on qmi/mbim without MM. Sent once per appearance on the bus (marker keyed by USB devnum, which changes on reconnect); up to 15 attempts, skipped if the interface is already up or AT+CFUN? = 1, waits while umbim/uqmi are dialing.
-- send_auth uses the proxy (`-p`) only if MM, qmi-proxy or mbim-proxy already runs: without MM our own proxy stays alive after qmicli, sessionwatch sees "proxy on a direct channel" and redials the freshly up interface (DW5821e 413c:81e0, 2026-09-17). A cdc_mbim node needs `--device-open-mbim`. qmicli can hang forever on a busy channel, so it is time-limited and killed.
-- InvalidQmiCommand / not supported / InvalidOperation => the modem does not need it; no retry (rc 3, MM mode exits 0).
+The shared OpenWrt and Linux helper checks the active WDM port and the
+`fcc=foxconn` USB profile before using QMI DMS. A low-power state is a
+candidate only. Unknown, persistent offline, factory-test, hardware-restricted
+and online states never trigger authentication. No AT or NV writes are used.
+The marker belongs to one physical path and USB generation.
+
+- ModemManager requests the hook after an enable failure. Its five-second
+  dispatcher owns the subsequent enable and verification.
+- OpenWrt direct dialing skips disabled, pending, manual and connected links.
+  netifd retains control of dialing.
+- Linux direct dialing first attempts normal radio enable on the reserved port
+  when a connection is requested. The helper rechecks radio power after recovery.
 
 ## signal-leds.sh
 `signal-leds.sh detect|once|off|run|metric <m>|enable|disable` - signal level on case LEDs (Cudy LT300 and compatibles), run by /etc/init.d/5gmodem-leds.

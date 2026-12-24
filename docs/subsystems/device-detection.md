@@ -577,9 +577,11 @@ router boot (2026-08-23). We only leave fastboot (`fastboot reboot`), never
 enter it. EDL 05c6:9008 is never touched (no fastboot protocol, often kept on
 purpose for flashing).
 
-Guards: only a fastboot composition (single `ff/42/03` interface without driver,
-or known bootloader ids); not if a fastboot/edl process is running (someone is
-flashing); at most once per 60 s and 3 attempts per address per boot; switch
+The normal USB profile declares its bootloader ID in `catalog.tsv`.
+Both the ID and a single unbound `ff/42/03` interface must match.
+Skip active flashing tools and recheck the USB generation after settling.
+Allow one attempt per attachment, at least 60 seconds apart, up to three
+per port per boot. Before flashing, disable the rescue switch
 `5gmodem.@5gmodem[0].fastboot_rescue='0'`. 413c:81e6 was removed from the id
 list: it is the working MBIM composition of DW5829e (81e4 its eSIM variant),
 and a healthy modem got `fastboot reboot` on every hotplug.
@@ -595,7 +597,7 @@ confirmed by a cold-boot trace). Only a cold power-on enters fastboot there: a
 soft reboot or a `modem_power` GPIO cycle does not. After `reboot` the modem
 returns as 81d7 in about 40 s.
 
-Path 1: a user-supplied `fastboot` binary (not in OpenWrt feeds). Path 2,
+Path 1: use `fastboot devices -l` and target the exact USB path. Path 2,
 without the binary: a fastboot command is a bare ASCII string in one bulk OUT
 transfer (U-Boot `doc/android/fastboot-protocol`, Android `fastboot/README`).
 Bind generic to the bootloader's single `ff` interface via `new_id` and write

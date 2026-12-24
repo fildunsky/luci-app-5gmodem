@@ -475,13 +475,7 @@ coldplug() {
 		[ -f "$_cp_d/idVendor" ] || continue
 		_cp_v=$(cat "$_cp_d/idVendor" 2>/dev/null)
 		_cp_p=$(cat "$_cp_d/idProduct" 2>/dev/null)
-		case "$_cp_v:$_cp_p" in
-			413c:81e1|413c:81d6|1199:9070) _cp_fb=1 ;;
-			*) _cp_fb=0
-			   [ "$(cat "$_cp_d/bDeviceClass" 2>/dev/null)" != "09" ] \
-			   && [ "$(tr -d ' ' < "$_cp_d/bNumInterfaces" 2>/dev/null)" = "1" ] && _cp_fb=1 ;;
-		esac
-		[ "$_cp_fb" = 1 ] && [ -f /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue ] && \
+		[ -n "$(profile_usb_ids "fastboot=$_cp_v$_cp_p")" ] && [ -f /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue ] && \
 			ACTION=add DEVTYPE=usb_device DEVPATH="$(readlink -f "$_cp_d" | sed 's#^/sys##')" \
 				sh /etc/hotplug.d/usb/62-5gmodem-fastboot-rescue >/dev/null 2>&1 </dev/null
 		_usb_properties "$_cp_v" "$_cp_p"

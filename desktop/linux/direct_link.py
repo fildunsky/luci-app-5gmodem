@@ -20,7 +20,7 @@ from connection import NetworkError, automatic_apn, check_settings, network_opti
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
-from radio_common import sim_brand
+from radio_common import RES, sim_brand
 from profile_catalog import capabilities, model_alias, profile_key, resolve
 from profile_probes import ProfileProbes
 
@@ -266,6 +266,7 @@ class Owner:
         self.wake = Event()
         self.sample = self.pending = None
         self.enabled = False
+        self.radio_checked = False
         self.apn = self.error = self.warning = ''
         self.metric = 700
         self.options = dict(ip_type='ipv4', use_dns=use_dns, allow_roaming=False)
@@ -455,6 +456,20 @@ class Owner:
                 self.error = ''
         if not self.enabled and (self.radio.owned or self.radio.cid):
             self.stop()
+        if self.enabled and not self.radio.owned and not self.radio_checked:
+            self.radio_checked = True
+            profile = getattr(self.device, 'profile', '')
+            helper = RES / 'fcc-unlock.sh'
+            if (profile and resolve(profile).get('fcc') == 'foxconn'
+                    and self.device.protocol in ('mbim', 'qmi') and helper.is_file()):
+                self.device.check()
+                try:
+                    command(str(helper), 'direct', self.device.port, str(self.device.identity[2]),
+                            profile, timeout=32)
+                except NetworkError:
+                    # Optional recovery must not prevent normal registration.
+                    pass
+                self.device.check()
         row = self.device.snapshot()
         reading = self.radio.read()
         row.setdefault('details', {}).update(reading.pop('details', {}))
