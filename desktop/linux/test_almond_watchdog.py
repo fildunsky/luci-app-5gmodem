@@ -209,6 +209,24 @@ class RedialTest(unittest.TestCase):
             self.watchdog.tick()
             self.assertEqual(self.watchdog.backend.change_connection.call_count, 2)
 
+    def test_silent_recovery_only_owns_lcd_connection(self):
+        modem = {"id": "test", "state": "connected", "sim_state": "ready",
+                 "connection_owner": "other", "connection": {"interface": "wwan9"}}
+        self.watchdog.backend.read.return_value = modem
+        self.watchdog.publish = Mock()
+        self.watchdog.network = Mock(return_value=({4: [{"dev": "wwan9"}], 6: []}, []))
+        self.watchdog.health.backup_up.return_value = True
+        self.watchdog.recovery_owner = modem["id"]
+        self.watchdog.recovery.check = Mock(return_value=True)
+        self.watchdog.tick()
+        self.watchdog.recovery.check.assert_not_called()
+        self.watchdog.backend.change_connection.assert_not_called()
+        modem["connection_owner"] = "lcd"
+        self.watchdog.tick()
+        self.watchdog.recovery.check.assert_called_once_with("wwan9", (4,), True)
+        self.assertEqual([c.args[1] for c in self.watchdog.backend.change_connection.call_args_list], [False, True])
+        self.watchdog.backend.reset_failed_mbim.assert_not_called()
+
     def test_redials_only_after_a_connected_profile_loses_its_route_long_enough(self):
         self.watchdog.backend.read.return_value = {"id": "test", "state": "connected",
                                                     "connection_owner": "lcd", "sim_state": "ready"}

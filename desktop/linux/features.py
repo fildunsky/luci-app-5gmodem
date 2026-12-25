@@ -1,6 +1,7 @@
 """Desktop operations behind the view's platform-neutral action names."""
 
 import json
+from hashlib import sha256
 import math
 import os
 from pathlib import Path
@@ -553,6 +554,13 @@ class Features:
         self.outbox = Outbox(self.directory / "smsq")
         self.settings = {"collect": False, "services": ["github.com", "google.com", "yandex.ru"]}
         self.history = {}
+        self.monthly = {}
+        try:
+            saved = json.loads((self.directory / "monthly.json").read_text())
+            if isinstance(saved, dict):
+                self.monthly = saved
+        except (OSError, ValueError):
+            pass
         self.gps_sources = {}
         self.gsv_retry = {}
         try:
@@ -596,7 +604,7 @@ class Features:
         if not self.settings["collect"]:
             return
         minute = int(time()) // 60 * 60
-        changed = False
+        changed = traffic_changed = False
         for modem in modems:
             key = modem["statistics_id"]
             rows = self.history.setdefault(key, [])
@@ -605,6 +613,33 @@ class Features:
             connection = modem.get("connection", {})
             row = {"at": minute, "signal": modem.get("signal"),
                    "rx": connection.get("rx_bytes"), "tx": connection.get("tx_bytes")}
+            raw = dict(modem.get("luci") or {})
+            raw.update({k:v for k,v in ((modem.get("metrics") or {}).get("values") or {}).items() if v is not None})
+            identity = (modem.get("details") or {}).get("identity") or {}
+            icc = str(identity.get("iccid") or raw.get("iccid") or "")
+            if re.fullmatch(r"[0-9]{15,22}", icc):
+                row["sim"] = "sim-" + sha256(icc.encode()).hexdigest()[:20]
+            for metric in ("rsrp", "s1rsrp", "s2rsrp", "s3rsrp", "s4rsrp"):
+                value = raw.get(metric)
+                if value is None and metric == "rsrp":
+                    value = ((modem.get("details") or {}).get("cell") or {}).get("rsrp")
+                if re.fullmatch(r"-[0-9]+(?:[.][0-9]+)?", str(value)) and -140 <= float(value) <= -30:
+                    row[metric] = float(value)
+            if rows and rows[-1].get("sim") == row.get("sim") and 0 < minute - rows[-1]["at"] <= 600:
+                previous = rows[-1]
+                if all(isinstance(r.get(k), int) and r[k] >= 0 for r in (previous, row) for k in ("rx", "tx")):
+                    rx, tx = (row[k] - previous[k] for k in ("rx", "tx"))
+                    if min(rx, tx) >= 0:
+                        row["rate"] = (rx + tx) // (minute - previous["at"])
+                        if row.get("sim") and rx + tx:
+                            date = datetime.fromtimestamp(minute)
+                            name = row["sim"] + "|" + date.strftime("%Y-%m")
+                            total = self.monthly.setdefault(name, {"rx": 0, "tx": 0, "days": {}})
+                            traffic_changed = True
+                            total["rx"] += rx
+                            total["tx"] += tx
+                            day = str(date.day)
+                            total["days"][day] = total["days"].get(day, 0) + rx + tx
             rows.append(row)
             del rows[:-1440]
             changed = True
@@ -613,6 +648,8 @@ class Features:
                 oldest = sorted(self.history, key=lambda key: self.history[key][-1]["at"], reverse=True)
                 self.history = {key: self.history[key] for key in oldest[:16]}
             self.save("stats.json", self.history)
+            if traffic_changed:
+                self.save("monthly.json", self.monthly)
 
     def managed(self, modem_id):
         manager = self.provider.modemmanager

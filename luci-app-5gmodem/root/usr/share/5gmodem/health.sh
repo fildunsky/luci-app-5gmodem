@@ -57,6 +57,7 @@ _ev() {
 	logger -t 5gmodem "watchdog: $1"
 	mkdir -p "$HDIR"
 	printf '%s %s\n' "$(date '+%H:%M')" "$1" > "$HDIR/.last_event"
+	return 0
 }
 
 sec_for_iface_h() {
@@ -243,6 +244,7 @@ judge() {
 	_j_new="$_j_st"
 	if [ "$_j_ok" = 1 ]; then
 		[ ! -f "$HDIR/.silent_$_j_if" ] || rm -f "$HDIR/.silent_$_j_if"
+		[ ! -f "$HDIR/.recovery_$_j_if" ] || rm -f "$HDIR/.recovery_$_j_if"
 		_j_f=0; _j_o=$((_j_o + 1)); _j_lms="$_j_ms"
 		case "$_j_st" in unknown|gone) _j_new=up ;; esac
 		[ "$_j_st" = down ] && [ "$_j_o" -ge "$H_OKN" ] && _j_new=up
@@ -260,7 +262,7 @@ judge() {
 			[ -f "$HDIR/$_j_if.heal" ] && read -r _ _j_hl _ < "$HDIR/$_j_if.heal"
 			case "$_j_hl" in ''|*[!0-9]*) _j_hl=0 ;; esac
 			[ $(( $(uptime_s) - _j_hl )) -ge 900 ] && rm -f "$HDIR/$_j_if.heal"
-			rm -f "$HDIR/$_j_if.nosim" "$HDIR/$_j_if.nodata" \
+			rm -f "$HDIR/$_j_if.nosim" \
 				"$HDIR/$_j_if.mmoff" "$HDIR/$_j_if.on2g" "$HDIR/$_j_if.srch" "$HDIR/$_j_if.radio" "$HDIR/$_j_if.mmbusy" "$HDIR/$_j_if.noproto"
 			if [ "$H_FB" = "demote" ] && [ -n "$_j_wasdown" ]; then
 				: > "$HDIR/$_j_if.demoted"
@@ -271,6 +273,10 @@ judge() {
 		else
 			_ev "link $_j_if went down (missed $_j_f/$H_FAILN pings)"
 		fi
+	fi
+	# A fresh route after our own reconnect is not sustained recovery.
+	if [ "$_j_o" -ge "${H_OKN:-5}" ] && { [ -f "$HDIR/$_j_if.nodata" ] || [ -f "$HDIR/.hard_$_j_if" ]; }; then
+		rm -f "$HDIR/$_j_if.nodata" "$HDIR/.hard_$_j_if"
 	fi
 	if [ "$_j_new" = up ] && [ "$_j_st" = up ] && [ -f "$HDIR/$_j_if.heal" ]; then
 		_j_hl=0
@@ -329,7 +335,7 @@ round() {
 		_r_bn="${_r_f##*/}"
 		case "$_r_zone" in
 			*" $_r_bn "*) ;;
-			*) rm -f "$HDIR/.dns_$_r_bn" "$_r_f" "$_r_f.heal" "$_r_f.demoted" "$_r_f.radio" "$_r_f.nosim" \
+			*) rm -f "$HDIR/.recovery_$_r_bn" "$HDIR/.hard_$_r_bn" "$HDIR/.dns_$_r_bn" "$_r_f" "$_r_f.heal" "$_r_f.demoted" "$_r_f.radio" "$_r_f.nosim" \
 				"$_r_f.nodata" "$_r_f.mmoff" "$_r_f.on2g" "$_r_f.srch" "$_r_f.mmbusy" "$_r_f.noproto" ;;
 		esac
 	done
@@ -389,6 +395,10 @@ _access_update() {
 	if [ "$sample" = unknown ] || [ "$sample" = "$status" ]; then
 		pending=-
 	elif [ "$sample" = "$pending" ]; then
+		case "$status:$sample" in
+			*:limited) echo limited > "$HDIR/.transition_$1" ;;
+			limited:full) echo full > "$HDIR/.transition_$1" ;;
+		esac
 		status=$sample; pending=-
 	else
 		pending=$sample
@@ -426,6 +436,17 @@ access_round() {
 		pids="$pids $!"
 	done
 	[ -z "$pids" ] || wait $pids
+	# Serialize the journal after the parallel checks have finished.
+	for name in $names; do
+		file="$HDIR/.transition_$name"
+		[ -s "$file" ] || continue
+		read -r state < "$file"
+		rm -f "$file"
+		case "$state" in
+			limited) _ev "link $name: only whitelisted services answer" ;;
+			full) _ev "link $name: full internet is back" ;;
+		esac
+	done
 }
 
 PEN=1000
@@ -648,8 +669,10 @@ enforce() {
 	done
 	if [ "$chosen" != "$last_full" ]; then
 		if [ -n "$chosen" ]; then
+			_ev "$chosen selected for full access"
 			printf '%s\n' "$chosen" > "$HDIR/.chosen_full"
 		else
+			_ev "$last_full full access preference ended"
 			rm -f "$HDIR/.chosen_full"
 		fi
 	fi
@@ -808,6 +831,98 @@ _heal_telstra() {
 	printf '1 %s %s\n' "$now" "$count" > "$file.heal"
 	rm -f "$HDIR/.silent_$iface"
 	_ev "healing $iface: reconnecting silent Telstra session ($count/$HEAL_MAX)"
+}
+
+# A failed public probe is not evidence that the radio needs a reset.
+_recovery_note() {
+	printf '%s %s\n' "$2" "${3:-0}" >"$HDIR/.recovery_$1"
+}
+
+_wds_state() {
+	local iface=$1 path=$2 dev=$3 wdm st cid ids answer
+	wdm=$(uci -q get "network.$iface.device")
+	case "$wdm" in /dev/cdc-wdm[0-9]*) ;; *) return 1 ;; esac
+	case "${wdm#/dev/cdc-wdm}" in *[!0-9]*) return 1 ;; esac
+	[ -c "$wdm" ] && [ -d "/sys/class/net/$dev/device/usbmisc/${wdm##*/}" ] || return 1
+	case "$(readlink -f "/sys/class/net/$dev/device")" in *"/$path:"*) ;; *) return 1 ;; esac
+	command -v uqmi >/dev/null && command -v fuser >/dev/null || return 1
+	# Called in command substitution. Never open a port held by another client.
+	exec 7>"/var/lock/5gmodem_qmi_${wdm##*/}.lock"
+	flock -n 7 || return 1
+	st=$(ifstatus "$iface" 2>/dev/null) || return 1
+	set -- $(printf '%s' "$st" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' -e '@.autostart' -e '@.l3_device')
+	case "$1" in qmi|qmiraw) ;; *) return 1 ;; esac
+	[ "$2:$3:$4:$5" = "true:false:true:$dev" ] || return 1
+	ids=$(printf '%s' "$st" | jsonfilter -e '@.data.cid_4' -e '@.data.cid_6')
+	[ -n "$ids" ] || return 1
+	for cid in $ids; do
+		case "$cid" in ''|*[!0-9]*) return 1 ;; esac
+		[ "$cid" -lt 255 ] && [ "$cid" -gt 0 ] || return 1
+		fuser "$wdm" >/dev/null 2>&1 && return 1
+		answer=$(uqmi -s -d "$wdm" -t 2000 --set-client-id "wds,$cid" --get-data-status 2>/dev/null) || return 1
+		case "$answer" in
+			'"disconnected"'|disconnected) ;;
+			'"connected"'|connected) echo connected; return ;;
+			*) return 1 ;;
+		esac
+	done
+	echo lost
+}
+
+_silent_recovery() {
+	local iface=$1 path=$2 proto=$3 now=$4 dev rx lastdev prev since count=0 due=0 reason=silent delay status
+	local file="$HDIR/$1.nodata" over baseline
+	dev=$(iface_dev "$iface")
+	case "$dev" in ''|*[!a-zA-Z0-9_.:-]*) return 0 ;; esac
+	rx=$(cat "/sys/class/net/$dev/statistics/rx_packets" 2>/dev/null)
+	case "$rx" in ''|*[!0-9]*) _recovery_note "$iface" unknown; return ;; esac
+	read -r over 2>/dev/null < "/sys/class/net/$dev/statistics/rx_over_errors" || over=-
+	case "$over" in ''|*[!0-9]*) over=- ;; esac
+	if [ -s "$file" ]; then
+		read -r count due lastdev prev since baseline < "$file"
+		case "$count:$due:$since" in *[!0-9:]*|:*|*::*|*:) count=0; due=0; lastdev= ;; esac
+	fi
+	if [ "$dev" != "$lastdev" ] || [ "$rx" != "$prev" ]; then
+		printf '%s %s %s %s %s %s\n' "$count" "$due" "$dev" "$rx" "$now" "$over" > "$file"
+		[ "$due" -gt $((now+90)) ] || due=$((now+90))
+		if [ "$dev" = "$lastdev" ]; then reason=traffic; else reason=wait; fi
+		_recovery_note "$iface" "$reason" "$due"
+		return
+	fi
+	[ "$count" -lt 4 ] || { _recovery_note "$iface" exhausted; return; }
+	[ "$now" -ge "$due" ] && [ $((now-since)) -ge 90 ] || return 0
+	# Positive evidence of restricted service vetoes even a soft reconnect.
+	if [ -n "$H_RTGT" ]; then
+		command -v curl >/dev/null || { _recovery_note "$iface" unknown; return; }
+		if probe_restricted "$dev"; then
+			printf '%s %s %s %s %s %s\n' "$count" "$due" "$dev" "$rx" "$now" "$over" > "$file"
+			_recovery_note "$iface" limited
+			return
+		fi
+	fi
+	# A rising USB overrun count is evidence of a receive problem, not
+	# permission to change the MTU or reset hardware. Ignore stale totals.
+	case "$baseline" in
+		''|*[!0-9]*) ;;
+		*) if [ "$over" != - ] && [ "$over" -gt "$baseline" ]; then reason=overflow; fi ;;
+	esac
+	case "$proto" in
+		qmi|qmiraw)
+			status=$(_wds_state "$iface" "$path" "$dev") || status=unknown
+			[ "$status" != lost ] || reason=lost ;;
+	esac
+	[ "$(iface_dev "$iface")" = "$dev" ] && [ "$(cat "/sys/class/net/$dev/statistics/rx_packets")" = "$rx" ] || return 0
+	iface_dialing "$iface" && return 0
+	cell_trial_active "$path" changing && return 0
+	count=$((count+1))
+	case "$count" in 1) delay=300 ;; 2) delay=900 ;; *) delay=1800 ;; esac
+	[ -z "$_h_anyup" ] || delay=$((delay*2))
+	[ "$delay" -ge "$HEAL_COOLDOWN" ] || delay=$HEAL_COOLDOWN
+	due=$((now+delay))
+	printf '%s %s %s %s %s %s\n' "$count" "$due" "$dev" "$rx" "$now" "$over" > "$file" || return 0
+	if [ "$count" = 4 ]; then _recovery_note "$iface" exhausted; else _recovery_note "$iface" "$reason" "$due"; fi
+	_ev "healing $iface: $reason, reconnecting data only ($count/4)"
+	_heal_start _heal_reconnect "$iface"
 }
 
 heal() {
@@ -983,7 +1098,8 @@ heal() {
 			continue
 		fi
 		case "$_h_st" in
-			down) _h_regnow="" ;;
+			down) [ "$failures" -ge "${H_FAILN:-3}" ] || continue
+				_h_regnow="" ;;
 			gone)
 				case "$_h_since" in ''|*[!0-9]*) continue ;; esac
 				_h_regnow=""
@@ -1036,7 +1152,7 @@ heal() {
 		case "$_h_step" in ''|*[!0-9]*) _h_step=0 ;; esac
 		case "$_h_last" in ''|*[!0-9]*) _h_last=0 ;; esac
 		case "$_h_n" in ''|*[!0-9]*) _h_n=0 ;; esac
-		[ "$_h_n" -lt "$HEAL_MAX" ] || continue
+		[ "$_h_n" -lt "$HEAL_MAX" ] || { _recovery_note "$_h_if" exhausted; continue; }
 		_h_now=$(uptime_s)
 		if [ "$_h_st" != gone ] || [ "$_h_last" != 0 ]; then
 			[ $((_h_now - _h_last)) -ge "$HEAL_COOLDOWN" ] || continue
@@ -1069,53 +1185,24 @@ heal() {
 				_h_lip=""
 			fi
 		fi
+		# Dynamic children can outlive a stale netifd snapshot.
 		if [ -z "$_h_lip" ]; then
 			_h_l3=$(iface_dev "$_h_if")
 			[ -z "$_h_l3" ] || _h_lip=$(_global_ipv6 "$_h_l3")
+			if [ -z "$_h_lip" ] && [ -n "$_h_l3" ] && ip -4 addr show dev "$_h_l3" scope global 2>/dev/null | grep -q ' inet '; then
+				_h_lip=present
+			fi
 		fi
 		if [ -n "$_h_lip" ]; then
-			_h_2g=""
-			_h_mk=$(echo "$_h_path" | tr -c 'A-Za-z0-9' '_')
-			_h_ms="/tmp/5gmodem/metrics_${_h_mk}.json"
-			if [ -s "$_h_ms" ]; then
-				_h_mst=$(cat "/tmp/5gmodem/metrics_${_h_mk}.stamp" 2>/dev/null)
-				case "$_h_mst" in
-					''|*[!0-9]*) ;;
-					*) if [ $(( $(uptime_s) - _h_mst )) -le 300 ]; then
-						case "$(jsonfilter -i "$_h_ms" -e '@.mode' 2>/dev/null)" in
-							*GSM*|*EDGE*|*GPRS*|2G*) _h_2g=1 ;;
-						esac
-					   fi ;;
-				esac
-			fi
-			if [ -n "$_h_2g" ]; then
-				if [ ! -f "$HDIR/$_h_if.on2g" ]; then
-					: > "$HDIR/$_h_if.on2g"
-					_ev "$_h_if: modem dropped to 2G and data is dead - treating as a failure, healing continues"
-				fi
-			else
-				rm -f "$HDIR/$_h_if.on2g"
-				if [ ! -f "$HDIR/$_h_if.nodata" ]; then
-					printf 'try %s\n' "$(uptime_s)" > "$HDIR/$_h_if.nodata"
-					rm -f "$HDIR/$_h_if.heal"
-					_ev "$_h_if: has an address ($_h_lip) but no traffic - one reconnect before calling it a carrier restriction"
-					_heal_start _heal_reconnect "$_h_if"
-					continue
-				fi
-				_h_nd=$(cat "$HDIR/$_h_if.nodata" 2>/dev/null)
-				case "$_h_nd" in
-					try\ *)
-						_h_ndt=${_h_nd#try }
-						case "$_h_ndt" in ''|*[!0-9]*) _h_ndt=0 ;; esac
-						[ $(( $(uptime_s) - _h_ndt )) -ge 120 ] || continue
-						: > "$HDIR/$_h_if.nodata"
-						_ev "$_h_if: still no traffic after a reconnect ($_h_lip) - looks like a carrier restriction, healing stopped"
-						;;
-				esac
-				continue
-			fi
+			_silent_recovery "$_h_if" "$_h_path" "$_h_pr" "$_h_now"
+			continue
 		fi
-		rm -f "$HDIR/$_h_if.nodata"
+		# Preserve the retry budget while netifd temporarily removes the IP.
+		if [ -s "$HDIR/$_h_if.nodata" ]; then
+			read -r _ _h_due _ < "$HDIR/$_h_if.nodata"
+			case "$_h_due" in ''|*[!0-9]*) ;; *) [ "$_h_now" -ge "$_h_due" ] || continue ;; esac
+		fi
+		_h_mmi=""
 		if command -v mmcli >/dev/null 2>&1; then
 			_h_mmi=$("$RES/modemswitch.sh" mmindex "$_h_path" 2>/dev/null)
 			if [ -n "$_h_mmi" ]; then
@@ -1149,12 +1236,16 @@ heal() {
 						fi
 						continue ;;
 					connected)
-						standby_active && return 0
-						mm_ghost_bearer "$_h_if" "$_h_mmi"
-						case $? in
-							0) _ev "healing $_h_if: ModemManager stuck in 'connected' after a failed disconnect - modem reset"; continue ;;
-							2) continue ;;
-						esac ;;
+						if [ -n "$_h_anyup" ] || [ -f "$HDIR/.hard_$_h_if" ]; then
+							_h_cap=1
+						else
+							standby_active && return 0
+							mm_ghost_bearer "$_h_if" "$_h_mmi"
+							case $? in
+								0) _ev "healing $_h_if: ModemManager stuck in 'connected' after a failed disconnect - modem reset"; continue ;;
+								2) continue ;;
+							esac
+						fi ;;
 				esac
 			fi
 		fi
@@ -1179,6 +1270,11 @@ heal() {
 		fi
 		if [ "$_h_next" = 3 ] && { [ -z "$H_PSCRIPT" ] || [ ! -x "$H_PSCRIPT" ]; } \
 		   && ! "$RES/reboot_modem.sh" hasusbpower "$_h_path" 2>/dev/null | grep -q '"method":"[a-z]'; then
+			_h_next=1
+		fi
+		if [ "$_h_next" -ge 2 ] && { [ -n "$_h_anyup" ] || [ -f "$HDIR/.hard_$_h_if" ]; }; then
+			if [ -n "$_h_anyup" ]; then _recovery_note "$_h_if" backup "$((_h_now+HEAL_COOLDOWN))"; fi
+			[ -z "$_h_absent" ] || continue
 			_h_next=1
 		fi
 		if [ "$_h_next" -ge 2 ] && [ -z "$_h_hilink" ] && [ -n "$_h_at" ] && [ -e "$_h_at" ]; then
@@ -1209,7 +1305,12 @@ heal() {
 			[ "$_h_n" -ge "$HEAL_MAX" ] && _ev "healing $_h_if: attempts exhausted - manual intervention needed"
 			continue
 		fi
-		[ "$_h_next" -ge 2 ] && rm -f "$HDIR/$_h_if.radio"
+		if [ "$_h_next" -ge 2 ]; then
+			# Final live recheck after slow AT queries, before any reset.
+			iface_up_or_dialing "$_h_if" && continue
+			( set -C; : > "$HDIR/.hard_$_h_if" ) 2>/dev/null || continue
+			rm -f "$HDIR/$_h_if.radio"
+		fi
 		case "$_h_next" in
 			1)
 				_ev "healing $_h_if: reconnecting the interface ($_h_n/$HEAL_MAX)"

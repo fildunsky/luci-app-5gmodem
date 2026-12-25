@@ -78,7 +78,7 @@ usb/05c690d6	proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d6	owner=direct	band_access=read
 usb/05c69215	-	metrics=usb/05c69215 bands=05c69215
 usb/05c69625	-	metrics=usb/05c69625 bands=05c69625
-usb/05c6f00e	-	web=net,mm200,MM200-1
+usb/05c6f00e	-	web=net,mm200,MM200-1/M150-4/MF150-4/UZ801/Android
 usb/05c6f601	-	metrics=usb/05c6f601
 usb/084668e1	-	web=net,netgear
 usb/0e8d2004	-	web_radio=mtk web=mixed,mt60,t60_extchg_k62
@@ -126,6 +126,8 @@ usb/15a9002d	-	web=net,yota
 usb/15a9003a	-	web=net,yota
 usb/16907588	-	metrics=usb/16907588
 usb/19d20016	-	variants=MF286,MF286A,MF289F exact_vendor=ZTE
+usb/19d20031	-	exact_vendor=ZTE
+usb/19d20031	model=MF100	generic_label=MF100
 usb/19d20167	-	metrics=usb/19d20167
 usb/19d20189	-	metrics=usb/19d20189
 usb/19d20536	-	bands=19d20536 web=hybrid,zte web_debug=ready driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1
@@ -257,6 +259,8 @@ usb/2cb7010b	-	metrics=usb/2cb7010b bands=2cb7010b
 usb/2cb70110	-	metrics=usb/2cb70110 bands=2cb70110 driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1
 usb/2cb70111	-	metrics=usb/2cb70111 bands=2cb70111
 usb/2cb701a0	-	metrics=usb/2cb701a0
+usb/2cb70210	-	exact_vendor=Fibocom
+usb/2cb70210	model=L830-EB	generic_label=L830-EB metrics=usb/2cb7000b
 usb/2cb70a04	-	metrics=usb/2cb70a04 bands=2cb70a04 fibocom=unisoc
 usb/2cb70a05	-	metrics=usb/2cb70a05 bands=2cb70a05 fibocom=unisoc
 usb/2cb70a06	-	metrics=usb/2cb70a06 bands=2cb70a06 fibocom=unisoc
@@ -274,6 +278,7 @@ usb/2dee4d63	-	metrics=usb/2dee4d63
 usb/2dee4d64	-	metrics=usb/2dee4d64
 usb/33f80802	-	metrics=usb/33f80802
 usb/34663301	-	metrics=usb/34663301 bands=34663301 driver=option1 newid=ff coldplug=bind
+usb/35662001	-	web=probe,hilink
 usb/413c81a8	-	metrics=usb/413c81a8
 usb/413c81a9	-	metrics=usb/413c81a9
 usb/413c81b1	-	metrics=usb/413c81b1

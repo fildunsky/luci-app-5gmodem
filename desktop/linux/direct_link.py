@@ -17,6 +17,7 @@ from time import monotonic
 
 from android_details import interface_network
 from connection import NetworkError, automatic_apn, check_settings, network_options, route_recovery
+from uplink_health import SilentRecovery
 from direct_client import WDM, SERIAL, ROOT
 from direct_fibocom import Fibocom, serial_interface, open_port
 from direct_radio import Radio, command
@@ -272,6 +273,7 @@ class Owner:
         self.options = dict(ip_type='ipv4', use_dns=use_dns, allow_roaming=False)
         self.ipv6_retries = []
         self.primary_dns = []
+        self.recovery = SilentRecovery()
         self.retry_at = self.misses = 0
         self.missing_since = None
 
@@ -429,6 +431,7 @@ class Owner:
             state = dict(enabled=self.enabled, automatic=True, apn=self.apn, metric=self.metric,
                          suggested=automatic_apn(row), busy=busy or self.pending is not None,
                          external=external, error=self.error or self.warning, direct=True, managed=bool(self.save))
+            state["recovery"] = self.recovery.snapshot()
             state.update(self.options, ip_types=['ipv4', 'ipv4v6'] if self.device.protocol == 'mbim' else ['ipv4'])
             if row.get('ip_status') and not state['error']:
                 state['notice'] = 'Подключён IPv4. Глобальный адрес IPv6 пока не получен.'
@@ -438,6 +441,7 @@ class Owner:
                 self.sample['direct_cell'] = True
 
     def stop(self, lost=False):
+        self.recovery.suspend()
         self.ipv6_retries.clear()
         self.primary_dns = []
         self.link.stop()
@@ -450,6 +454,8 @@ class Owner:
         self.device.check()
         with self.lock:
             if self.pending:
+                self.recovery.suspend()
+                self.recovery = SilentRecovery()
                 self.enabled, self.apn, self.metric, self.options = self.pending
                 self.pending = None
                 self.retry_at = 0
@@ -497,6 +503,18 @@ class Owner:
                     route = command('ip', '-6', 'route', 'show', 'default', 'dev', self.device.nic)
             self.missing_since, recover = route_recovery(
                 self.missing_since, status is True and not route.strip(), monotonic())
+            # Keep route-loss and confirmed WDS disconnect recovery independent.
+            # A bearer established by another program stays under its control.
+            if status is not True or not route.strip() or not self.enabled:
+                self.recovery.suspend()
+            elif self.device.protocol in ('qmi', 'mbim'):
+                families = (4, 6) if self.options['ip_type'] == 'ipv4v6' else (4,)
+                if (self.recovery.check(self.device.nic, families, backup=None)
+                        and self.radio.state() is True and not self.pending):
+                    self.device.check()
+                    self.stop()
+                    self.publish(row)
+                    return
             if self.misses >= 2:
                 self.stop(lost=True)
             elif recover:

@@ -55,13 +55,14 @@ rpc() {
 	[ "$current" = "$identity" ] || return 1
 	case "$path:$1" in
 		ccci:*) ;;
-		*:apply|*:mask|*:bands)
+		*:apply|*:mask|*:bands|*:read-*|*:write-*|*:support-*)
 			active=$(modem_generation "$path") || return 1
 			[ -n "$active" ] && [ "$active" = "$(jsonfilter -i "$data" -e '@.device_generation')" ] || return 1
 			if [ "$(uci -q get "network.$(uci -q get "5gmodem.$sec.network").proto")" = modemmanager ]; then
 				idx=$("$base/modemswitch.sh" mmindex "$path") || return 1
 				[ -n "$idx" ] && report=$(mmcli -m "$idx" -K) || return 1
 				[ "$(echo "$report" | awk '$1=="modem.generic.equipment-identifier" {print $NF}')" = "$identity" ] || return 1
+				case "$1" in read-*|write-*|support-*) return 1 ;; esac
 				if [ "$1" != apply ]; then
 					active=$(echo "$report" | awk '/^modem.generic.current-bands.value\[/ {print $NF}')
 					echo "$active" | grep -q '^eutran-[0-9]' || return 1
@@ -86,6 +87,19 @@ rpc() {
 				printf '%s ' "${answer:--}"
 			done
 			echo "${net:--} $stamp" ;;
+		read-mode) "$base/bands.sh" getmode "for=$path" ;;
+		support-mode) "$base/bands.sh" getsupportedmodes "for=$path" | tr ' ' '\n' | cut -d: -f1 | xargs ;;
+		write-mode) "$base/bands.sh" setmode "$2" "for=$path" ;;
+		read-arch) [ "$path" = ccci ] && "$base/bands.sh" get5gmode "for=$path" ;;
+		write-arch) [ "$path" = ccci ] && "$base/bands.sh" set5gmode "$2" "for=$path" ;;
+		read-*|write-*|support-*)
+			local suffix group=${1#*-}
+			case "$group" in lte) suffix= ;; nsa) suffix=5gnsa ;; sa) suffix=5gsa ;; 2g|3g) suffix=$group ;; *) return 1 ;; esac
+			case "$1" in
+				read-*) "$base/bands.sh" "getbands$suffix" "for=$path" ;;
+				support-*) "$base/bands.sh" "getsupportedbands$suffix" "for=$path" ;;
+				write-*) "$base/bands.sh" setall "$group=$2" "for=$path" ;;
+			esac ;;
 		lock) "$base/bands.sh" getcelllock "for=$path" ;;
 		apply) shift; CELL_TRIAL_EXPECTED="$owned" "$base/bands.sh" setcelllock "$@" "for=$path" >/dev/null ;;
 		bands) "$base/bands.sh" getbands "for=$path" ;;
@@ -276,6 +290,119 @@ run_trials() {
 	done
 	result=done
 }
+# A guarded operation changes one reversible setting. Never guess a default
+# or undo a subsequent manual edit. A second uplink cannot prove recovery.
+guard_connected() {
+	local hostip
+	sample && [ "$dev" != - ] || return 1
+	case "$reg" in 1|5) ;; *) return 1 ;; esac
+	for hostip in 77.88.8.8 1.1.1.1; do
+		ping -I "$dev" -c 1 -W 2 "$hostip" >/dev/null 2>&1 && return 0
+	done
+	command -v curl >/dev/null && curl -q --interface "if!$dev" -sI --noproxy '*' --max-time 4 https://ya.ru/ -o /dev/null
+}
+guard_read() {
+	local value
+	case "$kind" in
+		cell) rpc lock ;;
+		mode|arch) rpc "read-$kind" ;;
+		*) value=$(rpc "read-$kind") || return 1
+			printf '%s\n' "$value" | guard_list ;;
+	esac
+}
+guard_list() {
+	awk 'NF && NR==1 {for(i=1;i<=NF;i++) {if ($i!~/^[1-9][0-9]*$/ || $i>1024) exit 1; a[$i]=1}}
+		NR>1 {exit 1}
+		END {for(i=1;i<=1024;i++) if(a[i]) {printf "%s%d",s,i; s=" "}}'
+}
+guard_write() {
+	if [ "$kind" = cell ]; then
+		owned=$target
+		rpc apply $1 >/dev/null
+	else
+		rpc "write-$kind" "$1" >/dev/null
+	fi
+}
+guard_restore() {
+	local got attempts=0
+	state restoring
+	restoring=1
+	while [ "$attempts" -lt 12 ]; do
+		sleep 5
+		attempts=$((attempts+1))
+		got=$(guard_read) || continue
+		[ -n "$got" ] || continue
+		[ "$got" = "$original" ] && return 0
+		[ "$got" = "$target" ] || return 1
+		guard_write "$original" || :
+		wait_lock_guard "$original"
+		return
+	done
+	return 1
+}
+wait_lock_guard() {
+	local got i=0
+	while [ "$i" -lt 24 ]; do
+		pause 5 || return 1
+		i=$((i+1))
+		got=$(guard_read) && [ "$got" = "$1" ] && return 0
+	done
+	return 1
+}
+guard_finish() {
+	trap - EXIT INT TERM
+	if [ "$armed" = 1 ]; then
+		if guard_restore; then result=rolled_back; else result=restore_failed; fi
+	fi
+	state "$result"
+	rm -f pid cancel guard
+	rmdir running 2>/dev/null
+}
+run_guard() {
+	trap guard_finish EXIT
+	trap 'exit 1' INT TERM
+	read -r realpid rest </proc/self/stat
+	echo "$realpid" >pid
+	result=rejected armed=0
+	: >guard
+	rm -f progress
+	: >rows
+	export CELL_TRIAL_OWNER=1
+	identity=$(rpc identity) && [ -n "$identity" ] && guard_connected || exit 1
+	original=$(guard_read) && [ -n "$original" ] || exit 1
+	case "$kind" in
+		cell) [ "$original" = off ] || exit 1 ;;
+		mode)
+			case "$original" in ''|*[!a-zA-Z0-9:+._\|-]*) exit 1 ;; esac
+			supported=$(rpc support-mode) || exit 1
+			for member in "$original" "$target"; do
+				case " $supported " in *" $member "*) ;; *) exit 1 ;; esac
+			done ;;
+		arch) case "$original" in sa|nsa|sa+nsa) ;; *) exit 1 ;; esac ;;
+		*) supported=$(rpc "support-$kind") || exit 1
+			for member in $target $original; do
+				case " $supported " in *" $member "*) ;; *) exit 1 ;; esac
+			done ;;
+	esac
+	[ "$target" != "$original" ] && ! cancelled || exit 1
+	state applying
+	current=$(guard_read) && [ "$current" = "$original" ] && ! cancelled || exit 1
+	armed=1
+	guard_write "$target" || :
+	wait_lock_guard "$target" || exit 1
+	state waiting
+	success=0
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		pause 10 || exit 1
+		if guard_connected; then success=$((success+1)); else success=0; fi
+		if [ "$success" -ge 3 ]; then
+			current=$(guard_read) && [ "$current" = "$target" ] && ! cancelled || exit 1
+			armed=0 result=done
+			exit 0
+		fi
+	done
+	exit 1
+}
 action=$1
 shift
 case "$action" in
@@ -288,6 +415,24 @@ case "$action" in
 		cat state 2>/dev/null || echo idle
 		cat progress rows 2>/dev/null || : ;;
 	stop) touch cancel ;;
+	guard)
+		[ "$#" = 2 ] && [ "${#2}" -le 1024 ] || exit 1
+		kind=$1 target=$2
+		case "$target" in ''|*[!0-9a-zA-Z\ +:._\|-]*) exit 1 ;; esac
+		case "$kind" in
+			cell) echo "$target" | grep -Eq '^(cell [0-9]{1,5} [0-9]{1,3}|arfcn [0-9]{1,5})$' || exit 1
+				case "$target" in cell*) [ "${target##* }" -le 503 ] || exit 1 ;; esac ;;
+			mode) echo "$target" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9|:+._-]{0,62}$' || exit 1 ;;
+			arch) case "$target" in sa|nsa|sa+nsa) ;; *) exit 1 ;; esac ;;
+			lte|nsa|sa|2g|3g) target=$(echo "$target" | guard_list) && [ -n "$target" ] || exit 1 ;;
+			*) exit 1 ;;
+		esac
+		mkdir running 2>/dev/null || exit 1
+		[ "$host" = linux ] || rm -f cancel
+		state preparing
+		if [ "$host" = linux ]; then run_guard; else
+			( run_guard ) </dev/null >/dev/null 2>&1 &
+		fi ;;
 	scan|soft|hard)
 		mode=$action measure=$1 sync=$2
 		shift 2 || exit 1

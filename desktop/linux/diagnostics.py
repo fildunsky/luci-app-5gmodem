@@ -113,6 +113,9 @@ def connection_info(reading, modem):
     if owner:
         result.update(requested_ip=token(owner.get('ip_type')), metric=number(owner.get('metric')),
                       apn='manual' if owner.get('apn') else 'auto', error_present=bool(owner.get('error')))
+        recovery = re.fullmatch(r'recovery \S+ (limited|traffic|silent|overflow|lost|wait|backup|exhausted|unknown) ([0-9]{1,6})\n', str(owner.get('recovery', '')))
+        if recovery:
+            result.update(recovery=recovery[1], retry_seconds=int(recovery[2]))
         for name in ('enabled', 'automatic', 'managed', 'busy', 'allow_roaming', 'use_dns'):
             if isinstance(owner.get(name), bool):
                 result[name] = owner[name]

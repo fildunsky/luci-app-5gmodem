@@ -42,3 +42,83 @@ class UplinkHealthTest(unittest.TestCase):
             health.decorate(rows)
             self.assertEqual(rows[0]['health'], 'unknown')
             self.assertEqual(submit.call_count, 3)
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        from uplink_health import SilentRecovery
+        self.policy = SilentRecovery()
+        self.now = 100
+        self.rx = 10
+        self.status = 'down'
+        def sample(*_):
+            result = Future()
+            result.set_result((self.status, 0, self.now))
+            return result
+        for obj, func in [('monotonic', lambda: self.now), ('rx_packets', lambda _: self.rx),
+                          ('uplinks.pool.submit', sample)]:
+            p = patch('uplink_health.' + obj, side_effect=func)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def check(self, at, backup=False):
+        self.now = at
+        return self.policy.check('wwan9', (4,), backup)
+
+    def test_only_sustained_silence_retries(self):
+        for backup in [False, True]:
+            self.policy.__init__()
+            for t in (100, 190, 195, 220, 225, 250):
+                self.assertFalse(self.check(t, backup))
+            self.assertTrue(self.check(255, backup))
+            self.assertIn('silent ' + ('600' if backup else '300'), self.policy.snapshot())
+            self.assertFalse(self.check(280, backup))
+
+    def test_restricted_unknown_and_incoming_traffic(self):
+        for status in ('limited', 'unknown', 'up'):
+            self.status = status
+            for t in range(self.now, self.now+500, 10):
+                self.assertFalse(self.check(t))
+        self.status = 'down'
+        for t in range(self.now, self.now+500, 10):
+            self.rx += 10
+            self.assertFalse(self.check(t))
+
+    def test_backoff_limit_and_sustained_recovery(self):
+        self.assertEqual(sum(self.check(t) for t in range(100, 7000, 5)), 4)
+        self.assertIn('exhausted', self.policy.snapshot())
+        for t in range(7000, 7200, 5):
+            self.rx += 1
+            self.assertFalse(self.check(t))
+        self.assertEqual(self.policy.attempts, 0)
+
+    def test_overrun_delta_never_overrides_restricted_access(self):
+        for status, total, expected in [('down', 5, 'overflow'), ('down', 4, 'silent'),
+                                        ('down', 0, 'silent'), ('limited', 5, 'limited')]:
+            self.status = status
+            self.policy.__init__()
+            with patch('uplink_health._counter', return_value=4) as counter:
+                self.assertFalse(self.check(100))
+                counter.return_value = total
+                for t in (190, 195, 220, 225, 250):
+                    self.assertFalse(self.check(t))
+                self.assertEqual(self.check(255), status == 'down')
+                self.assertIn(expected, self.policy.snapshot())
+
+    def test_diagnostic_recovery_fields_are_whitelisted(self):
+        from diagnostics import connection_info
+        for line, valid in [('recovery wwan9 silent 270\n', True), ('recovery wwan9 personal 200\n', False)]:
+            info = connection_info({}, {'direct': {'recovery': line}})
+            self.assertEqual('recovery' in info, valid)
+            self.assertNotIn('wwan9', str(info))
+            if valid:
+                self.assertEqual(info['retry_seconds'], 270)
+
+    def test_fallback_bound_and_permission_errors_not_outages(self):
+        from uplink_health import limited_probe
+        with patch('uplink_health.socket.socket') as sock:
+            conn = sock.return_value.__enter__.return_value
+            self.assertEqual(limited_probe('wwan9')[0], 'limited')
+            self.assertEqual(conn.setsockopt.call_args.args[2], b'wwan9\0')
+            conn.setsockopt.side_effect = PermissionError
+            self.assertEqual(limited_probe('wwan9')[0], 'unknown')

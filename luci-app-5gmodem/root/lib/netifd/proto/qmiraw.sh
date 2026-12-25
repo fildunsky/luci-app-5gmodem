@@ -33,10 +33,84 @@ proto_qmiraw_init_config() {
 	proto_config_add_defaults
 }
 
+# Poll only the CID we just allocated. Never start another bearer on a
+# transient WDS reply or use a previous JSON object after a failed read.
+qmiraw_connected() {
+	local cid="$1" attempt=0 state
+	shift
+	while [ "$attempt" -lt 3 ]; do
+		[ "$attempt" = 0 ] || sleep 1
+		attempt=$((attempt + 1))
+		state=$(uqmi -s -d "$device" -t 2000 --set-client-id "wds,$cid" "$@" --get-data-status) || continue
+		case "$state" in connected|'"connected"') return 0 ;; esac
+	done
+	return 1
+}
+
+qmiraw_settings() {
+	local cid="$1" family="$2" attempt=0 reply
+	while [ "$attempt" -lt 3 ]; do
+		[ "$attempt" = 0 ] || sleep 1
+		attempt=$((attempt + 1))
+		reply=$(uqmi -s -d "$device" -t 2000 --set-client-id "wds,$cid" --get-current-settings) || continue
+		json_init
+		[ -n "$reply" ] && json_load "$reply" && json_select "$family" || continue
+		if [ "$family" = ipv4 ]; then
+			json_get_var ip_4 ip
+			json_get_var gateway_4 gateway
+			json_get_var subnet_4 subnet
+			awk -v ip="$ip_4" -v gw="$gateway_4" -v mask="$subnet_4" '
+				function valid(addr, a, i) {
+					if (split(addr, a, /[.]/) != 4) return 0
+					for (i=1; i<=4; i++) if (a[i] !~ /^[0-9]+$/ || a[i]+0 > 255) return 0
+					return a[1]+0 > 0 && a[1]+0 != 127 && a[1]+0 < 224
+				}
+				BEGIN {
+					if (!valid(ip) || (gw != "" && gw != "0.0.0.0" && !valid(gw))) exit 1
+					if (mask ~ /^[0-9]+$/) exit !(mask+0 >= 1 && mask+0 <= 32)
+					if (split(mask, m, /[.]/) != 4 || m[1]+0 == 0) exit 1
+					for (i=1; i<=4; i++) {
+						if (m[i] !~ /^(255|254|252|248|240|224|192|128|0)$/ || (i>1 && m[i-1]!=255 && m[i]!=0)) exit 1
+					}
+				}' || continue
+			[ "$gateway_4" != 0.0.0.0 ] || gateway_4=""
+			json_get_var dns1_4 dns1
+			json_get_var dns2_4 dns2
+		else
+			json_get_var ip_6 ip
+			json_get_var gateway_6 gateway
+			json_get_var ip_prefix_length ip-prefix-length
+			case "$ip_6" in ''|::|::1|*[!0-9a-fA-F:]*) continue ;; *:*) ;; *) continue ;; esac
+			case "$ip_prefix_length" in ''|*[!0-9]*) continue ;; esac
+			[ "$ip_prefix_length" -ge 1 ] && [ "$ip_prefix_length" -le 128 ] || continue
+			json_get_var dns1_6 dns1
+			json_get_var dns2_6 dns2
+		fi
+		return 0
+	done
+	return 1
+}
+
+qmiraw_prepare() {
+	# DHCP legs get their addresses from the dynamic client after link-up.
+	if [ -n "$pdh_4" ] && [ "$dhcp" = 0 ] && ! qmiraw_settings "$cid_4" ipv4; then
+		echo "No valid WDS IPv4 settings"
+		qmi_wds_stop "$cid_4" "$pdh_4" owned
+		cid_4="" pdh_4=""
+	fi
+	if [ -n "$pdh_6" ] && [ "${dhcpv6:-0}" = 0 ] && ! qmiraw_settings "$cid_6" ipv6; then
+		echo "No valid WDS IPv6 settings"
+		qmi_wds_stop "$cid_6" "$pdh_6" owned
+		cid_6="" pdh_6=""
+	fi
+	[ -n "$pdh_4$pdh_6" ]
+}
+
 proto_qmiraw_setup() {
 	local interface="$1"
 
-	local connstat dataformat mcc mnc plmn_mode
+	local ip_4 subnet_4 gateway_4 dns1_4 dns2_4
+	local dataformat mcc mnc plmn_mode
 	local cid_4 cid_6 pdh_4 pdh_6
 	local dns1_6 dns2_6 gateway_6 ip_6 ip_prefix_length
 	local profile_pdptype
@@ -427,10 +501,9 @@ proto_qmiraw_setup() {
 			return 1
 		fi
 
-		connstat=$(uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_4" --get-data-status)
-		[ "$connstat" == '"connected"' ] || {
+		qmiraw_connected "$cid_4" || {
 			echo "No data link!"
-			uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_4" --release-client-id wds > /dev/null 2>&1
+			qmi_wds_stop "$cid_4" "$pdh_4" owned
 			proto_notify_error "$interface" CALL_FAILED
 			return 1
 		}
@@ -440,7 +513,7 @@ proto_qmiraw_setup() {
 		cid_6=$(uqmi -s -d "$device" -t 1000 --get-client-id wds)
 		if ! [ "$cid_6" -eq "$cid_6" ] 2> /dev/null; then
 			echo "Unable to obtain client ID"
-			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4"
+			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4" owned
 			proto_notify_error "$interface" NO_CID
 			return 1
 		fi
@@ -462,21 +535,24 @@ proto_qmiraw_setup() {
 		if ! [ "$pdh_6" -eq "$pdh_6" ] 2> /dev/null; then
 			echo "Unable to connect IPv6"
 			uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_6" --release-client-id wds > /dev/null 2>&1
-			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4"
+			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4" owned
 			proto_notify_error "$interface" CALL_FAILED
 			return 1
 		fi
 
-		connstat=$(uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_6" --set-ip-family ipv6 --get-data-status)
-		[ "$connstat" == '"connected"' ] || {
+		qmiraw_connected "$cid_6" --set-ip-family ipv6 || {
 			echo "No data link!"
-			uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_6" --release-client-id wds > /dev/null 2>&1
-			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4"
+			qmi_wds_stop "$cid_6" "$pdh_6" owned
+			qmi_wds_stop "$cid_4" "$pdh_4" owned
 			proto_notify_error "$interface" CALL_FAILED
 			return 1
 		}
 	}
 
+	qmiraw_prepare || {
+		proto_notify_error "$interface" CALL_FAILED
+		return 1
+	}
 	echo "Setting up $ifname"
 	proto_init_update "$ifname" 1
 	proto_set_keep 1
@@ -496,19 +572,11 @@ proto_qmiraw_setup() {
 
 	[ -n "$pdh_6" ] && {
 		if [ -z "$dhcpv6" -o "$dhcpv6" = 0 ]; then
-			json_load "$(uqmi -s -d $device -t 1000 --set-client-id wds,$cid_6 --get-current-settings)"
-			json_select ipv6
-			json_get_var ip_6 ip
-			json_get_var gateway_6 gateway
-			json_get_var dns1_6 dns1
-			json_get_var dns2_6 dns2
-			json_get_var ip_prefix_length ip-prefix-length
-
 			proto_init_update "$ifname" 1
 			proto_set_keep 1
 			proto_add_ipv6_address "$ip_6" "128"
 			proto_add_ipv6_prefix "${ip_6}/${ip_prefix_length}"
-			proto_add_ipv6_route "$gateway_6" "128"
+			[ -z "$gateway_6" ] || proto_add_ipv6_route "$gateway_6" "128"
 			[ "$defaultroute" = 0 ] || proto_add_ipv6_route "::0" 0 "$gateway_6" "" "" "${ip_6}/${ip_prefix_length}"
 			[ "$peerdns" = 0 ] || {
 				proto_add_dns_server "$dns1_6"
@@ -537,20 +605,12 @@ proto_qmiraw_setup() {
 		fi
 	}
 
-	[ -n "$pdh_4" ] && {
+	if [ -n "$pdh_4" ]; then
 		if [ "$dhcp" = 0 ]; then
-			json_load "$(uqmi -s -d $device -t 1000 --set-client-id wds,$cid_4 --get-current-settings)"
-			json_select ipv4
-			json_get_var ip_4 ip
-			json_get_var gateway_4 gateway
-			json_get_var dns1_4 dns1
-			json_get_var dns2_4 dns2
-			json_get_var subnet_4 subnet
-
 			proto_init_update "$ifname" 1
 			proto_set_keep 1
 			proto_add_ipv4_address "$ip_4" "$subnet_4"
-			proto_add_ipv4_route "$gateway_4" "128"
+			[ -z "$gateway_4" ] || proto_add_ipv4_route "$gateway_4" "32"
 			[ "$defaultroute" = 0 ] || proto_add_ipv4_route "0.0.0.0" 0 "$gateway_4"
 			[ "$peerdns" = 0 ] || {
 				proto_add_dns_server "$dns1_4"
@@ -573,7 +633,7 @@ proto_qmiraw_setup() {
 			json_close_object
 			ubus call network add_dynamic "$(json_dump)"
 		fi
-	}
+	fi
 }
 
 qmi_wds_stop() {
@@ -582,7 +642,8 @@ qmi_wds_stop() {
 
 	[ -n "$cid" ] || return
 
-	uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid" \
+	# Setup rollback must not stop other clients or the surviving family.
+	[ "$3" = owned ] || uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid" \
 		--stop-network 0xffffffff \
 		--autoconnect > /dev/null 2>&1
 

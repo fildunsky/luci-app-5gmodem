@@ -8402,3 +8402,39 @@ msgstr "При смене профиля агрегации LTE мобильны
 
 msgid "The active profile differs from the saved one. Apply to save your choice for startup."
 msgstr "Активный профиль отличается от сохранённого. Нажмите «Применить», чтобы сохранить выбор для следующих запусков."
+
+msgid "Apply with rollback"
+msgstr "Применить с откатом"
+
+msgid "Average / peak"
+msgstr "Средняя / пиковая"
+
+msgid "Billing day"
+msgstr "День начала расчётного периода"
+
+msgid "Check the modem settings manually."
+msgstr "Проверьте настройки модема вручную."
+
+msgid "Connection check"
+msgstr "Проверка соединения"
+
+msgid "No verified connection or reversible setting."
+msgstr "Не удалось подтвердить связь или возможность отката."
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr "Меняется один параметр. При потере связи программа попытается вернуть его прежнее значение. Сохраните запасной доступ и не перезагружайте устройство."
+
+msgid "Previous setting restored."
+msgstr "Прежнее значение восстановлено."
+
+msgid "SIM traffic limit"
+msgstr "Лимит трафика SIM"
+
+msgid "Select a cell or edit a band group first."
+msgstr "Сначала выберите соту или измените набор диапазонов."
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr "Только предупреждение в статистике. Маршруты не изменятся."
+
+msgid "Warning threshold"
+msgstr "Порог предупреждения"

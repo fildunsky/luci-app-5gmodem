@@ -35,7 +35,7 @@ _sess_new 192.168.8.1 usb1 second >/dev/null
 _sess_get 192.168.8.1 usb0 first
 _sess_get 192.168.8.1 usb1 second
 ''')
-        self.assertEqual(output.splitlines(), ['SessionID=first\ttoken-first', 'SessionID=second\ttoken-second'])
+        self.assertEqual(output.splitlines(), ['SessionID=if!usb0\ttoken-if!usb0', 'SessionID=if!usb1\ttoken-if!usb1'])
 
     def test_post_lock_recovers_after_killed_owner(self):
         with tempfile.TemporaryDirectory() as cache:

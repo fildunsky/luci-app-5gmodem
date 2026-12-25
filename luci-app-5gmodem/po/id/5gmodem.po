@@ -8054,3 +8054,39 @@ msgstr "Mengubah profil agregasi LTE akan memutus internet seluler sebentar. Lan
 
 msgid "The active profile differs from the saved one. Apply to save your choice for startup."
 msgstr "Profil aktif berbeda dari yang tersimpan. Klik Terapkan untuk menyimpan pilihan saat perangkat dinyalakan."
+
+msgid "Apply with rollback"
+msgstr "Terapkan dengan pemulihan"
+
+msgid "Average / peak"
+msgstr "Rata-rata / puncak"
+
+msgid "Billing day"
+msgstr "Tanggal awal tagihan"
+
+msgid "Check the modem settings manually."
+msgstr "Periksa pengaturan modem secara manual."
+
+msgid "Connection check"
+msgstr "Pemeriksaan koneksi"
+
+msgid "No verified connection or reversible setting."
+msgstr "Koneksi atau pemulihan tidak dapat dipastikan."
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr "Satu pengaturan per langkah. Jika koneksi gagal, pengaturan sebelumnya akan dicoba kembali. Siapkan akses cadangan dan jangan mulai ulang."
+
+msgid "Previous setting restored."
+msgstr "Pengaturan sebelumnya dipulihkan."
+
+msgid "SIM traffic limit"
+msgstr "Batas data SIM"
+
+msgid "Select a cell or edit a band group first."
+msgstr "Pilih sel atau ubah pita dahulu."
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr "Hanya peringatan statistik. Rute tetap sama."
+
+msgid "Warning threshold"
+msgstr "Ambang peringatan"

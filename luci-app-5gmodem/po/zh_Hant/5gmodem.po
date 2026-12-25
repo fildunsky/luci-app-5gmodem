@@ -8054,3 +8054,39 @@ msgstr "變更 LTE 聚合設定會暫時中斷行動網路連線。是否繼續�
 
 msgid "The active profile differs from the saved one. Apply to save your choice for startup."
 msgstr "目前設定與已儲存的設定不同。按一下「套用」儲存選擇，供下次啟動時使用。"
+
+msgid "Apply with rollback"
+msgstr "套用並啟用回復"
+
+msgid "Average / peak"
+msgstr "平均 / 峰值"
+
+msgid "Billing day"
+msgstr "結算起始日"
+
+msgid "Check the modem settings manually."
+msgstr "請手動檢查數據機設定。"
+
+msgid "Connection check"
+msgstr "連線檢查"
+
+msgid "No verified connection or reversible setting."
+msgstr "無法確認連線或回復能力。"
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr "每次變更一項。斷線時會嘗試還原設定。請保留備援連線，切勿重新啟動。"
+
+msgid "Previous setting restored."
+msgstr "已還原設定。"
+
+msgid "SIM traffic limit"
+msgstr "SIM 流量上限"
+
+msgid "Select a cell or edit a band group first."
+msgstr "請先選取基地台或變更頻段。"
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr "僅在統計中提示，不變更路由。"
+
+msgid "Warning threshold"
+msgstr "警告門檻"

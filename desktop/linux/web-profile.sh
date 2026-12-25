@@ -51,7 +51,11 @@ jsonfilter() {
     "$PYTHON" -ISc 'import json,sys
 data=json.load(sys.stdin)
 for key in sys.argv[1].removeprefix("@.").split("."):
-    data = data.get(key) if isinstance(data, dict) else None
+    if key == "results[0]" and isinstance(data,dict):
+        items = data.get("results")
+        data = items[0] if isinstance(items,list) and items else None
+    else:
+        data = data.get(key) if isinstance(data, dict) else None
 if isinstance(data,(str,int,float)):
     print(data)' "$2" 2>/dev/null
 }
@@ -88,6 +92,14 @@ _web_user() { printf '%s' "$WEB_USER"; }
 _web_pass() { printf '%s' "$WEB_PASS"; }
 _web_set() { [ "$1" ] && [ "$operation" = login ]; }
 operation="$1"; shift
+if [ "$WEB_API" = mm200 ]; then
+    case "$operation" in
+        metrics) mm200_metrics_json "$USB_PATH"; exit $? ;;
+        smsread) _mark_sms "$1" "$USB_PATH"; exit $? ;;
+        ussd) _mark_ussd "$1" "$USB_PATH"; exit $? ;;
+        *) exit 1 ;;
+    esac
+fi
 if [ "$operation" = login ]; then
     IFS= read -r WEB_USER && IFS= read -r WEB_PASS || exit 1
     case "$WEB_API" in
@@ -130,7 +142,6 @@ fi
 case "$operation" in
     metrics)
         case "$WEB_API" in
-            mm200) mm200_metrics_json "$USB_PATH" ;;
             yota-zte) yota_metrics_json "$USB_PATH" || zte_metrics_json "$USB_PATH" ;;
             zte|mt60) zte_metrics_json "$USB_PATH" ;;
             *) metrics_json "$USB_PATH" ;;

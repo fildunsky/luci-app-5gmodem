@@ -8054,3 +8054,39 @@ msgstr "LTE アグリゲーションのプロファイルを変更すると、�
 
 msgid "The active profile differs from the saved one. Apply to save your choice for startup."
 msgstr "現在のプロファイルは保存済みの設定と異なります。「適用」で次回起動時の設定を保存します。"
+
+msgid "Apply with rollback"
+msgstr "復元付きで適用"
+
+msgid "Average / peak"
+msgstr "平均 / 最大"
+
+msgid "Billing day"
+msgstr "集計開始日"
+
+msgid "Check the modem settings manually."
+msgstr "モデムの設定を手動で確認してください。"
+
+msgid "Connection check"
+msgstr "接続確認"
+
+msgid "No verified connection or reversible setting."
+msgstr "接続または復元の可否を確認できません。"
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr "変更は一度に1項目です。接続できない場合は以前の設定に戻します。予備の接続を確保し、再起動しないでください。"
+
+msgid "Previous setting restored."
+msgstr "以前の設定に戻しました。"
+
+msgid "SIM traffic limit"
+msgstr "SIM 通信量上限"
+
+msgid "Select a cell or edit a band group first."
+msgstr "セルを選択するかバンドを変更してください。"
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr "統計に警告を表示するだけで、経路は変わりません。"
+
+msgid "Warning threshold"
+msgstr "警告しきい値"

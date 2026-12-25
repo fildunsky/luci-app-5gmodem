@@ -2408,3 +2408,39 @@ msgstr ""
 
 msgid "Compare"
 msgstr ""
+
+msgid "Apply with rollback"
+msgstr ""
+
+msgid "Average / peak"
+msgstr ""
+
+msgid "Billing day"
+msgstr ""
+
+msgid "Check the modem settings manually."
+msgstr ""
+
+msgid "Connection check"
+msgstr ""
+
+msgid "No verified connection or reversible setting."
+msgstr ""
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr ""
+
+msgid "Previous setting restored."
+msgstr ""
+
+msgid "SIM traffic limit"
+msgstr ""
+
+msgid "Select a cell or edit a band group first."
+msgstr ""
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""

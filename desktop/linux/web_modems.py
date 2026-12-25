@@ -57,8 +57,12 @@ def panel_profile(usb, vidpid):
     rule = web_profile(vidpid)
     if not rule or any(usb.glob('*:*/usbmisc/cdc-wdm*')):
         return None
-    if rule.product and (usb / 'product').read_text().strip() != rule.product:
-        return None
+    if rule.product:
+        product = (usb / 'product').read_text().strip()
+        if product not in rule.product.split('/'):
+            return None
+        if rule.api == 'mm200' and product == 'Android':
+            rule = WebProfile('probe', rule.api, rule.product)
     if rule.mode in ('net', 'probe') and any(
             any(usb.glob(pattern)) for pattern in ('*:*/ttyUSB*', '*:*/tty/tty*', '*:*/ttyACM*')):
         return None
@@ -403,6 +407,13 @@ class WebModem:
         return rows
 
     def dispatch(self, operation, data):
+        if self.profile.api == 'mm200':
+            with self.lock:
+                if operation == 'sms.list':
+                    return self.messages()
+                if operation == 'ussd.start' and re.fullmatch(r'[0-9*+#]{1,32}', data['code']):
+                    return {'text':json.loads(self.run('ussd', data['code']))['content']}
+            raise ValueError('Unsupported USB panel operation')
         if not (self.huawei or self.zte):
             raise ValueError('Unsupported USB panel operation')
         with self.lock:
@@ -548,6 +559,8 @@ class WebModem:
         name = model_alias(row.get('modem') or 'HiLink', 'usb/' + p.vidpid.replace(':',''))
         controls = self.huawei or self.zte
         capabilities = ['sms_read', 'sms_write', 'restart', 'web_access'] if controls else []
+        if self.profile.api == 'mm200' and row.get('mobile_router'):
+            capabilities.extend(['sms_read', 'ussd'])
         if self.asr:
             capabilities.append('web_access')
         if self.huawei:

@@ -288,7 +288,8 @@ class SystemChecks:
         dev = Path('/sys/class/net') / iface
         data['link'] = {key: token(read(dev / key)) for key in ('operstate', 'carrier', 'mtu', 'qmi/raw_ip')}
         data['counters'] = {key: number(read(dev / 'statistics' / key)) for key in
-                            ('rx_bytes', 'tx_bytes', 'rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped')}
+                            ('rx_bytes', 'tx_bytes', 'rx_packets', 'tx_packets', 'rx_errors', 'tx_errors',
+                             'rx_over_errors', 'rx_length_errors', 'rx_dropped', 'tx_dropped')}
         data['ipv6_disabled'] = number(read(Path('/proc/sys/net/ipv6/conf') / iface / 'disable_ipv6'))
         data['accept_ra'] = number(read(Path('/proc/sys/net/ipv6/conf') / iface / 'accept_ra'))
         addresses = self.data('addresses', 'ip', '-j', 'address', 'show', 'dev', iface)

@@ -15,7 +15,7 @@ from gi.repository import GLib
 from almond_backend import AlmondBackend, DialError, NetworkError, PHONE_FAILURE, automatic_apn, nmcli, write_json
 from almond_sms import SmsInbox
 from connection import apply_request, nm_options, radio_guard, route_recovery
-from uplink_health import probe
+from uplink_health import probe, SilentRecovery
 from features import network_inventory, set_route_priority, uplink_label, uplink_visible
 from profile_bands import mmcli, read_radio
 from profile_probes import radio_snapshot
@@ -98,7 +98,7 @@ def route_devices(routes):
 
 def reachable(device, family=4):
     status, _ = probe(device, (family,))
-    return {"up": True, "down": False}.get(status)
+    return {"up": True, "limited": True, "down": False}.get(status)
 
 
 class UplinkHealth:
@@ -123,6 +123,9 @@ class UplinkHealth:
             verdict = False
         self.samples[device] = (verdict, count)
         return verdict
+
+    def backup_up(self):
+        return self.samples.get("wan", (None,))[0] is True
 
     def tick(self, modem, routes):
         mobile = (modem or {}).get("connection", {}).get("interface")
@@ -196,6 +199,8 @@ class Watchdog:
         self.link_start = None
         self.bands = {"available": [], "selected": []}
         self.health = UplinkHealth()
+        self.recovery = SilentRecovery()
+        self.recovery_owner = None
         self.inbox = SmsInbox(self.backend.mm, RUN, CONFIG.with_name("sms-seen.json"))
         self.priority_devices = None
         self.priority_retry = 0
@@ -257,6 +262,7 @@ class Watchdog:
                             external=radio.get("connection_owner") == "other",
                             error_device=bool(radio.get("dial_error")), error=self.error or radio.get("dial_error", ""))
                 dial.update(nm_options(radio, self.config.get("network")), cdma=radio.get("nm_type") == "cdma")
+                dial["recovery"] = self.recovery.snapshot()
                 devices[0] = dict(devices[0], dial=dial)
             self.publisher.publish(devices, seconds)
         write_json(RUN / "radio.json", radio_snapshot(modem, seconds), mode=0o600)
@@ -431,6 +437,11 @@ class Watchdog:
 
     def manage(self, modem):
         requested = self.request(modem)
+        identity = (modem or {}).get("id")
+        if requested or identity != self.recovery_owner or not self.config["enabled"]:
+            self.recovery.suspend()
+            self.recovery = SilentRecovery()
+            self.recovery_owner = identity
         if requested:
             modem = self.backend.read()
         if not modem:
@@ -458,12 +469,20 @@ class Watchdog:
         missing = owner == "lcd" and modem["state"] == "connected" and not routable
         now = monotonic()
         self.missing_since, recover = route_recovery(self.missing_since, missing, now)
-        if now < self.next_try or not (ready or recover):
+        silent = False
+        if owner == "lcd" and modem["state"] == "connected" and routable and not requested:
+            nic = link["interface"]
+            families = tuple(f for f in (4, 6) if any(r.get("dev") == nic for r in routes.get(f, ())))
+            backup = self.health.backup_up() is True
+            silent = self.recovery.check(nic, families, backup)
+        else:
+            self.recovery.suspend()
+        if now < self.next_try or not (ready or recover or silent):
             return
         self.next_try = now + 60
         self.error = ""
         self.publish(modem, routes, busy=True, cards=cards)
-        if recover:
+        if recover or silent:
             self.backend.change_connection(modem["id"], False, "", self.config["metric"])
         try:
             self.backend.change_connection(modem["id"], True, self.config["apn"], self.config["metric"],
@@ -473,7 +492,9 @@ class Watchdog:
                 self.phone_failures = 0
                 raise
             self.phone_failures += 1
-            if self.phone_failures < 2 or self.reset_attempted:
+            if (self.phone_failures < 2 or self.reset_attempted or silent or self.recovery.attempts
+                    or self.health.backup_up() is True
+                    or any(r.get("dev") == "wan" for group in routes.values() for r in group)):
                 raise
             # A device reset can trigger several USB enumerations. Do it once
             # per outage and leave time for ModemManager to register the modem.

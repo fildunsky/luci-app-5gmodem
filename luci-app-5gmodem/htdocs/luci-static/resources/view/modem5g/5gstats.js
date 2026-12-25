@@ -326,6 +326,80 @@ function prettyTrafficLabel(label) {
 }
 
 // Monthly traffic as cards (one per SIM or interface and month), newest month first.
+function cycleBytes(data, key, now, first) {
+	var start = new Date(now.getFullYear(), now.getMonth() - (now.getDate() < first ? 1 : 0), first);
+	return Object.keys(data).reduce(function(sum, item) {
+		var parts = item.split('|'), y = parts[1] && parts[1].split('-');
+		if (parts[0] !== key || !y || y.length !== 2) { return sum; }
+		var v = data[item], month = new Date(+y[0], +y[1] - 1, 1);
+		if (month > now) { return sum; }
+		if (month >= start) { return sum + Number(v.rx) + Number(v.tx); }
+		return sum + Object.keys(v.days || {}).reduce(function(total, d) {
+			var date = new Date(+y[0], +y[1] - 1, +d);
+			return total + (date >= start && date <= now ? Number(v.days[d]) : 0);
+		}, 0);
+	}, 0);
+}
+
+function rateSummary(points, seconds) {
+	if (!points || !points.length) { return ''; }
+	var last = Math.max.apply(null, points.map(function(p) { return p[0]; }));
+	var total = 0, peak = 0, count = 0;
+	points.forEach(function(p) {
+		if (last - p[0] < seconds && p[1] >= 0) {
+			total += p[1]; peak = Math.max(peak, p[1]); count++;
+		}
+	});
+	return count ? (total / count * 8e-6).toFixed(2) + ' / ' + (peak * 8e-6).toFixed(2) : '';
+}
+
+function usagePanel(key, data) {
+	var nodes = [], rates = _state.series['rate.' + key];
+	if (rates && rates.length) {
+		nodes.push(E('small', {}, [ _('Average / peak'), ' ↓+↑ · Mbps',
+			E('br'), '1 h · ' + rateSummary(rates, 3600), E('br'), '24 h · ' + rateSummary(rates, 86400) ]));
+	}
+	if (/^sim-[a-f0-9]{15,22}$/.test(key) && mainSid()) {
+		// Avoid putting a raw SIM identifier in a configuration option name.
+		var a = 2166136261, b = 5381;
+		for (var i = 0; i < key.length; i++) {
+			a = Math.imul(a ^ key.charCodeAt(i), 16777619);
+			b = Math.imul(b, 33) ^ key.charCodeAt(i);
+		}
+		var option = 'quota_' + (a >>> 0).toString(16) + '_' + (b >>> 0).toString(16);
+		var fields = String(uci.get('5gmodem', mainSid(), option) || '0 1 80').split(' ');
+		var used = cycleBytes(data, key, new Date(), +fields[1]), pct = used / (+fields[0] * 1e9) * 100;
+		var label = _('SIM traffic limit');
+		if (+fields[0] > 0) {
+			label = (pct >= +fields[2] ? '⚠ ' : '') + fmtBytes(used) + ' / ' + fields[0] + ' GB · ' + pct.toFixed(1) + '%';
+		}
+		nodes.push(E('div', {}, E('button', { 'class': 'btn', 'type': 'button', 'click': function() {
+			function input(i, min, max, step) {
+				return E('input', { 'type': 'number', 'min': min, 'max': max, 'step': step, 'required': 'required', 'value': fields[i] });
+			}
+			var limit = input(0, 0, 1000000, 0.01), start = input(1, 1, 28, 1), warn = input(2, 1, 100, 1);
+			ui.showModal(_('SIM traffic limit'), [
+				E('p', {}, _('Statistics warning only. Routing stays unchanged.')),
+				E('p', {}, E('label', {}, [ 'GB (0 = ' + _('Off') + ') ', limit ])),
+				E('p', {}, E('label', {}, [ _('Billing day'), ' ', start ])),
+				E('p', {}, E('label', {}, [ _('Warning threshold'), ' % ', warn ])),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+					E('button', { 'class': 'btn cbi-button-action', 'click': function() {
+						var inputs = [limit, start, warn];
+						if (!inputs.every(function(el) { return el.reportValidity(); })) { return; }
+						uci.set('5gmodem', mainSid(), option, inputs.map(function(el) { return String(+el.value); }).join(' '));
+						return uci.save().then(function() { return uciCommit('5gmodem'); }).then(function() {
+							ui.hideModal(); paintTraffic(true);
+						}).catch(function(err) { ui.addNotification(null, E('p', {}, String(err)), 'error'); });
+					} }, _('Save'))
+				])
+			]);
+		} }, label)));
+	}
+	return E('div', {}, nodes);
+}
+
 function trafficTable(data, labels) {
 	labels = labels || {};
 	var keys = Object.keys(data || {}).sort(function(a, b) {
@@ -336,9 +410,12 @@ function trafficTable(data, labels) {
 	if (!keys.length) {
 		return E('div', { 'class': 'cbi-section-descr' }, [ _('No data yet') ]);
 	}
+	var shown = Object.create(null);
 	return E('div', { 'class': 'tg-stats-tr' }, keys.map(function(k) {
 		var parts = k.split('|'), v = data[k] || {};
 		var rx = parseInt(v.rx, 10) || 0, tx = parseInt(v.tx, 10) || 0;
+		var panel = shown[parts[0]] ? null : usagePanel(parts[0], data);
+		shown[parts[0]] = true;
 		var lab = labels[parts[0]] || labels['ping.' + parts[0]] || parts[0];
 		var tot = fmtBytes(rx + tx), sp = tot.lastIndexOf(' ');
 		var pRx = (rx + tx) > 0 ? Math.round(100 * rx / (rx + tx)) : 0;
@@ -365,7 +442,7 @@ function trafficTable(data, labels) {
 			E('div', { 'class': 'tg-hist-f' }, [
 				E('span', {}, [ '↓ ' + _('Received') + ' ' + fmtBytes(rx) ]),
 				E('span', {}, [ '↑ ' + _('Sent') + ' ' + fmtBytes(tx) ])
-			])
+			]), panel
 		]);
 	}));
 }
@@ -679,7 +756,7 @@ function tileEl(name, foot, bar) {
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40232, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40233, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

@@ -2,7 +2,7 @@
 from ipaddress import IPv4Address, IPv4Interface, IPv6Address, IPv6Interface
 import re
 from subprocess import DEVNULL, run, TimeoutExpired
-from time import monotonic
+from time import monotonic, sleep
 
 from connection import NetworkError
 from profile_catalog import capabilities
@@ -328,7 +328,19 @@ class Radio:
             raise NetworkError('QMI не подтвердил подключение.')
         self.handle = handle
         self.owned = True
-        return ipv4(self.wds('--wds-get-current-settings'), False)
+        # WDS may allocate a handle before packet service and IP settings
+        # are ready. Retry reads only. The owner unwinds this handle on failure.
+        for attempt in range(3):
+            if attempt:
+                sleep(1)
+            try:
+                status = self.wds('--wds-get-packet-service-status', timeout=3)
+                if field(status, 'Connection status') != 'connected':
+                    raise NetworkError('QMI не подтвердил готовность канала данных.')
+                return ipv4(self.wds('--wds-get-current-settings', timeout=3), False)
+            except NetworkError:
+                if attempt == 2:
+                    raise
 
     def stop(self, lost=False):
         self.ipv6 = None

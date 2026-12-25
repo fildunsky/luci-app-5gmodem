@@ -48,7 +48,7 @@ case "$1" in
 esac
 
 case "$1" in
-	setcelllock|setbands|setall|setmode|mmsetbands)
+	setcelllock|setcelllock5g|setbands*|setall|setmode|setmodemm|set5gmode|mmsetbands)
 		if [ "$CELL_TRIAL_OWNER" != 1 ] && [ -n "$BANDS_ACTIVE_MODEM" ] &&
 		   [ -d "/tmp/5gmodem/trial-$BANDS_ACTIVE_MODEM/running" ]; then
 			echo "Cell trial in progress"

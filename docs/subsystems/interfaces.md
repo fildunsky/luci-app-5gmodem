@@ -357,7 +357,12 @@ from `--get-current-settings`. Differences from upstream:
   without power-cycling; explicit `illegal` -> power-cycle as before; anything
   else -> ready. The existing error name is reused to avoid new translations.
 - `--network-register` only if not already registered or searching.
-- On IPv6 failure the already started IPv4 handle is stopped.
+- Read WDS status and static settings up to three times on the allocated
+  client before announcing the link. DHCP clients still obtain their own
+  addresses. An IPv6 start failure unwinds IPv4 as before. Once both
+  sessions have connected, discard only the family with invalid static
+  settings. Rollback targets each allocated handle before releasing its
+  client. IPv4 gateway routes use /32 and IPv6 gateway routes use /128.
 - `peerdns=0` is honoured for both families.
 - Teardown skips missing paths and stops at the first match.
 - Upstream notes kept in spirit: the first `--get-pin-status` uses `-t 3000`

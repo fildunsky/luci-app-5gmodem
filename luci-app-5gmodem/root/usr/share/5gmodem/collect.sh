@@ -354,6 +354,20 @@ uplink_verdict() {
 	echo "--- internet watchdog ---"
 	echo "settings: ${_uv_cfg:-(no answer)}"
 	if [ -d /tmp/5gmodem/health ]; then
+		(
+			dir=/tmp/5gmodem/health
+			read -r now _ </proc/uptime
+			now=${now%%.*}
+			for f in "$dir"/.recovery_*; do
+				[ -s "$f" ] || continue
+				name=${f##*/.recovery_}
+				[ -f "$dir/$name" ] || continue
+				read -r reason due < "$f" || continue
+				case "$due" in ''|*[!0-9]*) continue ;; esac
+				[ "$due" -gt "$now" ] || due=$now
+				echo "recovery $name $reason $((due-now))"
+			done
+		)
 		for _uv_f in /tmp/5gmodem/health/*; do
 			[ -f "$_uv_f" ] || continue
 			case "$_uv_f" in */.t) continue ;; esac
@@ -466,6 +480,25 @@ dns_verdict() {
 	else
 		echo "  no hits in the log"
 	fi
+}
+
+# Read the data interface, including MBIM and USB Ethernet. These are
+# kernel network counters, not a count of physical USB bus resets.
+usb_link_counters() {
+	local net key value
+	for net in /sys/class/net/*; do
+		[ -f "$net/device/bInterfaceNumber" ] || [ -f "$net/qmi/raw_ip" ] || continue
+		printf '%s:' "${net##*/}"
+		for key in mtu statistics/rx_packets statistics/tx_packets statistics/rx_errors \
+			statistics/rx_over_errors statistics/rx_length_errors statistics/rx_dropped \
+			statistics/tx_errors statistics/tx_dropped; do
+			read -r value 2>/dev/null < "$net/$key" || continue
+			case "$value" in ''|*[!0-9]*) continue ;; esac
+			printf ' %s=%s' "${key##*/}" "$value"
+		done
+		echo
+	done
+	return 0
 }
 
 qmi_format_verdict() {
@@ -2113,6 +2146,7 @@ report() {
 	run 10 "An address from the modem's own subnet (verdict)" modem_subnet_verdict
 	run 40 "Who holds the internet (verdict)" uplink_verdict
 	run 60 "DNS: resolving and rebind (verdict)" dns_verdict
+	run 5 "USB network interfaces: MTU and counters" usb_link_counters
 	run 40 "QMI: frame format and counters (verdict)" qmi_format_verdict
 	run 10 "uci firewall (zones)" sh -c "uci show firewall 2>/dev/null | grep -E 'zone|forwarding' | head -40"
 	run 10 "The wan zone and NAT (verdict)" fw_zone_verdict

@@ -5,6 +5,10 @@ OpenWrt and Linux use the same [resolver](../../luci-app-5gmodem/root/usr/share/
 Each row has three tab-separated columns. The first is a physical key, the second is a condition
 or `-`, and the third contains space-separated `name=value` pairs.
 
+Run `python3 luci-app-5gmodem/tools/profile-list.py` from the repository root
+for a Markdown table of physical IDs and conditional rules. It omits vendor
+defaults and keeps separate rows for variants sharing one ID.
+
 ## USB serial roles
 
 Put `at_layout` on the unconditional physical USB row only. Each character

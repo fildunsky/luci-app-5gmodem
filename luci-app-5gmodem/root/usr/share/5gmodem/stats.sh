@@ -12,6 +12,7 @@ FLUSH_EVERY=3600
 _hidden_series() {
 	local iface
 	case "$1" in
+		rate.*) iface=${1#rate.} ;;
 		ping.*) iface=${1#ping.}; iface=${iface%.label} ;;
 		base.*) iface=${1#base.} ;;
 		traffic.*) iface=${1#traffic.}; iface=${iface%.*} ;;
@@ -69,7 +70,12 @@ _merge_from() {
 		case "$_mf_ctx" in ''|*[!0-9]*) _mf_ctx=0 ;; esac
 		[ "$_mf_rx" -gt "$_mf_crx" ] || _mf_rx="$_mf_crx"
 		[ "$_mf_tx" -gt "$_mf_ctx" ] || _mf_tx="$_mf_ctx"
-		printf '%s %s\n' "$_mf_rx" "$_mf_tx" > "$DIR/$_mf_n"
+		# Merge daily totals without adding the same saved interval twice.
+		[ -f "$DIR/$_mf_n" ] || : > "$DIR/$_mf_n"
+		{ printf '%s %s\n' "$_mf_rx" "$_mf_tx"
+		  awk 'FNR>1 && $1~/^[0-9][0-9]$/ && $2~/^[0-9]+$/ && $2+0>day[$1]+0 {day[$1]=$2}
+		       END {for(i in day) print i,day[i]}' "$_mf_f" "$DIR/$_mf_n"
+		} > "$DIR/.merge.$$" && mv "$DIR/.merge.$$" "$DIR/$_mf_n"
 	done
 	for _mf_f in "$1"/*.label; do
 		[ -f "$_mf_f" ] || continue
@@ -315,6 +321,7 @@ _peek() {
 }
 
 _collect_signal() {
+	local i v
 	for _cs_p in $_MDM_PATHS; do
 		[ -n "$_cs_p" ] || continue
 		_peek "$_cs_p"; _cs_j="$_PK_J"
@@ -339,6 +346,16 @@ _collect_signal() {
 		if [ -n "$_cs_t" ]; then
 			_push "temp.$_cs_k" "$_cs_t"
 			_label_set "temp.$_cs_k" "$_cs_n"
+		fi
+		# Numbered component carriers. Ignore unsupported values and sentinels.
+		if echo "$_cs_j" | grep -Eq '"s[1-4]rsrp"[ ]*:[ ]*"?-[0-9]'; then
+			for i in 1 2 3 4; do
+				v=$(_metric_num "$(printf '%s' "$_cs_j" | jsonfilter -e "@.s${i}rsrp" 2>/dev/null)")
+				case "$v" in -[0-9]*) ;; *) continue ;; esac
+				[ "${v%.*}" -ge -140 ] 2>/dev/null && [ "${v%.*}" -le -30 ] || continue
+				_push "rsrp.${_cs_k}_s$i" "$v"
+				_label_set "rsrp.${_cs_k}_s$i" "$_cs_n SCC$i"
+			done
 		fi
 		_cs_rp=$(_metric_num "$(printf '%s' "$_cs_j" | jsonfilter -e '@.rsrp' 2>/dev/null)")
 		_cs_sn=$(_metric_num "$(printf '%s' "$_cs_j" | jsonfilter -e '@.sinr' 2>/dev/null)")
@@ -378,16 +395,10 @@ _collect_traffic() {
 		_ct_tx=$(cat "/sys/class/net/$_ct_dev/statistics/tx_bytes" 2>/dev/null)
 		case "$_ct_rx$_ct_tx" in ''|*[!0-9]*) continue ;; esac
 		_ct_base="$DIR/base.$_ct_if"
-		_ct_prx=0; _ct_ptx=0; _ct_pdev=""
-		[ -f "$_ct_base" ] && read -r _ct_prx _ct_ptx _ct_pdev 2>/dev/null < "$_ct_base"
+		_ct_prx=0; _ct_ptx=0; _ct_pdev="" _ct_prevkey="" _ct_pt=""
+		[ -f "$_ct_base" ] && read -r _ct_prx _ct_ptx _ct_pdev _ct_pt _ct_prevkey 2>/dev/null < "$_ct_base"
 		case "$_ct_prx" in ''|*[!0-9]*) _ct_prx=0 ;; esac
 		case "$_ct_ptx" in ''|*[!0-9]*) _ct_ptx=0 ;; esac
-		printf '%s %s %s\n' "$_ct_rx" "$_ct_tx" "$_ct_dev" > "$_ct_base"
-		[ "$_ct_pdev" = "$_ct_dev" ] || continue
-		[ "$_ct_rx" -lt "$_ct_prx" ] || [ "$_ct_tx" -lt "$_ct_ptx" ] && continue
-		[ "$_ct_prx" = 0 ] && [ "$_ct_ptx" = 0 ] && continue
-		_ct_drx=$((_ct_rx - _ct_prx)); _ct_dtx=$((_ct_tx - _ct_ptx))
-		[ "$_ct_drx" = 0 ] && [ "$_ct_dtx" = 0 ] && continue
 		_ct_key="$_ct_if"
 		_ct_sec=$(sec_for_iface "$_ct_if" 2>/dev/null)
 		_ct_path=$(uci -q get "$CFG.$_ct_sec.path" 2>/dev/null)
@@ -417,12 +428,31 @@ _collect_traffic() {
 				_label "$_ct_key" "$_ct_lbl"
 			fi
 		fi
+		_ct_t=$(_now)
+		printf '%s %s %s %s %s\n' "$_ct_rx" "$_ct_tx" "$_ct_dev" "$_ct_t" "$_ct_key" > "$_ct_base"
+		[ "$_ct_pdev" = "$_ct_dev" ] && [ "$_ct_prevkey" = "$_ct_key" ] || continue
+		[ "$_ct_rx" -ge "$_ct_prx" ] && [ "$_ct_tx" -ge "$_ct_ptx" ] || continue
+		_ct_drx=$((_ct_rx - _ct_prx)); _ct_dtx=$((_ct_tx - _ct_ptx))
+		case "$_ct_pt" in ''|*[!0-9]*) continue ;; esac
+		_ct_dt=$((_ct_t - _ct_pt))
+		if [ "$_ct_dt" -gt 0 ] && [ "$_ct_dt" -le 600 ]; then
+			_push "rate.$_ct_key" "$(((_ct_drx + _ct_dtx) / _ct_dt))"
+		fi
+		[ "$_ct_drx" = 0 ] && [ "$_ct_dtx" = 0 ] && continue
 		_ct_acc="$DIR/traffic.$_ct_key.$(_month)"
 		_ct_arx=0; _ct_atx=0
 		[ -f "$_ct_acc" ] && read -r _ct_arx _ct_atx 2>/dev/null < "$_ct_acc"
 		case "$_ct_arx" in ''|*[!0-9]*) _ct_arx=0 ;; esac
 		case "$_ct_atx" in ''|*[!0-9]*) _ct_atx=0 ;; esac
-		printf '%s %s\n' "$((_ct_arx + _ct_drx))" "$((_ct_atx + _ct_dtx))" > "$_ct_acc"
+		[ -f "$_ct_acc" ] || : > "$_ct_acc"
+		# Keep the first line compatible with existing monthly counters.
+		{ printf '%s %s\n' "$((_ct_arx + _ct_drx))" "$((_ct_atx + _ct_dtx))"
+		  awk -v day="$(date +%d)" -v delta="$((_ct_drx + _ct_dtx))" '
+			NR>1 && $1~/^[0-9][0-9]$/ && $2~/^[0-9]+$/ {
+				if ($1+0==day+0) delta+=$2; else print $1,$2
+			} END {printf "%02d %.0f\n",day,delta}' "$_ct_acc" 2>/dev/null ||
+				printf '%s %s\n' "$(date +%d)" "$((_ct_drx + _ct_dtx))"
+		} > "$DIR/.acc.$$" && mv "$DIR/.acc.$$" "$_ct_acc"
 	done
 }
 
@@ -550,7 +580,10 @@ _traffic_json() {
 		case "$_tr_tx" in ''|*[!0-9]*) _tr_tx=0 ;; esac
 		[ "$_tr_first" = 1 ] || printf ','
 		_tr_first=0
-		printf '"%s|%s":{"rx":%s,"tx":%s}' "$_tr_if" "$_tr_m" "$_tr_rx" "$_tr_tx"
+		printf '"%s|%s":{"rx":%s,"tx":%s,"days":{' "$_tr_if" "$_tr_m" "$_tr_rx" "$_tr_tx"
+		awk 'NR>1 && $1~/^[0-9][0-9]$/ && $2~/^[0-9]+$/ {
+			printf "%s\"%d\":%.0f",n++?",":"",$1,$2}' "$_tr_f"
+		printf '}}'
 	done
 	printf '}\n'
 }
@@ -568,7 +601,7 @@ _bundle_json() {
 	_list_json | tr -d '\n'
 	printf ',"series":{'
 	_bj_n=0
-	for _bj_m in ping signal temp rsrp sinr; do
+	for _bj_m in ping signal temp rsrp sinr rate; do
 		for _bj_f in "$DIR/$_bj_m".*; do
 			[ -f "$_bj_f" ] || continue
 			case "$_bj_f" in *.label|*.tmp) continue ;; esac

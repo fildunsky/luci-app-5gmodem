@@ -7,6 +7,7 @@ field() { printf '%s' "$RESULT" | jsonfilter -e "@.$1" 2>/dev/null; }
 error() { printf '%s\n' "$*" >&2; exit 1; }
 
 case "$1" in
+top) shift; exec /usr/bin/5gtop "$@" ;;
 update)
 	[ "$#" -eq 1 ] || error "Use: 5gmodem update"
 	command -v jsonfilter >/dev/null 2>&1 || error "jsonfilter required"
@@ -50,7 +51,7 @@ version)
 	exec "$UPDATE" version
 	;;
 -h|--help|help|'')
-	printf 'Usage: 5gmodem update | version\n'
+	printf 'Usage: 5gmodem update | version | top\n'
 	;;
 *)
 	error "Unknown command: $1. Run: 5gmodem --help"

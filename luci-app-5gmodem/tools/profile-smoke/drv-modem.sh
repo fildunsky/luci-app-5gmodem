@@ -12,6 +12,9 @@ sms_tool() {
 DEVICE="$SMOKE_DEV"
 _POLL_AM="9-9"
 case "$PROFILE" in
+	*/_vzw_neighbors)
+		# Standalone helper run, normally supplied by the calling profile.
+		_vzw_query() { sms_tool -d "$DEVICE" at "AT+$1" | tr -d '\r'; } ;;
 	*/soc/*)
 		soc_modem_model() { echo 'Test SoC'; }
 		case "${PROFILE##*/}" in 0e8d*) _POLL_AM=ccci ;; *) _POLL_AM=test.remoteproc ;; esac ;;

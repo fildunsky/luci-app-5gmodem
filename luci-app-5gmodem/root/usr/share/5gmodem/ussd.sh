@@ -228,6 +228,10 @@ send|reply|cancel)
 		if [ -n "$_ussd_path" ] && [ "$(uci -q get "$CFG.$_u_sec.kind")" = hilink ] && { [ ! -c "$_u_at" ] || hl_web_metrics "$_u_sec"; }; then
 			_u_hl=$(uci -q get "$CFG.$_u_sec.hl_api")
 			[ -n "$_u_hl" ] || _u_hl=$("$RES/hilink.sh" probe "$_ussd_path" 2>/dev/null | jsonfilter -e '@.classify' 2>/dev/null)
+			if [ "$_u_hl" = mm200 ]; then
+				[ "$1" = send ] || { echo '{"error":"unsupported"}'; exit 1; }
+				_native_ussd mm200 "Modem rejected or did not answer the USSD request" "$RES/hilink.sh" ussd "$2" "$_ussd_path"
+			fi
 			if [ "$_u_hl" = zte ]; then
 				case "$1" in send) _ussd_action=initiate ;; reply) _ussd_action=respond ;; cancel) _ussd_action=cancel ;; esac
 				_native_ussd zte "Modem rejected or did not answer the USSD request" \

@@ -435,7 +435,19 @@ usb_web_profile() {
 	IFS=, read -r row USB_WEB_MODE USB_WEB_API product <<EOF
 $info
 EOF
-	if [ -n "$product" ] && [ "$product" != "$2" ]; then
+	if [ -n "$product" ]; then
+		case "$2" in
+			""|*'/'*) ;;
+			*) case "/$product/" in
+				*"/$2/"*)
+					if [ "$USB_WEB_API:$2" = mm200:Android ]; then
+						USB_WEB_MODE=probe
+					else
+						[ "$row" != 1 ] || USB_WEB_EXACT=1
+					fi
+					return 0 ;;
+			esac ;;
+		esac
 		USB_WEB_MODE= USB_WEB_API= USB_WEB_ID=
 		return 1
 	fi
@@ -1072,6 +1084,20 @@ _mbim_dns_fix_l() {
 	return 0
 }
 
+# sessionwatch and hotplug can observe the same failed MM disconnect as
+# health.sh. Respect its outage budget even outside the watchdog process.
+_mm_reset_allowed() {
+	local dir=/tmp/5gmodem/health f status failures
+	[ -d "$dir" ] || return 0
+	[ ! -f "$dir/.hard_$1" ] || return 1
+	for f in "$dir"/*; do
+		[ -f "$f" ] && read -r status failures _ < "$f" || continue
+		[ "$status" != up ] || return 1
+		[ "$f" != "$dir/$1" ] || [ "$status:$failures" != down:0 ] || return 1
+	done
+	return 0
+}
+
 mm_ghost_bearer() {
 	[ -n "$1" ] && [ -n "$2" ] || return 1
 	command -v mmcli >/dev/null 2>&1 || return 1
@@ -1079,6 +1105,7 @@ mm_ghost_bearer() {
 	case "$_gb_st" in *'"up": true'*|*'"pending": true'*) return 1 ;; esac
 	case "$_gb_st" in *'"DISCONNECT_FAILED"'*) ;; *) return 1 ;; esac
 	[ "$(mmcli -m "$2" -K 2>/dev/null | sed -n 's/^modem\.generic\.state *: *//p' | head -1)" = connected ] || return 1
+	_mm_reset_allowed "$1" || return 1
 	_gb_f="/tmp/5gmodem/mmghost.$1"
 	_gb_now=$(uptime_s)
 	_gb_t=$(cat "$_gb_f" 2>/dev/null)
@@ -1086,6 +1113,9 @@ mm_ghost_bearer() {
 	[ "$_gb_t" -gt 0 ] && [ "$_gb_now" -ge "$_gb_t" ] && [ $((_gb_now - _gb_t)) -lt 600 ] && return 2
 	mkdir -p /tmp/5gmodem
 	printf '%s\n' "$_gb_now" > "$_gb_f"
+	if [ -d /tmp/5gmodem/health ]; then
+		( set -C; : > "/tmp/5gmodem/health/.hard_$1" ) 2>/dev/null || return 2
+	fi
 	_gb_at=$(uci -q get "5gmodem.$(sec_for_iface "$1").at_port")
 	logger -t 5gmodem "$1: ModemManager is stuck in 'connected' with a bearer the modem refuses to disconnect - resetting the modem"
 	(

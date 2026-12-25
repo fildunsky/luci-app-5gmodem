@@ -80,6 +80,17 @@ class DiagnosticReportTest(unittest.TestCase):
 
     @patch('diagnostic_system.probe', return_value=('up', 7))
     @patch.object(SystemChecks, 'command', side_effect=report_command)
+    def test_mtu_and_errors(self, commands, probe):
+        values = {'mtu': '1380', 'rx_over_errors': '5', 'rx_errors': '7', 'rx_dropped': 'invalid'}
+        with patch('diagnostic_system.read', side_effect=lambda path: values.get(path.name, '')):
+            data = SystemChecks().network(IFACE)
+        self.assertEqual(data['link']['mtu'], '1380')
+        self.assertEqual(data['counters']['rx_over_errors'], 5)
+        self.assertEqual(data['counters']['rx_errors'], 7)
+        self.assertIsNone(data['counters']['rx_dropped'])
+
+    @patch('diagnostic_system.probe', return_value=('up', 7))
+    @patch.object(SystemChecks, 'command', side_effect=report_command)
     def test_selected_connection_and_privacy_in_both_modes(self, commands, probe):
         for mode in ([], ['anon'], ['full'], ['unexpected']):
             with self.subTest(mode=mode):

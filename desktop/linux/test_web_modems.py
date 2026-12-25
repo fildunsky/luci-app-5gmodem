@@ -845,8 +845,12 @@ done
             self.assertEqual(rule.exact, ':' in key)
             self.assertIn(rule.mode, ['mixed', 'hybrid', 'net', 'probe', 'rndis'])
             self.assertIn(rule.api, ['hilink', 'zte', 'asr', 'mt60', 'at', 'yota', 'yota-zte', 'netgear', 'mm200'])
-            queries.append(vidpid + ' ' + rule.product)
-            expected.append(f"{rule.mode} {rule.api} {'1' if ':' in key else ''}")
+            for product in rule.product.split('/'):
+                queries.append(vidpid + ' ' + product)
+                if rule.api == "mm200" and product == "Android":
+                    expected.append("probe mm200 ")
+                    continue
+                expected.append(f"{rule.mode} {rule.api} {'1' if ':' in key else ''}")
             if rule.product:
                 queries.append(vidpid + ' other')
                 expected.append('rejected')
@@ -882,3 +886,21 @@ class MM200Test(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             row=json.loads(result.stdout)
             self.assertEqual((row['modem'],row['mode'],row['operator_name']),('MM200-1','LTE','Test'))
+            import sys
+            (root/'cat').write_text('#!/bin/sh\ncase "$1" in */product) echo UZ801 ;; *) exec /bin/cat "$@" ;; esac\n')
+            (root/'cat').chmod(0o700)
+            (root/'curl').write_text("""#!/bin/sh
+ case "$*" in
+   *1001*) echo '{"results":[{"netmode":"LTE","netstatus":"Connected","oper":"Test","rssi":3}]}' ;;
+   *1029*) echo '{"results":[{"fwversion":"UZ801-test","dbm":"-77 dBm"}]}' ;;
+   *1003*) echo '{"results":[{"down_bytes":16,"up_bytes":8}]}' ;;
+   *) exit 1 ;;
+ esac
+""")
+            env={'WEB_API':'mm200','USB_ID':'05c6:f00e','USB_PATH':'1-1','PEER':'192.0.2.1',
+                 'USB_INTERFACE':'eth1','PATH':tmp+':/usr/bin:/bin','PYTHON':sys.executable}
+            result = subprocess.run(['/bin/sh',str(web_modems.DRIVER),'metrics'],cwd=tmp,
+                env=env,capture_output=True,text=True,check=True)
+            row=json.loads(result.stdout)
+            self.assertEqual((row['modem'],row['rssi'],row['rx_bytes']),('UZ801','-77','16384'))
+            self.assertNotEqual(subprocess.call(['/bin/sh',str(web_modems.DRIVER),'restart'],cwd=tmp,env=env),0)

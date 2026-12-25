@@ -14,9 +14,9 @@ class WifiRecovery(unittest.TestCase):
         self.state = self.root / 'client.heal'
         self.script = '\n'.join(function(name, 'health.sh') for name in (
             '_global_ipv6', 'is_wifi_iface', 'wifi_secs_for', 'wifi_sta_count', 'wifi_radio_for',
-            '_heal_cmd', '_heal_start', '_heal_reconnect', 'heal', 'judge',
+            '_heal_cmd', '_heal_start', '_heal_reconnect', 'heal', 'judge', '_silent_recovery', '_recovery_note',
             'base_metric', 'enforce', '_rt4_args', '_watchdog_round'
-        )).replace('/tmp/5gmodem/', '$HDIR/.') + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
+        )).replace('/sys/class/net/', '$HDIR/.net/').replace('/tmp/5gmodem/', '$HDIR/.') + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
 access_round() { :; }
 round() { :; }
 CFG=5gmodem
@@ -158,7 +158,10 @@ uplink_notify() { :; }
     def test_passive_wifi_does_not_suppress_modem_reconnect(self):
         self.link('fiber', 'up')
         self.link('cellular', 'down')
-        calls = self.cycle(1000, r"""
+        stats = self.root / '.net/dev-cellular/statistics'
+        stats.mkdir(parents=True)
+        (stats / 'rx_packets').write_text('123')
+        script = r"""
 H_HEAL=1
 RES="$HDIR"
 sec_for_iface_h() { [ "$1" = cellular ] && echo slot; }
@@ -167,7 +170,13 @@ heal_cap() { echo 1; }
 cell_trial_active() { return 1; }
 usb_path_present() { return 0; }
 _watchdog_round heal
-""", IP='192.0.2.3')
+"""
+        # A first good sample during the failback window must veto healing.
+        self.assertEqual(self.cycle(800, script, IP='192.0.2.3'), [])
+        self.assertFalse((self.root / 'cellular.nodata').exists())
+        (self.root / 'cellular').write_text('down 3 0 0 10\n')
+        self.assertEqual(self.cycle(900, script, IP='192.0.2.3'), [])
+        calls = self.cycle(1000, script, IP='192.0.2.3')
         self.assertEqual(calls, ['ifdown cellular', 'iface_up cellular'])
         self.assertFalse(self.state.exists())
 

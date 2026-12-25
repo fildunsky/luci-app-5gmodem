@@ -225,7 +225,7 @@ WCDMA:
         dev.protocol = 'qmi'
         run = Mock(side_effect=["[/dev/cdc-wdm9] Connection status: 'disconnected'",
                                 "Link layer protocol: 'raw-ip'", "CID: '7'",
-                                "Packet data handle: '91'", SETTINGS, '', ''])
+                                "Packet data handle: '91'", "Connection status: 'connected'", SETTINGS, '', ''])
         radio = Radio(dev, run)
         self.assertEqual(radio.start('example'), EXPECTED)
         radio.stop()
@@ -236,6 +236,36 @@ WCDMA:
             self.assertIn('--client-cid=7', args)
         self.assertNotIn('--client-no-release-cid', calls[-1])
         self.assertIsNone(radio.cid)
+
+    @patch('direct_radio.sleep')
+    def test_slow_wds_reads_do_not_start_a_second_session(self, sleep):
+        dev = Fake()
+        dev.protocol = 'qmi'
+        run = Mock(side_effect=["Connection status: 'disconnected'", "Link layer protocol: 'raw-ip'",
+                                "CID: '7'", "Packet data handle: '91'", NetworkError('timeout'),
+                                "Connection status: 'connected'", '', "Connection status: 'connected'", SETTINGS])
+        radio = Radio(dev, run)
+        self.assertEqual(radio.start('example'), EXPECTED)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(sum('--wds-start-network=' in str(c) for c in run.call_args_list), 1)
+        for args in run.call_args_list[4:]:
+            self.assertIn('--client-cid=7', args.args)
+
+    @patch('direct_radio.sleep')
+    def test_invalid_wds_settings_unwind_only_owned_handle(self, sleep):
+        dev = Fake()
+        dev.protocol = 'qmi'
+        run = Mock(side_effect=["Connection status: 'disconnected'", "Link layer protocol: 'raw-ip'",
+                                "CID: '7'", "Packet data handle: '91'"] +
+                               ["Connection status: 'connected'", "IPv4 address: '0.0.0.0'"] * 3 + ['', ''])
+        radio = Radio(dev, run)
+        with self.assertRaises(NetworkError):
+            radio.start('example')
+        radio.stop()
+        self.assertEqual(sleep.call_count, 2)
+        self.assertIn('--wds-stop-network=91', run.call_args_list[-2].args)
+        self.assertIn('--client-cid=7', run.call_args.args)
+        self.assertFalse(radio.owned)
 
     def test_qmi_failure_releases_only_own_client(self):
         dev = Fake()
@@ -496,6 +526,18 @@ class Cycle(unittest.TestCase):
                 self.owner.poll()
             self.assertIsNone(self.owner.missing_since)
             self.assertNotIn('--disconnect=0', self.commands)
+
+    def test_silent_recovery_rechecks_owned_bearer(self):
+        self.connect()
+        with patch.object(self.owner.recovery, 'check', return_value=True) as check:
+            with patch.object(self.owner.radio, 'state', side_effect=[True, None]):
+                self.owner.poll()
+            self.assertNotIn('--disconnect=0', self.commands)
+            self.owner.poll()
+            check.assert_called_with('wwan9', (4,), backup=None)
+            self.assertEqual(self.commands.count('--disconnect=0'), 1)
+            self.owner.poll()
+            self.assertEqual(self.owner.sample['state'], 'connected')
 
     def test_missing_route_grace(self):
         self.connect()

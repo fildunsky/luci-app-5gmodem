@@ -581,6 +581,8 @@ class LuCIAdapter:
         if action == "reset":
             self.features.save("stats.json", {})
             self.features.history.clear()
+            self.features.monthly = {}
+            self.features.save("monthly.json", {})
             return ""
         if action == "setconf":
             values = dict(arg.split("=", 1) for arg in values if "=" in arg)
@@ -591,19 +593,41 @@ class LuCIAdapter:
         history = deepcopy(self.features.history)
         listing = {"enabled": int(self.features.settings["collect"]), "persist": 1,
                    "path_now": str(self.features.directory), "bgpoll": 60, "signal": [], "labels": {}}
-        series, traffic = {}, {}
+        if action == "forget" and len(values) == 2:
+            self.features.monthly.pop("|".join(values), None)
+            self.features.save("monthly.json", self.features.monthly)
+            return {"result": "ok"}
+        series, traffic = {}, deepcopy(getattr(self.features, "monthly", {}))
+        listing["rsrp"] = []
         names = {m["statistics_id"]: m["name"] for m in self.snapshots[0]}
         for index, (key, rows) in enumerate(history.items()):
             name = f"modem_{index + 1}"
             listing["labels"]["signal." + name] = names.get(key) or name
             listing["signal"].append(name)
             series["signal." + name] = [[row["at"], row["signal"]] for row in rows if row.get("signal") is not None]
+            for i, metric in enumerate(("rsrp", "s1rsrp", "s2rsrp", "s3rsrp", "s4rsrp")):
+                points = [[r["at"], r[metric]] for r in rows if metric in r]
+                if points:
+                    label = name + (f"_s{i}" if i else "")
+                    listing["rsrp"].append(label)
+                    listing["labels"]["rsrp." + label] = (names.get(key) or name) + (f" SCC{i}" if i else "")
+                    series["rsrp." + label] = points
+            for row in rows:
+                owner = row.get("sim") or name
+                if row.get("sim"):
+                    listing["labels"][owner] = (names.get(key) or name) + " · SIM " + owner[-4:]
+                if "rate" in row:
+                    series.setdefault("rate." + owner, []).append([row["at"], row["rate"]])
             for previous, row in zip(rows, rows[1:]):
+                if previous.get("sim") or row.get("sim"):
+                    continue
                 month = datetime.fromtimestamp(row["at"]).strftime("%Y-%m")
                 totals = traffic.setdefault(name + "|" + month, {"rx": 0, "tx": 0})
                 for field in totals:
                     if row.get(field) is not None and previous.get(field) is not None:
                         totals[field] += max(0, row[field] - previous[field])
+        if action == "traffic":
+            return traffic
         return {"list": listing, "traffic": traffic, "series": series} if action == "bundle" else listing
 
     def sms_call(self, action, args, modem):
@@ -858,6 +882,39 @@ class LuCIAdapter:
                 op = 'get' if request == 'lock' else request[6:]
                 op, _, expected = op.partition(' expected ')
                 return self.profile_cell(device, op, expected)['celllock']
+            if request.startswith(('read-', 'write-', 'support-')):
+                from profile_bands import GROUPS
+                verb, _, value = request.partition(' ')
+                operation, group = verb.split('-', 1)
+                if group not in (*GROUPS, 'mode', 'sa'):
+                    raise ValueError('Unsupported group')
+                if device.get('transport') == 'mm':
+                    command = band_call
+                elif device.get('transport') == 'direct' and device.get('direct_bands'):
+                    from direct_client import bands as command
+                else:
+                    raise ValueError('Unsupported radio')
+                view = command(device, 'jsonrefresh', [])
+                if not view or view.get('readonly') or view.get('pending'):
+                    raise ValueError('No fresh snapshot')
+                if group == 'mode':
+                    allowed = [str(x['id']) for x in view['modes']]
+                    current = str(view['currentmode'])
+                else:
+                    suffix = '5gsa' if group == 'sa' else GROUPS[group]
+                    allowed = [str(x['band']) for x in view['supported' + suffix]]
+                    current = ' '.join(map(str, view['enabled' + suffix]))
+                if operation == 'support':
+                    return ' '.join(allowed)
+                if operation == 'read':
+                    return current
+                if not value or not set(value.split()) <= set(allowed):
+                    raise ValueError('Unsupported selection')
+                if group == 'mode':
+                    command(device, 'setmode', [value])
+                else:
+                    command(device, 'setall', [group + '=' + value])
+                return 'ok'
             if device.get('transport') != 'mm':
                 raise ValueError('No verified LTE mask transport')
             if request == 'bands':
@@ -921,7 +978,12 @@ class LuCIAdapter:
                 return 'ok'
             if self.network_jobs and self.network_jobs.get_job_status()["state"] == "running":
                 raise ValueError("Network operation in progress")
-            if (not key or not 4 <= len(args) <= 9 or args[0] not in ('scan', 'soft', 'hard')
+            guard = (len(args) == 3 and args[0] == 'guard' and
+                     args[1] in ('cell', 'lte', 'mode', 'nsa', 'sa', '2g', '3g') and
+                     re.fullmatch(r'[0-9a-zA-Z :|+._-]{1,1024}', args[2]))
+            if not key:
+                raise ValueError('Missing modem identity')
+            if not guard and (not 4 <= len(args) <= 9 or args[0] not in ('scan', 'soft', 'hard')
                     or args[1] not in ('ping', 'speed') or args[2] not in ('band', 'keep')
                     or (args[0] != 'scan' and len(args) != 4)
                     or not all(re.fullmatch(r'(?:0|[1-9][0-9]{0,4}):(?:-|0|[1-9][0-9]{0,2})', v)

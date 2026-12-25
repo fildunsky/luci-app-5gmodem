@@ -8054,3 +8054,39 @@ msgstr "Đổi cấu hình gộp sóng mang LTE sẽ ngắt Internet di động 
 
 msgid "The active profile differs from the saved one. Apply to save your choice for startup."
 msgstr "Cấu hình hiện tại khác với cấu hình đã lưu. Nhấn Áp dụng để lưu lựa chọn cho lần khởi động sau."
+
+msgid "Apply with rollback"
+msgstr "Áp dụng có hoàn tác"
+
+msgid "Average / peak"
+msgstr "Trung bình / đỉnh"
+
+msgid "Billing day"
+msgstr "Ngày bắt đầu chu kỳ"
+
+msgid "Check the modem settings manually."
+msgstr "Kiểm tra thủ công cài đặt modem."
+
+msgid "Connection check"
+msgstr "Kiểm tra kết nối"
+
+msgid "No verified connection or reversible setting."
+msgstr "Không xác nhận được kết nối hoặc khả năng hoàn tác."
+
+msgid "One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot."
+msgstr "Mỗi lần đổi một mục. Nếu mất kết nối, hệ thống sẽ thử khôi phục giá trị cũ. Giữ đường dự phòng và không khởi động lại."
+
+msgid "Previous setting restored."
+msgstr "Đã khôi phục giá trị cũ."
+
+msgid "SIM traffic limit"
+msgstr "Hạn mức SIM"
+
+msgid "Select a cell or edit a band group first."
+msgstr "Hãy chọn ô hoặc đổi nhóm băng tần trước."
+
+msgid "Statistics warning only. Routing stays unchanged."
+msgstr "Chỉ cảnh báo trong thống kê. Không đổi định tuyến."
+
+msgid "Warning threshold"
+msgstr "Ngưỡng cảnh báo"

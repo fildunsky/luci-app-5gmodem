@@ -1481,6 +1481,46 @@ function trialTick(json) {
 		fields.push(row([
 			_('Speed test'), E('span', { 'class': 'trial-cost' }, _('Cloudflare · ≈6 MB'))
 		], [ speed.render() ], true));
+		if (!json.openstick) {
+			var guarded = action(_('Apply with rollback'), 'cbi-button-action');
+			guarded.onclick = function() {
+				if (!statusKnown || trialBusy) { return; }
+				var options = [], values = [];
+				function addOption(label, type, value) {
+					options.push(E('option', { 'value': String(values.length) }, label));
+					values.push([ 'guard', type, value ]);
+				}
+				var chosen = selectedCells();
+				if (chosen.length === 1) {
+					var pair = chosen[0].split(':');
+					var lock = pair[1] === '-' || (supportsBoth && frequency.isChecked()) ?
+						'arfcn ' + pair[0] : 'cell ' + pair.join(' ');
+					addOption(_('Cell lock') + ' · ' + chosen[0], 'cell', lock);
+				}
+				(_bandChanges(false) || []).slice(1).forEach(function(item) {
+					var parts = item.split('=');
+					addOption(parts[0].toUpperCase() + ' · ' + parts[1], parts[0], parts[1]);
+				});
+				document.querySelectorAll('#modesw-btns button[data-mode]:not(.tg-current)').forEach(function(b) {
+					addOption(_('Network mode') + ' · ' + b.textContent, 'mode', b.getAttribute('data-mode'));
+				});
+				if (path === 'ccci' && document.querySelector('#mode5g-cell button[aria-pressed]')) {
+					[ 'sa', 'nsa', 'sa+nsa' ].forEach(function(m) { addOption(m.toUpperCase(), 'arch', m); });
+				}
+				if (!values.length) { report.textContent = _('Select a cell or edit a band group first.'); return; }
+				var select = E('select', { 'class': 'cbi-input-select' }, options);
+				ui.showModal(_('Apply with rollback'), [
+					E('p', {}, _('One setting at a time. If connectivity fails, the modem will try to restore its previous setting. Keep backup access and do not reboot.')),
+					select, E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+						E('button', { 'class': 'btn cbi-button-action', 'click': function() {
+							ui.hideModal(); request(values[Number(select.value)]);
+						} }, _('Apply'))
+					])
+				]);
+			};
+			fields.push(row(_('Connection check'), [ guarded ]));
+		}
 		fields.push(row('', [ start, stop ]));
 		var form = trialForm = E('div', { 'class': 'cell-trial-form' }, [
 			E('h4', {}, _('Compare LTE cells')),
@@ -1500,12 +1540,13 @@ function trialTick(json) {
 				if (args[0] !== 'status') { request([ 'status' ]); return; }
 				var lines = String(res.stdout || '').trim().split('\n'), state = lines.shift();
 				var labels = {
-					idle: '', preparing: _('Preparing'), applying: _('Applying'), waiting: _('Waiting for registration'),
+					idle: '', rejected: _('No verified connection or reversible setting.'),
+					rolled_back: _('Previous setting restored.'), preparing: _('Preparing'), applying: _('Applying'), waiting: _('Waiting for registration'),
 					measuring: _('Measuring'), restoring: _('Restoring settings'), fallback: _('Fallback active'),
 					hard: _('Hold until stopped'), soft: _('Prefer with fallback'), done: _('Done'),
 					cancelled: _('Cancelled'), failed: _('Check the modem and release any existing lock first.'),
-					restore_failed: _('Check the cell lock and LTE bands manually.'),
-					interrupted: _('Check the cell lock and LTE bands manually.')
+					restore_failed: _('Check the modem settings manually.'),
+					interrupted: _('Check the modem settings manually.')
 				};
 				trialBusy = /^(preparing|applying|waiting|measuring|restoring|fallback|hard|soft)$/.test(state);
 				stop.style.display = trialBusy ? '' : 'none';
@@ -1607,7 +1648,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40232,
+	API: 40233,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

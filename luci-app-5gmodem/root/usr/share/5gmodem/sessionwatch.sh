@@ -476,6 +476,12 @@ EOF
 
 	while read -r _p _sec _if _proto _at _own; do
 		[ -n "$_p" ] || continue
+		if [ -f "/tmp/5gmodem/trial-$_p/guard" ]; then
+			read -r _guard_pid < "/tmp/5gmodem/trial-$_p/pid" && case "$_guard_pid" in
+				''|*[!0-9]*) ;;
+				*) tr '\000' '\n' 2>/dev/null < "/proc/$_guard_pid/cmdline" | grep -Fxq "$RES/cell-trial.sh" && continue ;;
+			esac
+		fi
 		[ "$_own" = "mm" ] && continue
 		[ "$_if" = "-" ] && continue
 		_watched_proto "$_proto" || continue

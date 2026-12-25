@@ -1494,14 +1494,167 @@ _mm200_bytes() {
 	}'
 }
 
+# Only query device-local status endpoints. A shared USB ID is not a
+# sufficient reason to log in, send messages or change settings.
+_ufi_read() {
+	curl -q -fsS --noproxy '*' --max-time 2 --max-filesize 65536 --interface "$_HC_S" \
+		-H 'X-Requested-With: XMLHttpRequest' -d "{\"funcNo\":$1}" "http://$_HC_A/ajax" 2>/dev/null
+}
+
+_ufi_field() {
+	printf '%s' "$1" | jsonfilter -e "@.results[0].$2" 2>/dev/null
+}
+
+_ufi_metrics() {
+	local status state mode op info dbm fw bars pct traffic rx tx connected=false reg=0 name=UFI
+	status=$(_ufi_read 1001) || return 1
+	state=$(_ufi_field "$status" netstatus)
+	case "$state" in Connected) connected=true; reg=1 ;; Disconnected|Connecting) ;; *) return 1 ;; esac
+	mode=$(_ufi_field "$status" netmode)
+	case "$mode" in LTE|WCDMA|UMTS|HSPA|GSM|EDGE|4G|3G|2G) ;; UNKNOWN) mode=- ;; *) return 1 ;; esac
+	op=$(_ufi_field "$status" oper)
+	bars=$(_ufi_field "$status" rssi)
+	info=$(_ufi_read 1029) || info=
+	dbm=$(_ufi_field "$info" dbm | sed -n 's/^ *\(-[0-9][0-9]*\) *dBm *$/\1/p')
+	fw=$(_ufi_field "$info" fwversion)
+	case "$fw" in UZ801*) name=UZ801 ;; esac
+	case "$bars" in [0-5]) pct=$((bars * 20)) ;; *) pct=- ;; esac
+	printf '{"backend":"hilink","modem":"%s","cport":"%s",' "$name" "$_HC_A"
+	_web_identity "$1"
+	printf '"mode":"%s","firmware":"%s","signal":"%s",' "$mode" "$(jsafe "$fw")" "$pct"
+	if [ "$dbm" -ge -140 ] 2>/dev/null && [ "$dbm" -le -20 ]; then printf '"rssi":"%s",' "$dbm"; fi
+	if [ "$connected" = true ]; then
+		traffic=$(_ufi_read 1003) || traffic=
+		rx=$(_ufi_field "$traffic" down_bytes)
+		tx=$(_ufi_field "$traffic" up_bytes)
+		printf '%s %s\n' "$rx" "$tx" | awk 'NF==2 && $1~/^[0-9]+$/ && $2~/^[0-9]+$/ && length($1)<=12 && length($2)<=12 {printf "\"rx_bytes\":\"%.0f\",\"tx_bytes\":\"%.0f\",",$1*1024,$2*1024}'
+		printf '"operator_name":"%s",' "$(jsafe "$op")"
+	fi
+	printf '"registration":"%s","data_connected":%s}\n' "$reg" "$connected"
+}
+
+# Require a fresh Mobile.Router response before accessing its optional API.
+# Never use Huawei actions or submit credentials on a shared USB identifier.
+_mark_request() {
+	local endpoint=$1
+	shift
+	curl -q -fsS --noproxy '*' --max-time 3 --max-filesize 131072 --interface "if!$_HC_D" \
+		"$@" "http://$_HC_A/$endpoint" 2>/dev/null
+}
+
+_mark_ready() {
+	local home product
+	_hl_ctx "$1" && [ -n "$_HC_D" ] || return 1
+	product=$(cat "/sys/bus/usb/devices/$1/product" 2>/dev/null)
+	case "$product" in Android|M150-4|MF150-4) ;; *) return 1 ;; esac
+	home=$(_mark_request mark_home.w.xml) || return 1
+	case "$home" in *'<status>'*'<rssi_info>'*'</status>'*) ;; *) return 1 ;; esac
+	case "$home" in *'<cell_info>'*'</cell_info>'*) ;; *) return 1 ;; esac
+}
+
+_mark_parse_sms() {
+	LC_ALL=C awk -v box="$1" '
+	function field(k, t,a,b) {
+		a=index($0,"<"k">"); if (!a) return ""
+		t=substr($0,a+length(k)+2); b=index(t,"</"k">")
+		if (!b) return ""
+		t=substr(t,1,b-1)
+		if (t~/^<!\[CDATA\[/ && t~/\]\]>$/) t=substr(t,10,length(t)-12)
+		return t
+	}
+	function esc(t, i,c,s) {
+		for(i=1;i<=length(t);i++){
+			c=substr(t,i,1)
+			if(c=="\\" || c=="\"") s=s "\\"
+			s=s (c~/[[:cntrl:]]/?" ":c)
+		}
+		return s
+	}
+	{raw=raw $0 "\n"}
+	END {
+		n=split(raw,rows,"<sms_id>")
+		for (i=2;i<=n;i++) {
+			$0="<sms_id>" rows[i]
+			id=field("sms_id"); src=field("sms_src"); body=field("sms_body"); stamp=field("sms_time")
+			if (id!~/^[0-9]+$/ || id+0>=100000 || src!~/^1,/ || body!~/^1,/ || !stamp || seen[id+0]++) exit 1
+			printf "%s{\"index\":%d,\"sender\":\"%s\",\"timestamp\":\"%s\",\"reference\":0,\"part\":1,\"total\":1,\"content\":\"%s\"}",i==2?"":",",box*100000+id,esc(substr(src,3)),esc(stamp),esc(substr(body,3))
+		}
+	}'
+}
+
+_mark_sms() {
+	local box page=0 count part list payload n
+	_mark_ready "$2" || return 1
+	case "$1" in in) box=0 ;; out) box=1 ;; *) return 1 ;; esac
+	while [ "$page" -lt 10 ]; do
+		payload=$(_mark_request wxml/sms_box.xml -d "href=$box&page=$page") || return 1
+		n=$(printf '%s' "$payload" | xval sms_count | awk -F, -v i="$((box+2))" 'NF==4 && $i~/^[0-9]+$/ {print $i+0}')
+		[ -n "$n" ] && [ "$n" -le 200 ] || return 1
+		[ "$page" != 0 ] || count=$n
+		[ "$n" = "$count" ] || return 1
+		list="$list$payload"
+		page=$((page+1))
+		[ $((page*20)) -lt "$count" ] || break
+	done
+	[ "$(printf '%s' "$list" | awk '{n+=gsub(/<sms_id>/,"")}END{print n+0}')" = "$count" ] || return 1
+	part=$(printf '%s' "$list" | _mark_parse_sms "$box") || return 1
+	printf '{"msg":[%s]}\n' "$part"
+}
+
+_mark_ussd() {
+	local i=0 answer
+	case "$1" in ''|*[!0-9*#+]*) return 1 ;; esac
+	[ "${#1}" -le 32 ] && _mark_ready "$2" || return 1
+	_mark_request wxml/ussd_send.xml --data-urlencode "send=$1" >/dev/null || return 1
+	while [ "$i" -lt 9 ]; do
+		i=$((i+1)); sleep 1
+		answer=$(_mark_request ussd_res.w.xml | sed 's/<!\[CDATA\[//g;s/\]\]>//g' | xval res)
+		case "$answer" in ''|-) ;; *) break ;; esac
+	done
+	_mark_request wxml/ussd_cancel.xml -d cancel=1 >/dev/null || :
+	case "$answer" in ''|-) return 1 ;; esac
+	printf '{"success":true,"content":"%s","reply":"%s","actionRequired":false}\n' "$(jsafe "$answer")" "$(jsafe "$answer")"
+}
+
+_mark_radio() {
+	# Validate each field before using it as JSON. The packed TAC is only
+	# meaningful if both the PLMN and the hexadecimal ECI agree.
+	awk -F, '
+	function metric(x,lo,hi) {
+		gsub(/[[:space:]]/,"",x); sub(/dBm?$/,"",x)
+		return (x ~ /^-?[0-9]+([.][0-9]+)?$/ && x+0>=lo && x+0<=hi) ? x : ""
+	}
+	NR==1 && NF==4 {
+		print metric($1,-140,-40) "|" metric($2,-34,-2) "|" metric($3,-30,50) "|" metric($4,-140,-20)
+	}
+	NR==1 && NF!=4 {print "|||"}
+	NR==2 && length($1)>=5 && length($1)<=6 && $1~/^[0-9]+$/ && $2~/^[0-9]+$/ && $2+0>0 && $2+0<268435456 && $3~/^[0-9]+$/ && $3+0<=503 {
+		h=toupper($4); n=length($1); t=length(h)-n-7
+		printf "\"operator_mcc\":\"%s\",\"operator_mnc\":\"%s\",\"cid_dec\":\"%d\",\"cid_hex\":\"%X\",\"pci\":\"%d\",\"enbid\":\"%d\",",substr($1,1,3),substr($1,4),$2,$2,$3,int($2/256)
+		if (t>=1 && t<=4 && h~/^[0-9A-F]+$/ && substr(h,1,n)==$1 && substr(h,n+t+1)==sprintf("%07X",$2))
+			printf "\"lac_hex\":\"%s\",",substr(h,n+1,t)
+	}'
+}
+
 mm200_metrics_json() {
+	local home= radio= rsrp= rsrq= sinr= rssi= pct=- name=MM200-1 product
 	local path title status op mode reg connected rx tx duration seconds roam
 	path=$(_hl_path "$1")
 	_hl_ctx "$path" || return 1
-	title=$(curl -fsS --noproxy '*' --max-time 4 --interface "$_HC_S" "http://$_HC_A/mark_title.w.xml") || return 1
-	status=$(curl -fsS --noproxy '*' --max-time 4 --interface "$_HC_S" "http://$_HC_A/mark_conn.w.xml") || return 1
-	case "$title" in *'<title>'*'</title>'*) ;; *) return 1 ;; esac
-	case "$status" in *'<status>'*'</status>'*) ;; *) return 1 ;; esac
+	product=$(cat "/sys/bus/usb/devices/$path/product" 2>/dev/null)
+	case "$product" in UZ801) _ufi_metrics "$path"; return $? ;; M150-4|MF150-4) name=$product ;; Android) name=Mobile.Router ;; esac
+	title=$(curl -q -fsS --noproxy '*' --max-time 3 --max-filesize 65536 --interface "$_HC_S" "http://$_HC_A/mark_title.w.xml") || title=
+	case "$title" in
+		*'<title>'*'</title>'*|*'<dsc>'*'</dsc>'*) ;;
+		*) [ "$product" = Android ] || return 1; _ufi_metrics "$path"; return $? ;;
+	esac
+	status=$(curl -q -fsS --noproxy '*' --max-time 3 --max-filesize 65536 --interface "$_HC_S" "http://$_HC_A/mark_conn.w.xml") || status=
+	case "$status" in
+		*'<status>'*'<netstatus>'*'</status>'*) ;;
+		*) [ "$name" != MM200-1 ] || return 1
+			home=$(curl -q -fsS --noproxy '*' --max-time 2 --max-filesize 65536 --interface "$_HC_S" "http://$_HC_A/mark_home.w.xml") || return 1
+			case "$home" in *'<status>'*'<netstatus>'*'</status>'*) status=$home ;; *) return 1 ;; esac ;;
+	esac
 	reg=0; connected=false; op=; rx=; tx=; seconds=
 	mode=$(printf '%s\n' "$status" | xval op_mode)
 	case "${mode%%,*}" in LTE|WCDMA|UMTS|HSPA|GSM|EDGE) mode=${mode%%,*} ;; *) mode=- ;; esac
@@ -1516,9 +1669,29 @@ mm200_metrics_json() {
 		duration=$(printf '%s\n' "$status" | xval active_time)
 		seconds=$(printf '%s\n' "$duration" | awk -F: '/^[0-9]+:[0-5][0-9]:[0-5][0-9]$/ {printf "%.0f", $1*3600+$2*60+$3}')
 	fi
-	printf '{"backend":"hilink","modem":"MM200-1","cport":"%s",' "$_HC_A"
+	if [ "$mode" = LTE ] && [ "$connected" = true ]; then
+		[ -n "$home" ] || home=$(curl -q -fsS --noproxy '*' --max-time 2 --max-filesize 65536 --interface "$_HC_S" "http://$_HC_A/mark_home.w.xml" 2>/dev/null) || home=
+		case "$home" in
+			*'<status>'*'</status>'*)
+				radio=$(printf '%s\n%s\n' "$(printf '%s' "$home" | xval rssi_info)" "$(printf '%s' "$home" | xval cell_info)" | _mark_radio)
+				IFS='|' read -r rsrp rsrq sinr rssi <<EOF
+$radio
+EOF
+				pct=$(sig_percent LTE "$rsrp" "$rsrq" "$sinr" "" "" "$rssi")
+				;;
+		esac
+	fi
+	printf '{"backend":"hilink","modem":"%s","cport":"%s",' "$name" "$_HC_A"
+	[ -z "$rsrp" ] || printf '"rsrp":"%s",' "$rsrp"
+	[ -z "$rsrq" ] || printf '"rsrq":"%s",' "$rsrq"
+	[ -z "$sinr" ] || printf '"sinr":"%s",' "$sinr"
+	[ -z "$rssi" ] || printf '"rssi":"%s",' "$rssi"
+	printf '%s' "$radio" | sed -n '2p'
+	case "$name" in M150-4|MF150-4|Mobile.Router)
+		case "$home" in *'<rssi_info>'*|*'<cell_info>'*) printf '"mobile_router":true,' ;; esac ;;
+	esac
 	_web_identity "$path"
-	printf '"operator_name":"%s","mode":"%s","signal":"-",' "$(jsafe "$op")" "$mode"
+	printf '"operator_name":"%s","mode":"%s","signal":"%s",' "$(jsafe "$op")" "$mode" "${pct:--}"
 	if [ -n "$rx" ] && [ -n "$tx" ]; then
 		printf '"rx":"%s","tx":"%s","rx_bytes":"%s","tx_bytes":"%s",' "$(_human "$rx")" "$(_human "$tx")" "$rx" "$tx"
 	fi
@@ -3504,6 +3677,9 @@ case "$1" in
 		[ -n "$_pv" ] || _pv="$(cat "/sys/bus/usb/devices/$2/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$2/idProduct" 2>/dev/null)"
 		usb_web_profile "$_pv" "$(cat "/sys/bus/usb/devices/$2/product" 2>/dev/null)"
 		if [ "$USB_WEB_API" = mm200 ]; then
+			if [ "$USB_WEB_MODE" = probe ] && ! mm200_metrics_json "$2" >/dev/null; then
+				echo '{"hilink":0}'; exit 0
+			fi
 			printf '{"hilink":1,"addr":"%s","classify":"mm200"}\n' "$_a"
 			exit 0
 		fi
@@ -3587,33 +3763,41 @@ case "$1" in
 		esac
 		;;
 	smsread)     case "$(_web_api "$3")" in
+			mm200) _mark_sms "${2:-in}" "$3" ;;
 			asr) asr_sms_list "${2:-in}" "$3" ;;
 			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_list "${2:-in}" "$3"; else zte_sms_list "${2:-in}" "$3"; fi ;;
 			*) sms_list "${2:-in}" "$3" ;;
 		esac ;;
 	smscount)    case "$(_web_api "$2")" in
+			mm200) echo '{"success":false,"error":"unsupported"}'; exit 1 ;;
 			asr) asr_sms_count "$2" ;;
 			zte|mt60|yota-zte) if _is_tenda "$2"; then tenda_sms_count "$2"; else zte_sms_count "$2"; fi ;;
 			*) api_get /api/sms/sms-count "$2" | _huawei_sms_usage ;;
 		esac ;;
 	smssend)     case "$(_web_api "$4")" in
+			mm200) echo '{"success":false,"error":"unsupported"}'; exit 1 ;;
 			asr) asr_sms_send "$2" "$3" "$4" ;;
 			zte|mt60|yota-zte) if _is_tenda "$4"; then tenda_sms_send "$2" "$3" "$4"; else zte_sms_send "$2" "$3" "$4"; fi ;;
 			*) sms_send "$2" "$3" "$4" ;;
 		esac
 		exit $? ;;
 	smsdel)      case "$(_web_api "$3")" in
+			mm200) echo '{"success":false,"error":"unsupported"}'; exit 1 ;;
 			asr) asr_sms_delete "$2" "$3" ;;
 			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_delete "$2" "$3"; else zte_sms_delete "$2" "$3"; fi ;;
 			*) sms_delete "$2" "$3" ;;
 		esac
 		exit $? ;;
 	smsmarkread) case "$(_web_api "$3")" in
+			mm200) echo '{"success":false,"error":"unsupported"}'; exit 1 ;;
 			asr) asr_sms_markread "$2" "$3" ;;
 			zte|mt60|yota-zte) if _is_tenda "$3"; then tenda_sms_markread "$2" "$3"; else echo '{"success":true}'; fi ;;
 			*) echo '{"success":true}' ;;
 		esac ;;
-	ussd)        hl_ussd "$2" "$3" ;;
+	ussd)        case "$(_web_api "$3")" in
+			mm200) _mark_ussd "$2" "$3" ;;
+			*) hl_ussd "$2" "$3" ;;
+		esac ;;
 	getbands)    hl_getbands "$2" ;;
 	setbands)    hl_setbands "$2" "$3" ;;
 	supbands)    hl_supbands "$2" ;;
