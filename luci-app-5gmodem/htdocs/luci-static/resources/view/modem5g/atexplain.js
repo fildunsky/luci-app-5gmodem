@@ -349,7 +349,7 @@ function pQeng(L) {
 			if (/^LTE$/i.test(f[2])) {
 				// servingcell,state,LTE,dup,MCC,MNC,cellID,PCI,EARFCN,band,ULbw,DLbw,TAC,RSRP,RSRQ,RSSI,SINR
 				out.push('4G (LTE) ' + withBw('B' + f[9], LTE_BWI[intv(f[11])]) + ', PCI ' + f[7] + ', EARFCN ' + f[8]);
-				out.push(sig4(f[13], f[14], f[16], 'lte'));
+				out.push(sig4(f[13], f[14], f[16], 'lte', f[15]));
 			} else if (/^NR5G-SA$/i.test(f[2])) {
 				// servingcell,state,NR5G-SA,dup,MCC,MNC,cellID,PCI,TAC,ARFCN,band,bw,RSRP,RSRQ,SINR
 				out.push('5G SA ' + withBw('n' + f[10], NR_BWI[intv(f[11])]) + ', PCI ' + f[7] + ', ARFCN ' + f[9]);
@@ -358,7 +358,7 @@ function pQeng(L) {
 		} else if (/^LTE$/i.test(f[0])) {
 			// NSA anchor: LTE,dup,MCC,MNC,cellID,PCI,EARFCN,band,ULbw,DLbw,TAC,RSRP,RSRQ,RSSI,SINR
 			out.push(_('5G NSA anchor:') + ' 4G (LTE) ' + withBw('B' + f[7], LTE_BWI[intv(f[9])]) + ', PCI ' + f[5]);
-			out.push(sig4(f[11], f[12], f[14], 'lte'));
+			out.push(sig4(f[11], f[12], f[14], 'lte', f[13]));
 		} else if (/^NR5G-NSA$/i.test(f[0])) {
 			// NR5G-NSA,MCC,MNC,PCI,RSRP,SINR,RSRQ,ARFCN,band,bw
 			out.push(_('5G NSA carrier:') + ' ' + withBw('n' + f[8], NR_BWI[intv(f[9])]) + ', PCI ' + f[3]);
@@ -368,12 +368,34 @@ function pQeng(L) {
 	return out.filter(Boolean);
 }
 
-function sig4(rsrp, rsrq, sinr, rat) {
-	var p = [], a = num(rsrp), q = num(rsrq), s = num(sinr);
+function sig4(rsrp, rsrq, sinr, rat, rssi) {
+	var p = [], a = num(rsrp), q = num(rsrq), s = num(sinr), r = num(rssi);
 	if (a != null && a < 0 && a > -160) { p.push(lvl('rsrp', 'RSRP', a, 'dBm', rat)); }
 	if (q != null && q < 0 && q > -45) { p.push(lvl('rsrq', 'RSRQ', q, 'dB', rat)); }
 	if (s != null && s >= -30 && s <= 50) { p.push(lvl('sinr', 'SINR', s, 'dB', rat)); }
+	if (r != null && r >= -125 && r < 0) { p.push(lvl('rssi', 'RSSI', r, 'dBm', rat)); }
 	return p.join(', ');
+}
+
+function pQcell(L) {
+	var out = [];
+	grab(L, '+QCELL').forEach(function(r) {
+		var pci = intv(r[6]), rx = intv(r[7]);
+		if (!/^(servingcell|neighbourcell( intra| inter)?)$/i.test(r[0]) || !/^LTE$/i.test(r[1]) ||
+		    pci == null || pci < 0 || pci > 503 || rx == null || rx < 0 || rx > 63) { return; }
+		out.push((/^servingcell$/i.test(r[0]) ? _('serving') : _('neighbour')) +
+			' · LTE PCI ' + pci + ' · RXLEV ' + rx + '/63');
+	});
+	return out;
+}
+
+function pQcsq(L) {
+	var r = grab(L, '+QCSQ')[0];
+	if (!r || !/^LTE$/i.test(r[0]) || r.length < 5) { return null; }
+	// RSSI may be an unsigned index and SINR scales differ across firmware.
+	// Decode only values with known units, as in the EC200A profile.
+	var line = sig4(r[2], r[4], null, 'lte', r[1]);
+	return line ? [ line ] : null;
 }
 
 function pQnwinfo(L) {
@@ -419,7 +441,11 @@ function pQusbnet(L) {
 function pQnwlock(L) {
 	var r = grab(L, '+QNWLOCK')[0];
 	if (!r) { return null; }
-	return (r.length === 2 && intv(r[1]) === 0) ? [ _('Cell lock is off') ] : [ _('Cell lock is on') ];
+	// Some LTE firmwares pad a disabled lock with zero EARFCN and PCI.
+	var n = intv(r[1]);
+	if (n == null || n < 0) { return null; }
+	if (n === 0 && (r.length === 2 || /^common\/4g$/i.test(r[0]))) { return [ _('Cell lock is off') ]; }
+	return [ _('Cell lock is on') ];
 }
 
 function pSlot(prefix, base) {
@@ -651,6 +677,8 @@ function rules() {
 		R(/^AT\+QENG="SERVINGCELL"$/, _('Serving cell: network type, band, channel and signal levels.'), pQeng),
 		R(/^AT\+QENG="NEIGHBOURCELL"$/, _('Neighbour cells the modem hears; the modem picks among them when it changes cells.')),
 		R(/^AT\+QNWINFO$/, _('Access technology, operator code, band and channel.'), pQnwinfo),
+		R(/^AT\+QCSQ$/, _('Signal levels of the network in use.'), pQcsq),
+		R(/^AT\+QCELL\?$/, _('Signal levels of the network in use.'), pQcell),
 		R(/^AT\+QCAINFO$/, _('Carrier aggregation: the primary carrier (PCC) and the added ones (SCC).'), pQcainfo),
 		R(/^AT\+QRSRP$/, _('RSRP on each antenna branch; -140 and lower means the branch hears nothing.'), pQrsrp),
 		R(/^AT\+QTEMP$/, _('Temperatures of the modem sensors, °C.')),

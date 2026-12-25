@@ -704,7 +704,7 @@ _q5_nsaleg() {
 _qc_neighbours() {
 	[ -z "$NEIGHBORS" ] || return 0
 	_NB=$(sms_tool -d $DEVICE at "AT+QENG=\"neighbourcell\"" 2>/dev/null | tr -d '\r')
-	NEIGHBORS=$(echo "$_NB" | awk -v spci="$PCI" -v sear="$EARFCN" -v only="$1" -F, '
+	NEIGHBORS=$(echo "$_NB" | awk -v spci="$PCI" -v sear="$EARFCN" -v only="$1" -v dialect="$2" -F, '
 		function ch2band(c) {
 			if (c <= 599) return 1;      if (c <= 1199) return 2
 			if (c <= 1949) return 3;     if (c <= 2399) return 4
@@ -725,16 +725,31 @@ _qc_neighbours() {
 			if (c >= 66436 && c <= 67335) return 66; if (c >= 68586 && c <= 68935) return 71
 			return 0
 		}
-		/^\+QENG: "neighbourcell/ {
+		/^\+QENG: *"neighbourcell/ {
+			if (dialect == "asr") {
+				gsub(/[[:space:]]/, "")
+				if ($2 != "\"LTE\"" || NF < 6) next
+				if ($3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $4+0 > 503) next
+				# EC200x can report power before quality. Reject unmeasured channels.
+				if ($5+0 < -40 && $6+0 >= -40) { tmp=$5; $5=$6; $6=tmp }
+				if ($6 !~ /^-[0-9]+$/ || $6+0 < -140 || $6+0 > -40) next
+				if ($5 !~ /^-[0-9]+$/ || $5+0 < -40) $5=""
+				if ($7 !~ /^-[0-9]+$/ || $7+0 < -125) $7=""
+			}
 			gsub(/"/, "", $2)
 			if ($2 != "LTE") next
 			if (NF < 7) next
 			earfcn = $3 + 0; pci = $4 + 0; rsrq = $5 + 0; rsrp = $6 + 0; rssi = $7 + 0
-			if (earfcn == 0 || rsrp == 0) next
+			if (dialect == "asr") {
+				if (seen[earfcn,pci]++) next
+				if ($5 == "") rsrq=""
+				if ($7 == "") rssi=""
+			}
+			if ((earfcn == 0 && dialect != "asr") || rsrp == 0) next
 			b = ch2band(earfcn)
 			if (b && only != "" && index(" " only " ", " " b " ") == 0) b = 0
 			if (n++) printf ","
 			sv = (spci != "" && sear != "" && pci == spci+0 && earfcn == sear+0) ? "true" : "false"
-			printf "{\"band\":\"%s\",\"earfcn\":\"%d\",\"pci\":\"%d\",\"rsrp\":\"%d\",\"rsrq\":\"%d\",\"rssi\":\"%d\",\"serving\":%s}", (b ? b : ""), earfcn, pci, rsrp, rsrq, rssi, sv
+			printf "{\"band\":\"%s\",\"earfcn\":\"%d\",\"pci\":\"%d\",\"rsrp\":\"%d\",\"rsrq\":\"%s\",\"rssi\":\"%s\",\"serving\":%s}", (b ? b : ""), earfcn, pci, rsrp, rsrq, rssi, sv
 		}')
 }

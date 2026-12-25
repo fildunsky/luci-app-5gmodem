@@ -4,9 +4,99 @@ O=$(sms_tool -d $DEVICE at "at+qtemp")
 T=$(echo "$O" | awk -F[,:] '/^\+QTEMP/ {t=-999; for(i=2;i<=4;i++){v=$i*1; if(v!=255 && v>t) t=v} if(t>-999) printf "%d", t}')
 [ -n "$T" ] && TEMP="$T &deg;C"
 
-if [ "$REGOK" = "1" ]; then
-	_qc_ec25_lte
-fi
+# QCELL has no channel. Keep its idle-only results out of lock/trial targets.
+_ec200_cells() {
+	local serving
+	serving=$(printf '%s\n' "$1" | awk -F, '
+		/^\+QENG:/ {
+			gsub(/["[:space:]]/, "")
+			if ($1=="+QENG:servingcell" && $2=="NOCONN" && $3=="LTE" &&
+			    $7 ~ /^[[:xdigit:]]+$/ && $8 ~ /^[0-9]+$/ && $8+0<=503) {
+				print tolower($7) ":" ($8+0); exit
+			}
+		}')
+	[ -n "$serving" ] || return 0
+	NEIGHBORS=$(sms_tool -d "$DEVICE" at 'AT+QCELL?' | awk -F, -v serving="$serving" '
+		/^\+QCELL:/ {
+			gsub(/["[:space:]]/, "")
+			if ($2!="LTE" || $6 !~ /^[[:xdigit:]]+$/ || $7 !~ /^[0-9]+$/ || $7+0>503) next
+			key=tolower($6) ":" ($7+0)
+			if ($1=="+QCELL:servingcell" && key==serving) matchServing=1
+			if ($1 !~ /^\+QCELL:neighbourcell(intra|inter)?$/ || key==serving ||
+			    $8 !~ /^[0-9]+$/ || $8+0>63 || seen[key]++) next
+			out=out (out ? "," : "") sprintf("{\"pci\":\"%d\",\"rxlev\":%d,\"serving\":false}", $7, $8)
+		}
+		END { if (matchServing) print out }')
+}
+
+# ASR firmware can reject chained AT commands. A failed operator lookup
+# must not hide a successful serving cell query (or vice versa).
+_ec200_radio() {
+	local eng nw ch bn pci ul dl tac rp rq ri sn rest b quality _ri _rq
+	eng=$(sms_tool -d "$DEVICE" at 'AT+QENG="servingcell"' | tr -d '\r')
+	nw=$(sms_tool -d "$DEVICE" at 'AT+QNWINFO' | tr -d '\r')
+	# Keep missing fields empty, including PCI (zero is a valid PCI).
+	IFS=, read -r pci ch bn ul dl tac rp rq ri sn rest <<END
+$(printf '%s\n' "$eng" | awk -F, '
+	/^\+QENG:/ {
+		gsub(/["[:space:]]/, "")
+		if ($1 != "+QENG:servingcell" || $3 !~ /^(LTE|4G)$/ || NF < 10) next
+		print $8 "," $9 "," $10 "," $11 "," $12 "," $13 "," $14 "," $15 "," $16 "," $17
+		exit
+	}')
+END
+	case "$ch" in ''|*[!0-9]*)
+		pci=""
+		IFS=, read -r bn ch <<END
+$(printf '%s\n' "$nw" | awk -F, '/^\+QNWINFO:/ && $3 ~ /LTE BAND/ {
+		sub(/^.*BAND */, "", $3); gsub(/["[:space:]]/, "", $3); gsub(/["[:space:]]/, "", $4)
+		print $3 "," $4; exit
+	}')
+END
+		;;
+	esac
+	case "$ch" in ''|*[!0-9]*) ;; *)
+		b=$(earfcn2band "$ch")
+		if [ -n "$b" ]; then
+			bn=$b
+			EARFCN=$ch
+			case "$pci" in ''|*[!0-9]*) ;; *) [ "$pci" -le 503 ] && PCI=$pci ;; esac
+		fi ;;
+	esac
+	case "$bn" in ''|0|*[!0-9]*) ;; *)
+		MAINCUT=$(band4g "$bn")
+		MODE="LTE | $MAINCUT"
+		_qc_lbw DLBW "$dl" ""
+		_qc_lbw ULBW "$ul" ""
+		PBAND="$MAINCUT${DLBW:+ DL: @$DLBW MHz}${ULBW:+ UL: @$ULBW MHz}"
+		[ -z "$DLBW" ] || BANDWIDTH="$DLBW MHz"
+		case "$tac" in ''|*[!0-9a-fA-F]*) ;; *)
+			TAC_HEX=$tac; TAC_DEC=$(printf '%d' "0x$tac") ;;
+		esac ;;
+	esac
+	# Some builds provide only QCSQ. Its SINR is encoded differently.
+	if [ -z "$rp" ] || [ "$rp" = - ]; then
+		quality=$(sms_tool -d "$DEVICE" at 'AT+QCSQ' | tr -d '\r')
+		IFS=, read -r _ri rp _rq <<END
+$(printf '%s\n' "$quality" | awk -F, '/^\+QCSQ: *"LTE",/ {gsub(/ /,""); print $2 "," $3 "," $5; exit}')
+END
+		case "$ri" in ""|-) ri=$_ri ;; esac
+		case "$rq" in ""|-) rq=$_rq ;; esac
+	fi
+	case "$rp" in -[0-9]*) [ "$rp" -ge -140 ] && [ "$rp" -le -20 ] && RSRP=$rp ;; esac
+	case "$rq" in -[0-9]*|0) [ "$rq" -ge -40 ] && RSRQ=$rq ;; esac
+	case "$ri" in -[0-9]*) [ "$ri" -ge -125 ] && RSSI=$ri ;; esac
+	case "$sn" in ''|-|*[!0-9-]*) ;; *) [ "$sn" -ge -20 ] && [ "$sn" -le 30 ] && SINR=$sn ;; esac
+	if [ -z "$RSSI" ]; then
+		case "$CSQ" in [0-9]|[12][0-9]|30|31) RSSI=$((2 * CSQ - 113)) ;; esac
+	fi
+	_qc_neighbours "" asr
+	[ -n "$NEIGHBORS" ] || _ec200_cells "$eng"
+	O=$(sms_tool -d "$DEVICE" at 'AT+QSPN')
+	_qc_spn4
+}
+
+[ "$REGOK" != 1 ] || _ec200_radio
 
 _qc_ids
 

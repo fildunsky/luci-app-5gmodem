@@ -6,4 +6,18 @@ getinfo() {
 	echo "Quectel EC200A"
 }
 
-. $RES/_quectel_common
+# EC200x takes only the GSM/WCDMA and LTE masks. Writes apply immediately.
+_QCFG_BAND_SUFFIX=""
+_QNL_RETRY=1
+_CELLLOCK_READBACK=1
+. "$RES/_quectel_common"
+
+setmode() {
+	case " $_QMODES " in
+		*" $1:"*) ;;
+		*) echo "Unsupported"; return 1 ;;
+	esac
+	case "$1" in 0|1|2|3) sms_tool -d "$_DEVICE" at "at+qcfg=\"nwscanmode\",$1" ;;
+		*) echo "Unsupported"; return 1 ;;
+	esac
+}

@@ -26,9 +26,24 @@ pick_sms_port() {
 	return 1
 }
 
-_SNDP=$(sms_send_port "$(uci -q get 5gmodem.@5gmodem[0].active_modem)")
+_path=$(uci -q get 5gmodem.@5gmodem[0].active_modem)
+_SNDP=$(sms_send_port "$_path")
 SHARED=$(uci -q get 5gmodem.sms.shared_at_port)
 [ -n "$_SNDP" ] && SHARED=1
+# A modem/data tty can answer AT without delivering SMS or USSD indications.
+# Migrate only the automatic secondary assignment on this same USB layout.
+_primary=""
+if [ -z "$PORT$SHARED" ] && [ "$(uci -q get '5gmodem.@5gmodem[0].auto_port')" = 1 ] &&
+   [ -n "$_path" ] && [ -f "/sys/bus/usb/devices/$_path/idVendor" ] &&
+   [ "$(profile_get "usb/$(cat "/sys/bus/usb/devices/$_path/idVendor")$(cat "/sys/bus/usb/devices/$_path/idProduct")" sms_primary)" = 1 ]; then
+	_at=$(uci -q get 5gmodem.@5gmodem[0].at_port)
+	_layout=$(profile_at_layout "$_path" 2>/dev/null)
+	if [ -n "$_layout" ] && [ -c "$_at" ] && [ "$(profile_at_role "$_path" "$_layout" "$_at")" = A ] &&
+	   [ "$_at" != "$(dial_port_for_path "$_path")" ] && ! mm_owns_path "$_path"; then
+		_primary=1
+		SHARED=1
+	fi
+fi
 if [ -z "$PORT" ] && [ "$SHARED" = 1 ]; then
 	_sh_at=$(uci -q get 5gmodem.@5gmodem[0].at_port)
 	[ -c "$_sh_at" ] && PORT="$_sh_at"
@@ -47,7 +62,8 @@ _DLP=$(dial_port_for_path "$(uci -q get 5gmodem.@5gmodem[0].active_modem)")
 CHANGED=0
 for _opt in readport sendport ussdport atport; do
 	_cur=$(uci -q get "5gmodem.sms.$_opt")
-	if [ -z "$_cur" ] || [ ! -c "$_cur" ] || \
+	if { [ "$_primary" = 1 ] && [ "$(profile_at_role "$_path" "$_layout" "$_cur" 2>/dev/null)" = M ]; } ||
+	   [ -z "$_cur" ] || [ ! -c "$_cur" ] || \
 	   { [ "$SHARED" != 1 ] && [ -n "$_ATP" ] && [ "$_cur" = "$_ATP" ] && [ "$PORT" != "$_ATP" ]; } || \
 	   { [ -n "$_DLP" ] && [ "$_cur" = "$_DLP" ] && [ "$PORT" != "$_DLP" ]; } || \
 	   { [ "$_opt" != sendport ] && [ -n "$_SNDP" ] && [ "$_cur" = "$_SNDP" ] && [ "$PORT" != "$_SNDP" ]; }; then

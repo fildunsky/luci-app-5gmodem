@@ -102,6 +102,36 @@ auto=0
 _dev_ok /dev/ttyUSB7
 """)
 
+    def test_ec200a_automatic_messaging_port(self):
+        # Keep the actual USB selector, UCI migration loop and port-role checks.
+        script = (RES / 'ensureports.sh').read_text()
+        script = script[script.index('_path=$(uci', script.index('\n_path=$(uci')):]
+        script = script.replace('/sys/', str(self.root) + '/sys/').replace('-c "', '-e "')
+        for n in (8, 9, 17):
+            (self.root / f'ttyUSB{n}').touch()
+        setup = """
+uci() {
+    case "$2:$3" in
+        get:*.active_modem) echo 1-1 ;;
+        get:*.auto_port) echo "$auto" ;;
+        get:*.at_port) echo ttyUSB8 ;;
+        get:*.shared_at_port) echo "$shared" ;;
+        get:*.sms.*) echo "$current" ;;
+        set:*) echo "$3" ;;
+    esac
+}
+dial_port_for_path() { echo "$dial"; }
+mm_owns_path() { [ "$mm" = yes ]; }
+sms_send_port() { :; }
+pick_sms_port() { echo ttyUSB9; }
+auto=1 current=ttyUSB9
+"""
+        data = self.shell(setup + script)
+        for option in ('readport', 'sendport', 'ussdport', 'atport'):
+            self.assertIn(f'5gmodem.sms.{option}=ttyUSB8', data)
+        for extra in ('auto=0', 'current=ttyUSB17', 'mm=yes', 'dial=ttyUSB8', 'shared=0', 'PORT=ttyUSB9'):
+            self.assertNotIn('=ttyUSB8', self.shell(setup + extra + '\n' + script), extra)
+
     def test_other_layouts(self):
         self.attach('1-3', '0901', ['02', '0a'] + ['ff'] * 7, 25)
         self.attach('1-4', '0900', ['e0', '0a'] + ['ff'] * 5, 35)
@@ -149,9 +179,10 @@ _dev_ok /dev/ttyUSB7
 
     def test_ec200a_telemetry_survives_invalid_identity(self):
         def query(command):
-            if 'qnwinfo' in command.lower():
-                return ('+QNWINFO: "FDD LTE","00101","LTE BAND 3",1300\n'
-                        '+QENG: "servingcell","NOCONN","LTE","FDD",001,01,0000001,12,'
+            if command.upper() == 'AT+QNWINFO':
+                return '+QNWINFO: "FDD LTE","00101","LTE BAND 3",1300'
+            if command.upper() == 'AT+QENG="SERVINGCELL"':
+                return ('+QENG: "servingcell","NOCONN","LTE","FDD",001,01,0000001,12,'
                         '1300,3,5,5,0001,-95,-10,-70,15')
             if command.upper() == 'ATI':
                 return 'Quectel\nEC200A\nRevision: BAD\x00' + 'x' * 23000

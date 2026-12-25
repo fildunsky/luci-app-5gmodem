@@ -96,7 +96,17 @@ assert.ok(s.includes('also shows the IMEI') && !s.includes(IMEI), s);
 
 // Quectel
 has('AT+QENG="servingcell"', '+QENG: "servingcell","NOCONN","LTE","FDD",250,01,1A2B3C4,123,1300,3,5,5,ABCD,-95,-10,-65,12,10,20,-',
-	'registered, idle', 'B3 @20 MHz', 'PCI 123', 'RSRP -95 dBm (good)', 'RSRQ -10 dB (excellent)', 'SINR 12 dB (good)');
+	'registered, idle', 'B3 @20 MHz', 'PCI 123', 'RSRP -95 dBm (good)', 'RSRQ -10 dB (excellent)', 'SINR 12 dB (good)', 'RSSI -65 dBm');
+has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",0,0,0', 'Cell lock is off');
+const qcsq = has('AT+QCSQ', '+QCSQ: "LTE",50,-78,170,-10', 'RSRP -78 dBm', 'RSRQ -10 dB');
+const qcell = has('AT+QCELL?', '+QCELL: "servingcell","LTE",001,01,0001,ABCD,12,60',
+	'serving', 'PCI 12', 'RXLEV 60/63');
+assert.doesNotMatch(qcell, /ABCD|dBm/);
+assert.doesNotMatch(qcsq, /RSSI|SINR/);
+has('AT+QCSQ', '+QCSQ: "LTE",-67,-78,170,-10', 'RSSI -67 dBm');
+has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",0', 'Cell lock is off');
+has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",1,1300,0', 'Cell lock is on');
+assert.ok(!lines('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",-').includes('Cell lock is on'));
 has('at+qeng="servingcell"', '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",250,01,1A2B3C4D,500,ABCDEF,627264,78,12,-101,-11,8,1,-',
 	'5G SA n78 @100 MHz', 'RSRP -101 dBm (good)');
 has('AT+QENG="servingcell"', '+QENG: "servingcell","CONNECT"\n+QENG: "LTE","FDD",250,01,1A2B3C4,123,1300,3,5,5,ABCD,-90,-9,-60,15,10,20\n+QENG: "NR5G-NSA",250,01,500,-100,10,-11,627264,78,12',

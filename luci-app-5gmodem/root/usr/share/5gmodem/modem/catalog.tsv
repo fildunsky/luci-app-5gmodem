@@ -243,7 +243,7 @@ usb/2c7c0901	-	metrics=usb/2c7c0901 at_layout=CNADLLLMG
 usb/2c7c6001	-	metrics=usb/2c7c6001 at_layout=CNDAM
 usb/2c7c6002	-	metrics=usb/2c7c6002 bands=2c7c6002 at_layout=CNDAM
 usb/2c7c6004	-	metrics=usb/2c7c6004 driver=option1 newid=ff coldplug=bind at_layout=CNDAM
-usb/2c7c6005	-	metrics=usb/2c7c6005 bands=2c7c6005 at_layout=CNDAM
+usb/2c7c6005	-	metrics=usb/2c7c6005 bands=2c7c6005 variants=EC200A-EL,EC200A-EU,EC200A-CN at_layout=CNDAM sms_primary=1
 usb/2c7c6008	-	metrics=usb/2c7c6008 bands=2c7c6008
 usb/2c7c6009	-	metrics=usb/2c7c6009 bands=2c7c6009
 usb/2c7c6026	-	metrics=usb/2c7c6026 bands=2c7c6026 at_layout=CNDAM

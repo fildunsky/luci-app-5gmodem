@@ -1,0 +1,5 @@
+. "$RES/2c7c6005"
+_DEFAULT_3G_BANDS="1 5 8"
+_QMODES="0:Auto 2:3G 3:4G"
+
+getinfo() { echo "Quectel EC200A-EL"; }

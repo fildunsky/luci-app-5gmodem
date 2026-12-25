@@ -508,6 +508,9 @@ function renderNeighbors(json) {
 		row.style.display = '';
 		row.className = 'tr nb-row' + (serving ? ' nb-serving' : '');
 		td[0].textContent = serving ? _('serving') : _('neighbour');
+		if (Number.isInteger(c.rxlev) && c.rxlev >= 0 && c.rxlev <= 63) {
+			td[0].textContent += ' · RXLEV ' + c.rxlev + '/63';
+		}
 		td[1].textContent = c.band ? (/^[Bn]\d+$/.test(c.band) ? c.band : 'B' + c.band) : (isNr ? '5G' : '-');
 		td[2].textContent = dash(c.pci);
 		td[3].setAttribute('data-l', isNr ? 'NR-ARFCN' : 'EARFCN');

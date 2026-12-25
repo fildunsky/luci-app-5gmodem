@@ -13,7 +13,7 @@ setbands() {
 	[ "$BANDS" = "default" ] && BANDS="$_DEFAULT_LTE_BANDS"
 
 	HEX=$(bandstohex "$BANDS")
-	[ "$HEX" != "0" ] && sms_tool -d $_DEVICE at "at+qcfg=\"band\",0,$HEX,0,1"
+	[ "$HEX" != "0" ] && sms_tool -d $_DEVICE at "at+qcfg=\"band\",0,$HEX${_QCFG_BAND_SUFFIX-,0,1}"
 }
 
 _q2g_bit() {
@@ -59,7 +59,7 @@ setbands2g() {
 	for _b in 900 1800 850 1900; do _m=$(( _m & ~$(_q2g_bit "$_b") )); done
 	for _b in $_want; do _m=$(( _m | $(_q2g_bit "$_b") )); done
 	[ "$_m" = 0 ] && { echo "ERROR: empty band mask"; return; }
-	sms_tool -d $_DEVICE at "at+qcfg=\"band\",$(printf '%x' "$_m"),0,0,1"
+	sms_tool -d $_DEVICE at "at+qcfg=\"band\",$(printf '%x' "$_m"),0${_QCFG_BAND_SUFFIX-,0,1}"
 }
 
 bands3g_style() { echo "mask"; }
@@ -83,7 +83,7 @@ setbands3g() {
 	for _b in 1 2 5 8; do _m=$(( _m & ~$(_q3g_bit "$_b") )); done
 	for _b in $_want; do _m=$(( _m | $(_q3g_bit "$_b") )); done
 	[ "$_m" = 0 ] && { echo "ERROR: empty band mask"; return; }
-	sms_tool -d $_DEVICE at "at+qcfg=\"band\",$(printf '%x' "$_m"),0,0,1"
+	sms_tool -d $_DEVICE at "at+qcfg=\"band\",$(printf '%x' "$_m"),0${_QCFG_BAND_SUFFIX-,0,1}"
 }
 
 getsupportedmodes() {
@@ -102,17 +102,18 @@ setmode() {
 
 _qnl_key() {
 	_qk_f="/tmp/5gmodem/qnwlock_$(echo "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
-	_qk_v=$(cat "$_qk_f" 2>/dev/null)
+	_qk_v=""
+	[ "$_QNL_RETRY" = 1 ] || _qk_v=$(cat "$_qk_f" 2>/dev/null)
 	case "$_qk_v" in
 		common/4g|common/lte|none) echo "$_qk_v"; return ;;
 	esac
 	for _qk_t in common/4g common/lte; do
 		_qk_o=$(sms_tool -d $_DEVICE at "at+qnwlock=\"$_qk_t\"" 2>/dev/null | tr -d '\r' | grep -v '^AT')
 		case "$_qk_o" in
-			*QNWLOCK:*) printf '%s' "$_qk_t" > "$_qk_f" 2>/dev/null; echo "$_qk_t"; return ;;
+			*QNWLOCK:*) [ "$_QNL_RETRY" = 1 ] || printf '%s' "$_qk_t" > "$_qk_f" 2>/dev/null; echo "$_qk_t"; return ;;
 		esac
 	done
-	printf 'none' > "$_qk_f" 2>/dev/null
+	[ "$_QNL_RETRY" = 1 ] || printf 'none' > "$_qk_f" 2>/dev/null
 	echo "none"
 }
 
@@ -183,7 +184,7 @@ _q256_key() {
 			*QCFG:*[0-9]*) printf '%s' "$_qq_t" > "$_qq_f" 2>/dev/null; echo "$_qq_t"; return ;;
 		esac
 	done
-	printf 'none' > "$_qq_f" 2>/dev/null
+	[ "$_QNL_RETRY" = 1 ] || printf 'none' > "$_qq_f" 2>/dev/null
 	echo "none"
 }
 
