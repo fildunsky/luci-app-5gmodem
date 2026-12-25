@@ -267,6 +267,11 @@ repository root, build and install the service once.
 sudo dpkg -i ./5gmodem-direct.deb
 ```
 
+The package also installs udev hints for supported Quectel USB layouts.
+On the next connection, these help ModemManager distinguish the AT ports
+from diagnostics, logs and GPS. Existing port assignments take precedence.
+The Web app alone uses the ports selected by ModemManager.
+
 Run the Web app as the desktop user. In a local graphical session with
 `pkexec`, open **Modem → Connection**. Select ModemManager or the direct
 protocol for the current USB driver, disconnect the selected modem if

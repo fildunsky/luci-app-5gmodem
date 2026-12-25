@@ -118,7 +118,7 @@ at_for_path() {
 	fi
 	_afp_at=$(_reg_rec "$1" | jsonfilter -e '@.at_port' 2>/dev/null)
 	_afp_list=""
-	[ -n "$_afp_at" ] && [ "$_afp_at" != "$_afp_skip" ] && _afp_list="$_afp_at"
+	[ -n "$_afp_at" ] && ! tty_poll_unsafe "$_afp_at" && [ "$_afp_at" != "$_afp_skip" ] && _afp_list="$_afp_at"
 	_afp_rest=""
 	for _afp_t in $(modem_ttys "$1"); do
 		[ "$_afp_t" = "$_afp_skip" ] && continue
@@ -131,6 +131,7 @@ at_for_path() {
 		fi
 	done
 	_afp_list="$_afp_list $_afp_rest"
+	_afp_list=$(profile_at_candidates "$1" $_afp_list)
 	detect_at $_afp_list && return 0
 	for _afp_t in $(modem_ttys "$1"); do
 		tty_poll_unsafe "$_afp_t" || continue
@@ -171,7 +172,7 @@ resolve_at_gate() {
 quiet_at_port() {
 	[ -n "$_RG_PORT" ] && [ -c "$_RG_PORT" ] && { echo "$_RG_PORT"; return 0; }
 	_qa_pin=$(uci -q get "$CFG.$2.at_port")
-	if [ -n "$_qa_pin" ] && [ -e "$_qa_pin" ] && ! tty_poll_unsafe "$_qa_pin" && modem_ttys "$1" | grep -qxF "$_qa_pin" \
+	if [ -n "$_qa_pin" ] && [ -e "$_qa_pin" ] && ! profile_at_blocked "$1" "$_qa_pin" && ! tty_poll_unsafe "$_qa_pin" && modem_ttys "$1" | grep -qxF "$_qa_pin" \
 	   && [ "$_qa_pin" != "$(dial_port_for_path "$1")" ]; then
 		echo "$_qa_pin"; return 0
 	fi
@@ -182,6 +183,7 @@ quiet_at_port() {
 			for _qa_n in "$_qa_d"/ttyUSB* "$_qa_d"/tty/tty*; do
 				[ -e "$_qa_n" ] || continue
 				[ -c "/dev/${_qa_n##*/}" ] || continue
+				profile_at_blocked "$1" "/dev/${_qa_n##*/}" && continue
 				echo "/dev/${_qa_n##*/}"; return 0
 			done
 		done
@@ -398,7 +400,7 @@ switch)
 	SEC=$(ensure_section "$P")
 
 	SAVED=$(uci -q get "$CFG.$SEC.at_port")
-	if [ -n "$SAVED" ] && [ -e "$SAVED" ] && ! tty_poll_unsafe "$SAVED" && modem_ttys "$P" | grep -qxF "$SAVED"; then
+	if [ -n "$SAVED" ] && [ -e "$SAVED" ] && { [ "$(uci -q get "$CFG.@5gmodem[0].auto_port")" = 0 ] || ! profile_at_blocked "$P" "$SAVED"; } && ! tty_poll_unsafe "$SAVED" && modem_ttys "$P" | grep -qxF "$SAVED"; then
 		ATP="$SAVED"
 	else
 		ATP=$(at_for_path "$P")
@@ -922,7 +924,7 @@ resolve)
 		if [ "$_RG_QUIET" != 1 ] && [ -n "$_pin" ] && [ -e "$_pin" ] && ! tty_poll_unsafe "$_pin" && modem_ttys "$P" | grep -qxF "$_pin"; then
 			if [ "$(uci -q get "$CFG.@5gmodem[0].auto_port")" = 0 ]; then
 				A="$_pin"
-			else
+			elif ! profile_at_blocked "$P" "$_pin"; then
 				"$RES/atprobe.sh" "$_pin" >/dev/null 2>&1 && A="$_pin"
 			fi
 		fi

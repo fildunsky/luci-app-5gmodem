@@ -26,10 +26,12 @@ if kill -0 "$p" 2>/dev/null; then rc=1; else wait "$p" 2>/dev/null; rc=$?; fi
 kill "$k" 2>/dev/null
 wait "$k" 2>/dev/null
 
+at_text_file "$OUT" || exit 1
 if [ "$MODE" = "model" ]; then
 	MODEL=$(tr -s '\r\n' '\n\n' 2>/dev/null < "$OUT" | grep -vE '^AT|^OK$|^ERROR|^\+CME|^$' | head -1)
 	rm -f "$OUT"
-	[ -n "$MODEL" ] && exit 0 || exit 1
+	[ "${#MODEL}" -le 128 ] && printf '%s\n' "$MODEL" | grep -Eq '^ *([+]CGMM: *)?"?[A-Za-z0-9][A-Za-z0-9 ._+/(),:-]*"? *$' && exit 0
+	exit 1
 fi
 
 rm -f "$OUT"

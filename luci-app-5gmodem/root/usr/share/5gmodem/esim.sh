@@ -2,6 +2,7 @@
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 
 RES="/usr/share/5gmodem"
+[ ! -r "$RES/modem/catalog.sh" ] || . "$RES/modem/catalog.sh"
 
 find /tmp/5gmodem -maxdepth 1 -name 'esim_*.[0-9]*' -mmin +30 -exec rm -f {} + 2>/dev/null
 
@@ -510,6 +511,9 @@ live_port() {
 	_LPR=$("$RES/registry.sh" active 2>/dev/null)
 	_LPT=$(printf '%s' "$_LPR" | jsonfilter -e '@.tty[*]' 2>/dev/null | tr '\n' ' ')
 	[ -n "$_LPT" ] || return 1
+	if command -v profile_at_candidates >/dev/null 2>&1; then
+		_LPT=$(profile_at_candidates "$(printf '%s' "$_LPR" | jsonfilter -e '@.path')" $_LPT)
+	fi
 	_D=$("$RES/detect.sh" 2>/dev/null)
 	case " $_LPT " in
 		*" $_D "*) _LPT="$_D $_LPT" ;;
@@ -548,6 +552,9 @@ find_port() {
 	if [ -n "$P" ]; then
 		CANDS=$("$RES/listmodems.sh" 2>/dev/null \
 			| jsonfilter -e "@[@.path=\"$P\"].tty[*]" 2>/dev/null)
+		if command -v profile_at_candidates >/dev/null 2>&1; then
+			CANDS=$(profile_at_candidates "$P" $CANDS)
+		fi
 	else
 		CANDS=$("$RES/detect.sh" 2>/dev/null)
 	fi

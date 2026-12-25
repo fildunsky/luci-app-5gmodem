@@ -25,8 +25,20 @@ def _model_rules():
     return catalog + '\n'.join(shell_functions(source, ('at_strip_ok', 'model_alias')))
 
 
-@lru_cache(maxsize=256)
+def model_text(value):
+    if (isinstance(value, str) and len(value) <= 128 and value.isprintable()
+            and '\ufffd' not in value):
+        return value.strip() or None
+    return None
+
+
 def model_alias(name, key=None):
+    # Reject binary log streams before caching or passing a model to the shell.
+    return _model_alias(model_text(name), key)
+
+
+@lru_cache(maxsize=256)
+def _model_alias(name, key=None):
     """Use exactly the same normalisation as listmodems and 5gmodem.sh."""
     if not name and not key:
         return None
@@ -54,7 +66,7 @@ def model_alias(name, key=None):
 
 def reported_model(modem):
     """Keep the original suffix when looking up a model-specific band profile."""
-    return modem.get('details', {}).get('reported_model') or modem.get('name') or ''
+    return model_text(modem.get('details', {}).get('reported_model')) or model_text(modem.get('name')) or ''
 
 
 def stage_profiles(target, *, udev=None):

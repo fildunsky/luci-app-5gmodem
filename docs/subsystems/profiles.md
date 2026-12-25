@@ -5,6 +5,20 @@ OpenWrt and Linux use the same [resolver](../../luci-app-5gmodem/root/usr/share/
 Each row has three tab-separated columns. The first is a physical key, the second is a condition
 or `-`, and the third contains space-separated `name=value` pairs.
 
+## USB serial roles
+
+Put `at_layout` on the unconditional physical USB row only. Each character
+represents one USB interface starting at zero, regardless of tty numbering.
+`C` and `N` identify network control and data, `A` is the primary AT port,
+`M` is the secondary modem port, `Q` is QCDM, `D` is other diagnostics,
+`G` is GPS, `L` is logging and `X` leaves an interface unassigned.
+For example, EC200A uses `CNDAM` with AT on interface 3.
+
+The selector checks the active configuration, interface count and USB classes.
+If they differ, OpenWrt keeps its existing search order and Linux supplies no
+udev hints. Check the actual composition before reusing a layout across IDs.
+The modem parser alias alone does not determine the serial roles.
+
 ## Adding a device
 
 For a new ID with the same commands as an existing modem, point to the existing

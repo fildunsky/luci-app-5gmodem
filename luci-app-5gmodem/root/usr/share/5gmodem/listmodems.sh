@@ -313,6 +313,7 @@ $PORTREC
 PORTREC_EOF
 	_sec="m_$(echo "$path" | sed 's/[^A-Za-z0-9]/_/g')"
 	model=$(uci -q get "5gmodem.$_sec.model" 2>/dev/null)
+	if command -v model_text_ok >/dev/null 2>&1; then model_text_ok "$model" || model=""; fi
 	case "$model" in
 		*OK*) command -v at_strip_ok >/dev/null 2>&1 && model=$(at_strip_ok "$model") ;;
 	esac

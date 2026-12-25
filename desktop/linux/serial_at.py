@@ -62,6 +62,9 @@ def exchange(fd, command, timeout, *, manual=False):
         buf = lines.pop()
         for line in lines:
             value = line.strip().decode('utf-8', 'replace')
+            if (command.upper() in ('ATI', 'AT+CGMM', 'AT+GMM', 'AT+CGMI', 'AT+GMI')
+                    and (size > 1024 or not re.fullmatch(rb'[\r\t -~]*', line))):
+                raise NetworkError('Некорректный ответ идентификации модема.')
             if value == 'OK':
                 return '\n'.join(result)
             if value.startswith(('ERROR', '+CME ERROR:', '+CMS ERROR:', 'NO CARRIER')):

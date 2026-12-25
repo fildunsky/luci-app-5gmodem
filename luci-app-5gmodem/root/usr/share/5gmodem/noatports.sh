@@ -51,3 +51,9 @@ noat_unbind() {
 		noat_unbind_iface "$(readlink -f "$_nu_t/device" 2>/dev/null)"
 	done
 }
+
+# Validate the raw bytes before shell substitution strips NULs.
+at_text_file() {
+	[ -f "$1" ] && [ "$(wc -c < "$1")" -le 1024 ] &&
+		[ "$(LC_ALL=C tr -d '\011\012\015\040-\176' < "$1" | wc -c)" -eq 0 ]
+}

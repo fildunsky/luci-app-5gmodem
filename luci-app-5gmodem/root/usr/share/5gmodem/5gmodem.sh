@@ -224,6 +224,7 @@ getdevicevendorproduct() {
 RES="/usr/share/5gmodem"
 
 . "$RES/lib.sh"
+. "$RES/noatports.sh"
 
 _active_path() { uci -q get 5gmodem.@5gmodem[0].active_modem 2>/dev/null; }
 
@@ -883,15 +884,29 @@ fi
 PORTOK="/tmp/5gmodem/portok_$_MKEY"
 _pok=""
 if [ -n "$DEVICE" ]; then
-	read -r _pok_port _pok_t 2>/dev/null < "$PORTOK"
+	read -r _pok_port _pok_t _pok_gen 2>/dev/null < "$PORTOK"
 	case "$_pok_t" in ''|*[!0-9]*) _pok_t="" ;; esac
-	if [ "$_pok_port" = "$DEVICE" ] && [ -n "$_pok_t" ] \
+	if [ "$_pok_gen" = "$_SN_DEVICE_GEN" ] && [ "$_pok_port" = "$DEVICE" ] && [ -n "$_pok_t" ] \
 	   && [ "$(( $(uptime_s) - _pok_t ))" -lt 30 ] 2>/dev/null; then
 		_pok=1
 	fi
 fi
-[ -n "$DEVICE" ] && [ -z "$_pok" ] \
-	&& ! "$RES/atprobe.sh" "$DEVICE" && DEVICE=""
+if [ -n "$DEVICE" ]; then
+	_probe_failure=""
+	if [ -z "$_pok" ] && [ "$(uci -q get '5gmodem.@5gmodem[0].auto_port')" = 1 ] &&
+	   profile_at_blocked "$_POLL_AM" "$DEVICE"; then
+		_probe_failure=blocked
+	elif [ -z "$_pok" ] && ! "$RES/atprobe.sh" "$DEVICE"; then
+		_probe_failure=silent
+	fi
+	if [ -n "$_probe_failure" ]; then
+		_failed_port=$DEVICE
+		DEVICE=""
+		at_unlock
+		. "$RES/at-rescan.sh"
+		rescan_at "$_failed_port" "$_probe_failure"
+	fi
+fi
 lt4220_mbim_port() {
 	local node="/sys/bus/usb/devices/$1" ctrl port
 	[ "$(cat "$node/idVendor" 2>/dev/null):$(cat "$node/idProduct" 2>/dev/null)" = 03f0:0857 ] || return 1
@@ -969,8 +984,14 @@ if (sleep 0.0) 2>/dev/null; then _sts=0.05; else _sts=1; fi
 sms_tool() {
 	[ -n "$DEVICE" ] || return 0
 	_sti=$(_st_ident_cmd "$@")
+	for _stq in "$@"; do :; done
 	_stc=""
 	[ -n "$STATIC_CACHE" ] && [ -n "$_sti" ] && _stc="${STATIC_CACHE}_cmd_$_sti"
+	if [ -n "$_stc" ] && [ -s "$_stc" ]; then
+		case "$_sti" in CGMM|GMM|CGMI|GMI)
+			at_text_file "$_stc" || rm -f "$_stc" ;;
+		esac
+	fi
 	if [ -n "$_stc" ] && [ -s "$_stc" ]; then
 		_st_drop_ok < "$_stc"
 		return 0
@@ -1002,6 +1023,10 @@ sms_tool() {
 		kill -0 "$_stp" 2>/dev/null || wait "$_stp" 2>/dev/null
 	fi
 	_stp=""; _stk=""
+	case "$_sti:${_stq:-}" in
+		CGMM:*|GMM:*|CGMI:*|GMI:*|*:[Aa][Tt][Ii])
+			at_text_file "$_stf" || { rm -f "$_stf"; return 1; } ;;
+	esac
 	if [ -n "$_stc" ] && _st_static_ok "$_stf"; then
 		cp "$_stf" "$_stc.$$" 2>/dev/null && mv "$_stc.$$" "$_stc" 2>/dev/null
 	fi
@@ -1057,12 +1082,18 @@ $(sms_tool -D -d $DEVICE at "AT+CIMI")"
 		_at_recover "$DEVICE"
 		rm -f "$PORTOK" 2>/dev/null
 		_wg=$(_snapshot_age) && {
-			logger -t 5gmodem "poll of $DEVICE is stuck - serving the previous snapshot (${_wg}s)"
+			_failed_port=$DEVICE
+			at_unlock
+			. "$RES/at-rescan.sh"
+			# The current batch belongs to the old port. Use the new one on the next poll.
+			rescan_at "$_failed_port" silent
+			logger -t 5gmodem "poll of $_failed_port is stuck - serving the previous snapshot (${_wg}s)"
 			serve_cache "$_wg"; exit 0
 		}
 	fi
 	case "$O" in
-		*"+CSQ:"*) printf '%s %s\n' "$DEVICE" "$(uptime_s)" > "$PORTOK" 2>/dev/null ;;
+		*"+CSQ:"*) [ ! -f "/tmp/5gmodem/rescan_$_MKEY" ] || rm -f "/tmp/5gmodem/rescan_$_MKEY"
+			printf '%s %s %s\n' "$DEVICE" "$(uptime_s)" "$_SN_DEVICE_GEN" > "$PORTOK" 2>/dev/null ;;
 	esac
 else
 	O=$(gcom -d $DEVICE -s $RES/info.gcom 2>/dev/null)
@@ -2832,7 +2863,8 @@ if [ -z "$PHONE" ] && command -v mmcli >/dev/null 2>&1; then
 	fi
 fi
 
-[ -n "$(echo $MODEL)" ] || MODEL=""
+# Discard log streams before logging, alias lookup or JSON serialization.
+model_text_ok "$MODEL" || MODEL=""
 # A late answer to somebody else's command (an SMS storage query, say) read as the model name:
 # such a line must not reach the page, the name comes from the modem record instead.
 case "$MODEL" in
@@ -2854,6 +2886,7 @@ fi
 AMP_SEC=""
 _amp="$_POLL_AM"
 [ -n "$_amp" ] && AMP_SEC="$_hl_sec"
+model_text_ok "$MODEL" || MODEL=""
 if [ -n "$MODEL" ] && [ -n "$AMP_SEC" ] \
    && ! _model_vendor_ok "$MODEL" "$(uci -q get "5gmodem.$AMP_SEC.vidpid")"; then
 	logger -t 5gmodem "model \"$MODEL\" is not from vendor $(uci -q get "5gmodem.$AMP_SEC.vidpid") - not writing it to the profile"

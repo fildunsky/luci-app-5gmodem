@@ -13,7 +13,7 @@ from subprocess import Popen, PIPE, DEVNULL, TimeoutExpired
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from profile_catalog import handler, resolve, valid, shell_functions
+from profile_catalog import model_text, handler, resolve, valid, shell_functions
 from radio_common import RES
 
 
@@ -139,6 +139,7 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
     busybox = which('busybox')
     if not busybox or not valid(key):
         return {}
+    model = model_text(model) or ''
     policy = resolve(key, model, revision, proto=proto, owner=owner, product=product, directory=resources)
     profile = handler(key, policy, bands, resources)
     if not profile or not (resources / ('modemband' if bands else 'modem') / profile).is_file():
@@ -194,6 +195,10 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
                     if trace is not None:
                         trace['commands' if allowed else 'blocked'].append(command)
                     reply = query(command) if allowed else None
+                    if (command.upper() in ('ATI', 'AT+CGMM', 'AT+GMM', 'AT+CGMI', 'AT+GMI')
+                            and isinstance(reply, str) and (len(reply) > 1024 or
+                                not re.fullmatch(r'[\t\r\n -~]*', reply))):
+                        reply = None
                     if isinstance(reply, str) and 0 < len(reply) <= 65536:
                         (path / 'reply').write_text(reply.replace('\r', '').rstrip('\n') + '\n')
                         child.stdin.write(b'ok\n')

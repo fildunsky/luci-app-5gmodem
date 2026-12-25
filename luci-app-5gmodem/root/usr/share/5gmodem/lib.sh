@@ -1160,6 +1160,13 @@ opname_by_apn() {
 	return 1
 }
 
+model_text_ok() {
+	[ "${#1}" -le 128 ] && [ -n "$1" ] || return 1
+	case "$1" in *'�'*|*'
+'*) return 1 ;; esac
+	! printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+
 _model_sane() {
 	case "$1" in
 		AT+*|AT^*|AT$*|at+*|at^*) return 1 ;;
@@ -1308,6 +1315,9 @@ poll_send_settle() {
 
 drop_dial_port() {
 	_ddp_p="$1"; shift
+	if command -v profile_at_candidates >/dev/null 2>&1; then
+		set -- $(profile_at_candidates "$_ddp_p" "$@")
+	fi
 	_ddp_skip=$(dial_port_for_path "$_ddp_p")
 	_ddp_out=""
 	for _ddp_t in "$@"; do
@@ -1315,7 +1325,12 @@ drop_dial_port() {
 		tty_poll_unsafe "$_ddp_t" && continue
 		_ddp_out="$_ddp_out $_ddp_t"
 	done
-	[ -n "$_ddp_out" ] || { printf '%s\n' "$*"; return 0; }
+	if [ -z "$_ddp_out" ]; then
+		# Never give the serial dialer back to a scanner on a known layout.
+		[ -n "$_ddp_skip" ] && profile_at_layout "$_ddp_p" >/dev/null 2>&1 && return 0
+		printf '%s\n' "$*"
+		return 0
+	fi
 	printf '%s\n' "${_ddp_out# }"
 }
 

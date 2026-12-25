@@ -206,25 +206,25 @@ usb/216f0041	-	metrics=usb/216f0041 bands=216f0041
 usb/216f0043	-	metrics=usb/216f0043 bands=216f0043
 usb/216f0044	-	metrics=usb/216f0044 bands=216f0044
 usb/216f0047	-	metrics=usb/216f0047 bands=216f0047
-usb/2c7c0121	-	metrics=usb/2c7c0121 bands=2c7c0121
+usb/2c7c0121	-	metrics=usb/2c7c0121 bands=2c7c0121 at_layout=QGAMX
 usb/2c7c0122	-	metrics=usb/2c7c0122 bands=2c7c0122
 usb/2c7c0123	-	metrics=usb/2c7c0123 bands=2c7c0123
 usb/2c7c0124	-	metrics=usb/2c7c0124 bands=2c7c0124
-usb/2c7c0125	-	metrics=usb/2c7c0125 bands=2c7c0125
+usb/2c7c0125	-	metrics=usb/2c7c0125 bands=2c7c0125 at_layout=QGAMX
 usb/2c7c0128	-	metrics=usb/2c7c0128 bands=2c7c0128
 usb/2c7c0129	-	metrics=usb/2c7c0129 bands=2c7c0129
 usb/2c7c012a	-	metrics=usb/2c7c012a bands=2c7c012a
 usb/2c7c012b	-	metrics=usb/2c7c012b bands=2c7c012b
 usb/2c7c012c	-	metrics=usb/2c7c012c bands=2c7c012c
 usb/2c7c0133	-	metrics=usb/2c7c0133 bands=2c7c0133
-usb/2c7c0191	-	metrics=usb/2c7c0191
-usb/2c7c0195	-	metrics=usb/2c7c0195
+usb/2c7c0191	-	metrics=usb/2c7c0191 at_layout=QGAMX
+usb/2c7c0195	-	metrics=usb/2c7c0195 at_layout=QGAMX
 usb/2c7c0203	-	metrics=usb/2c7c0203
-usb/2c7c0296	-	metrics=usb/2c7c0296
-usb/2c7c0306	-	metrics=usb/2c7c0306 variants=EG06-E,EP06-A,EP06-E slots=qmi
+usb/2c7c0296	-	metrics=usb/2c7c0296 at_layout=QGAMX
+usb/2c7c0306	-	metrics=usb/2c7c0306 variants=EG06-E,EP06-A,EP06-E slots=qmi at_layout=QGAMX
 usb/2c7c0306	model=EP06-E|EG06-E	ussd=off
 usb/2c7c030a	-	metrics=usb/2c7c030a
-usb/2c7c030b	-	metrics=usb/2c7c030b bands=2c7c030b variants=EG120K-EA
+usb/2c7c030b	-	metrics=usb/2c7c030b bands=2c7c030b variants=EG120K-EA at_layout=QGAMX
 usb/2c7c030c	-	metrics=usb/2c7c030c
 usb/2c7c030e	-	metrics=usb/2c7c030e
 usb/2c7c0310	-	metrics=usb/2c7c0310
@@ -232,21 +232,21 @@ usb/2c7c0311	-	metrics=usb/2c7c0311
 usb/2c7c0312	-	metrics=usb/2c7c0312
 usb/2c7c0313	-	metrics=usb/2c7c0313
 usb/2c7c0314	-	metrics=usb/2c7c0314
-usb/2c7c0512	-	metrics=usb/2c7c0512 variants=EG12-EA,EG18-EA,EM12-G,EM12G-MSFT,EM160R-GL slots=quimslot
-usb/2c7c0620	-	metrics=usb/2c7c0620 bands=2c7c0620 slots=quimslot
+usb/2c7c0512	-	metrics=usb/2c7c0512 variants=EG12-EA,EG18-EA,EM12-G,EM12G-MSFT,EM160R-GL slots=quimslot at_layout=QGAMX
+usb/2c7c0620	-	metrics=usb/2c7c0620 bands=2c7c0620 slots=quimslot at_layout=QGAMX
 usb/2c7c0700	-	metrics=usb/2c7c0700
-usb/2c7c0800	-	metrics=usb/2c7c0800 variants=RG500Q-EA,RG502Q-EA,RM500Q-AE,RM500Q-GL,RM502Q-AE,RM502Q-GL,RM505Q-AE slots=quimslot esim=1
-usb/2c7c0801	-	metrics=usb/2c7c0801 bands=2c7c0801 slots=quimslot esim=1
+usb/2c7c0800	-	metrics=usb/2c7c0800 variants=RG500Q-EA,RG502Q-EA,RM500Q-AE,RM500Q-GL,RM502Q-AE,RM502Q-GL,RM505Q-AE slots=quimslot esim=1 at_layout=QGAMX
+usb/2c7c0801	-	metrics=usb/2c7c0801 bands=2c7c0801 slots=quimslot esim=1 at_layout=QGAMX
 usb/2c7c0801	product=RM520N-GL,proto=qmi	mode_via=uqmi
-usb/2c7c0900	-	metrics=usb/2c7c0900 base_variant=RM500U-CNV variants=RG200U-CN,RG500U-EB,RM500U-EA slots=quimslot esim=1
-usb/2c7c0901	-	metrics=usb/2c7c0901
-usb/2c7c6001	-	metrics=usb/2c7c6001
-usb/2c7c6002	-	metrics=usb/2c7c6002 bands=2c7c6002
-usb/2c7c6004	-	metrics=usb/2c7c6004 driver=option1 newid=ff coldplug=bind
-usb/2c7c6005	-	metrics=usb/2c7c6005 bands=2c7c6005
+usb/2c7c0900	-	metrics=usb/2c7c0900 base_variant=RM500U-CNV variants=RG200U-CN,RG500U-EB,RM500U-EA slots=quimslot esim=1 at_layout=CNDLAMG
+usb/2c7c0901	-	metrics=usb/2c7c0901 at_layout=CNADLLLMG
+usb/2c7c6001	-	metrics=usb/2c7c6001 at_layout=CNDAM
+usb/2c7c6002	-	metrics=usb/2c7c6002 bands=2c7c6002 at_layout=CNDAM
+usb/2c7c6004	-	metrics=usb/2c7c6004 driver=option1 newid=ff coldplug=bind at_layout=CNDAM
+usb/2c7c6005	-	metrics=usb/2c7c6005 bands=2c7c6005 at_layout=CNDAM
 usb/2c7c6008	-	metrics=usb/2c7c6008 bands=2c7c6008
 usb/2c7c6009	-	metrics=usb/2c7c6009 bands=2c7c6009
-usb/2c7c6026	-	metrics=usb/2c7c6026 bands=2c7c6026
+usb/2c7c6026	-	metrics=usb/2c7c6026 bands=2c7c6026 at_layout=CNDAM
 usb/2cb70007	-	xmm_switch=1 metrics=usb/2cb70007 bands=2cb70007
 usb/2cb7000b	-	metrics=usb/2cb7000b bands=2cb7000b fibocom=xmm
 usb/2cb70104	-	metrics=usb/2cb70104 bands=2cb70104 esim=1

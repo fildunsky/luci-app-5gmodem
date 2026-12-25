@@ -370,6 +370,7 @@ if [ -n "$AMP" ] && [ -z "$WANTWDM" ] && { [ "$REQ" = auto ] || [ "$REQ" = "" ] 
 					[ -e "$t" ] || continue
 					tt="/dev/$(basename "$t")"
 					[ "$tt" = "$METRIC_AT" ] && continue
+					profile_at_blocked "$AMP" "$tt" && continue
 					if [ -n "$_dp_gcom" ]; then
 						DEVPORT="$tt" gcom -s /etc/gcom/probeport.gcom >/dev/null 2>&1 || continue
 					elif [ "$DPMODE" = model ]; then

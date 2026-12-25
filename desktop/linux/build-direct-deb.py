@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from profile_catalog import stage_profiles
 from radio_common import RES, recovery_ids
+from usb_rules import at_hints
 
 HERE = Path(__file__).resolve().parent
 MODULES = """direct_service direct_link direct_radio direct_fibocom direct_sms direct_ussd direct_client direct_bands mm_observer
@@ -35,6 +36,8 @@ def stage(root):
     # because a bootloader does not expose the normal modem identity.
     rules = root / 'usr/lib/udev/rules.d'
     rules.mkdir(parents=True)
+    (rules / '89-5gmodem-at-hints.rules').write_text(at_hints(
+        helpers / 'modem/catalog.tsv', '/' + str(helpers.relative_to(root) / 'modem/at-role.sh')))
     (rules / '79-5gmodem-rescue.rules').write_text(''.join(
         'ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", '
         f'ATTR{{idVendor}}=="{key[:4]}", ATTR{{idProduct}}=="{key[5:]}", '

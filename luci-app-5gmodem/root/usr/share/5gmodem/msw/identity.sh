@@ -178,7 +178,11 @@ modem_imei() {
 
 	_mi_fresh=$("$RES/listmodems.sh" --refresh 2>/dev/null \
 		| jsonfilter -e "@[@.path=\"$1\"].tty[*]" 2>/dev/null | tr '\n' ' ')
-	for _mt in $_mi_fresh; do
+	_mi_candidates=$_mi_fresh
+	if command -v profile_at_candidates >/dev/null 2>&1; then
+		_mi_candidates=$(profile_at_candidates "$1" $_mi_fresh)
+	fi
+	for _mt in $_mi_candidates; do
 		[ -e "$_mt" ] || continue
 		at_lock "$_mt" 8 2>/dev/null || continue
 		_mi=$(at_query "$_mt" "AT+CGSN" 6 \

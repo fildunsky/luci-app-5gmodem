@@ -507,7 +507,10 @@ class ProfileProbes:
                     modem.get('state') in ('connected', 'registered') and
                     (fields.get('mm_at') != 'dedicated' or modem.get('reserved_at')) and
                     (handler(profile, fields, False) or handler(profile, fields, True)))
-        device = (modem['id'], profile, modem.get('control'), modem.get('transport'),
+        # A re-enumerated MM object can keep its path while its AT ports change.
+        # Discard both the old readings and negative cache on that transition.
+        device = (modem['id'], modem.get('primary_port'), tuple(sorted(modem.get('ports') or [])),
+                  profile, modem.get('control'), modem.get('transport'),
                   reported_model(modem), modem.get('details', {}).get('firmware'),
                   modem.get('details', {}).get('product'),
                   bool(modem.get('reserved_at'))) if eligible else None

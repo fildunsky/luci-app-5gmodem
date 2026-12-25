@@ -11,7 +11,7 @@ from time import monotonic, sleep, time
 
 from gi.repository import Gio, GLib
 
-from profile_catalog import model_alias, physical_profile, control_type
+from profile_catalog import model_alias, model_text, physical_profile, control_type
 from serial_at import reserved_port
 from modem_snapshot import owner_snapshot
 from direct_client import devices as direct_devices, observer_measurements
@@ -111,7 +111,7 @@ def network_modem(interfaces, profile=None):
         elif "csq" in values:
             signal = values["csq"] * 100 // 31
     return {
-        "name": model_alias(modem.get("Model") or modem.get("Manufacturer"), profile),
+        "name": model_alias(model_text(modem.get("Model")) or modem.get("Manufacturer"), profile),
         "manufacturer": modem.get("Manufacturer") or None,
         "state": state,
         "operator": network.get("OperatorName") or network.get("OperatorCode") or None,
@@ -352,7 +352,7 @@ class ModemManager:
                     except GLib.Error:
                         item["inbox_error"] = True
                 item["details"] = {
-                    "reported_model": modem.get("Model"), "product": product,
+                    "reported_model": model_text(modem.get("Model")), "product": product,
                     "profile": profile, "usb_id": usb_id, "firmware": modem.get("Revision"),
                     "phone": next(iter(modem.get("OwnNumbers", [])), None),
                     "identity": {"imei": interfaces.get(THREE_GPP, {}).get("Imei") or modem.get("EquipmentIdentifier"),

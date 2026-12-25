@@ -111,6 +111,26 @@ def render(usb_id, layout, mode):
     return '\n'.join(lines) + '\n'
 
 
+def at_hints(catalog, helper):
+    """Leave distribution/user assignments and reserved ports untouched."""
+    ids = []
+    for line in catalog.read_text().splitlines():
+        if line.startswith('usb/') and ' at_layout=' in line:
+            key, when, *_ = line.split()
+            if when == '-' and re.fullmatch('usb/[0-9a-f]{8}', key):
+                ids.append(key[4:])
+    lines = []
+    for vendor in sorted({key[:4] for key in ids}):
+        products = '|'.join(key[4:] for key in ids if key.startswith(vendor))
+        lines.append('ACTION=="add|change", SUBSYSTEM=="tty", KERNEL=="ttyUSB*", '
+                     f'ATTRS{{idVendor}}=="{vendor}", ATTRS{{idProduct}}=="{products}", '
+                     'ENV{ID_MM_PORT_IGNORE}!="1", ENV{ID_MM_PORT_TYPE_AT_PRIMARY}!="1", '
+                     'ENV{ID_MM_PORT_TYPE_AT_SECONDARY}!="1", ENV{ID_MM_PORT_TYPE_QCDM}!="1", '
+                     'ENV{ID_MM_PORT_TYPE_GPS}!="1", ENV{ID_MM_PORT_TYPE_AT_PPP}!="1", '
+                     f'IMPORT{{program}}="/bin/sh {helper} %k"')
+    return '\n'.join(lines) + '\n'
+
+
 def generate(profiles, output):
     rules = {}
     layouts = _layouts(profiles)

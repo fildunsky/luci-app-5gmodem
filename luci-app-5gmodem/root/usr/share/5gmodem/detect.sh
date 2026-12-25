@@ -37,6 +37,9 @@ _dev_ok() {
 			fi
 			return 1 ;;
 	esac
+	if [ "$(uci -q get '5gmodem.@5gmodem[0].auto_port')" = 1 ] && profile_at_blocked "$_dt_am" "$1"; then
+		return 1
+	fi
 	if ! tty_poll_unsafe "$1" && ! poll_send_settle "$_dt_am" "$1"; then return 0; fi
 	if exec 6>/tmp/5gmodem/ucitx.lock 2>/dev/null && flock -n 6; then
 		uci -q delete 5gmodem.@5gmodem[0].device
@@ -125,13 +128,13 @@ _sec_port_fix() {
 	_spf_s="5gmodem.$(secname "$1").at_port"
 	_spf_v=$(uci -q get "$_spf_s")
 	[ "$_spf_v" = "$2" ] && return 0
-	[ -z "$_spf_v" ] || tty_poll_unsafe "$_spf_v" || return 0
+	[ -z "$_spf_v" ] || tty_poll_unsafe "$_spf_v" || profile_at_blocked "$1" "$_spf_v" || return 0
 	uci -q set "$_spf_s=$2"
 }
 
 ACTP=$(uci -q get 5gmodem.@5gmodem[0].at_port)
 _ACTM="$_dt_am"
-if [ -n "$ACTP" ] && [ -c "$ACTP" ] && tty_belongs "$ACTP" "$_ACTM" && ! tty_poll_unsafe "$ACTP" && ! poll_send_settle "$_ACTM" "$ACTP"; then
+if [ -n "$ACTP" ] && [ -c "$ACTP" ] && tty_belongs "$ACTP" "$_ACTM" && ! profile_at_blocked "$_dt_am" "$ACTP" && ! tty_poll_unsafe "$ACTP" && ! poll_send_settle "$_ACTM" "$ACTP"; then
 	_dt_sp=""
 	[ -n "$_ACTM" ] && _dt_sp=$(uci -q get "5gmodem.$(secname "$_ACTM").at_port")
 	if [ -n "$_ACTM" ] && [ "$_dt_sp" != "$ACTP" ] && { [ -z "$_dt_sp" ] || tty_poll_unsafe "$_dt_sp"; } \
@@ -154,7 +157,7 @@ AMP="$_dt_am"
 if [ -n "$AMP" ] && [ -x /usr/share/5gmodem/listmodems.sh ]; then
 	ATCACHE="/tmp/5gmodem/atport_$(echo "$AMP" | tr -c 'A-Za-z0-9' '_')"
 	CP=$(cat "$ATCACHE" 2>/dev/null)
-	if [ -n "$CP" ] && [ -c "$CP" ] && tty_belongs "$CP" "$AMP" && ! tty_poll_unsafe "$CP" && ! poll_send_settle "$AMP" "$CP"; then
+	if [ -n "$CP" ] && [ -c "$CP" ] && tty_belongs "$CP" "$AMP" && ! profile_at_blocked "$_dt_am" "$CP" && ! tty_poll_unsafe "$CP" && ! poll_send_settle "$AMP" "$CP"; then
 		echo "$CP"
 		exit 0
 	fi
@@ -226,6 +229,7 @@ for DEVICE in $DEVICES; do
 	   && ! usb_is_modem "/sys/bus/usb/devices/$_dp"; then
 		continue
 	fi
+	profile_at_blocked "$_dp" "$DEVICE" && continue
 	if /usr/share/5gmodem/atprobe.sh "$DEVICE"; then
 		echo "$DEVICE" | tee $MODEMFILE
 		exit 0
