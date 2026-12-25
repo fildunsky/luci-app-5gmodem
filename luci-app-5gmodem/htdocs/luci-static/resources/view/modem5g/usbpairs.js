@@ -167,7 +167,7 @@ function client(info, send, launch) {
 }
 
 return baseclass.extend({
-	API: 40230,
+	API: 40231,
 	server: server,
 	client: client,
 	webButton: webButton,

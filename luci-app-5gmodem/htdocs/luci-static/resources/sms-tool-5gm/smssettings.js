@@ -903,7 +903,7 @@ function injectStyle() {
 }
 
 return baseclass.extend({
-	API: 40230,
+	API: 40231,
 	// Resolves to the rendered form node (no wrapper); the caller adds its own collapsible block.
 	storageIsSimOnly: function(port, path) {
 		var args = port ? [ 'storage-options', port ] : [ 'storage-options' ];
