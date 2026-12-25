@@ -4,7 +4,9 @@ SELECTOR = ../root/usr/share/5gmodem/hp-qmi-connect.sh
 .NOTPARALLEL:
 .PHONY: compile clean install
 compile:
-	@if [ ! -f fg360-mipc ] && $(CC) -dumpmachine | grep -q '^aarch64.*musl'; then \
+	@if [ -f fg360-mipc.prebuilt ]; then \
+		install -m 755 fg360-mipc.prebuilt fg360-mipc; \
+	elif [ ! -f fg360-mipc ] && $(CC) -dumpmachine | grep -q '^aarch64.*musl'; then \
 		$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -s -o fg360-mipc fg360-mipc.c -ldl; \
 	fi
 	@if [ ! -d qmi-connectors ]; then \
@@ -13,7 +15,9 @@ compile:
 
 install:
 	install -d "$(DEST)"
-	@if [ -f fg360-mipc ]; then install -m 755 fg360-mipc "$(DEST)/../fg360-mipc"; fi
+	@if [ -d qmi-connectors ] || [ -f fg360-mipc ]; then \
+		install -m 755 fg360-mipc "$(DESTDIR)/usr/share/5gmodem/fg360-mipc"; \
+	fi
 	@if [ -d qmi-connectors ]; then \
 		install -m 755 qmi-connectors/* "$(DEST)/"; \
 	else \

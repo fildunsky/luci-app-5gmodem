@@ -7755,6 +7755,9 @@ msgstr "數據機未確認 SIM PIN 操作"
 msgid "The modem is busy"
 msgstr "數據機忙碌中"
 
+msgid "The FG360 GPS drivers are not ready. Waiting for the firmware to load them."
+msgstr "FG360 的 GPS 驅動程式尚未就緒。正在等待韌體載入驅動程式。"
+
 msgid "Could not read GPS data."
 msgstr "無法讀取 GPS 資料。"
 

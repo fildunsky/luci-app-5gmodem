@@ -8040,6 +8040,9 @@ msgstr "Далее"
 msgid "Previous"
 msgstr "Назад"
 
+msgid "The FG360 GPS drivers are not ready. Waiting for the firmware to load them."
+msgstr "Драйверы GPS для FG360 пока не готовы. Ожидание загрузки драйверов прошивкой."
+
 msgid "Could not read GPS data."
 msgstr "Не удалось получить данные GPS."
 

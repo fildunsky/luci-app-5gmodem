@@ -826,7 +826,12 @@ return view.extend({
 					gpsClock.sample(null);
 					drawMap();
 				}
-				hd.reg.textContent = _('Could not read GPS data.');
+				if (j && j.busy && j.family === 'fg360' && j.supported === 0) {
+					hd.power.style.display = hd.powerMRow.style.display = 'none';
+					hd.reg.textContent = _('The FG360 GPS drivers are not ready. Waiting for the firmware to load them.');
+				} else {
+					hd.reg.textContent = _('Could not read GPS data.');
+				}
 				return;
 			}
 			st.last = j;

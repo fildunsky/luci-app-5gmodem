@@ -2169,6 +2169,9 @@ msgstr ""
 msgid "Previous"
 msgstr ""
 
+msgid "The FG360 GPS drivers are not ready. Waiting for the firmware to load them."
+msgstr ""
+
 msgid "Could not read GPS data."
 msgstr ""
 

@@ -282,6 +282,7 @@ class Services(unittest.TestCase):
             init = base/'service'
             nmea = base/'nmea'
             script.write_text((SHARE/'gps.sh').read_text().replace('/dev/gpsdl0','/dev/null')
+                              .replace('/dev/gps_emi',str(base/'emi'))
                               .replace('/etc/init.d/fg360-gnss',str(init))
                               .replace('/var/run/fg360-gnss/nmea',str(nmea)))
             (base/'lib.sh').write_text('secname() { echo m_ccci; }\n')
@@ -292,6 +293,12 @@ class Services(unittest.TestCase):
             env=dict(os.environ,GPS_RES=tmp,GPS_TMP=tmp,PATH=tmp+':'+os.environ['PATH'])
             def run(op):
                 return json.loads(subprocess.check_output(['sh',script,op,'for=ccci'],env=env,text=True,timeout=4))
+            self.assertTrue(run('caps')['pending'])
+            waiting = run('status')
+            self.assertEqual((waiting['family'], waiting['supported'], waiting['busy']), ('fg360', 0, 1))
+            self.assertEqual(run('on')['ok'], 0)
+            self.assertFalse((base/'on').exists())
+            (base/'emi').symlink_to('/dev/null')
             self.assertEqual(run('caps')['family'],'fg360')
             (base/'sleep').write_text('#!/bin/sh\nexit 0\n')
             (base/'sleep').chmod(0o755)

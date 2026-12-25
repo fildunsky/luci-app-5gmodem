@@ -7755,6 +7755,9 @@ msgstr "Modem không xác nhận thao tác mã PIN SIM"
 msgid "The modem is busy"
 msgstr "Modem đang bận"
 
+msgid "The FG360 GPS drivers are not ready. Waiting for the firmware to load them."
+msgstr "Trình điều khiển GPS của FG360 chưa sẵn sàng. Đang chờ phần sụn tải trình điều khiển."
+
 msgid "Could not read GPS data."
 msgstr "Không thể đọc dữ liệu GPS."
 

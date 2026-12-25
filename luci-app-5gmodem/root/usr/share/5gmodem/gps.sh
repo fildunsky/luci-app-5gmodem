@@ -752,8 +752,14 @@ _openstick_restore() {
 _caps() {
 	# An NMEA reader alone cannot power up this chipset. Only offer the
 	# receiver on firmware providing both the driver and its service.
-	if [ "$_TGT" = ccci ] && [ -c /dev/gpsdl0 ] && [ -x /etc/init.d/fg360-gnss ]; then
-		printf '%s\n' sup=1 fam=fg360 loc=fg360 modes= reboot=0
+	if [ "$_TGT" = ccci ] && [ -x /etc/init.d/fg360-gnss ]; then
+		# Firmware loads the drivers after bootguard. Never cache their
+		# absence as a failed AT probe or load kernel modules from LuCI.
+		if [ -c /dev/gpsdl0 ] && [ -c /dev/gps_emi ]; then
+			printf '%s\n' sup=1 fam=fg360 loc=fg360 modes= reboot=0
+		else
+			printf '%s\n' sup=0 fam=fg360 pending=1 reboot=0
+		fi
 		return
 	fi
 	_gps_profile
