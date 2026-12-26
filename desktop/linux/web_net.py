@@ -1,5 +1,6 @@
-"""IPv4 on Linux devices. Never expose the browser UI on a wildcard address."""
+"""Direct USB and LAN connections. Never expose the browser UI on a wildcard address."""
 
+from dataclasses import dataclass
 import sys
 if sys.platform != "win32":
     from fcntl import ioctl
@@ -24,11 +25,15 @@ def ipv4(interface):
 
 def lan_interface(address):
     """Only manually supplied on-link RFC1918 addresses, with one unambiguous interface."""
-    if sys.platform != 'linux' or not isinstance(address, str):
-        raise ValueError('Linux LAN required')
+    if sys.platform not in ('linux', 'win32') or not isinstance(address, str):
+        raise ValueError('Local LAN required')
     peer = IPv4Address(address)
     if not any(peer in IPv4Interface(net).network for net in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):
         raise ValueError('Private LAN address required')
+    if sys.platform == 'win32':
+        from windows_backend import lan_link
+        entry = lan_link(peer)
+        return entry['iface'], entry['identity']
     matches = []
     for index, name in socket.if_nameindex():
         try:
@@ -42,6 +47,35 @@ def lan_interface(address):
     if len(matches) != 1:
         raise ValueError('Ambiguous or missing LAN')
     return matches[0]
+
+
+@dataclass(frozen=True)
+class USBPanel:
+    bus: str
+    number: str
+    vidpid: str
+    interface: str
+    address: str
+    driver: str = ''
+
+    @property
+    def key(self):
+        return 'web_' + self.bus if self.driver == 'lan' else 'web_' + self.bus + '_' + self.number
+
+
+def lan_panel(address):
+    name, number = lan_interface(address)
+    return USBPanel('lan_' + address.replace('.', '_'), number, '', name, address, 'lan')
+
+
+def lan_panels(directory):
+    if not directory or sys.platform not in ('linux', 'win32'):
+        return
+    for path in (directory / 'usb-controllers' / 'lan').glob('*.json'):
+        try:
+            yield lan_panel(path.stem)
+        except (ValueError, OSError):
+            continue
 
 
 def usb_sticks():

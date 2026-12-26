@@ -66,7 +66,7 @@ function operate(action, data) {
 		}
 		if (!fs.unlink(pending)) die('Cannot consume code');
 		let password = substr(nonce(), 0, 32), id = substr(nonce(), 0, 16);
-		peers[id] = { digest: sha256(password), name: data.name == 'OpenWrt' ? 'OpenWrt' : 'Linux' };
+		peers[id] = { digest: sha256(password), name: index(['OpenWrt', 'Windows'], data.name) >= 0 ? data.name : 'Linux' };
 		store(home + 'peers.json', peers);
 		return { id, password };
 	}

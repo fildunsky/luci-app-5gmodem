@@ -11,26 +11,35 @@ from time import monotonic
 TARGETS = {4: ('77.88.8.8', '1.1.1.1'), 6: ('2a02:6b8::feed:0ff', '2606:4700:4700::1111')}
 
 
+def bind_device(sock, device):
+    if os.name == 'nt':
+        from windows_backend import bind_uplink
+        bind_uplink(sock, device)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
+
+
 def probe(device, families):
     if not re.fullmatch(r'[A-Za-z0-9._:-]{1,15}', device):
         return 'unknown', 0
     attempted = False
     for family in families:
         for host in TARGETS[family]:
-            try:
-                reply = run(['ping', '-' + str(family), '-n', '-c', '1', '-W', '1', '-I', device, host],
-                            capture_output=True, text=True, timeout=2, env={**os.environ, 'LC_ALL': 'C'})
-                attempted |= reply.returncode == 1
-                match = re.search(r'time[=<]\s*([0-9.]+)\s*ms', reply.stdout)
-                if not reply.returncode and match:
-                    return 'up', max(1, round(float(match[1])))
-            except (OSError, SubprocessError, ValueError):
-                pass
+            if os.name != 'nt':
+                try:
+                    reply = run(['ping', '-' + str(family), '-n', '-c', '1', '-W', '1', '-I', device, host],
+                                capture_output=True, text=True, timeout=2, env={**os.environ, 'LC_ALL': 'C'})
+                    attempted |= reply.returncode == 1
+                    match = re.search(r'time[=<]\s*([0-9.]+)\s*ms', reply.stdout)
+                    if not reply.returncode and match:
+                        return 'up', max(1, round(float(match[1])))
+                except (OSError, SubprocessError, ValueError):
+                    pass
             # ICMP can be filtered. Never retry via the system's preferred WAN.
             try:
                 with socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6, socket.SOCK_STREAM) as conn:
                     conn.settimeout(1)
-                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
+                    bind_device(conn, device)
                     start = monotonic()
                     attempted = True
                     conn.connect((host, 443))
@@ -97,7 +106,7 @@ def limited_probe(device):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
                 conn.settimeout(1)
-                conn.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
+                bind_device(conn, device)
                 start = monotonic()
                 conn.connect((target, 443))
                 return 'limited', max(1, round((monotonic() - start) * 1000))

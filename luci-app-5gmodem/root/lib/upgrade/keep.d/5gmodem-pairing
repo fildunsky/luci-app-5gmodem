@@ -1,0 +1,4 @@
+/etc/5gmodem/usb-api/cert.der
+/etc/5gmodem/usb-api/key.der
+/etc/5gmodem/usb-api/peer.json
+/etc/5gmodem/usb-api/peers.json

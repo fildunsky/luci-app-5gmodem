@@ -4,6 +4,7 @@ from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -103,7 +104,7 @@ class Controllers:
             api = Panel(panel.address, panel.interface, certificate=pem, **({"lan": True} if getattr(panel, "driver", "") == "lan" else {}))
             if api.device != panel.number:
                 raise ValueError('USB device changed')
-            result = api.request('pair', {'code': otp, 'name': 'Linux'})
+            result = api.request('pair', {'code': otp, 'name': 'Windows' if os.name == 'nt' else 'Linux'})
             if (not isinstance(result, dict) or not re.fullmatch('[a-f0-9]{16}', str(result.get('id'))) or
                     not re.fullmatch('[a-f0-9]{32}', str(result.get('password')))):
                 raise ValueError('Invalid pairing reply')
@@ -167,7 +168,7 @@ class PairServer:
                     self.pending = (otp, until, left - 1)
                 return None
             peer, password = secrets.token_hex(8), secrets.token_hex(16)
-            value = dict(name='OpenWrt' if data.get('name') == 'OpenWrt' else 'Linux',
+            value = dict(name=data.get('name') if data.get('name') in ('OpenWrt', 'Windows') else 'Linux',
                          digest=sha256(password.encode()).hexdigest())
             self.replace({**self.peers, peer: value})
             return dict(id=peer, password=password)

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 from secrets import compare_digest, token_hex
 import socket
+import sys
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
 
@@ -20,6 +21,15 @@ RESPONSE = {'content-type', 'content-encoding', 'content-language', 'content-dis
 
 
 def current(panel):
+    if sys.platform == 'win32':
+        from windows_backend import link
+        if not panel.interface.startswith('usb'):
+            return False
+        try:
+            item = link(panel.interface)
+            return item['device'] == panel.number and item['gateway'] == panel.address
+        except OSError:
+            return False
     from web_modems import panels
     return panel in panels()
 

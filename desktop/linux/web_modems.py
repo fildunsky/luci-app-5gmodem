@@ -25,7 +25,7 @@ import usb_sms
 from radio_common import RES
 from android_details import activation_time, interface_network
 from telemetry import HTTP_PATH, router_fields
-from web_net import ipv4, usb_socket, PRODUCT, USB_ID
+from web_net import ipv4, usb_socket, PRODUCT, USB_ID, USBPanel, lan_panel, lan_panels
 
 DRIVER = Path(__file__).with_name('web-profile.sh')
 PANEL_USER = 'admin'
@@ -132,36 +132,6 @@ def shared_driver():
     helpers = '\n'.join(shell_functions(lib, ('usb_web_profile', 'sig_percent', 'opname_brand', 'operator_clean', 'opname_pretty', 'uptime_s')))
     driver = '\n'.join((helpers, source[start:end], (RES / 'zte-ext.sh').read_text()))
     return driver.replace('/usr/share/5gmodem/', '$RES/').replace('/tmp/5gmodem/', './')
-
-
-@dataclass(frozen=True)
-class USBPanel:
-    bus: str
-    number: str
-    vidpid: str
-    interface: str
-    address: str
-    driver: str = ''
-
-    @property
-    def key(self):
-        return 'web_' + self.bus if self.driver == 'lan' else 'web_' + self.bus + '_' + self.number
-
-
-def lan_panel(address):
-    from web_net import lan_interface
-    name, number = lan_interface(address)
-    return USBPanel('lan_' + address.replace('.', '_'), number, '', name, address, 'lan')
-
-
-def lan_panels(directory):
-    if not directory or sys.platform != 'linux':
-        return
-    for path in (directory / 'usb-controllers' / 'lan').glob('*.json'):
-        try:
-            yield lan_panel(path.stem)
-        except (ValueError, OSError):
-            continue
 
 
 def gateway(interface, local, routes):

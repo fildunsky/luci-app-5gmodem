@@ -1,5 +1,6 @@
 """One set of web network tools per Linux host, shared by every modem adapter."""
 import json
+import os
 from pathlib import Path
 import re
 from socket import if_nametoindex
@@ -180,29 +181,39 @@ class Widgets:
             cfg = self.config
         if cfg['extip_enabled'] != '1':
             return {}
-        try:
-            route = tuple(tuple(line.split()[:4]) + (line.split()[6],)
-                          for line in Path('/proc/net/route').read_text().splitlines()
-                          if len(line.split()) >= 7 and line.split()[1] == '00000000')
-        except OSError:
-            return {}
-        routes6 = ipv6_routes(interface)
-        try:
-            addr = str(ipv4(interface)) if interface else ''
-        except OSError:
-            if not routes6:
-                with self.lock:
-                    if epoch == self.ip_epochs.get(interface, 0) and any(
-                            k[:2] == ('ip', interface) for k in (*self.cache, *self.pending)):
-                        self._expire_links({interface, None})
+        if os.name == 'nt':
+            from windows_backend import route_key
+            try:
+                route, routes6 = route_key(interface, '4'), route_key(interface, '6')
+            except OSError:
                 return {}
-            addr = ''
-        try:
-            addresses6 = tuple((fields[0], fields[5]) for line in Path('/proc/net/if_inet6').read_text().splitlines()
-                               if len(fields := line.split()) == 6 and fields[3] == '00'
-                               and (not interface or fields[5] == interface)) if routes6 else ()
-        except OSError:
-            addresses6 = ()
+            if not route and not routes6:
+                return {}
+            addr, addresses6 = '', ()
+        else:
+            try:
+                route = tuple(tuple(line.split()[:4]) + (line.split()[6],)
+                              for line in Path('/proc/net/route').read_text().splitlines()
+                              if len(line.split()) >= 7 and line.split()[1] == '00000000')
+            except OSError:
+                return {}
+            routes6 = ipv6_routes(interface)
+            try:
+                addr = str(ipv4(interface)) if interface else ''
+            except OSError:
+                if not routes6:
+                    with self.lock:
+                        if epoch == self.ip_epochs.get(interface, 0) and any(
+                                k[:2] == ('ip', interface) for k in (*self.cache, *self.pending)):
+                            self._expire_links({interface, None})
+                    return {}
+                addr = ''
+            try:
+                addresses6 = tuple((fields[0], fields[5]) for line in Path('/proc/net/if_inet6').read_text().splitlines()
+                                   if len(fields := line.split()) == 6 and fields[3] == '00'
+                                   and (not interface or fields[5] == interface)) if routes6 else ()
+            except OSError:
+                addresses6 = ()
         # Invalidate on a reconnect or a changed default route, even inside the TTL.
         key = ('ip', interface, addr, route, routes6, addresses6, epoch)
         if cached_only:

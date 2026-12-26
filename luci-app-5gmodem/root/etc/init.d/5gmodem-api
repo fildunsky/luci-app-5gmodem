@@ -5,6 +5,8 @@ USE_PROCD=1
 start_service() {
 	local dir=/etc/5gmodem/usb-api addr
 	[ -r "$dir/peer.json" ] && [ -s "$dir/key.der" ] && [ -s "$dir/cert.der" ] || return 0
+	# sysupgrade restores individual files and may recreate the directory as 0755.
+	chmod 700 "$dir" || return 1
 	addr=$(jsonfilter -i "$dir/peer.json" -e '@.address') || return 1
 	case "$addr" in ''|0.*|*[!0-9.]*) return 1 ;; esac
 	ucode -e 'require("digest"); require("fs")' || return 1

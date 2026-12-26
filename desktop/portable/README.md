@@ -24,8 +24,11 @@ Keep the entire folder together. Closing the browser leaves the tray running.
 Click the signal bars to reopen Web. Right-click for SMS, Settings, monochrome
 mode or Exit. The bars use the paired modem's signal while the Web session
 is active. Dim bars indicate no reading. Launching the EXE again reopens Web.
-Python is included. This preview uses Windows USB network adapters and the
-paired 5gmodem router API. Windows manages the connection. Native Linux
+Python is included. The dashboard lists Wi-Fi, Ethernet, USB and VPN interfaces.
+Windows manages routing. To pair a router, enable LAN control in its Telemetry
+settings, generate a one-time code and enter it with the router's private IPv4
+address in Web settings. The PC must be on the same local network.
+Use a separate code for each computer. Native Linux
 dialers, serial AT ports and direct control of Windows WWAN are unavailable.
 
 ## Updates

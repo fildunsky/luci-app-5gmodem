@@ -87,7 +87,8 @@ def connection(url, family=socket.AF_INET, target=None, bind=None):
     try:
         sock.settimeout(4)
         if bind:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, bind.encode() + b'\0')
+            from uplink_health import bind_device
+            bind_device(sock, bind)
         sock.connect((address, port))
         client.sock = tls().wrap_socket(sock, server_hostname=host) if secure else sock
         client.auto_open = False
@@ -172,6 +173,9 @@ def country(cfg, ip, bind):
 
 def ipv6_routes(bind=None):
     """Stable default-route identity, excluding kernel reference/use counters."""
+    if os.name == 'nt':
+        from windows_backend import route_key
+        return route_key(bind, '6')
     try:
         rows = Path('/proc/net/ipv6_route').read_text().splitlines()
     except OSError:
@@ -203,31 +207,81 @@ def external(config, bind=None):
     return result
 
 
-def ping(host):
+def windows_echo(addr):
+    # .NET reports numeric latency regardless of the console language and code page.
+    ip = public(addr)
+    if '%' in ip:
+        raise ValueError('Scoped address')
+    ps = os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    script = ("$p = [Net.NetworkInformation.Ping]::new(); "
+              "try { $r = $p.Send([ipaddress]'" + ip + "', 2000); "
+              "if ($r.Status -eq 'Success') { $r.RoundtripTime } } finally { $p.Dispose() }")
+    reply = run([ps, '-NoProfile', '-NonInteractive', '-Command', script],
+                timeout=5, capture_output=True, creationflags=0x08000000)
+    if not reply.returncode and reply.stdout.strip().isdigit():
+        return int(reply.stdout.strip())
+
+
+def proxy_ping(host):
+    # Only the built-in public widgets can use the configured HTTP CONNECT proxy.
+    # Never send LAN requests, credentials or user-entered targets through it.
+    from urllib.request import getproxies, proxy_bypass
+    if host not in ('github.com', 'google.com', 'yandex.ru'):
+        return
+    proxy = urlsplit(getproxies().get('https', ''))
+    if proxy.scheme != 'http' or not proxy.hostname or proxy.username or proxy_bypass(host):
+        return
+    client = HTTPSConnection(proxy.hostname, proxy.port or 80, context=tls(), timeout=4)
+    client.set_tunnel(host, 443)
+    start = monotonic()
     try:
-        af, addr = resolve(host, 443, socket.AF_UNSPEC)
+        client.request('HEAD', '/')
+        with client.getresponse():
+            return dict(ok=1, ms=round((monotonic() - start)*1000), via='https')
+    finally:
+        client.close()
+
+
+def ping(host):
+    windows = os.name == 'nt'
+    if windows:
         try:
-            if os.name == 'nt':
-                reply = run(['ping.exe', '-n', '1', '-w', '2000', addr], timeout=3,
-                            capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+            result = proxy_ping(host)
+            if result:
+                return result
+        except ERRORS:
+            pass
+    family = socket.AF_UNSPEC
+    for _ in range(2 if windows else 1):
+        try:
+            af, addr = resolve(host, 443, family)
+        except ERRORS:
+            break
+        family = socket.AF_INET if af == socket.AF_INET6 else socket.AF_INET6
+        try:
+            if windows:
+                ms = windows_echo(addr)
             else:
                 reply = run(['ping', '-n', '-c', '1', '-W', '2', addr], timeout=3,
                             capture_output=True, env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'})
-            match = re.search(rb'time[=<]([0-9.]+)\s*ms', reply.stdout)
-            if not reply.returncode and match:
-                return dict(ok=1, ms=round(float(match[1])), via='icmp', ip=addr)
+                match = re.search(rb'time[=<]([0-9.]+)\s*ms', reply.stdout)
+                ms = round(float(match[1])) if not reply.returncode and match else None
+            if ms is not None:
+                return dict(ok=1, ms=ms, via='icmp', ip=addr)
         except ERRORS:
             pass
-        start = monotonic()
-        client, path = connection('https://' + host, target=(af, addr))
         try:
-            client.request('HEAD', path)
-            with client.getresponse():
-                return dict(ok=1, ms=round((monotonic() - start)*1000), via='https', ip=addr)
-        finally:
-            client.close()
-    except ERRORS:
-        return {'ok': 0, 'ms': None}
+            start = monotonic()
+            client, path = connection('https://' + host, target=(af, addr))
+            try:
+                client.request('HEAD', path)
+                with client.getresponse():
+                    return dict(ok=1, ms=round((monotonic() - start)*1000), via='https', ip=addr)
+            finally:
+                client.close()
+        except ERRORS:
+            continue
+    return {'ok': 0, 'ms': None}
 
 
 def probes():

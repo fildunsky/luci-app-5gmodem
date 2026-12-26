@@ -482,12 +482,12 @@ class WebHandler(Handler):
                 session = host.session(data["token"])
                 action = data.get("action", "status")
                 return self.json(host.usb.manage(action, data.get("id")))
-            if path == "/lan-panel" and host.desktop and sys.platform == 'linux':
+            if path == "/lan-panel" and host.desktop and sys.platform in ('linux', 'win32'):
                 if self.client_address[0] != '127.0.0.1' and host.access.state() == 'open':
                     return self.reply(403)
                 data = json.loads(body)
                 session = host.session(data["token"])
-                from web_modems import lan_panel
+                from web_net import lan_panel
                 home = host.controllers.home / 'lan'
                 if 'address' not in data:
                     return self.json(sorted(p.stem for p in home.glob('*.json')))
@@ -799,7 +799,7 @@ def main():
     source = checkout(args.luci_source)
     if os.name == "nt":
         if interface or panel or args.openstick_api:
-            parser.error("Windows supports local USB network adapters only")
+            parser.error("Windows Web only listens on localhost")
         from windows_backend import WindowsBackend
         desktop = WindowsBackend()
     else:

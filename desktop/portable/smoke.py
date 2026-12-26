@@ -50,6 +50,13 @@ with tempfile.TemporaryDirectory() as work:
                 assert response.read()
         token = post('/login', password='')['token']
         assert 'config' in post('/widgets', token=token)
+        assert post('/lan-panel', token=token) == []
+        if os.name == 'nt':
+            # Exercise the actual PowerShell inventory on both hosted architectures.
+            subprocess.run([python, '-EsB', '-c',
+                            'from windows_backend import inventory, query; '
+                            'assert any(a["metrics"] for a in inventory(query()).values())'],
+                           check=True, timeout=30, env=env)
         status = post('/web-update', token=token)
         assert status['stage'] == 'idle' and status['target'] == (root / 'target').read_text()
         assert post('/logout', token=token)['ok']
