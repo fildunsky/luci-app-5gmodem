@@ -8090,3 +8090,12 @@ msgstr "Hanya peringatan statistik. Rute tetap sama."
 
 msgid "Warning threshold"
 msgstr "Ambang peringatan"
+
+msgid "Hide private data"
+msgstr "Sembunyikan data pribadi"
+
+msgid "Show private data"
+msgstr "Tampilkan data pribadi"
+
+msgid "Private data hidden. Close"
+msgstr "Data pribadi disembunyikan. Tutup"

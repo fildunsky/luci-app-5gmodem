@@ -97,6 +97,9 @@ class SharedWebAssets(unittest.TestCase):
                             if file.is_file():
                                 path = '/luci-static/' + file.relative_to(STATIC).as_posix()
                                 self.assertEqual(host.asset(path, False)[1], file.read_bytes(), path)
+                        prefix = '/luci-static/resources/view/modem5g/'
+                        self.assertIn(b'require view.modem5g.privacy ', host.asset(prefix + 'modemtabs.js', False)[1])
+                        self.assertIn(b'5gmodem.privacy.v1', gzip.decompress(host.asset(prefix + 'privacy.js', True)[1]))
                         for page in host.pages:
                             self.assertIn(b'/luci-static/resources/luci.js', host.page(page))
                             view = menu[(VIEW_ROOT + page).strip('/')]['action']['path']

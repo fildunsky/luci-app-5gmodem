@@ -8090,3 +8090,12 @@ msgstr "Chỉ cảnh báo trong thống kê. Không đổi định tuyến."
 
 msgid "Warning threshold"
 msgstr "Ngưỡng cảnh báo"
+
+msgid "Hide private data"
+msgstr "Ẩn thông tin cá nhân"
+
+msgid "Show private data"
+msgstr "Hiện thông tin cá nhân"
+
+msgid "Private data hidden. Close"
+msgstr "Thông tin cá nhân đã ẩn. Đóng"

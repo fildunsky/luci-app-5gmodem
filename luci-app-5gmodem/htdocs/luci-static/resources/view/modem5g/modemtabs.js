@@ -6,6 +6,7 @@
 'require ui';
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.workbench as workbench';
+'require view.modem5g.privacy as privacy';
 
 (function() {
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
@@ -530,7 +531,7 @@ function tabsBar(modems, active) {
 				'width': 16, 'height': 16, 'alt': '',
 				'title': m.operator || ''
 			}),
-			E('span', { 'class': 'modemtab-name' }, [ labels[i] ]),
+			E('span', { 'class': 'modemtab-name' + (m.alias ? ' tg-personal-only' : '') }, [ labels[i] ]),
 			E('span', {
 				'class': 'modemtab-edit',
 				'title': _('Rename'),
@@ -566,6 +567,14 @@ function pageFadeIn() {
 
 return baseclass.extend({
 	API: 40233,
+
+	serialLabel: function(m) {
+		if (!m) return '';
+		return E('span', {}, [
+			m.modem || '',
+			m.user_desc ? E('span', { 'class': 'tg-private-field' }, ' (' + m.user_desc + ')') : ''
+		]);
+	},
 	renderBar: function() {
 		pageFadeIn();
 		return loadModems().then(function(st) {

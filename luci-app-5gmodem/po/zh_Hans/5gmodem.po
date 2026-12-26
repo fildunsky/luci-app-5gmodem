@@ -8090,3 +8090,12 @@ msgstr "仅在统计中提示，不更改路由。"
 
 msgid "Warning threshold"
 msgstr "警告阈值"
+
+msgid "Hide private data"
+msgstr "隐藏个人信息"
+
+msgid "Show private data"
+msgstr "显示个人信息"
+
+msgid "Private data hidden. Close"
+msgstr "个人信息已隐藏。关闭"

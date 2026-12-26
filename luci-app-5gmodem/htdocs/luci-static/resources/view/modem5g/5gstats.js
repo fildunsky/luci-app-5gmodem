@@ -98,6 +98,15 @@ if (!window.ResizeObserver) {
 	});
 }
 
+window.addEventListener('tg-privacy-change', function() {
+	document.querySelectorAll('.tg-stats canvas').forEach(function(c) {
+		if (c.__chart && c.__hoverX != null) {
+			c.__hoverX = null;
+			drawChart(c, c.__chart.series, c.__chart.opts);
+		}
+	});
+});
+
 function drawChart(canvas, series, opts) {
 	opts = opts || {};
 	canvas.__args = [ series, opts ];
@@ -191,7 +200,7 @@ function drawChart(canvas, series, opts) {
 		padL: padL, padT: padT, innerW: innerW, innerH: innerH, W: W, H: H,
 		fmt: opts.fmt, opts: opts, dark: dark };
 
-	if (canvas.__hoverX != null) {
+	if (canvas.__hoverX != null && !document.documentElement.classList.contains('tg-private')) {
 		var hx = canvas.__hoverX;
 		if (hx >= padL && hx <= W - padR) {
 			ctx.strokeStyle = dark ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.30)';

@@ -427,12 +427,8 @@ operator_probe() {
 
 model_for() {
 	is_modem "$1" || return
-	path=$(modem_path_for "$1")
+	path="$2"
 	prod=""; vidpid=""; lmmodel=""
-	if [ -n "$path" ]; then
-		_mf_al=$(_lm | jsonfilter -e "@[@.path=\"$path\"].alias" 2>/dev/null | head -1)
-		[ -n "$_mf_al" ] && { printf '%s' "$_mf_al"; return 0; }
-	fi
 	if [ -n "$path" ]; then
 		_mf_i=0
 		while IFS= read -r _mf_l; do
@@ -1062,8 +1058,16 @@ list)
 		esac
 		[ "$t" = wan ] && [ -z "$ip" ] && continue
 		[ "$t" = modem ] && [ -z "$(operator_cached "$n")" ] && NEEDREFRESH=1
+		_np_alias=""
 		case "$t" in
-			modem) sub=$(model_for "$n"); [ -n "$sub" ] || sub="$n" ;;
+			modem)
+				_np_path=$(modem_path_for "$n")
+				if [ -n "$_np_path" ]; then
+					_np_alias=$(_lm | jsonfilter -e "@[@.path=\"$_np_path\"].alias" 2>/dev/null | head -1)
+				fi
+				sub="$_np_alias"
+				[ -n "$sub" ] || sub=$(model_for "$n" "$_np_path")
+				[ -n "$sub" ] || sub="$n" ;;
 			wifi)  sub="$n" ;;
 			*)     sub=$(ifup_state "$n" '@["l3_device"]')
 			       [ -n "$sub" ] || sub=$(ucinet_get "$n" device)
@@ -1131,6 +1135,7 @@ list)
 			fi
 			_np_h="$_np_h,\"tether\":\"${_np_to:-phone}\""
 		fi
+		[ -n "$_np_alias" ] && _np_h="$_np_h,\"sub_alias\":true"
 		uplink_manual_blocked "$n" "" "$_manual" && _np_h="$_np_h,\"manual\":1"
 		[ "$first" = 1 ] || printf ','
 		first=0

@@ -129,7 +129,7 @@
                     change({address: address.value.trim(), code: code.value}, submit);
                 };
                 for (const ip of await lan.json()) {
-                    const remove = add(card, 'button', 'Забыть ' + ip, 'cbi-button');
+                    const remove = add(card, 'button', 'Забыть ' + ip, 'cbi-button web-private');
                     remove.type = 'button';
                     remove.onclick = () => change({address: ip, forget: true}, remove);
                 }
@@ -431,7 +431,7 @@
             config.pings.forEach((p, index) => {
                 const row = add(hosts, 'div', '', 'tg-wl-row');
                 row.append(ui.pingIcon(p.host));
-                add(row, 'span', p.host);
+                add(row, 'span', p.host, 'web-private');
                 const interval = select(row, modes, p.mode, 'Интервал для ' + p.host);
                 interval.onchange = () => { p.mode = interval.value; save(); };
                 const del = ui.removeButton(() => { config.pings.splice(index, 1); rows(); save(); });

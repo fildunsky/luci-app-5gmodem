@@ -72,7 +72,7 @@ return baseclass.extend({
 		var healSel = [];
 		uplinks.filter(function(o) { return o.type === 'modem'; }).forEach(function(o) {
 			var cur = (c.heal && c.heal[o.iface]) || '';
-			healSel.push({ iface: o.iface, title: o.sub || o.iface,
+			healSel.push({ iface: o.iface, title: o.sub_alias ? o.iface : (o.sub || o.iface),
 				w: new ui.Dropdown(cur, {
 					'':       _('Default (reconnect, then reboot the module)'),
 					'none':   _('Do nothing'),

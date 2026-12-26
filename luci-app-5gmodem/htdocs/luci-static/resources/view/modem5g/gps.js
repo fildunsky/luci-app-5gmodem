@@ -289,6 +289,9 @@ return view.extend({
 		var st = { last: null, track: [], timer: null, clockTimer: null, busy: false,
 			map: null, marker: null, ring: null, line: null, lf: null, follow: true, followBtn: null,
 			mapWanted: mapAuto, mapState: '', mode: '' };
+		// An isolated map never inherits the receiver's track, tiles or custom layers.
+		var demoPoint = [48.85837, 2.29448];
+		st.privateMap = document.documentElement.classList.contains('tg-private');
 		var gpsClock=createGPSClock(), clockNext=0, clockBusy=false;
 
 		/* ---------- header card ---------- */
@@ -300,11 +303,13 @@ return view.extend({
 		hd.badge = E('medium', {}, '-');
 		hd.ico.appendChild(hd.badge);
 		hd.reg = E('div', { 'class': 'tginfo-reg' }, '');
-		hd.coordTxt = E('span', {}, '');
-		hd.copy = E('button', { 'class': 'cbi-button tg-gps-copy', 'title': _('Copy coordinates'),
+		hd.coordTxt = E('span', { 'class': 'tg-map-live' }, '');
+		hd.copy = E('button', { 'class': 'cbi-button tg-gps-copy tg-map-live', 'title': _('Copy coordinates'),
 			'aria-label': _('Copy coordinates'), 'style': 'display:none' });
 		hd.copy.innerHTML = svg('copy', 14);
-		hd.coord = E('div', { 'class': 'tginfo-op tg-gps-coord none' }, [ hd.coordTxt, hd.copy ]);
+		hd.coord = E('div', { 'class': 'tginfo-op tg-gps-coord tg-map-switch none' }, [
+			hd.coordTxt, hd.copy, E('span', { 'class': 'tg-map-demo' }, 'DEMO · ' + demoPoint.join(', '))
+		]);
 		hd.loc = E('div', { 'class': 'tginfo-loc' }, '');
 		hd.pill = E('span', { 'class': 'tg-gps-pill off', 'style': 'visibility:hidden' }, [ E('i'), E('span', {}, '') ]);
 		hd.power = E('button', { 'class': 'cbi-button cbi-button-action tg-gps-pw', 'style': 'display:none' }, _('Turn GNSS on'));
@@ -407,7 +412,16 @@ return view.extend({
 			if (open) { document.addEventListener('click', layerOutside); document.addEventListener('keydown', layerKey); }
 		}
 		mp.box.appendChild(mp.layers);
-		var mapSec = E('div', { 'class': 'cbi-section tg-gps-mapsec' }, [ mp.box, E('div', { 'class': 'tg-gps-mapfoot' }, [ mp.open ]) ]);
+		mp.box.classList.add('tg-map-live');
+		mp.demo = E('div', { 'class': 'tg-gps-lf' });
+		mp.demoLoad = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action' }, _('Load the map'));
+		mp.demoMsg = E('div', { 'class': 'tg-gps-mapmsg' }, [ mp.demoLoad ]);
+		mp.demoBox = E('div', { 'class': 'tg-gps-map tg-map-demo' }, [
+			mp.demo, mp.demoMsg, E('span', { 'class': 'tg-gps-demo-badge' }, 'DEMO')
+		]);
+		var mapSec = E('div', { 'class': 'cbi-section tg-gps-mapsec tg-map-switch' }, [
+			mp.box, mp.demoBox, E('div', { 'class': 'tg-gps-mapfoot' }, [ mp.open ])
+		]);
 
 		// Paints the chosen style: tile layer, projection, the dark-interface filter.
 		function setMapStyle(k, remember) {
@@ -644,14 +658,15 @@ return view.extend({
 			act([ 'start', st.mode ], _('The receiver is searching for satellites again. A cold start can take several minutes under open sky.'));
 		});
 		hd.copy.addEventListener('click', function() {
+			if (document.documentElement.classList.contains('tg-private')) return;
 			var j = st.last || {};
 			if (j.lat === null || j.lat === undefined) { return; }
 			var t = (+j.lat).toFixed(6) + ', ' + (+j.lon).toFixed(6);
 			if (navigator.clipboard && navigator.clipboard.writeText) {
 				navigator.clipboard.writeText(t).then(function() {
 					ui.addNotification(null, E('p', _('Copied: %s').format(t)), 'info');
-				}, function() { window.prompt('', t); });
-			} else { window.prompt('', t); }
+				}, function() { if (!document.documentElement.classList.contains('tg-private')) window.prompt('', t); });
+			} else { if (!document.documentElement.classList.contains('tg-private')) window.prompt('', t); }
 		});
 		mp.load.addEventListener('click', function() { st.mapWanted = true; openMap(); });
 
@@ -697,10 +712,64 @@ return view.extend({
 			if (on) { drawMap(); }
 		}
 
+		function openDemo() {
+			if (!st.privateMap || st.demoBusy || st.disposed) return;
+			if (st.demoMap) { st.demoMap.invalidateSize(); return; }
+			st.demoBusy = true;
+			mp.demoLoad.disabled = true;
+			loadLeaflet().then(function(lf) {
+				if (!st.privateMap || st.disposed) return;
+				st.demoMap = lf.map(mp.demo).setView(demoPoint, 15);
+				if (st.demoMap.attributionControl) st.demoMap.attributionControl.setPrefix(false);
+				lf.tileLayer(OSM_TILES, { maxZoom: 19, attribution: OSM_ATT }).addTo(st.demoMap);
+				lf.circleMarker(demoPoint, { radius: 8, color: '#fff', weight: 2, fillColor: '#e53935', fillOpacity: 1 }).addTo(st.demoMap);
+				mp.demoMsg.style.display = 'none';
+				if (window.ResizeObserver) {
+					st.demoResize = new ResizeObserver(function() {
+						if (st.privateMap && st.demoMap) st.demoMap.invalidateSize();
+					});
+					st.demoResize.observe(mp.demoBox);
+				}
+			}).catch(function() {
+				if (st.demoMap) { st.demoMap.remove(); st.demoMap = null; }
+				mp.demoMsg.style.display = '';
+			}).finally(function() { mp.demoLoad.disabled = false; st.demoBusy = false; });
+		}
+
+		function mapLinks() {
+			var pos = st.last;
+			var point = st.privateMap ? demoPoint : (!st.positionUnavailable && pos && +pos.fix > 0 &&
+				pos.lat != null && pos.lat !== '' && pos.lon != null && pos.lon !== '' ? [pos.lat, pos.lon] : null);
+			var links = point && workbench.mapLinks(point[0], point[1]);
+			Object.keys(mp.links).forEach(function(k) {
+				var a = mp.links[k];
+				if (links) { a.href = links[k]; a.removeAttribute('aria-disabled'); }
+				else { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); }
+			});
+			mp.open.classList.toggle('dim', !point);
+		}
+
+		function privacyChanged() {
+			st.privateMap = document.documentElement.classList.contains('tg-private');
+			mapLinks();
+			if (st.privateMap) {
+				if (st.map) st.map.stop();
+				if (externalLayers) externalLayers.setReceiverPosition(null);
+				if (st.mapWanted || st.demoMap) openDemo();
+			} else if (st.map) {
+				st.map.invalidateSize();
+				drawMap();
+			} else if (st.mapWanted && st.mapState !== 'fail') openMap();
+		}
+		mp.demoLoad.addEventListener('click', openDemo);
+
 		function openMap() {
+			if (st.privateMap || st.disposed) return;
 			if (st.map || st.mapState === 'loading') { return; }
 			mapMsg('loading');
 			return loadLeaflet().then(function(lf) {
+				if (st.disposed) return;
+				if (st.privateMap) { mapMsg(''); return; }
 				st.lf = lf;
 				mp.lf.style.display = '';
 				var j = st.last || {};
@@ -737,7 +806,7 @@ return view.extend({
 				setFollow(st.follow);
 				st.map.on('dragstart', function() { setFollow(false); });
 				if (window.ResizeObserver) {
-					st.resizeObserver = new ResizeObserver(function() { if (st.map) { st.map.invalidateSize(); } });
+					st.resizeObserver = new ResizeObserver(function() { if (st.map && !st.privateMap) { st.map.invalidateSize(); } });
 					st.resizeObserver.observe(mp.box);
 				}
 				mapMsg('');
@@ -750,6 +819,7 @@ return view.extend({
 		}
 
 		function drawMap() {
+			if (st.privateMap) return;
 			var j = st.positionUnavailable ? {} : (st.last || {});
 			if (!st.map) { return; }
 			if (j.lat == null || j.lon == null || !Number.isFinite(+j.lat) || !Number.isFinite(+j.lon) || !(+j.fix > 0)) {
@@ -898,18 +968,8 @@ return view.extend({
 			hd.powerMRow.style.display = managed ? '' : 'none';
 
 			/* map */
-			['ya', 'g', '2gis', 'osm'].forEach(function(k) {
-				var a = mp.links[k];
-				if (!fixed) {
-					a.removeAttribute('href');
-					a.setAttribute('aria-disabled', 'true');
-					return;
-				}
-				a.removeAttribute('aria-disabled');
-				a.href = workbench.mapLinks(j.lat, j.lon)[k];
-			});
-			mp.open.classList.toggle('dim', !fixed);
-			if (fixed) {
+			mapLinks();
+			if (fixed && !st.privateMap) {
 				var p = [ +j.lat, +j.lon ], prev = st.track[st.track.length - 1];
 				if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) {
 					st.track.push(p);
@@ -919,7 +979,7 @@ return view.extend({
 			// "Load the map automatically" opens it with the page (the world view tells the tile
 			// server nothing); otherwise no tile requests until the button. After a failed load
 			// only the button retries.
-			if (!st.map && st.mapState !== 'loading' && st.mapState !== 'fail') {
+			if (!st.privateMap && !st.map && st.mapState !== 'loading' && st.mapState !== 'fail') {
 				if (st.mapWanted) { openMap(); }
 				else { mapMsg(fixed ? 'manual' : off ? 'off' : 'wait'); }
 			}
@@ -967,6 +1027,10 @@ return view.extend({
 			var id = ++pollId;
 			if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
 			if (!document.body.contains(root)) {
+				st.disposed = true;
+				window.removeEventListener('tg-privacy-change', privacyChanged);
+				if (st.demoResize) st.demoResize.disconnect();
+				if (st.demoMap) { st.demoMap.remove(); st.demoMap = null; }
 				setLayersOpen(false);
 				if (st.clockTimer) { window.clearInterval(st.clockTimer); st.clockTimer = null; }
 				st.styleSerial = (st.styleSerial || 0) + 1;
@@ -1086,7 +1150,9 @@ return view.extend({
 		}, 1000);
 		loadClockZone();
 		modemtabs.attach();
-		if (st.mapWanted) { window.setTimeout(openMap, 0); } else { mapMsg('ask'); }
+		window.addEventListener('tg-privacy-change', privacyChanged);
+		if (!st.mapWanted) mapMsg('ask');
+		window.setTimeout(privacyChanged, 0);
 		window.setTimeout(tick, 0);
 		if (L.env.desktopMap && window.webkit && window.webkit.messageHandlers.desktopGpsPreferences) {
 			mp.layers.addEventListener('change', function() {

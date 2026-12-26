@@ -545,7 +545,7 @@ function pingCard(w) {
 	}, [
 		svcRankEl(pic),
 		E('span', { 'class': 'netpri-sub' }, _('Status')),
-		E('span', { 'class': 'netpri-name' }, [ dot, pic, E('span', {}, [ info.name ]) ]),
+		E('span', { 'class': 'netpri-name' }, [ dot, pic, E('span', { 'class': info.custom ? 'tg-private-field' : '' }, [ info.name ]) ]),
 		E('span', { 'class': 'netpri-ip' }, _pMs(st))
 	]);
 }
@@ -1008,6 +1008,9 @@ function _rankFit(sp) {
 function nameEl(o) {
 	var txt = o.label || o.iface;
 	var ic = typeIcon(o);
+	if (o.type === 'wifi' && txt !== o.iface && txt !== 'Wi-Fi') {
+		return E('span', { 'class': 'netpri-name' }, [ ic, E('span', { 'class': 'netpri-private-name' }, [ txt ]) ]);
+	}
 	if (ic) { return E('span', { 'class': 'netpri-name' }, [ ic, E('span', {}, [ txt ]) ]); }
 	return E('span', { 'class': 'netpri-name' }, [ txt ]);
 }
@@ -1316,7 +1319,7 @@ function buildBar(list, redraw) {
 		var isOrphan = !!o.nozone;
 		var readOnly = L.env.desktop && !o.route_editable;
 		return E('button', {
-			'class': 'btn cbi-button netpri-btn' + (isGone ? ' netpri-slot netpri-gone' : (isOrphan ? ' netpri-slot' : (isA ? ' active' : ''))),
+			'class': 'btn cbi-button netpri-btn tg-uplink' + (isGone ? ' netpri-slot netpri-gone' : (isOrphan ? ' netpri-slot' : (isA ? ' active' : ''))),
 			'data-iface': readOnly ? null : o.iface,
 			'aria-disabled': readOnly ? 'true' : null,
 			'data-tooltip': L.env.desktop && !o.has_route ? _('No default route') : isOrphan
@@ -1356,7 +1359,7 @@ function buildBar(list, redraw) {
 			if (isGone) {
 				return [
 					rankEl(_rank, o),
-					E('span', { 'class': 'netpri-sub' }, [ o.sub || o.iface ]),
+					E('span', { 'class': 'netpri-sub' + (o.sub_alias ? ' tg-private-field' : '') }, [ o.sub || o.iface ]),
 					E('span', { 'class': 'netpri-name' }, [ o.iface ]),
 					E('span', { 'class': 'netpri-ip empty' }, '***.***.***.***'),
 					E('span', { 'class': 'netpri-skelov' }, [
@@ -1404,7 +1407,7 @@ function buildBar(list, redraw) {
 			}
 			return [
 			rankEl(_rank, o),
-			E('span', { 'class': 'netpri-sub' },
+			E('span', { 'class': 'netpri-sub' + (o.sub_alias && !isOrphan ? ' tg-private-field' : '') },
 				[ isOrphan ? _('not in wan zone — click to fix') : (o.sub || o.iface) ]),
 			nameEl(o),
 			(function() {
@@ -1423,7 +1426,7 @@ function buildBar(list, redraw) {
 						       : _('Checking…')
 					}) : '',
 					L.env.desktop && !o.has_route ? _('No default route') :
-					address.text || '***.***.***.***'
+					E('span', { 'class': 'netpri-address' }, [ address.text || '***.***.***.***' ])
 				]);
 			})()
 			];

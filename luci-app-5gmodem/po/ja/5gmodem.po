@@ -8090,3 +8090,12 @@ msgstr "統計に警告を表示するだけで、経路は変わりません。
 
 msgid "Warning threshold"
 msgstr "警告しきい値"
+
+msgid "Hide private data"
+msgstr "個人情報を隠す"
+
+msgid "Show private data"
+msgstr "個人情報を表示"
+
+msgid "Private data hidden. Close"
+msgstr "個人情報は非表示です。閉じる"

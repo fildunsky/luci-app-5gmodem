@@ -97,7 +97,7 @@ function pill(kind, text) {
 function ucfirst(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
 function maskImei(v) {
 	v = String(v || '');
-	return v.length > 6 ? '••••' + v.slice(-4) : v;
+	return v.length > 6 ? '••••' + v.slice(-4) : '••••';
 }
 
 // USB routers can report an IMEI in the live snapshot without storing it in UCI.
@@ -1021,7 +1021,7 @@ return view.extend({
 		_hd.portRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, _('Port') + ':'), _hd.port ]);
 		_hd.atRow = E('div', { 'class': 'tginfo-ip', 'title': _('Port for AT / SMS / USSD'), 'style': 'display:none' },
 			[ E('span', { 'class': 'tginfo-iplabel' }, 'AT:'), _hd.at ]);
-		_hd.apnRow = E('div', { 'class': 'tginfo-ip' }, [ E('span', { 'class': 'tginfo-iplabel' }, 'APN:'), _hd.apn, ' ', _hd.apnMode ]);
+		_hd.apnRow = E('div', { 'class': 'tginfo-ip tg-private-field' }, [ E('span', { 'class': 'tginfo-iplabel' }, 'APN:'), _hd.apn, ' ', _hd.apnMode ]);
 		_hd.portRow.style.display = activeIsHilink ? 'none' : '';
 		if (mIfExists) {
 			var apnSet = uci.get('network', mIfName, 'apn') || '';

@@ -432,7 +432,13 @@ function renderCellRows(json) {
 		if (r.render) { r.render(json, el, c4); return; }
 		var t = '';
 		try { t = r.text(json) || ''; } catch (e) { t = ''; }
-		el.textContent = t || '-';
+		// Isolate just the cell identifier so the band and channel never move.
+		var parts = r.id === 'pband' && t.match(/^(.*?\s\|\s(?:PSC )?)(\S+)( .*)?$/);
+		if (parts && !parts[2].startsWith('UARFCN')) {
+			dom.content(el, [ parts[1], E('span', { 'class': 'tg-private-field' }, parts[2]), parts[3] || '' ]);
+		} else {
+			el.textContent = t || '-';
+		}
 		if (!r.always) { setRowVisible(el, !!t); }
 	});
 }
@@ -1874,7 +1880,7 @@ function buildSimpleUI() {
 		'style': 'display:flex; justify-content:flex-end; align-items:center; gap:.5em;'
 			+ 'font-size:90%; opacity:.85; cursor:pointer; user-select:none',
 		'click': function(ev) {
-			if (ev && ev.target && ev.target.closest && ev.target.closest('.tg-updbar')) { return; }
+			if (ev && ev.target && ev.target.closest && ev.target.closest('.tg-updbar,.tg-privacy')) { return; }
 			_simpleOverride = !simpleOn();
 			fs.exec('/usr/share/5gmodem/setopt.sh',
 				[ 'simpleview', _simpleOverride ? '1' : '0' ]).catch(function() {});
@@ -2435,6 +2441,7 @@ function applyMetrics(json) {
 						if (json.backend === 'hilink') { _nm += ' (HiLink)'; }
 						else if (json.at_debug === '1' && json.at_native !== '1') { _nm += ' (Debug)'; }
 						var _nt = document.getElementById('modemname-text');
+						if (_nt) _nt.classList.toggle('tg-personal-only', !!_al);
 						if (_nt && _nt.textContent !== _nm) { _nt.textContent = _nm; }
 						renderDebugBtn(json);
 						renderWebPassHint(json);
@@ -2764,7 +2771,7 @@ simDialog: baseclass.extend({
 			var simRow = function(label, val) {
 				return E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'style': 'width:35%; white-space:nowrap; padding:8px 12px 8px 0; vertical-align:top; font-weight:600;' }, [ label ]),
-					E('td', { 'class': 'td left', 'style': 'padding:8px 0; font-family:monospace; word-break:break-all; user-select:text;' }, [ (val && String(val).length) ? String(val) : '-' ]),
+					E('td', { 'class': 'td left tg-private-field', 'style': 'padding:8px 0; font-family:monospace; word-break:break-all; user-select:text;' }, [ (val && String(val).length) ? String(val) : '-' ]),
 				]);
 			};
 
@@ -2789,7 +2796,7 @@ simDialog: baseclass.extend({
 						'click': ui.createHandlerFn(this, this.handleDissmis),
 					}, _('Close')),
 				]),
-			]);
+			], 'tg-sim-dialog');
 
 			var _stArgs = [ 'status' ];
 			if (pageModemPath) { _stArgs.push('for=' + pageModemPath); }

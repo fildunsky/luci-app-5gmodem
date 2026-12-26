@@ -792,8 +792,7 @@ return view.extend({
 			L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'smsopt', 'ussdport=' + newModem.comm_port ]), null).then(function() {
 				let modemText = document.querySelector('.modem-display-text');
 				if (modemText) {
-					let label = newModem.modem + (newModem.user_desc ? ' (' + newModem.user_desc + ')' : '');
-					modemText.textContent = label;
+					dom.content(modemText, modemtabs.serialLabel(newModem));
 				}
 			});
 		}
@@ -917,7 +916,7 @@ return view.extend({
 		if (!serialModems.length) { return ''; }
 		let currentPort = uci.get('5gmodem', 'sms', 'ussdport');
 		let currentModem = serialModems.find(function(s) { return s.comm_port === currentPort; }) || serialModems[0];
-		let label = currentModem.modem + (currentModem.user_desc ? ' (' + currentModem.user_desc + ')' : '');
+		let label = modemtabs.serialLabel(currentModem);
 		let buttonsDisabled = (serialModems.length > 1) ? null : true;
 		return E('div', { 'class': 'tg-ussd-pager' }, [
 			E('span', { 'class': 'tg-ussd-lbl' }, _('Select modem')),

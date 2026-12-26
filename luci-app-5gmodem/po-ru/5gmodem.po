@@ -8438,3 +8438,12 @@ msgstr "Только предупреждение в статистике. Ма�
 
 msgid "Warning threshold"
 msgstr "Порог предупреждения"
+
+msgid "Hide private data"
+msgstr "Скрыть личные данные"
+
+msgid "Show private data"
+msgstr "Показать личные данные"
+
+msgid "Private data hidden. Close"
+msgstr "Личные данные скрыты. Закрыть"

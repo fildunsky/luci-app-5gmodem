@@ -2444,3 +2444,12 @@ msgstr ""
 
 msgid "Warning threshold"
 msgstr ""
+
+msgid "Hide private data"
+msgstr ""
+
+msgid "Show private data"
+msgstr ""
+
+msgid "Private data hidden. Close"
+msgstr ""

@@ -974,7 +974,10 @@ return view.extend({
 		hd.ico.innerHTML = svg('msg', 36);
 		hd.icoN = E('medium', {}, '0');
 		hd.ico.appendChild(hd.icoN);
-		hd.reg = E('div', { 'class': 'tginfo-reg' }, [ _('Inbox') + (curModem ? ' · ' + modemLabel(curModem) : '') ]);
+		hd.reg = E('div', { 'class': 'tginfo-reg tg-sms-inbox' }, [
+			_('Inbox') + (curModem ? ' · ' : ''),
+			curModem ? E('span', { 'class': 'modem-display-text' }, [ modemtabs.serialLabel(curModem) ]) : ''
+		]);
 		hd.main = E('div', { 'class': 'tginfo-op tg-sms-main' }, [ _('Loading messages…') ]);
 		hd.memTxt = E('span', {}, '');
 		hd.memFill = E('div', { 'class': 'tg-mbar-fill' });
@@ -1046,7 +1049,7 @@ return view.extend({
 				E('button', { 'class': 'cbi-button prev', 'type': 'button', 'aria-label': _('Previous modem'), 'disabled': dis,
 					'data-tooltip': _('Changing a modem requires refreshing the messages'),
 					'click': function(ev) { self.handleModemChange(ev); } }, [ '◄' ]),
-				E('span', { 'class': 'modem-display-text' }, [ modemLabel(curModem) ]),
+				E('span', { 'class': 'modem-display-text' }, [ modemtabs.serialLabel(curModem) ]),
 				E('button', { 'class': 'cbi-button next', 'type': 'button', 'aria-label': _('Next modem'), 'disabled': dis,
 					'data-tooltip': _('Changing a modem requires refreshing the messages'),
 					'click': function(ev) { self.handleModemChange(ev); } }, [ '►' ])
@@ -1099,7 +1102,7 @@ return view.extend({
 
 		/* ---------- list pane ---------- */
 		var lp = {};
-		lp.search = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'placeholder': _('Search by sender and text'),
+		lp.search = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'autocomplete': 'off', 'spellcheck': 'false', 'placeholder': _('Search by sender and text'),
 			'aria-label': _('Search'),
 			'input': function() {
 				var filter = lp.search.value.trim().toLowerCase();
@@ -2116,8 +2119,9 @@ return view.extend({
 		}
 		// one pager for reading and sending: replies go out from the modem on screen
 		sms_persist({ 'readport': newModem.comm_port, 'sendport': newModem.comm_port }).then(function() {
-			var label = newModem.modem + (newModem.user_desc ? ' (' + newModem.user_desc + ')' : '');
-			document.querySelectorAll('.tg-sms .modem-display-text').forEach(function(el) { el.textContent = label; });
+			document.querySelectorAll('.tg-sms .modem-display-text').forEach(function(el) {
+				dom.content(el, modemtabs.serialLabel(newModem));
+			});
 			self._S.msgs = [];
 			self._S.msgSource = null;
 			self._S.open = null;
