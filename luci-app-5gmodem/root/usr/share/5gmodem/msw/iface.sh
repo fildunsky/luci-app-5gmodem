@@ -1,11 +1,5 @@
 apply_mm_state() {
 	command -v mmcli >/dev/null 2>&1 || return 0
-	_ams_net=$(uci show network 2>/dev/null)
-	if printf '%s' "$_ams_net" | grep -qE "\.proto='($(proto_re mm))'"; then
-		/etc/init.d/modemmanager enabled >/dev/null 2>&1 || /etc/init.d/modemmanager enable >/dev/null 2>&1
-	elif printf '%s' "$_ams_net" | grep -qE "\.proto='($(proto_re direct))'"; then
-		/etc/init.d/modemmanager disable >/dev/null 2>&1
-	fi
 	/usr/share/5gmodem/mmneed.sh apply >/dev/null 2>&1
 }
 
@@ -80,7 +74,7 @@ ensure_iface() {
 	[ -n "$IF" ] || return 0
 	uci -q get "network.$IF" >/dev/null 2>&1 || return 0
 
-	local _ei_imei _ei_saved rebound=0
+	local _ei_imei _ei_saved rebound=0 mm_moved=0
 	_ei_imei=$(imei_for_path "$P")
 	if ! iface_owned_by "$IF" "$P" "$_ei_imei"; then
 		OWNER=$(uci -q get "network.$IF.modem_imei")
@@ -106,13 +100,19 @@ ensure_iface() {
 	fi
 
 	PROTO=$(uci -q get "network.$IF.proto")
+	if proto_in mm "$PROTO"; then
+		mm_auto_allowed "$IF" || return 0
+		[ "$(uci -q get "$CFG.$SEC.mm_exclude")" != 1 ] || return 0
+		usb_path_present "$P" || return 0
+		[ "$(uci -q get "network.$IF.modem_path")" = "$P" ] || mm_moved=1
+	fi
 	if [ "$PROTO" = fibocom ]; then
 		usb_path_present "$P" || return 0
 		iface_user_off "$IF" && return 0
 		fibocom_needs_rebind "$IF" "$P" "$PROTO" && rebound=1
 	fi
 	_ei_saved=$(uci -q get "network.$IF.modem_imei")
-	if [ "$rebound" = 1 ] || [ -z "$_ei_saved" ] ||
+	if [ "$rebound" = 1 ] || [ "$mm_moved" = 1 ] || [ -z "$_ei_saved" ] ||
 	   { [ -n "$_ei_imei" ] && [ "$_ei_saved" != "$_ei_imei" ]; }; then
 		stamp_iface_owner "$IF" "$P" "$_ei_imei" || return 1
 	fi
@@ -204,6 +204,10 @@ ensure_iface() {
 	if [ "$rebound" = 1 ]; then
 		fibocom_apply_rebind "$IF"
 		return $?
+	fi
+	if proto_in mm "$PROTO"; then
+		apply_mm_state
+		iface_up_or_dialing "$IF" && return 0
 	fi
 	_ifst=$(ifstatus "$IF" 2>/dev/null)
 	if [ "$CHG" = 1 ] || ! printf '%s\n' "$_ifst" | grep -q '"up": true'; then

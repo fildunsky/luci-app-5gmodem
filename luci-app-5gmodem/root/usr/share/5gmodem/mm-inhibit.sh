@@ -109,7 +109,7 @@ inhibit_pass() {
 		rm -f "$_ip_pf"
 	done
 
-	_cur=$(pgrep -f '/usr/sbin/ModemManager' 2>/dev/null | head -1)
+	_cur=$(pidof ModemManager 2>/dev/null | head -1)
 	_prev=$(cat "$RUN/.mmpid" 2>/dev/null)
 	if [ -n "$_cur" ] && [ "$_cur" != "$_prev" ]; then
 		for pf in "$RUN"/*.pid; do
@@ -120,7 +120,9 @@ inhibit_pass() {
 		echo "$_cur" > "$RUN/.mmpid"
 	fi
 
-	_mm_map_refresh
+	# Do not request D-Bus activation while checking an idle daemon.
+	_MM_MAP=""; _MM_MAP_OK=""
+	[ -z "$_cur" ] || _mm_map_refresh
 	for _mme in $_MM_MAP; do
 		DEV="${_mme#*|}"
 		PATHID="${DEV##*/}"
@@ -159,7 +161,7 @@ inhibit_pass() {
 }
 
 _mm_profile_matches() {
-	local path="$1" iface="$2" imei="$3" sec="$4" stored flag
+	local path="$1" iface="$2" imei="$3" sec="$4" stored
 	[ "$(uci -q get "$CFG.$sec.network")" = "$iface" ] || return 1
 	[ "$(uci -q get "network.$iface.proto")" = modemmanager ] || return 1
 	[ -n "$imei" ] || return 1
@@ -170,11 +172,8 @@ _mm_profile_matches() {
 	[ -z "$stored" ] || [ "$stored" = "$iface" ] || return 1
 	stored=$(uci -q get "network.$iface.device")
 	[ -z "$stored" ] || mm_path_matches "$stored" "$path" || return 1
-	case "$(uci -q get "network.$iface.auto")" in ''|1|true|yes|on) ;; *) return 1 ;; esac
-	for flag in disabled modem_swapped modem_stale modem_parked; do
-		case "$(uci -q get "network.$iface.$flag")" in 1|true|yes|on) return 1 ;; esac
-	done
-	return 0
+	[ "$(uci -q get "$CFG.$sec.mm_exclude")" != 1 ] || return 1
+	mm_auto_allowed "$iface"
 }
 
 _mm_ifup_if_down() {
@@ -314,7 +313,7 @@ _compal_mm_only() {
 
 _mm_probing() {
 	local _path="$1" _pp _fd _tgt _dp _mmpids
-	_mmpids=$(pgrep -f '/usr/sbin/ModemManager' 2>/dev/null)
+	_mmpids=$(pidof ModemManager 2>/dev/null)
 	[ -n "$_mmpids" ] || return 1
 	for _pp in $_mmpids; do
 		for _fd in /proc/"$_pp"/fd/*; do
@@ -336,12 +335,15 @@ _mm_probing() {
 mm_recover_missing() {
 	local _rp _seen I _d _if _t _w _n _rb_mk _rb_now _rb_first _rb_cd _rb_last _rb_fail _rb_key _has_wdm _wdm_node _wdm_drv _sw_pro _sw_vp _mm_only _rb_n
 	command -v mmcli >/dev/null 2>&1 || return 0
-	pgrep -f '/usr/sbin/ModemManager' >/dev/null 2>&1 || return 0
+	pidof ModemManager >/dev/null 2>&1 || return 0
 	# fresh list: inhibit_pass may have spent tens of seconds in _restore_stolen
 	_mm_map_refresh
 	for _rp in $("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[*].path' 2>/dev/null); do
 		case "$_rp" in *-*) ;; *) continue ;; esac
 		[ "$(_proto_for_path "$_rp")" = modemmanager ] || continue
+		_if=$(uci -q get "$CFG.$(secname "$_rp").network")
+		[ -n "$_if" ] && mm_auto_allowed "$_if" || continue
+		_mm_excluded "$_rp" && continue
 		_seen=0
 		_mm_index_of "$_rp" && _seen=1
 		if [ "$_seen" = 0 ]; then

@@ -23,6 +23,8 @@ for SEC in $(uci -q show 5gmodem 2>/dev/null | sed -n "s/^5gmodem\.\(m_[^.=]*\)=
 done
 uci -q commit 5gmodem
 
+# Reconcile boot links before the stock MM service starts on first boot.
+[ ! -x /etc/init.d/modemmanager ] || /usr/share/5gmodem/mmneed.sh boot
 [ -x /usr/share/5gmodem/mm-inhibit.sh ] && /usr/share/5gmodem/mm-inhibit.sh once >/dev/null 2>&1 &
 
 exit 0

@@ -259,7 +259,7 @@ _heal_reconnect modem
 
     def test_modemmanager_rechecks_netifd_after_checking_the_bearer(self):
         source = '\n'.join(function(name, 'lib.sh') for name in
-                           ('mm_path_matches', 'mmk_val', 'mmk_imei', 'iface_for_imei'))
+                           ('mm_auto_allowed', 'ucinet_get', 'mm_path_matches', 'mmk_val', 'mmk_imei', 'iface_for_imei'))
         source += '\n' + function('_mm_profile_matches', 'mm-inhibit.sh')
         source += '\n' + function('_mm_ifup_if_down', 'mm-inhibit.sh') + r'''
 CFG=5gmodem RES=$RUN

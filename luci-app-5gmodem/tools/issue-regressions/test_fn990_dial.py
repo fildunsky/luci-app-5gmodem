@@ -97,11 +97,15 @@ json() { echo "$1"; }
         source = function('mm_recover_missing', 'mm-inhibit.sh')
         result = self.simulate('''
 mmcli() { :; }
-pgrep() { return 0; }
+pidof() { return 0; }
 jsonfilter() { echo 1-1; }
 _mm_map_refresh() { :; }
 _mm_index_of() { return 1; }
 _proto_for_path() { echo modemmanager; }
+secname() { echo m_1_1; }
+uci() { echo modem; }
+mm_auto_allowed() { return 0; }
+_mm_excluded() { return 1; }
 _mm_ifup_if_down() { echo unexpected; }
 logger() { echo "$*"; }
 ''' + source + '\nmm_recover_missing\nmm_recover_missing\n')

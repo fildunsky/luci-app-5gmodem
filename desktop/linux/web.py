@@ -72,7 +72,7 @@ class DesktopBackend:
         from features import Features
         from luci_adapter import LuCIAdapter
         from modem import LinuxProvider
-        self.provider = LinuxProvider()
+        self.provider = LinuxProvider(passive_discovery=True)
         if panel:
             self.provider.skip_usb = (Path('/sys/class/net') / panel[1] / 'device').resolve().parent.name
         directory = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "5gmodem-web"

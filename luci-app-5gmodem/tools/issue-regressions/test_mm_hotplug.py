@@ -14,7 +14,7 @@ def function(file, name):
     return text[start:text.index('\n}', start) + 2]
 
 
-SCRIPT = '\n'.join(function('lib.sh', name) for name in ['mmk_val', 'mmk_imei', 'mm_path_matches', 'iface_for_imei', 'imei_for_path', 'iface_owned_by'])
+SCRIPT = '\n'.join(function('lib.sh', name) for name in ['mm_auto_allowed', 'ucinet_get', 'mmk_val', 'mmk_imei', 'mm_path_matches', 'iface_for_imei', 'imei_for_path', 'iface_owned_by'])
 SCRIPT += '\n' + '\n'.join(function('modemswitch.sh', name)
                             for name in ['mm_index_for_path', 'mm_hotplug'])
 SCRIPT = SCRIPT.replace('/sys/bus/usb/devices', '.') + r"""
@@ -27,6 +27,7 @@ sleep() {
         LATE=0
     fi
 }
+pidof() { return 0; }
 mmcli() {
     case "$1:$2" in
         -L:) printf '/Modem/0\n/Modem/1\n' ;;
@@ -37,6 +38,7 @@ mmcli() {
     esac
 }
 uci() {
+    [ "$3" != 5gmodem.m_1_1.mm_exclude ] || { echo "$EXCLUDED"; return; }
     case "$2" in
         show) cat config ;;
         get) awk -F"'" -v k="$3=" '$1==k { print $2 }' config ;;
@@ -166,7 +168,7 @@ network.modem.modem_imei='123456789012345'
         self.assertEqual(self.starts(dict(modem_imei='000000000000000')), [])
 
     def test_skip_active_or_stale(self):
-        for opts in (dict(UP='true'), dict(PENDING='true'), dict(REPLUG='1'),
+        for opts in (dict(EXCLUDED='1'), dict(UP='true'), dict(PENDING='true'), dict(REPLUG='1'),
                      dict(AUTO='false'), dict(PROTO='qmi')):
             self.assertEqual(self.starts(**opts), [])
 

@@ -66,10 +66,19 @@ def supervise(key):
         write(path, dict(config, enabled=enabled, apn=apn, metric=metric, **options))
 
     previous = None
+    requested = False
     while True:
         device = find(key)
-        if device:
+        if not device:
+            requested = False
+        else:
             try:
+                # Defer the former systemd Wants until the exact USB owner is
+                # present. Both observation and borrowing need MM at this point.
+                if not requested:
+                    run(['systemctl', '--no-block', 'start', 'ModemManager.service'],
+                        check=False, timeout=10)
+                    requested = True
                 if config.get('observe'):
                     run_owner(device, uid, observe=True)
                     return

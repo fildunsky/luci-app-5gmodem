@@ -198,17 +198,6 @@ kernel_proto_prepare() {
 	return 1
 }
 
-mm_restart_safe() {
-	if pgrep -f ModemManager >/dev/null 2>&1; then
-		/etc/init.d/modemmanager stop >/dev/null 2>&1
-		_n=0
-		while pgrep -f ModemManager >/dev/null 2>&1 && [ "$_n" -lt 15 ]; do
-			sleep 1; _n=$((_n + 1))
-		done
-	fi
-	/etc/init.d/modemmanager start >/dev/null 2>&1
-}
-
 AMP=${MODEM_PATH:-$(uci -q get 5gmodem.@5gmodem[0].active_modem)}
 if [ -n "$AMP" ] && fg360_native "$AMP"; then
 	IF=$(fg360_native_iface "$AMP")
@@ -633,21 +622,6 @@ if [ "$PROTO" = "mbimp" ]; then
 fi
 [ "$PROTO" = "modemmanager" ] && _MM_WANT=1
 proto_in proxy "$PROTO" && [ -f /lib/netifd/proto/modemmanager.sh ] && _MM_WANT=1
-[ "$_MM_WANT" = "1" ] || /usr/share/5gmodem/mmneed.sh check 2>/dev/null | grep -q '"needed":1' && _MM_WANT=1
-if [ "$_MM_WANT" = "1" ]; then
-	/etc/init.d/modemmanager enable >/dev/null 2>&1
-	if ! pgrep -f ModemManager >/dev/null 2>&1; then
-		mm_restart_safe
-	elif [ "$PROTO" = "modemmanager" ] && ! mmcli -L 2>/dev/null | grep -q "/Modem/"; then
-		mm_restart_safe
-	fi
-elif [ -n "$_mki_dial" ] && proto_in direct "$PROTO"; then
-	: # The target was handed off above. Keep MM running for other devices.
-elif proto_in direct "$PROTO" || uci show network 2>/dev/null | grep -qE "\.proto='($(proto_re direct))'"; then
-	/etc/init.d/modemmanager stop >/dev/null 2>&1
-	/etc/init.d/modemmanager disable >/dev/null 2>&1
-fi
-
 ATP=$(_mk_atport)
 
 if [ "$PROTO" = modemmanager ]; then
@@ -676,6 +650,22 @@ fi
 	json nomodem "$PROTO" ""
 	exit 1
 }
+
+if [ "$_MM_WANT" = "1" ]; then
+	# Explicit setup precedes the UCI commit. Never restart a running
+	# daemon on an empty list: another modem may still be enumerating.
+	/etc/init.d/modemmanager enable >/dev/null 2>&1
+	pidof ModemManager >/dev/null 2>&1 || /etc/init.d/modemmanager start >/dev/null 2>&1
+fi
+# A switch from MM can make netifd dial immediately on reload. For
+# generic USB profiles release only the verified control port's owner.
+if [ -z "$_mki_dial" ] && proto_in direct "$PROTO" && [ "$MMEXCLARG" != 0 ] &&
+   [ -n "$AMP" ] && [ "$(path_for_wdm "$IDEV")" = "$AMP" ] &&
+   proto_in mm "$(uci -q get "network.$IF.proto")" && pidof ModemManager >/dev/null 2>&1 &&
+   ! /usr/share/5gmodem/mm-inhibit.sh handoff "$AMP" 7>&- 8>&- 9>&-; then
+	json "ModemManager has not released the control port" "$PROTO" "$DEV"
+	exit 1
+fi
 
 ctrl_devpath() { readlink -f "/sys/class/usbmisc/$(basename "${1:-}")/device" 2>/dev/null; }
 
@@ -772,7 +762,8 @@ _mk_set_owner() {
 }
 
 _mki_owner_set=""
-if [ -n "$_mki_dial" ] && [ -n "$MSEC" ] && uci -q get "5gmodem.$MSEC" >/dev/null 2>&1; then
+if { [ -n "$_mki_dial" ] || proto_in mm "$PROTO" || proto_in direct "$PROTO"; } &&
+   [ -n "$MSEC" ] && uci -q get "5gmodem.$MSEC" >/dev/null 2>&1; then
 	_mk_set_owner
 fi
 

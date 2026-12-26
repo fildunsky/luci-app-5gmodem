@@ -109,6 +109,13 @@ modem_generation() {
 	echo "$gen"
 }
 
+path_for_wdm() {
+	local d
+	d=$(readlink -f "/sys/class/usbmisc/$(basename "${1:-x}")/device" 2>/dev/null)
+	while [ -n "$d" ] && [ "$d" != "/" ] && [ ! -f "$d/idVendor" ]; do d=$(dirname "$d"); done
+	[ -f "$d/idVendor" ] && basename "$d"
+}
+
 usb_path_present() {
 	[ -n "$1" ] || return 1
 	[ -e "/sys/bus/usb/devices/$1" ] || [ -e "/sys/bus/pci/devices/${1##*/}" ] || soc_modem_node "$1" >/dev/null
@@ -1375,6 +1382,17 @@ mmk_imei() {
 	case "${#_mki_v}" in 14|15|16) echo "$_mki_v"; return 0 ;; esac
 	_mki_v=$(mmk_val "$1" 'modem\.generic\.equipment-identifier' | tr -cd '0-9')
 	case "${#_mki_v}" in 14|15|16) echo "$_mki_v"; return 0 ;; esac
+	return 1
+}
+
+mm_auto_allowed() {
+	local flag
+	for flag in disabled modem_stale modem_parked modem_swapped; do
+		[ "$2" = returning ] && [ "$flag" = modem_swapped ] && continue
+		case "$(ucinet_get "$1" "$flag")" in 1|true|yes|on) return 1 ;; esac
+	done
+	case "$2" in manual|returning) return 0 ;; esac
+	case "$(ucinet_get "$1" auto)" in ''|1|true|yes|on) return 0 ;; esac
 	return 1
 }
 

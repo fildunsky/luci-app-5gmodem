@@ -17,11 +17,12 @@ On routers with libudev-zero (libudev API, but no udevd and no `/etc/udev` rules
 - `mm_exclude` per modem (`5gmodem.m_<path>.mm_exclude`): `1` = hide, `0` = give it to MM on purpose, empty = hide everything on a kernel proto. Turning it off is useful because MM's control is sometimes richer (network modes, 3G bands). `set-exclude` writes the flag and applies it immediately.
 - **Takeover pause** (`bands.sh mmtakeover`, `pause`/`resume`): a band change on a kernel proto temporarily hands **this** modem to MM. While the flag exists, its holder is dropped and the modem is not inhibited. Other modems are inhibited as usual.
 - Each pass also runs `qmi-recover.sh recover` for the active modem. It is cheap (one `qmicli -p`) and does nothing for non-QMI modems such as FM350.
-- Keeping MM running for an **absent** modem is pointless, because at startup it is MM that grabs other modems. `mmneed.sh` decides.
+- `mmneed.sh` matches automatic MM and MBIM proxy profiles to attached devices. A saved profile for an absent modem cannot claim a different port. On a port move, resolve or autosetup verifies ownership and updates the binding before checking again. Manual, disabled, parked and excluded profiles do not trigger automatic starts.
+- An active or pending MM connection and a temporary band takeover protect the service from idle shutdown. Normal shutdown requires five minutes idle and a final check under the same lock as hotplug. Boot reconciliation can disable the MM startup link without stopping the running daemon. Other system services may still start MM independently.
 
 ### React to MM start immediately
 
-Until the inhibition is in place, MM can capture and **disable** another modem. With a 15 s loop that window is caught almost every time: MM started for a neighbour on proto=modemmanager and disabled an FM350 on its way. So the expensive pass (`mmcli -L`, one process per modem) still runs every ~15 s, but a cheap `pgrep` runs in between and triggers a pass right after MM starts.
+Until the inhibition is in place, MM can capture and **disable** another modem. With a 15 s loop that window is caught almost every time: MM started for a neighbour on proto=modemmanager and disabled an FM350 on its way. So the expensive pass (`mmcli -L`, one process per modem) still runs every ~15 s, but a cheap `pidof` runs in between and triggers a pass right after MM starts.
 
 ## Restoring a stolen session (`_restore_stolen`)
 

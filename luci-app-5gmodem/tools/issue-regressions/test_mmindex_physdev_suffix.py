@@ -8,6 +8,7 @@ from test_runtime_audit import function, shell
 
 
 MMCLI = function('mm_path_matches', 'lib.sh') + r'''
+pidof() { return 0; }
 mmcli() {
 	case "$*" in
 	'-L') echo '/org/freedesktop/ModemManager1/Modem/0' ;;
@@ -25,6 +26,11 @@ class MmIndexPhysdevSuffix(unittest.TestCase):
                        + '\nmm_index_for_path ' + path)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         return result.stdout.strip()
+
+    def test_stopped_manager_is_not_probed(self):
+        result = shell(MMCLI + function('mm_index_for_path', 'modemswitch.sh')
+                       + '\npidof() { return 1; }\nmm_index_for_path 12340000.remoteproc')
+        self.assertEqual((result.returncode, result.stdout), (1, ''))
 
     def test_physdev_colon_suffix_matches(self):
         self.assertEqual(self.run_mmindex('12340000.remoteproc'), '0')

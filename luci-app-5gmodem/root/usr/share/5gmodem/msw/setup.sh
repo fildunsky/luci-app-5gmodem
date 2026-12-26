@@ -175,6 +175,16 @@ setup_one_modem() {
 		[ "$(active_path)" = "$P" ] && uci -q set "$CFG.@5gmodem[0].network=$_ex"
 		local rebound=0 oldproto
 		oldproto=$(uci -q get "network.$_ex.proto")
+		# A parked profile is unparked by the identity checks above. A
+		# manually disabled one must not be re-enabled by USB enumeration.
+		if proto_in mm "$oldproto"; then
+			local mm_return=""
+			[ "$(uci -q get "network.$_ex.modem_swapped")" != 1 ] || mm_return=returning
+			if ! mm_auto_allowed "$_ex" "$mm_return" || [ "$(uci -q get "$CFG.$SEC.mm_exclude")" = 1 ]; then
+				uci -q commit "$CFG"
+				return 0
+			fi
+		fi
 		if [ "$oldproto" = fibocom ] && iface_user_off "$_ex"; then
 			uci -q commit "$CFG"
 			return 0
@@ -202,6 +212,9 @@ setup_one_modem() {
 		uci -q commit "$CFG"
 		"$RES/ensureports.sh" >/dev/null 2>&1
 		_fp_now="$(uci -q get "network.$_ex.proto")|$(uci -q get "network.$_ex.device")|$(uci -q get "network.$_ex.devpath")"
+		# A returning modem may now have a different sysfs path. Re-evaluate
+		# after committing the new owner, before netifd starts the connection.
+		proto_in mm "$_pr" && apply_mm_state
 		if [ "$rebound" = 1 ]; then
 			fibocom_apply_rebind "$_ex" || return 1
 		else

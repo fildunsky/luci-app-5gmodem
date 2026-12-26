@@ -73,7 +73,7 @@ class FibocomRebind(unittest.TestCase):
                 (root / name).chmod(0o755)
             code = '\n'.join((SHARE / 'msw' / f).read_text() for f in ('iface.sh', 'setup.sh'))
             code += '\n' + function('iface_user_off', 'msw/hilink.sh')
-            for f in ('iface_owned_by', 'stamp_iface_owner', 'iface_up_or_dialing', 'usb_path_present'):
+            for f in ('mm_auto_allowed', 'iface_owned_by', 'stamp_iface_owner', 'iface_up_or_dialing', 'usb_path_present'):
                 code += '\n' + function(f, 'lib.sh')
             code += '\n' + function('_fibocom_atport', '../../../lib/netifd/proto/fibocom.sh')
             code = code.replace('/sys/', tmp + '/sys/').replace('/tmp/5gmodem/', tmp + '/')
@@ -93,7 +93,9 @@ iface_hw_mac() { echo 02:00:00:00:00:01; }
 ensure_section() { echo m_1_1; }
 active_path() { :; }
 at_for_path() { :; }
-proto_in() { return 1; }
+proto_in() { [ "$1" = mm ] && [ "$2" = modemmanager ]; }
+ucinet_get() { uci -q get "network.$1.$2"; }
+apply_mm_state() { echo "check-mm $OLD" >&3; }
 note_foreign_uci() { :; }
 logger() { :; }
 sms_tool() { [ "$2" = /dev/ttyACM0 ] && [ "$4" = AT ]; }
@@ -154,6 +156,17 @@ echo "rc=$? owner=$RECORDED paths=$OLD,$USB runtime=$RUNTIME auto=$AUTO at=$(_fi
 ''', dict(RES=tmp, PATH='/usr/bin:/bin', ACTION=action, **opts))
             self.assertEqual((result.returncode, result.stderr), (0, ''))
             return result.stdout.splitlines()
+
+    def test_mm_move_checks_owner_and_does_not_duplicate_a_pending_dial(self):
+        opts = dict(NET_PROTO='modemmanager', RECORDED='123456789012345')
+        for action in ('setup', 'resolve'):
+            lines = self.run_event(action, **opts)
+            self.assertEqual(lines[0], 'check-mm 1-1')
+            self.assertNotIn('ifup', lines)
+            for flag in (dict(DISABLED='1'), dict(AUTO='0')):
+                lines = self.run_event(action, **opts, **flag)
+                self.assertIn('paths=2-1,2-1', lines[-1])
+                self.assertFalse(any('check-mm' in line or 'ifup' in line for line in lines))
 
     def test_pending_reloads_once_on_adoption_or_resolve(self):
         for action in ('setup', 'resolve', 'both'):

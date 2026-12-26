@@ -199,7 +199,8 @@ def bearer_seconds(stats):
 
 
 class ModemManager:
-    def __init__(self):
+    def __init__(self, *, passive_discovery=False):
+        self.passive_discovery = passive_discovery
         self.bus = None
         self.polling_paths = set()
         self.setup_attempted = set()
@@ -207,8 +208,11 @@ class ModemManager:
     def call(self, path, interface, method, args=None, timeout=3000):
         if self.bus is None:
             self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        result = self.bus.call_sync(BUS_NAME, path, interface, method, args, None,
-                                    Gio.DBusCallFlags.NONE, timeout, None)
+        # Browsing the dashboard must not start a stopped system service.
+        # Explicit modem operations and direct-owner leases retain normal activation.
+        flags = (Gio.DBusCallFlags.NO_AUTO_START if self.passive_discovery and method == "GetManagedObjects"
+                 else Gio.DBusCallFlags.NONE)
+        result = self.bus.call_sync(BUS_NAME, path, interface, method, args, None, flags, timeout, None)
         return result.unpack()
 
     def objects(self):
@@ -524,8 +528,8 @@ class AndroidDevice:
 
 
 class LinuxProvider:
-    def __init__(self):
-        self.modemmanager = ModemManager()
+    def __init__(self, *, passive_discovery=False):
+        self.modemmanager = ModemManager(passive_discovery=passive_discovery)
         self.android = {}
         self.skip_usb = None
         self.web = WebModems()

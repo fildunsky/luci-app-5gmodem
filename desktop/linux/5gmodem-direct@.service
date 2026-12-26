@@ -1,6 +1,5 @@
 [Unit]
 Description=5gmodem direct USB connection
-Wants=ModemManager.service
 After=ModemManager.service NetworkManager.service
 ConditionPathExists=/etc/5gmodem-direct/%i.json
 
