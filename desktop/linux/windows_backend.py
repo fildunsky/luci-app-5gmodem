@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 from threading import Event, Lock, Thread
 from time import monotonic
 from types import SimpleNamespace
@@ -17,15 +18,24 @@ from uplink_health import uplinks
 from web_net import lan_interface, lan_panels
 
 # Use invariant CIM properties instead of localized netsh text. No interpolated input.
-QUERY = r"""
+PREAMBLE = r"""
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
 $ErrorActionPreference = 'Stop'
+trap {
+  # Only report command metadata. Error messages may contain adapter details.
+  $fault = '{0}:{1}:{2}' -f $_.InvocationInfo.ScriptLineNumber, $_.InvocationInfo.MyCommand.Name, $_.Exception.GetType().Name
+  [Console]::Error.WriteLine('INVENTORY:' + $fault)
+  exit 1
+}
+"""
+QUERY = PREAMBLE + r"""
 $addresses = Get-NetIPAddress -AddressState Preferred
 $routes = Get-NetRoute -PolicyStore ActiveStore
-$devices = Get-NetAdapter -IncludeHidden
+$devices = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue
+$connected = Get-NetIPInterface -ConnectionState Connected
 $stats = Get-NetAdapterStatistics -ErrorAction SilentlyContinue
-$rows = foreach ($group in (Get-NetIPInterface -ConnectionState Connected | Group-Object InterfaceIndex)) {
-  $idx = [int]$group.Name
+$rows = foreach ($idx in ($connected | Select-Object -ExpandProperty InterfaceIndex -Unique)) {
+  $interfaces = $connected | Where-Object InterfaceIndex -eq $idx
   $dev = $devices | Where-Object ifIndex -eq $idx | Select-Object -First 1
   $ips = $addresses | Where-Object InterfaceIndex -eq $idx
   $v4 = $ips | Where-Object AddressFamily -eq IPv4 | Select-Object -First 1
@@ -36,16 +46,42 @@ $rows = foreach ($group in (Get-NetIPInterface -ConnectionState Connected | Grou
   $default6 = $paths | Where-Object DestinationPrefix -eq '::/0' | Select-Object -First 1
   $split = ($paths.DestinationPrefix -contains '0.0.0.0/1') -and ($paths.DestinationPrefix -contains '128.0.0.0/1')
   if ($split) { $default = $paths | Where-Object DestinationPrefix -eq '0.0.0.0/1' | Select-Object -First 1 }
-  $m4 = $group.Group | Where-Object AddressFamily -eq IPv4 | Select-Object -First 1
-  $m6 = $group.Group | Where-Object AddressFamily -eq IPv6 | Select-Object -First 1
-  $alias = $group.Group[0].InterfaceAlias
+  $m4 = $interfaces | Where-Object AddressFamily -eq IPv4 | Select-Object -First 1
+  $m6 = $interfaces | Where-Object AddressFamily -eq IPv6 | Select-Object -First 1
+  $alias = @($interfaces)[0].InterfaceAlias
   $traffic = $stats | Where-Object Name -eq $alias | Select-Object -First 1
+  $metric4 = $null
+  $metric6 = $null
+  if ($default) { $metric4 = [int]$default.RouteMetric + [int]$m4.InterfaceMetric }
+  if ($default6) { $metric6 = [int]$default6.RouteMetric + [int]$m6.InterfaceMetric }
   [pscustomobject]@{ idx=$idx; name=$alias; id=[string]$dev.PnPDeviceID; guid=[string]$dev.InterfaceGuid
     kind=[int]$dev.ifType; virtual=[bool]$dev.Virtual; ip=$v4.IPAddress; ip6=$v6.IPAddress
     prefix=$v4.PrefixLength; gateway=$default.NextHop; split=$split
-    metric=if ($default) { [int]$default.RouteMetric + [int]$m4.InterfaceMetric }
-    metric6=if ($default6) { [int]$default6.RouteMetric + [int]$m6.InterfaceMetric }
+    metric=$metric4; metric6=$metric6
     rx=$traffic.ReceivedBytes; tx=$traffic.SentBytes }
+}
+ConvertTo-Json -InputObject @($rows) -Compress
+"""
+# Older WMI classes are independent of NetTCPIP and NetAdapter cmdlets.
+FALLBACK = PREAMBLE + r"""
+$devices = Get-CimInstance Win32_NetworkAdapter -Filter 'NetEnabled=True'
+$routes = Get-CimInstance Win32_IP4RouteTable -Filter 'Destination=''0.0.0.0'' AND Mask=''0.0.0.0'''
+$rows = foreach ($cfg in (Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True')) {
+  $idx = $cfg.InterfaceIndex
+  $dev = $devices | Where-Object InterfaceIndex -eq $idx | Select-Object -First 1
+  if (!$dev) { continue }
+  $route = $routes | Where-Object InterfaceIndex -eq $idx | Sort-Object Metric1 | Select-Object -First 1
+  $metric = $null
+  if ($route) { $metric = [int]$route.Metric1 + [int]$cfg.IPConnectionMetric }
+  $kind = 6
+  if ($dev.AdapterTypeID -eq 9) { $kind = 71 }
+  for ($i = 0; $i -lt $cfg.IPAddress.Count; $i++) {
+    if ($cfg.IPAddress[$i] -notmatch '^[0-9.]+$') { continue }
+    [pscustomobject]@{ idx=$idx; name=$dev.NetConnectionID; id=[string]$dev.PNPDeviceID
+      guid=$dev.GUID; kind=$kind; virtual=(!$dev.PhysicalAdapter); ip=$cfg.IPAddress[$i]
+      prefix=$cfg.IPSubnet[$i]; gateway=$route.NextHop; metric=$metric }
+    break
+  }
 }
 ConvertTo-Json -InputObject @($rows) -Compress
 """
@@ -210,11 +246,28 @@ def bind(sock, name, peer):
     sock.bind((str(item['local'].ip), 0))
 
 
-def query():
+def _query(script):
     ps = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    reply = subprocess.run([str(ps), '-NoProfile', '-NonInteractive', '-Command', QUERY],
-                           check=True, capture_output=True, timeout=15, creationflags=0x08000000)
-    return json.loads(reply.stdout.decode('utf-8-sig'))
+    reply = subprocess.run([str(ps), '-NoProfile', '-NonInteractive', '-Command', script],
+                           capture_output=True, timeout=15, creationflags=0x08000000)
+    if reply.returncode:
+        fault = re.search(rb'INVENTORY:([0-9]+:[a-zA-Z0-9_-]*:[a-zA-Z0-9_]+)', reply.stderr)
+        detail = fault[1].decode() if fault else f'exit {reply.returncode}'
+        raise OSError('Windows network inventory: ' + detail)
+    rows = json.loads(reply.stdout.decode('utf-8-sig'))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError('Unexpected adapter data')
+    return rows
+
+
+def query():
+    try:
+        return _query(QUERY)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if sys.stderr:
+            detail = str(error) if isinstance(error, OSError) else type(error).__name__
+            print('Using IPv4 WMI fallback:', detail, file=sys.stderr)
+        return _query(FALLBACK)
 
 
 class WindowsBackend:

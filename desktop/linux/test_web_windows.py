@@ -15,6 +15,30 @@ WIFI = dict(idx=6, kind=71, name='Wi-Fi', ip='10.2.3.2', prefix=24, gateway='10.
             metric=20, id=r'USB\VID_0000&PID_0000')
 
 
+class Query(unittest.TestCase):
+    @patch.dict(win.os.environ, SystemRoot='test')
+    @patch('windows_backend.subprocess.run')
+    def test_primary_failure_falls_back_without_logging_adapter_data(self, run):
+        from io import StringIO
+        import json
+        run.side_effect = [
+            Mock(returncode=1, stderr=b'private details\r\nINVENTORY:12:Get-NetAdapter:CimException'),
+            Mock(returncode=0, stdout=json.dumps([dict(LAN, prefix='255.255.255.0', metric=0)]).encode())]
+        with patch.object(win.sys, 'stderr', StringIO()) as log:
+            result = win.inventory(win.query())
+        self.assertIn('12:Get-NetAdapter:CimException', log.getvalue())
+        self.assertNotIn('private details', log.getvalue())
+        self.assertEqual(result['net3']['metrics'], {'4': 0})
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list], [win.QUERY, win.FALLBACK])
+
+    @patch.dict(win.os.environ, SystemRoot='test')
+    @patch('windows_backend.subprocess.run')
+    def test_empty_snapshot_is_not_a_query_error(self, run):
+        run.return_value = Mock(returncode=0, stdout=b'[]')
+        self.assertEqual(win.query(), [])
+        run.assert_called_once()
+
+
 class Inventory(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(win, '_links', {}))
