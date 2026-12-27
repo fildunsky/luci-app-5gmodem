@@ -22,7 +22,7 @@ UNKNOWN=0
 
 probe() {
 	_kp_o="/tmp/5gmodem/mbimp-keeper.$$.out"
-	mbimcli -p -d "$DEV" --query-connection-state=0 > "$_kp_o" 2>&1 </dev/null &
+	sh /usr/share/5gmodem/mbim-client.sh -p -d "$DEV" --query-connection-state=0 > "$_kp_o" 2>&1 </dev/null &
 	_kp_p=$!
 	_kp_n=0
 	while kill -0 "$_kp_p" 2>/dev/null && [ "$_kp_n" -lt 15 ]; do

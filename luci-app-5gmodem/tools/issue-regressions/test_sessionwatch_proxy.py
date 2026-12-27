@@ -67,7 +67,7 @@ sleep() { [ ! -f "$RUN_DIR/next" ] || mv "$RUN_DIR/next" "$RUN_DIR/status"; }
     def test_a_down_autostart_link_still_recovers(self):
         for proto in ('mbim', 'qmi', 'qmiraw'):
             self.assertEqual(self.recover(self.down, proto=proto),
-                             ['kill mbim-proxy', 'kill qmi-proxy', 'up modem'])
+                             ['up modem'])
 
     def test_manual_unknown_or_managed_interfaces_are_untouched(self):
         for status in ({}, {**self.down, 'autostart': False}):
@@ -78,14 +78,14 @@ sleep() { [ ! -f "$RUN_DIR/next" ] || mv "$RUN_DIR/next" "$RUN_DIR/status"; }
             with self.subTest(guard=guard):
                 self.assertEqual(self.recover(self.down, guard=guard), [])
 
-    def test_proxy_cleanup_still_respects_sim_detection(self):
+    def test_redial_respects_sim_detection_and_leaves_foreign_proxies(self):
         self.assertEqual(self.recover(self.down, guard='sim_not_ready'),
-                         ['kill mbim-proxy', 'kill qmi-proxy'])
+                         [])
 
     def test_delayed_redial_rechecks_if_netifd_has_already_recovered(self):
         for status in ({**self.down, 'up': True}, {**self.down, 'pending': True}):
             self.assertEqual(self.recover(self.down, after_wait=status),
-                             ['kill mbim-proxy', 'kill qmi-proxy'])
+                             [])
 
     def test_cooldowns_start_at_the_first_attempt_instead_of_boot(self):
         with tempfile.TemporaryDirectory() as directory:

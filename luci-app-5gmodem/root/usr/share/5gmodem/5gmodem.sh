@@ -2350,7 +2350,7 @@ _mbim_supplement() {
 	if [ $((now-then)) -ge 120 ] || { [ -s "$file" ] && [ $((now-then)) -ge 15 ]; }; then
 		echo "$now" > "$file.time"
 		(
-			LC_ALL=C mbimcli -p -d "$wdm" --ms-query-base-stations-info > "$file.raw" &
+			LC_ALL=C sh /usr/share/5gmodem/mbim-client.sh -p -d "$wdm" --ms-query-base-stations-info > "$file.raw" &
 			pid=$!
 			for second in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 			kill "$pid" 2>/dev/null

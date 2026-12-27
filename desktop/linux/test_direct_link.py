@@ -557,6 +557,21 @@ class Cycle(unittest.TestCase):
         self.owner.poll()
         self.assertEqual(sum(name.startswith('--connect=') for name in self.commands), 1)
 
+    def test_disconnect_drops_queued_proxy_work_for_this_owner_only(self):
+        from concurrent.futures import Future
+        from profile_probes import ProfileProbes
+        other = ProfileProbes()
+        other.cell_probe = ('other', Future())
+        probes = self.owner.probes
+        cells, rx = Future(), Future()
+        probes.cell_probe = ('old', cells)
+        probes.rx_job = ('old', 0, rx)
+        probes.cell_sample = probes.band_sample = probes.temperature_sample = ('old',)
+        self.owner.stop(lost=True)
+        self.assertTrue(cells.cancelled() and rx.cancelled())
+        self.assertFalse(other.cell_probe[1].cancelled())
+        self.assertFalse(any((probes.cell_sample, probes.band_sample, probes.temperature_sample)))
+
     def test_proxy_probes_only_run_on_owned_connected_mbim(self):
         with patch.object(self.owner.probes, 'collect_proxy') as probe:
             self.owner.poll()

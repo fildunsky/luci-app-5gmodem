@@ -343,7 +343,15 @@ readlink() { echo /sys/devices/test/test:1.0/usbmisc/cdc-wdm0; }
 pgrep() { return 1; }
 PROTO=''' + proto + '''
 umbim() { printf '%s' ''' + shlex.quote(reply) + '''; }
-mbimcli() { printf '%s' ''' + shlex.quote(reply) + '''; }
+simwait_run() {
+    shift
+    if [ "$1" = sh ]; then
+        case "$2:$3" in */mbim-client.sh:-p) shift 3 ;; *) return 1 ;; esac
+        printf '%s' ''' + shlex.quote(reply) + '''
+    else
+        "$@"
+    fi
+}
 simwait_state m_test test - us
 ''', mock_state=False)
                 self.assertEqual(result.strip(), expected)

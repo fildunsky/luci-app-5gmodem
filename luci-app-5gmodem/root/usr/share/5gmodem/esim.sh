@@ -215,7 +215,7 @@ _wdm_owned_by_umbim() {
 	for _wo in $(_wdm_ifaces "$1"); do
 		[ "$(uci -q get "network.$_wo.proto")" = "mbim" ] || continue
 		ubus call "network.interface.$_wo" status 2>/dev/null \
-			| grep -q '"up": true' && return 0
+			| grep -Eq '"(up|pending)"[[:space:]]*:[[:space:]]*true' && return 0
 	done
 	return 1
 }
@@ -235,7 +235,19 @@ _wdm_driver() {
 	readlink -f "/sys/class/usbmisc/${_wd##*/}/device/driver" 2>/dev/null | sed 's#.*/##'
 }
 
-euicc_probe_wdm() {
+_mbim_direct_idle() {
+	local iface status found=""
+	for iface in $(_wdm_ifaces "$1"); do
+		[ "$(uci -q get "network.$iface.proto")" = mbim ] || return 1
+		status=$(ubus call "network.interface.$iface" status 2>/dev/null) || return 1
+		[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending')" = "false
+false" ] || return 1
+		found=1
+	done
+	[ -n "$found" ]
+}
+
+euicc_probe_wdm() (
 	_pwdev=$(esim_wdm)
 	[ -c "$_pwdev" ] || return 1
 	if [ "$1" = mbim ] && _wdm_owned_by_umbim "$_pwdev"; then
@@ -248,8 +260,12 @@ euicc_probe_wdm() {
 		qmi)  _pw="LPAC_APDU=qmi LPAC_APDU_QMI_DEVICE=$_pwdev" ;;
 		uqmi) _pw="LPAC_APDU=uqmi LPAC_APDU_QMI_DEVICE=$_pwdev" ;;
 		mbim)
+		      # Hold a reader lock through slot inspection, lpac and restoration.
+		      exec 5>/tmp/5gmodem/mbimp-clients.lock || exit 75
+		      flock -s -n 5 || exit 75
+		      _pwproxy=$(_mbim_use_proxy "$_pwdev")
 		      _pwskip=$(_mbim_skipmap "$_pwdev")
-		      _pw="LPAC_APDU=mbim LPAC_APDU_MBIM_DEVICE=$_pwdev LPAC_APDU_MBIM_USE_PROXY=1 LPAC_APDU_MBIM_UIM_SLOT=$(_mbim_uim_slot) LPAC_APDU_MBIM_SKIP_SLOT_MAPPING=$_pwskip"
+		      _pw="LPAC_APDU=mbim LPAC_APDU_MBIM_DEVICE=$_pwdev LPAC_APDU_MBIM_USE_PROXY=$_pwproxy LPAC_APDU_MBIM_UIM_SLOT=$(_mbim_uim_slot) LPAC_APDU_MBIM_SKIP_SLOT_MAPPING=$_pwskip"
 		      _pwsave=$(_mbim_slot_get "$_pwdev") ;;
 		*)    return 1 ;;
 	esac
@@ -259,7 +275,14 @@ euicc_probe_wdm() {
 		_pwtry=$((_pwtry + 1))
 		_pwo="/tmp/5gmodem/esim_wdmprobe.$$"
 		rm -f "$_pwo"
-		( env $_pw LPAC_HTTP="$(http_local_drv)" "$LPAC" chip info >"$_pwo" 2>/dev/null ) &
+		if [ "$1" = mbim ]; then
+			if [ "$_pwproxy" = 1 ]; then
+				awk '$4 == "00010000" && $8 == "@mbim-proxy" { ok=1 } END { exit !ok }' /proc/net/unix || exit 75
+			else
+				[ "$(_mbim_use_proxy "$_pwdev")" = 0 ] || exit 75
+			fi
+		fi
+		env $_pw LPAC_HTTP="$(http_local_drv)" "$LPAC" chip info >"$_pwo" 2>/dev/null &
 		_pwp=$!
 		_pwn=0
 		while kill -0 "$_pwp" 2>/dev/null && [ "$_pwn" -lt 15 ]; do sleep 1; _pwn=$((_pwn + 1)); done
@@ -267,18 +290,13 @@ euicc_probe_wdm() {
 		grep -qi '"eidValue"\|"eid"' "$_pwo" 2>/dev/null && _pwr=0
 		rm -f "$_pwo"
 		[ "$_pwr" = 0 ] && break
-		if [ "$_pwtry" = 1 ] && [ "$1" = mbim ] \
-			&& pidof mbim-proxy >/dev/null 2>&1 && ! _mm_owns_channel; then
-			logger -t 5gmodem "esim: mbim probe did not answer, restarting mbim-proxy"
-			killall mbim-proxy 2>/dev/null
-			sleep 2
-		else
-			break
-		fi
+		# A failed probe does not establish ownership of the system proxy.
+		[ "$1" = mbim ] && [ "$_pwtry" = 1 ] && ! _mm_owns_channel || break
+		sleep 2
 	done
 	[ "$1" = mbim ] && _mbim_slot_restore "$_pwdev" "$_pwsave"
 	return $_pwr
-}
+)
 
 ca_bundle() {
 	_sys="/etc/ssl/certs/ca-certificates.crt"
@@ -294,7 +312,7 @@ err() { echo "{\"type\":\"lpa\",\"payload\":{\"code\":-1,\"message\":\"$1\",\"da
 
 _mbim_slot_get() {
 	command -v mbimcli >/dev/null 2>&1 || return 0
-	mbimcli -d "$1" -p --ms-query-device-slot-mappings 2>/dev/null \
+	sh "$RES/mbim-client.sh" -p -d "$1" --ms-query-device-slot-mappings 2>/dev/null \
 		| sed -n "s/.*Executor '0': slot '\([0-9][0-9]*\)'.*/\1/p" | head -1
 }
 _mbim_slot_restore() {
@@ -302,7 +320,7 @@ _mbim_slot_restore() {
 	command -v mbimcli >/dev/null 2>&1 || return 0
 	_msr=$(_mbim_slot_get "$1")
 	[ -n "$_msr" ] && [ "$_msr" != "$2" ] \
-		&& mbimcli -d "$1" -p --ms-set-device-slot-mappings="$2" >/dev/null 2>&1
+		&& sh "$RES/mbim-client.sh" -p -d "$1" --ms-set-device-slot-mappings="$2" >/dev/null 2>&1
 }
 http_local_drv() {
 	[ -d /usr/lib/lpac/driver ] || { echo curl; return; }
@@ -335,10 +353,18 @@ _mbim_target_index() {
 	echo $((_mti - 1))
 }
 
+_esim_qmi_proxy() {
+	if [ -n "$2" ]; then
+		sh "$RES/mbim-client.sh" --qmi -p -d "$1" "$2" "$3"
+	else
+		qmicli -d "$1" -p "$3"
+	fi
+}
+
 _mbim_target_is_active_esim() {
 	if command -v mbimcli >/dev/null 2>&1; then
 		_tie=$(_mbim_target_index) || return 1
-		_tie_st=$(mbimcli -d "$1" -p --ms-query-slot-info-status="$_tie" 2>/dev/null \
+		_tie_st=$(sh "$RES/mbim-client.sh" -p -d "$1" --ms-query-slot-info-status="$_tie" 2>/dev/null \
 			| sed -n 's/.*[Ss]lot state:[^a-zA-Z]*\([a-zA-Z-]*\).*/\1/p' | head -1)
 		[ "$_tie_st" = "active-esim" ] && return 0
 		return 1
@@ -348,7 +374,7 @@ _mbim_target_is_active_esim() {
 	case "$(readlink -f "/sys/class/usbmisc/${1##*/}/device/driver" 2>/dev/null)" in
 		*/cdc_mbim) _tie_mb="--device-open-mbim" ;;
 	esac
-	qmicli -d "$1" -p $_tie_mb --uim-get-slot-status 2>/dev/null | tr -d '\r' | awk '
+	_esim_qmi_proxy "$1" "$_tie_mb" --uim-get-slot-status 2>/dev/null | tr -d '\r' | awk '
 		/^ *Physical slot [0-9]+:/          { act = 0; euicc = 0; next }
 		/Slot status:[ \t]*active[ \t]*$/   { act = 1 }
 		/Is eUICC:[ \t]*yes/                { euicc = 1 }
@@ -368,32 +394,19 @@ _wdm_free_channels() {
 		*/cdc_mbim) _fcmb="--device-open-mbim" ;;
 	esac
 	for _fc in 1 2 3 4; do
-		qmicli -d "$1" -p $_fcmb --uim-close-logical-channel="$_fcslot,$_fc" >/dev/null 2>&1
+		_esim_qmi_proxy "$1" "$_fcmb" --uim-close-logical-channel="$_fcslot,$_fc" >/dev/null 2>&1
 	done
 }
 
 _mbim_use_proxy() {
-	pgrep -f '/usr/sbin/ModemManager' >/dev/null 2>&1 && { echo 1; return; }
-	_upi=$(uci -q get 5gmodem.@5gmodem[0].network)
-	if [ -n "$_upi" ] && ubus call "network.interface.$_upi" status 2>/dev/null \
-		| grep -q '"up": true'; then
-		echo 1; return
-	fi
-	_upc="/tmp/5gmodem/esim_proxyok"
-	if [ -s "$_upc" ] && [ -z "$(find "$_upc" -mmin +2 2>/dev/null)" ]; then
-		cat "$_upc"; return
-	fi
-	_upmb=""
-	case "$(readlink -f "/sys/class/usbmisc/${1##*/}/device/driver" 2>/dev/null)" in
-		*/cdc_mbim) _upmb="--device-open-mbim" ;;
-	esac
-	if qmicli -d "$1" -p $_upmb --uim-get-slot-status >/dev/null 2>&1; then
-		echo 1 > "$_upc"
+	# Never reuse a decision made for another modem. Only an explicitly
+	# idle direct interface can use the port without a proxy.
+	if _mbim_direct_idle "$1" && ! _mm_owns_channel &&
+	   ! pidof mbim-proxy >/dev/null 2>&1; then
+		echo 0
 	else
-		logger -t 5gmodem "esim: mbim-proxy not responding - talking to $1 directly (the channel is free)"
-		echo 0 > "$_upc"
+		echo 1
 	fi
-	cat "$_upc"
 }
 
 _mbim_skipmap() {
@@ -430,10 +443,10 @@ run_lpac() {
 		_MKILLED=""
 		if kill -0 "$_PID" 2>/dev/null; then
 			_MKILLED=1
-			kill "$_PID" 2>/dev/null; killall lpac 2>/dev/null
+			kill "$_PID" 2>/dev/null
 			_n=0
 			while kill -0 "$_PID" 2>/dev/null && [ "$_n" -lt 5 ]; do sleep 1; _n=$((_n + 1)); done
-			kill -9 "$_PID" 2>/dev/null; killall -9 lpac 2>/dev/null
+			kill -9 "$_PID" 2>/dev/null
 		fi
 		rm -f "$_MLOOP"
 		[ -n "$_MKILLED" ] && _wdm_free_channels "$_MDEV"
@@ -475,7 +488,7 @@ run_lpac() {
 	_PID=$!
 	_n=0
 	while kill -0 "$_PID" 2>/dev/null && [ "$_n" -lt "$_T" ]; do sleep 1; _n=$((_n + 1)); done
-	kill "$_PID" 2>/dev/null; killall lpac 2>/dev/null
+	kill "$_PID" 2>/dev/null
 	[ "$_locked" = 1 ] && [ -z "$_prelock" ] && at_unlock
 	rm -f "$_LOOP"
 	if [ -s "$_RES" ]; then cat "$_RES"; else err "timeout"; fi
@@ -902,7 +915,7 @@ status-probe)
 				AVAIL=1; ACTIVE=1
 				printf '{"available":1,"active":1}\n' > "$_SCACHE"
 				cut -d. -f1 /proc/uptime > "$_SCACHE.t"
-			elif _wdm_owned_by_umbim "$(esim_wdm)"; then
+			elif [ "$?" = 75 ] || _wdm_owned_by_umbim "$(esim_wdm)"; then
 				_scache_get "$_SCACHE" && exit 0
 				echo '{"available":0,"active":0,"reason":"uplink"}'
 				exit 0
@@ -1039,7 +1052,7 @@ _uplink_release() {
 	fi
 	if [ -n "$_ur_at" ]; then
 		ubus call "network.interface.$_ur_if" status 2>/dev/null \
-			| grep -q '"up": true' && return 0
+			| grep -Eq '"(up|pending)"[[:space:]]*:[[:space:]]*true' && return 0
 	fi
 	if [ -n "$_ur_at" ]; then
 		logger -t 5gmodem "esim: dialing holds the AT port - taking $_ur_if down for the operation"

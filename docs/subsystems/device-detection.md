@@ -262,6 +262,9 @@ read via another modem's port. Judged only when the VID has an unambiguous
 vendor and the string names a different known vendor. 05c6 is never judged
 (many vendors). Bare models ("RM520N-GL", "E3372") are never judged.
 
+- For 1e2d products with FOX or FOX2 layouts in the shared catalog, accept
+  Dell and Foxconn labels alongside Cinterion and its synonyms. This includes
+  Dell T99W175 on 00b3. The separate 00b7 exception remains unchanged.
 - `1e2d:00b7` returns no vendor on purpose: it is not Cinterion but the
   debug/QMI composition of Qualcomm SDX55 (Foxconn T99W175, Compal RXM-G1,
   Dell DW5930e, Thales MV31-W) borrowing the Cinterion VID. Returning

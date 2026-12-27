@@ -54,7 +54,7 @@ _mbimp_run() {
 _mbimp_cli() {
 	local _mc_t="$1"; shift
 	[ -z "$_MBIMP_ID" ] || [ "$(_mbimp_identity "$_MBIMP_DEV")" = "$_MBIMP_ID" ] || return 1
-	_mbimp_run "$_mc_t" mbimcli -p -d "$_MBIMP_DEV" "$@"
+	_mbimp_run "$_mc_t" /usr/share/5gmodem/mbim-client.sh -p -d "$_MBIMP_DEV" "$@"
 }
 
 _mbimp_field() {
@@ -112,6 +112,16 @@ _mbimp_proxy_locked() {
 	local dir=/tmp/5gmodem/mbimp-proxy bin pid start identity file
 	mkdir -p "$dir" || return 1
 	flock 9 || return 1
+	# Reject a stale PID, including reuse of the same PID after restart.
+	if [ -f "$dir/owner" ]; then
+		read -r pid start < "$dir/owner" || pid=
+		case "$pid:$start" in *[!0-9:]*|:*|*:|0:*|1:*) pid= ;; esac
+		if [ -z "$pid" ] || [ "$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)" != "$start" ]; then
+			rm -f "$dir/owner" "$dir/pid"
+		else
+			case " $(pidof mbim-proxy) " in *" $pid "*) ;; *) rm -f "$dir/owner" "$dir/pid" ;; esac
+		fi
+	fi
 	file="$dir/use.$2"
 	if [ "$1" = release ]; then
 		# A fresh setup may have reclaimed the same interface and USB ID.
@@ -129,7 +139,8 @@ _mbimp_proxy_locked() {
 		[ -s "$dir/owner" ] && read -r pid start < "$dir/owner" || return 0
 		[ "$4" != orphan ] || [ "$5" = "$pid/$start" ] || return 0
 		pidof ModemManager >/dev/null 2>&1 && return 0
-		if pidof mbimcli >/dev/null 2>&1; then
+		# Never wait for a long connect on another modem under the registry lock.
+		if ! flock -n 8 || pidof mbimcli qmicli lpac >/dev/null 2>&1; then
 			deferred_owner="$pid/$start"
 			return 2
 		fi
@@ -138,7 +149,7 @@ _mbimp_proxy_locked() {
 		for file in /sys/class/usbmisc/cdc-wdm*; do
 			[ ! -e "$file" ] || [ "$(_mbimp_identity "$file")" = "$identity" ] || return 0
 		done
-		rm -f "$dir/owner"
+		rm -f "$dir/owner" "$dir/pid"
 		kill -TERM "$pid" 2>/dev/null && sleep 1
 		return 0
 	fi
@@ -148,9 +159,9 @@ _mbimp_proxy_locked() {
 		[ -x "$bin" ] || continue
 		rm -f "$dir/pid"
 		if command -v start-stop-daemon >/dev/null 2>&1; then
-			start-stop-daemon -S -b -m -p "$dir/pid" -x "$bin" -- --no-exit 9>&- >/dev/null 2>&1
+			start-stop-daemon -S -b -m -p "$dir/pid" -x "$bin" -- --no-exit 8>&- 9>&- >/dev/null 2>&1
 		else
-			( "$bin" --no-exit 9>&- </dev/null >/dev/null 2>&1 & echo $! > "$dir/pid" )
+			( "$bin" --no-exit 8>&- 9>&- </dev/null >/dev/null 2>&1 & echo $! > "$dir/pid" )
 		fi
 		sleep 1
 		[ -s "$dir/pid" ] && read -r pid < "$dir/pid" && [ "$(pidof mbim-proxy)" = "$pid" ] || return 0
@@ -163,7 +174,7 @@ _mbimp_proxy_locked() {
 
 _mbimp_proxy() {
 	local status deferred_owner
-	_mbimp_proxy_locked "$@" 9>/tmp/5gmodem/mbimp-proxy.lock
+	_mbimp_proxy_locked "$@" 9>/tmp/5gmodem/mbimp-proxy.lock 8>/tmp/5gmodem/mbimp-clients.lock
 	status=$?
 	# An in-flight query can outlive a USB unplug. Retry without holding
 	# the shared lock. Recheck all clients and the exact owner each time.
@@ -172,13 +183,23 @@ _mbimp_proxy() {
 			local attempt
 			for attempt in 1 2 3 4 5; do
 				sleep 3
-				_mbimp_proxy_locked "$@" orphan "$deferred_owner" 9>/tmp/5gmodem/mbimp-proxy.lock
+				_mbimp_proxy_locked "$@" orphan "$deferred_owner" 9>/tmp/5gmodem/mbimp-proxy.lock 8>/tmp/5gmodem/mbimp-clients.lock
 				[ "$?" = 2 ] || break
 			done
 		) </dev/null >/dev/null 2>&1 &
 		return 0
 	fi
 	return "$status"
+}
+
+# After a protocol switch, MM may have left after the last release. Retry
+# only for a matching device and the exact daemon started by this handler.
+_mbimp_reap_idle() {
+	local identity pid start deferred_owner
+	identity=$(_mbimp_identity "$2") || return 0
+	read -r pid start < /tmp/5gmodem/mbimp-proxy/owner || return 0
+	_mbimp_proxy_locked release "$1" "$identity" orphan "$pid/$start" \
+		9>/tmp/5gmodem/mbimp-proxy.lock 8>/tmp/5gmodem/mbimp-clients.lock
 }
 
 _mbimp_removed() {
@@ -499,7 +520,8 @@ proto_mbimp_teardown() {
 	[ "$identity" = nonusb ] || _MBIMP_ID="$identity"
 	echo "MBIM+MM[$$] Stopping network"
 	proto_kill_command "$interface"
-	if [ -n "$identity" ] && [ -n "$device" ] && [ -c "$device" ] && command -v mbimcli >/dev/null 2>&1; then
+	if [ -n "$identity" ] && [ "$(cat "/tmp/5gmodem/mbimp-proxy/use.$interface" 2>/dev/null)" = "$identity" ] &&
+	   [ -n "$device" ] && [ -c "$device" ] && command -v mbimcli >/dev/null 2>&1; then
 		_MBIMP_DEV="$device"
 		_mbimp_cli 15 --disconnect=0 >/dev/null 2>&1
 	fi

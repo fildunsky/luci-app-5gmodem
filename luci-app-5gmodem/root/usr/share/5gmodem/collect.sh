@@ -1007,9 +1007,8 @@ proxy_verdict() {
 	_pvproto=$(uci -q get "network.$(uci -q get 5gmodem.@5gmodem[0].network).proto" 2>/dev/null)
 	if proto_in direct "$_pvproto"; then
 		echo "WARNING: the interface runs protocol '$_pvproto', which opens"
-		echo "  /dev/cdc-wdm* directly, while the proxy above holds the same device."
-		echo "  That is what produces 'mbim message timeout'. Cure: killall mbim-proxy qmi-proxy,"
-		echo "  then ifup the interface you need."
+		echo "  /dev/cdc-wdm* directly. Check whether a proxy holds this particular port."
+		echo "  A proxy may belong to another modem or ModemManager."
 	else
 		echo "(interface protocol '$_pvproto' - a proxy usually does not bother it)"
 	fi
@@ -2017,9 +2016,16 @@ report() {
 			echo "the channel belongs to ModemManager and no shared proxy is running - opening it directly would drop the connection, skipped"
 			exit 0
 		fi
-		echo "--- rf-band-info ---"; qmicli -d "$W" $MB $PX --nas-get-rf-band-info 2>&1 | head -20
-		echo "--- signal-info ---";  qmicli -d "$W" $MB $PX --nas-get-signal-info 2>&1 | head -20
-		if qmicli -d "$W" $MB $PX --uim-get-card-status 2>/dev/null | grep -qi no-atr-received; then
+		diag_qmi() {
+			if [ -n "$MB" ] && [ -n "$PX" ]; then
+				sh /usr/share/5gmodem/mbim-client.sh --qmi -p -d "$W" "$MB" "$@"
+			else
+				qmicli -d "$W" $MB $PX "$@"
+			fi
+		}
+		echo "--- rf-band-info ---"; diag_qmi --nas-get-rf-band-info 2>&1 | head -20
+		echo "--- signal-info ---";  diag_qmi --nas-get-signal-info 2>&1 | head -20
+		if diag_qmi --uim-get-card-status 2>/dev/null | grep -qi no-atr-received; then
 			echo "SIM slot reported no ATR. Check the selected slot and adapter contacts. Other slots may still work."
 		fi'
 	run 20 "HiLink modem: its own web API" sh -c '

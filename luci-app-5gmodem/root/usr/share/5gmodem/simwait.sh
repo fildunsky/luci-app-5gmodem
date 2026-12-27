@@ -93,7 +93,7 @@ simwait_control_state() {
 				device-locked) echo locked; return ;;
 			esac ;;
 		mbimp)
-			answer=$(simwait_run 5 mbimcli -p -d "$device" --query-subscriber-ready-status)
+			answer=$(simwait_run 5 sh /usr/share/5gmodem/mbim-client.sh -p -d "$device" --query-subscriber-ready-status)
 			case "$(printf '%s\n' "$answer" | sed -n "s/^[[:space:]]*Ready state: *'\([^']*\)'.*/\1/p" | head -1)" in
 				initialized) echo ready; return ;;
 				sim-not-inserted) echo absent; return ;;

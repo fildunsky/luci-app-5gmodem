@@ -16,7 +16,7 @@ from connection import NetworkError
 from serial_at import exchange, exclusive_port, reserved_port
 
 
-def proxy_transport(port):
+def proxy_endpoint(port):
     """Require the listener matching the USB driver or native WWAN port."""
     try:
         if re.fullmatch(r"wwan[0-9]+qmi[0-9]+", port):
@@ -31,16 +31,22 @@ def proxy_transport(port):
         if not transport:
             return None
         listeners = (row.split() for row in Path("/proc/net/unix").read_text().splitlines())
-        if any(len(fields) == 8 and fields[3] == "00010000" and fields[7] == f"@{transport}-proxy"
-               for fields in listeners):
-            return transport
+        for fields in listeners:
+            if len(fields) == 8 and fields[3] == "00010000" and fields[7] == f"@{transport}-proxy":
+                return transport, fields[6]
     except OSError:
         return None
 
 
+def proxy_transport(port):
+    endpoint = proxy_endpoint(port)
+    return endpoint[0] if endpoint else None
+
+
 def proxy_nas(port, command, *, require=None):
     qmicli = which("qmicli")
-    transport = proxy_transport(port)
+    endpoint = proxy_endpoint(port)
+    transport = endpoint[0] if endpoint else None
     if not qmicli or not transport or (require and require != transport):
         return None
     try:
@@ -49,7 +55,7 @@ def proxy_nas(port, command, *, require=None):
                        env={**os.environ, "LC_ALL": "C"}, stdin=DEVNULL, timeout=3)
     except (OSError, TimeoutExpired):
         return None
-    return response.stdout if response.returncode == 0 else None
+    return response.stdout if response.returncode == 0 and proxy_endpoint(port) == endpoint else None
 
 
 def mm_wwan_qmi(modem, flag):
@@ -132,13 +138,16 @@ def parse_mbim_cells(report):
 
 
 def mbim_base_cells(port):
-    if not which('mbimcli') or proxy_transport(port) != 'mbim':
+    endpoint = proxy_endpoint(port)
+    if not which('mbimcli') or not endpoint or endpoint[0] != 'mbim':
         return {}, []
     try:
         reply = run(['mbimcli', '-p', '-d', '/dev/' + port, '--ms-query-base-stations-info'],
                     capture_output=True, text=True, timeout=4, check=True, stdin=DEVNULL,
                     env={**os.environ, 'LC_ALL': 'C'})
-        return parse_mbim_cells(reply.stdout)
+        if proxy_endpoint(port) == endpoint:
+            return parse_mbim_cells(reply.stdout)
+        return {}, []
     except (OSError, SubprocessError):
         return {}, []
 
@@ -366,6 +375,14 @@ class ProfileProbes:
         self.fill_profile(modem, manager)
         self.fill_native(modem, manager)
 
+    def reset_proxy(self):
+        """Drop queued work and samples before releasing a direct connection."""
+        for task in (self.cell_probe, self.rx_job):
+            if task:
+                task[-1].cancel()
+        self.rx_job = self.cell_probe = None
+        self.cell_sample = self.rx_sample = self.band_sample = self.temperature_sample = None
+
     def collect_proxy(self, modem):
         """Only probes explicitly enabled by the shared hardware profile."""
         if modem:
@@ -387,6 +404,9 @@ class ProfileProbes:
         key = (modem['id'], modem.get('primary_port'), modem.get('operator_code'),
                cell.get('id'), cell.get('earfcn'), modem.get('band'))
         now = monotonic()
+        if self.rx_job and self.rx_job[0] != key:
+            self.rx_job[2].cancel()
+            self.rx_job = None
         if self.rx_job and self.rx_job[2].done():
             previous, started, job = self.rx_job
             self.rx_job = None
@@ -473,6 +493,9 @@ class ProfileProbes:
         if native_mbim or proxy_lte(modem):
             key = (modem["id"], modem.get("primary_port") or "", (modem.get("serving_cell") or {}).get("id"), native_mbim)
         now = monotonic()
+        if self.cell_probe and self.cell_probe[0] != key:
+            self.cell_probe[1].cancel()
+            self.cell_probe = None
         if self.cell_probe and self.cell_probe[1].done():
             probe_key, probe = self.cell_probe
             self.cell_probe = None

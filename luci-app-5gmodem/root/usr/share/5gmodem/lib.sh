@@ -1249,7 +1249,12 @@ _model_vendor_ok() {
 	[ -n "$_mv_want" ] || return 0
 	_mv_syn="$_mv_want"
 	case "$_mv_want" in
-		cinterion) _mv_syn="cinterion thales gemalto" ;;
+		cinterion)
+			_mv_syn="cinterion thales gemalto"
+			# Allow OEM labels without accepting a name from an unrelated port.
+			case "$(profile_get "$2" at_layout)" in
+				FOX|FOX2) _mv_syn="$_mv_syn dell foxconn" ;;
+			esac ;;
 	esac
 	_mv_low=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
 	for _mv_a in $_mv_syn; do
@@ -1694,7 +1699,7 @@ qmicli_p() {
 		sleep 1
 		_qp_i=$((_qp_i + 1))
 	done
-	if [ "$_qp_i" -gt 0 ] && ! qmi_channel_free; then
+	if [ "$_qp_i" -ge 15 ] || { [ "$_qp_i" -gt 0 ] && ! qmi_channel_free; }; then
 		{ exec 9>&-; } 2>/dev/null
 		return 1
 	fi
@@ -1713,7 +1718,11 @@ qmicli_p() {
 	proto_in direct "$_qp_proto" && [ -n "$_qp_direct" ] && _qp_skip=1
 	if [ -z "$_qp_skip" ]; then
 		_qp_w=20; [ -n "$_qp_direct" ] && _qp_w=6
-		qmicli -d "$_qp_dev" -p $_qp_mb "$@" > "$_qp_o" 2>/dev/null 7>&- 8>&- 9>&- &
+		if [ -n "$_qp_mb" ]; then
+			sh /usr/share/5gmodem/mbim-client.sh --qmi -p -d "$_qp_dev" "$_qp_mb" "$@" > "$_qp_o" 2>/dev/null 7>&- 8>&- 9>&- &
+		else
+			qmicli -d "$_qp_dev" -p "$@" > "$_qp_o" 2>/dev/null 7>&- 8>&- 9>&- &
+		fi
 		_qp_pid=$!
 		( exec >/dev/null 2>&1 7>&- 8>&- 9>&-; sleep "$_qp_w" & _qp_s=$!
 		  trap 'kill $_qp_s 2>/dev/null; exit' TERM; wait $_qp_s; kill -9 "$_qp_pid" 2>/dev/null ) </dev/null &

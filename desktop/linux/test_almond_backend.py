@@ -242,6 +242,23 @@ LTE Info Neighboring GERAN:
             self.assertIsNone(proxy_band("cdc-wdm0"))
             command.assert_not_called()
 
+    def test_stale_mbim_listener_invalidates_measurements(self):
+        from profile_probes import mbim_base_cells
+        socket = "00: 00000002 00000000 00010000 0001 01 123 @mbim-proxy\n"
+        with (patch("profile_probes.which", return_value="/usr/bin/mbimcli"),
+              patch("profile_probes.Path.resolve", return_value=Path("/fake/cdc_mbim")),
+              patch("profile_probes.Path.read_text") as sockets,
+              patch("profile_probes.run", return_value=CompletedProcess([], 0, "data", "")) as cmd,
+              patch("profile_probes.parse_mbim_cells") as parse):
+            sockets.return_value = ""
+            self.assertEqual(mbim_base_cells("cdc-wdm0"), ({}, []))
+            cmd.assert_not_called()
+            sockets.side_effect = [socket, socket.replace("123", "124"), socket, ""]
+            self.assertEqual(mbim_base_cells("cdc-wdm0"), ({}, []))
+            parse.assert_not_called()
+            self.assertIsNone(proxy_nas("cdc-wdm0", "--nas-get-signal-info"))
+            self.assertEqual(cmd.call_count, 2)
+
     def test_native_qmi_uses_only_the_matching_proxy_for_nas_and_temperature(self):
         listener = "00000000: 00000002 00000000 00010000 0001 01 123 @qmi-proxy\n"
         result = CompletedProcess([], 0, "Active Band Class: 'eutran-3'\n", "")

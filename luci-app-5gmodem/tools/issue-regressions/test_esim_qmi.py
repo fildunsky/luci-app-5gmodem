@@ -69,6 +69,7 @@ uci() {
 }
 jsonfilter() {
     case "$2" in
+        @.up) [ "$TEST_LINK" = down ] && printf 'false\nfalse\n'; return ;;
         *.product) cat ;;
         *.tty*) cat >/dev/null; [ -n "$TEST_AT" ] && echo /dev/zero ;;
         @.active) cat >/dev/null; echo "${TEST_SLOT:-1}" ;;
@@ -90,6 +91,7 @@ sms_tool() {
 }
 ubus() { printf '{"%s": true}\n' "$TEST_LINK"; }
 logger() { :; }
+pidof() { return 1; }
 uqmi() { :; }
 # Never open a host MBIM proxy when probing a synthetic slot.
 mbimcli() {
@@ -104,7 +106,9 @@ ifup() { printf 'ifup %s\n' "$*" >> "$TEST_CALLS"; }
 killall() { :; }
 sleep() { command sleep 0.02; }
 ''')
+        (root / 'unix').write_text('')
         script = SCRIPT.read_text().replace('/tmp/5gmodem', str(self.runtime))
+        script = script.replace('/proc/net/unix', str(root / 'unix'))
         script = script.replace('/usr/lib/lpac', str(lpac)).replace('/usr/share/5gmodem', str(root))
         # Feed the detected device/driver at the same boundary as the real modem registry and sysfs.
         markers = 'case "$1" in\nreapply)'
@@ -238,6 +242,22 @@ _wdm_driver() { printf '%s\\n' "$TEST_DRIVER"; }
                 self.assertEqual(json.loads(result), {'available': 1, 'active': 1})
                 self.assertIn(f'{backend} {"/dev/null" if backend == "qmi" else ""} chip info', calls)
                 self.assertFalse(any(call.startswith('AT+') for call in calls))
+
+    def test_missing_proxy_is_not_cached_as_missing_esim(self):
+        params = dict(TEST_DRIVER='cdc_mbim', TEST_PROTO='mbimp', TEST_MANUAL='mbim')
+        result, calls = self.run_esim('status-probe', **params)
+        self.assertEqual(json.loads(result)['reason'], 'uplink')
+        self.assertEqual(calls, [])
+        self.assertFalse((self.runtime / 'esimstat_usb0').exists())
+        (self.runtime.parent / 'unix').write_text('00: 0 0 00010000 0001 01 22 @mbim-proxy\n')
+        result, calls = self.run_esim('status-probe', **params)
+        self.assertEqual(json.loads(result)['available'], 1)
+        self.assertIn('mbim  chip info', calls)
+
+    def test_pending_mbim_does_not_probe(self):
+        _, calls = self.run_esim('status-probe', TEST_DRIVER='cdc_mbim', TEST_PROTO='mbim',
+                                 TEST_MANUAL='mbim', TEST_LINK='pending')
+        self.assertFalse(any('chip info' in call for call in calls))
 
     def test_at_channel_cleanup_still_recovers_an_exhausted_esim(self):
         result, calls = self.run_esim('status-probe', TEST_MANUAL='at', TEST_NODE='',

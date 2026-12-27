@@ -42,7 +42,7 @@ _umbim_owns_wdm() {
 	for _uo in $(uci show network 2>/dev/null | sed -n "s|^network\.\([^.]*\)\.device='$1'\$|\1|p"); do
 		[ "$(uci -q get "network.$_uo.proto")" = "mbim" ] || continue
 		ubus call "network.interface.$_uo" status 2>/dev/null \
-			| grep -q '"up": true' && return 0
+			| grep -Eq '"(up|pending)"[[:space:]]*:[[:space:]]*true' && return 0
 	done
 	return 1
 }
@@ -299,7 +299,7 @@ if [ -n "$MI" ]; then
 						command -v mbimcli >/dev/null 2>&1 && {
 							_ui=0
 							while [ "$_ui" -lt 4 ]; do
-								_us=$(mbimcli -p -d "$_UW" --ms-query-slot-info-status="$_ui" 2>/dev/null \
+								_us=$(sh /usr/share/5gmodem/mbim-client.sh -p -d "$_UW" --ms-query-slot-info-status="$_ui" 2>/dev/null \
 									| sed -n "s/.*Slot '$_ui': '\([a-z0-9-]*\)'.*/\1/p" | head -1)
 								[ -n "$_us" ] || break
 								case "$_us" in
@@ -495,19 +495,19 @@ if [ "$_VIA" = qmi ]; then
 						_mi=$((_mi + 1))
 					done
 					_MPX=""
-					{ pidof ModemManager >/dev/null 2>&1 || pidof mbim-proxy >/dev/null 2>&1; } && _MPX="-p"
-					_umbim_owns_wdm "$_WDM" && _MPX="SKIP"
+					{ proto_in mm "$_PROTO" || pidof ModemManager >/dev/null 2>&1 || pidof mbim-proxy >/dev/null 2>&1; } && _MPX="-p"
+					if [ "$_mi" -ge 10 ] || _umbim_owns_wdm "$_WDM"; then _MPX="SKIP"; fi
 					if [ "$_MPX" = "SKIP" ]; then
 						_MMAP=""
 					else
-					_MMAP=$(mbimcli $_MPX -d "$_WDM" --ms-query-device-slot-mappings 2>/dev/null)
+					_MMAP=$(sh /usr/share/5gmodem/mbim-client.sh $_MPX -d "$_WDM" --ms-query-device-slot-mappings 2>/dev/null)
 					_MACT=$(printf '%s' "$_MMAP" | sed -n "s/.*Executor '0': slot '\([0-9]*\)'.*/\1/p" | head -1)
 					if [ -n "$_MACT" ]; then
 						_mn=0
 						while [ "$_mn" -lt 4 ]; do
 							_MST=""
 							for _mt in 1 2; do
-								_MI=$(mbimcli $_MPX -d "$_WDM" --ms-query-slot-info-status="$_mn" 2>/dev/null)
+								_MI=$(sh /usr/share/5gmodem/mbim-client.sh $_MPX -d "$_WDM" --ms-query-slot-info-status="$_mn" 2>/dev/null)
 								_MST=$(printf '%s' "$_MI" | sed -n "s/.*Slot '$_mn': '\([a-z0-9-]*\)'.*/\1/p" | head -1)
 								[ -n "$_MST" ] && break
 								sleep 1

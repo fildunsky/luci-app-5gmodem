@@ -216,9 +216,16 @@ _recover_stray_proxy() {
 	pgrep -f '[m]bim\.sh' >/dev/null 2>&1 && return 0
 	pgrep -f '[q]mi\.sh' >/dev/null 2>&1 && return 0
 	_stray_iface_down "$iface" && ! standby_active && _stray_ok || return 0
-	_log "a stray proxy is blocking the dial ($iface is down) - killing mbim/qmi-proxy"
-	killall mbim-proxy 2>/dev/null
-	killall qmi-proxy 2>/dev/null
+	# A process name is not proof of ownership, especially with several
+	# WDM devices. Only the protocol handler can retire its own proxy.
+	if [ -s /tmp/5gmodem/mbimp-proxy/owner ] && [ -r /lib/netifd/proto/mbimp.sh ]; then
+		(
+			INCLUDE_ONLY=1
+			. /lib/netifd/proto/mbimp.sh
+			_mbimp_reap_idle "$iface" "$(uci -q get "network.$iface.device")"
+		) >/dev/null 2>&1
+	fi
+	_log "$iface is down with a proxy present - retrying the direct dial"
 	if [ ! -f "/tmp/5gmodem/simwait/$iface" ] && _sw_sim_ready "$iface"; then
 		_stray_redial "$iface" >/dev/null 2>&1 </dev/null &
 	fi

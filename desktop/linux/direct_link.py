@@ -441,6 +441,7 @@ class Owner:
                 self.sample['direct_cell'] = True
 
     def stop(self, lost=False):
+        self.probes.reset_proxy()
         self.recovery.suspend()
         self.ipv6_retries.clear()
         self.primary_dns = []

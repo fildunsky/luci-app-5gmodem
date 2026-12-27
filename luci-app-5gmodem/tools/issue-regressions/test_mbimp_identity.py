@@ -85,6 +85,48 @@ _mbimp_proxy release wan2 "2-1:1.0/5/cdc-wdm8"
             self.check(start + guard + '\n_mbimp_proxy release wan "$_MBIMP_ID"', '')
         self.check(start + '_mbimp_proxy release wan "$_MBIMP_ID"', 'signal -TERM 987654')
 
+    def test_invalid_owner_is_forgotten_without_adopting_an_existing_proxy(self):
+        (self.root / 'stat').write_text('0 ' * 21 + '123\n')
+        self.check(r"""
+mkdir -p mbimp-proxy
+for stale in "987654 100" "987653 123" "broken"; do
+    echo "$stale" > mbimp-proxy/owner
+    echo 987654 > mbimp-proxy/pid
+    _mbimp_proxy acquire wan "$_MBIMP_ID"
+    [ ! -e mbimp-proxy/owner ] && [ ! -e mbimp-proxy/pid ] || exit 1
+    _mbimp_proxy release wan "$_MBIMP_ID"
+done
+""", '')
+
+    def test_reader_blocks_retirement_but_not_other_registrations(self):
+        (self.root / 'stat').write_text('0 ' * 21 + '123\n')
+        self.check(r"""
+_mbimp_proxy acquire wan "$_MBIMP_ID"
+echo "987654 123" > mbimp-proxy/owner
+exec 5>mbimp-clients.lock
+flock -s 5 || exit 1
+_mbimp_proxy_locked release wan "$_MBIMP_ID" 9>lock 8>mbimp-clients.lock
+[ "$?" = 2 ] && [ -s mbimp-proxy/owner ] || exit 1
+_mbimp_proxy acquire wan2 "2-1:1.0/5/cdc-wdm8"
+exec 5>&-
+_mbimp_proxy_locked release wan "$_MBIMP_ID" orphan "$deferred_owner" 9>lock 8>mbimp-clients.lock
+[ -s mbimp-proxy/use.wan2 ] && [ -s mbimp-proxy/owner ]
+""", '')
+
+    def test_reap_after_mm_exit_never_signals_a_foreign_daemon(self):
+        (self.root / 'stat').write_text('0 ' * 21 + '123\n')
+        self.check(r"""
+_mbimp_proxy acquire wan "$_MBIMP_ID"
+echo "987654 123" > mbimp-proxy/owner
+busy=yes
+_mbimp_proxy release wan "$_MBIMP_ID"
+[ -s mbimp-proxy/owner ] || exit 1
+_mbimp_reap_idle wan "$_MBIMP_DEV"
+busy=no
+_mbimp_reap_idle wan "$_MBIMP_DEV"
+[ ! -e mbimp-proxy/owner ]
+""", 'signal -TERM 987654')
+
     def test_removal_requires_matching_port_and_missing_device(self):
         (self.root / 'stat').write_text('0 ' * 21 + '123\n')
         self.check(r"""
@@ -155,12 +197,12 @@ pidof() {
 _mbimp_proxy acquire wan "$_MBIMP_ID"
 echo "987654 123" > mbimp-proxy/owner
 touch querying
-_mbimp_proxy_locked release wan "$_MBIMP_ID" 9>lock
+_mbimp_proxy_locked release wan "$_MBIMP_ID" 9>lock 8>mbimp-clients.lock
 [ "$?" = 2 ] || exit 1
 rm querying
-_mbimp_proxy_locked release wan "$_MBIMP_ID" orphan 987654/99 9>lock
+_mbimp_proxy_locked release wan "$_MBIMP_ID" orphan 987654/99 9>lock 8>mbimp-clients.lock
 _mbimp_proxy acquire wan "$_MBIMP_ID"
-_mbimp_proxy_locked release wan "$_MBIMP_ID" orphan "$deferred_owner" 9>lock
+_mbimp_proxy_locked release wan "$_MBIMP_ID" orphan "$deferred_owner" 9>lock 8>mbimp-clients.lock
 [ -s mbimp-proxy/use.wan ] && echo retained
 _mbimp_proxy release wan "$_MBIMP_ID"
 """, 'retained\nsignal -TERM 987654')

@@ -115,6 +115,13 @@ bounded() {
 	kill "$timer" 2>/dev/null
 	return "$rc"
 }
+# Explicit MM and Linux direct requests own their existing connection
+# policy. A kernel hotplug probe may only borrow a listening MBIM proxy.
+if [ "$mode" = kernel ] && [ -n "$mbim" ] && [ -n "$proxy" ]; then
+	exec 5>/tmp/5gmodem/mbimp-clients.lock || exit 1
+	flock -s -n 5 || exit 1
+	awk '$4 == "00010000" && $8 == "@mbim-proxy" { ok=1 } END { exit !ok }' /proc/net/unix || exit 1
+fi
 qmi() { bounded qmicli $proxy $mbim -d "/dev/$port" "$1"; }
 radio() {
 	report=$(qmi --dms-get-operating-mode) || { echo unknown; return; }
@@ -142,7 +149,7 @@ if [ -n "$mbim" ] && command -v mbimcli >/dev/null; then
 	esac
 fi
 enable_radio() {
-	if [ -n "$mbim" ]; then bounded mbimcli -p -d "/dev/$port" --set-radio-state=on
+	if [ -n "$mbim" ]; then bounded mbimcli $proxy -d "/dev/$port" --set-radio-state=on
 	else qmi --dms-set-operating-mode=online; fi >/dev/null
 }
 if [ "$mode" = direct ]; then

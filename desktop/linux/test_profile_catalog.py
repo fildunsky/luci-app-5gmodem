@@ -185,6 +185,13 @@ class Catalog(unittest.TestCase):
 
 @unittest.skipUnless(which('busybox'), 'OpenWrt shell required')
 class SharedCases(unittest.TestCase):
+    def test_shared_1e2d_profiles_keep_the_reported_model(self):
+        from profile_catalog import model_alias
+        for pid in ('00b3', '00b7', '00b8', '00b9', '00f1', '00f2', '00f3', '00f4'):
+            key = 'usb/1e2d' + pid
+            self.assertEqual(model_alias('DELL T99W175', key), 'DELL T99W175')
+            self.assertEqual(resolve(key, 'DELL T99W175')['metrics'], key)
+
     def test_zte_0016_requires_an_exact_model(self):
         key = 'usb/19d20016'
         for model in ('', 'ZTE LTE Modem', 'MF286D', 'MF286R', 'MF286A1', 'Other MF286', 'MF289'):

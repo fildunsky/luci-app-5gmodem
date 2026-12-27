@@ -1562,9 +1562,14 @@ event)
 	[ "$H_EN" = "1" ] && ! standby_active || exit 0
 	case " $(wan_nets) " in *" $2 "*) ;; *) exit 0 ;; esac
 	mkdir -p "$HDIR"
+	# A round scans all WANs. Keep just one waiter for a burst across
+	# interfaces, then let events arriving during that round queue a follow-up.
+	exec 8>"/tmp/5gmodem/health-event.lock"
+	flock -n 8 || exit 0
 	_ev_t0=$(uptime_s)
 	exec 9>"/tmp/5gmodem/health.lock"
 	flock 9 || exit 0
+	exec 8>&-
 	# a hotplug burst queues one event per interface; a round that started
 	# after this event already saw it, and every extra round counts one more
 	# probe toward fail_n
