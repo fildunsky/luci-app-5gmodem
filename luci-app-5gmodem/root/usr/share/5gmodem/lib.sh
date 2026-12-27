@@ -1574,12 +1574,17 @@ qmi_channel_free() {
 	_qcf_if=$(_qmi_target_iface)
 	[ -n "$_qcf_if" ] || return 0
 	proto_in direct "$(uci -q get "network.$_qcf_if.proto" 2>/dev/null)" || return 0
-	_qcf_st=$(ubus call "network.interface.$_qcf_if" status 2>/dev/null)
-	case "$_qcf_st" in
-		*'"up": true'*) return 1 ;;
-		*'"pending": true'*) return 1 ;;
-	esac
 	_qcf_dev=$(uci -q get "network.$_qcf_if.device" 2>/dev/null)
+	case "$_qcf_dev" in
+		# Kernel wwan*qmi* ports multiplex concurrent QMI clients natively.
+		/dev/wwan*qmi*) : ;;
+		*)
+			_qcf_st=$(ubus call "network.interface.$_qcf_if" status 2>/dev/null)
+			case "$_qcf_st" in
+				*'"up": true'*) return 1 ;;
+				*'"pending": true'*) return 1 ;;
+			esac ;;
+	esac
 	pgrep -f "uqmi .*$_qcf_dev" >/dev/null 2>&1 && return 1
 	pgrep -f "umbim .*$_qcf_dev" >/dev/null 2>&1 && return 1
 	return 0

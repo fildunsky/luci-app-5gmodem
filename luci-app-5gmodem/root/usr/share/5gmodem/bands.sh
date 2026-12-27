@@ -2009,6 +2009,7 @@ if [ "$_BAND_IDENTIFY_FIRST" = 1 ] && [ "$_PORT_OK" = 1 ]; then
 fi
 
 _needs_mm_takeover() {
+	command -v ModemManager >/dev/null 2>&1 || return 1
 	[ "$(uci -q get 5gmodem.@5gmodem[0].band_takeover 2>/dev/null)" != "0" ] || return 1
 	[ "$_BAND_NO_TAKEOVER" = "1" ] && return 1
 	[ "$_BAND_VIA" = "mmcli" ] && [ "$_BAND_READONLY" = "1" ]
@@ -2819,7 +2820,12 @@ case $1 in
 			[ -n "$_MM_AT_STATIC$_NOAT_STATIC" ] || json_add_int nolive 1
 		fi
 		if [ "$_BAND_READONLY" = "1" ]; then
-			if _needs_mm_takeover; then json_add_int takeover 1; else json_add_int readonly 1; fi
+			if _needs_mm_takeover; then
+				json_add_int takeover 1
+			else
+				json_add_int readonly 1
+				[ "$_BAND_MODE_WRITABLE" = "1" ] && json_add_int mode_writable 1
+			fi
 		fi
 		[ -n "$_MM_AT_STATIC" ] && json_add_int mm_at_static 1
 		[ -n "$_NOAT_STATIC" ] && json_add_int noat_static 1
