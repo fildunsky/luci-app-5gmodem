@@ -62,8 +62,10 @@ css.textContent = [
 	field + ',' + field + ' *,' + field + '::before,html.tg-private .modemtab-edit{visibility:hidden!important;pointer-events:none!important;user-select:none!important;transition:none!important}',
 	field + '::after,' + inputBox + '::before{' + bar + '}',
 	field + ' :is(' + mask + ')::after,' + field + ' .cbi-value-field::before{visibility:hidden!important}',
-	'html.tg-private #view .tg-country-flag{visibility:visible!important}',
-	'html.tg-private :is(#modemip,#modemip6,.netpri-st .netpri-ip,.netpri-address):has(.tg-country-flag)::after{left:1.6em!important;width:min(15em,calc(100% - 1.6em))!important}',
+	// Text-sized fields follow their full box. Keep the cap for panels and form rows.
+	'html.tg-private #view :is(#apnline,#phone,#location,#modemip,#modemip6,.tg-modem-papn,.tg-modem-zapn-cur,.netpri-st .netpri-ip,.netpri-ssclash .netpri-ip,.netpri-address,.netpri-private-name,span.tg-private-field,span.tg-personal-only)::after{width:100%!important}',
+	field + ' .tg-country-flag{visibility:visible!important}',
+	'html.tg-private #view :is(#modemip,#modemip6,.netpri-st .netpri-ip,.netpri-ssclash .netpri-ip,.netpri-address):has(.tg-country-flag)::after{left:1.6em!important;width:calc(100% - 1.6em)!important}',
 	'html.tg-private :is(#view,#modal_overlay) :is(' + controls + '){visibility:hidden!important;pointer-events:none!important;transition:none!important}',
 	// Keep the search affordance and placeholder. Only a typed query is private.
 	'html.tg-private #view .tg-sms-search > input[type=search]:not(:placeholder-shown){color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;caret-color:transparent!important;transition:none!important}',

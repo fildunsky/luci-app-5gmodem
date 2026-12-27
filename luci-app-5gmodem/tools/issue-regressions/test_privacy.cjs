@@ -59,7 +59,9 @@ async function test() {
     view.innerHTML = `
       <div class="tg-simple-toggle"></div>
       <span id="phone">0000000000</span><span id="modemip">192.0.2.1</span>
-      <span id="modemip6">2001:db8::1</span>
+      <div class="tginfo-right"><div id="apnline" style="text-align:right;font-size:85%"><div><strong>APN: </strong><span style="font-family:monospace">internet.example.test</span> | IPv4</div></div></div>
+      <span class="tg-modem-papn">APN: internet.example.test.extended</span>
+      <div><span id="modemip6"><span class="tg-country-flag">⚑</span> 2001:db8:1234:5678:1234:5678:1234:5678</span></div>
       <div class="netpribar"><button class="tg-uplink netpri-btn"><span class="netpri-name">Carrier</span><span class="netpri-sub">Fibocom FG360</span>
       <span class="netpri-ip" data-tooltip="192.0.2.2"><span class="netpri-svcdot netpri-health on"></span><span class="netpri-address">192.0.2.3</span></span></button>
       <button class="tg-uplink netpri-btn"><span class="netpri-sub" id="wifi-iface">wwan0</span><span class="netpri-private-name">Private SSID</span></button>
@@ -81,7 +83,7 @@ async function test() {
       <span class="tg-hist-tip">PCI 123</span><div class="modemtab-ghost"><span>Alias</span></div>
       <span class="web-private">Host name</span><span id="operator">Carrier</span><span id="rsrp">-95</span>`;
     // These checks run in the render task, before the observer even runs.
-    const fields = ['#phone','#modemip','#modemip6','.netpri-private-name','#alias','.netpri-address','.tg-personal-only',
+    const fields = ['#apnline','.tg-modem-papn','#phone','#modemip','#modemip6','.netpri-private-name','#alias','.netpri-address','.tg-personal-only',
         '#cid','#enbid','#nb-table td:nth-child(3)','#ca-table td:nth-child(4)',
         '.tg-gps-coord','.tg-gps-mapsec','.tg-esim-pinfo','.tg-at-term','.tg-ussd-body',
         '.tg-sms-card','.tg-sms-bub','.modemtab-ghost span','.web-private','.tg-hist-tip','.netpri-st .netpri-ip','input','textarea'];
@@ -95,7 +97,7 @@ async function test() {
     search.value = 'private query';
     check(!masked(search) && getComputedStyle(search).color === 'rgba(0, 0, 0, 0)', 'query hidden');
     check(getComputedStyle(search.parentElement,'::after').animationName === 'none', 'static search bar');
-    const sizes = () => JSON.stringify(['.tg-uplink','.netpri-ip','#phone','#cid','.tg-personal-only','#ca-table','.tg-sms-bub'].map(sel => {
+    const sizes = () => JSON.stringify(['.tg-uplink','.netpri-ip','#apnline','.tg-modem-papn','#modemip6','#phone','#cid','.tg-personal-only','#ca-table','.tg-sms-bub'].map(sel => {
         const rect = get(sel).getBoundingClientRect();
         return [rect.width,rect.height];
     }));
@@ -105,6 +107,18 @@ async function test() {
             && bar.animationName === 'none' && parseFloat(bar.height) > 0 && parseFloat(bar.width) > 0, 'bar ' + selector);
     }
     await pause();
+    const covers = selector => {
+        const node = get(selector), style = getComputedStyle(node, '::after');
+        const end = parseFloat(style.left) + parseFloat(style.width);
+        check(style.visibility === 'visible' && Math.abs(end - node.getBoundingClientRect().width) < 1, 'short bar ' + selector);
+    };
+    covers('.tg-modem-papn');
+    covers('#modemip6');
+    check(!masked(get('.tg-country-flag')) && parseFloat(getComputedStyle(get('#modemip6'),'::after').left) > 0, 'flag in address');
+    for (const width of [160, 460]) {
+        get('.tginfo-right').style.width = width + 'px';
+        covers('#apnline');
+    }
     for (const width of [92, 190]) {
         get('.tg-uplink').style.width = width + 'px';
         const dot = get('.netpri-health').getBoundingClientRect();
