@@ -818,7 +818,7 @@ function explain(cmd, stdout) {
 }
 
 return baseclass.extend({
-	API: 40238,
+	API: 40239,
 	explain: explain,
 	splitCmd: splitCmd,
 	fields: fields
