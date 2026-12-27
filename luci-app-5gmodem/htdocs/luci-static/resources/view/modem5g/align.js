@@ -218,7 +218,7 @@ function collapsible(key, titleText, content, defOpen) {
 var pageModemPath = '';
 
 return view.extend({
-	load: function() { return fresh.check(40236, [ modemtabs, mutil ]); },
+	load: function() { return fresh.check(40237, [ modemtabs, mutil ]); },
 
 	render: function() {
 		loadCss();
