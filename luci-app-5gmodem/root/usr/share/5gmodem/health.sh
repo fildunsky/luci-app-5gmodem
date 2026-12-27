@@ -98,37 +98,111 @@ wifi_secs_for() {
 	printf '%s\n' "$_WLDUMP" | sed -n "s/^wireless\.\([^.]*\)\.network='\?$1'\?\$/\1/p"
 }
 
-wifi_sta_count() {
-	_wc_n=0
-	for _wc_s in $(wifi_secs_for "$1"); do
-		[ "$(uci -q get "wireless.$_wc_s.disabled")" = "1" ] && continue
-		[ "$(uci -q get "wireless.$_wc_s.mode")" = "sta" ] || continue
-		_wc_n=$((_wc_n + 1))
+# Pick a usable STA and its own radio together. Return 1 for an administrative
+# stop, 2 for a transition or an unavailable snapshot (defer without charging).
+wifi_target() {
+	local net="$1" dump auto dev status sec radio prefix name pending="" live=""
+	_w_count=0 _w_radio="" _w_sta="" _w_section=""
+	dump="$2"
+	[ -n "$dump" ] || dump=$(ubus call network.interface dump 2>/dev/null) || return 2
+	[ -n "$dump" ] || return 2
+	prefix="@.interface[@.interface=\"$net\"]"
+	auto=$(printf '%s' "$dump" | jsonfilter -e "$prefix.autostart" 2>/dev/null)
+	[ "$auto" != false ] || return 1
+	[ "$(uci -q get "network.$net.disabled")" != 1 ] || return 1
+	# auto=0 also allows a deliberate runtime start.
+	if [ -z "$auto" ] && [ "$(uci -q get "network.$net.auto")" = 0 ]; then
+		[ "$(printf '%s' "$dump" | jsonfilter -e "$prefix.up" 2>/dev/null)" = true ] || return 1
+	fi
+	[ "$(printf '%s' "$dump" | jsonfilter -e "$prefix.pending" 2>/dev/null)" != true ] || return 2
+	dev=$(printf '%s' "$dump" | jsonfilter -e "$prefix.device" 2>/dev/null | head -1)
+	status=$(ubus call network.wireless status 2>/dev/null) || return 2
+	[ -n "$status" ] || return 2
+	_w_status="$status"
+	for sec in $(wifi_secs_for "$net"); do
+		[ "$(uci -q get "wireless.$sec.mode")" = sta ] || continue
+		[ "$(uci -q get "wireless.$sec.disabled")" != 1 ] || continue
+		radio=$(uci -q get "wireless.$sec.device")
+		case "$radio" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
+		[ "$(uci -q get "wireless.$radio.disabled")" != 1 ] || continue
+		prefix="@['$radio']"
+		[ "$(printf '%s' "$status" | jsonfilter -e "$prefix.autostart" 2>/dev/null)" != false ] || continue
+		[ "$(printf '%s' "$status" | jsonfilter -e "$prefix.disabled" 2>/dev/null)" != true ] || continue
+		if [ "$(printf '%s' "$status" | jsonfilter -e "$prefix.pending" 2>/dev/null)" = true ]; then
+			pending=1
+			continue
+		fi
+		# Never send supplicant commands to a bridge, an AP or a stale device.
+		name=$(printf '%s' "$status" | jsonfilter -e "$prefix.interfaces[@.section=\"$sec\"].ifname" 2>/dev/null | head -1)
+		_w_count=$((_w_count + 1))
+		if [ -n "$name" ] && [ "$name" = "$dev" ]; then live=1
+		elif [ -n "$_w_radio" ]; then continue
+		fi
+		_w_radio=$radio _w_section=$sec _w_sta=$name
 	done
-	printf '%s\n' "$_wc_n"
+	[ -z "$pending" ] || return 2
+	[ "$_w_count" -gt 0 ] || return 1
+	[ -n "$live" ] || [ "$_w_count" = 1 ] || _w_sta=""
+	return 0
 }
 
-_WLST=""; _WLST_DONE=""
-wifi_radio_for() {
-	is_wifi_iface "$1" || return 1
-	_wr_dev=$(printf '%s' "$_HDUMP" | jsonfilter \
-		-e "@.interface[@.interface=\"$1\"].device" 2>/dev/null | head -1)
-	if [ -n "$_wr_dev" ]; then
-		if [ -z "$_WLST_DONE" ]; then
-			_WLST_DONE=1
-			_WLST=$(ubus call network.wireless status 2>/dev/null)
-		fi
-		for _wr_r in $(printf '%s\n' "$_WLDUMP" | sed -n "s/^wireless\.\([^.]*\)=wifi-device\$/\1/p"); do
-			printf '%s' "$_WLST" | jsonfilter -e "@['$_wr_r'].interfaces[*].ifname" 2>/dev/null \
-				| grep -qx "$_wr_dev" && { printf '%s\n' "$_wr_r"; return 0; }
-		done
-	fi
-	for _wr_s in $(wifi_secs_for "$1"); do
-		[ "$(uci -q get "wireless.$_wr_s.disabled")" = "1" ] && continue
-		_wr_d=$(printf '%s\n' "$_WLDUMP" | sed -n "s/^wireless\.$_wr_s\.device='\?\([^']*\)'\?\$/\1/p" | head -1)
-		[ -n "$_wr_d" ] && { printf '%s\n' "$_wr_d"; return 0; }
+wifi_reload_allowed() {
+	# A global reload can also revive another station's manually stopped radio.
+	[ "$_w_count" = 1 ] || return 1
+	local r
+	for r in $(printf '%s\n' "$_WLDUMP" | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p'); do
+		[ "$(uci -q get "wireless.$r.disabled")" != 1 ] || return 1
 	done
-	return 1
+	printf '%s' "$_w_status" | jsonfilter -e '@.*.autostart' 2>/dev/null | grep -qx false && return 1
+	printf '%s' "$_w_status" | jsonfilter -e '@.*.disabled' -e '@.*.pending' 2>/dev/null | grep -qx true && return 1
+	return 0
+}
+
+wifi_recheck() {
+	local radio="$_w_radio" sec="$_w_section" sta="$_w_sta" rc
+	standby_active && return 1
+	_WLDUMP_DONE=""
+	is_wifi_iface "$1" || return 1
+	wifi_target "$1" || {
+		rc=$?
+		[ "$rc" != 1 ] || rm -f "$HDIR/$1.heal"
+		return 1
+	}
+	[ "$radio" = "$_w_radio" ] && [ "$sec" = "$_w_section" ] || return 1
+	[ "$2" != station ] || [ "$sta" = "$_w_sta" ]
+}
+
+wifi_recover() {
+	local net="$1" step="$2" next="$3" now="$4" count="$5" attempt="$6" device
+	wifi_recheck "$net" "$step" || return 0
+	if [ "$step" = reload ] && ! wifi_reload_allowed; then step=radio; next=3; fi
+	# Charge only after the worker confirms eligibility using fresh snapshots.
+	printf '%s %s %s\n' "$next" "$now" "$count" > "$HDIR/$net.heal"
+	_ev "healing $net: Wi-Fi $step on $_w_radio ($attempt)"
+	[ "$count" -lt "$HEAL_MAX" ] || _ev "healing $net: attempts exhausted - manual intervention needed"
+	case "$step" in
+		reconnect)
+			# Queue up immediately while netifd tears down. A delayed iface_up
+			# would do another down/up and could undo a later manual stop.
+			ubus call "network.interface.$net" down && ubus call "network.interface.$net" up
+			return ;;
+		station)
+			ubus call "wpa_supplicant.$_w_sta" control '{"command":"REASSOCIATE"}' || {
+				wifi_recheck "$net" station || return 0
+				iw dev "$_w_sta" disconnect
+			}
+			sleep 6 ;;
+		radio)
+			device="{\"device\":\"$_w_radio\"}"
+			# Our own down sets autostart=false. Pair it with up without a
+			# sleep or an intervening status probe. netifd queues the restart.
+			ubus call network.wireless down "$device" && ubus call network.wireless up "$device"
+			sleep 3 ;;
+		reload)
+			ubus call network reload
+			sleep 3 ;;
+	esac
+	wifi_recheck "$net" && ubus call "network.interface.$net" up
 }
 
 iface_dev() {
@@ -995,9 +1069,10 @@ heal() {
 					continue
 				fi
 			fi
-			_h_auto=$(printf '%s' "$_HDUMP" | jsonfilter \
-				-e "@.interface[@.interface=\"$_h_if\"].autostart" 2>/dev/null)
-			[ "$_h_auto" = "false" ] && continue
+			wifi_target "$_h_if" "$_HDUMP" || {
+				[ "$?" != 1 ] || rm -f "$_h_f.heal"
+				continue
+			}
 			if [ "$_h_st" = down ]; then
 				_h_wip=$(printf '%s' "$_HDUMP" | jsonfilter \
 					-e "@.interface[@.interface=\"$_h_if\"]['ipv4-address'][0].address" 2>/dev/null)
@@ -1013,10 +1088,8 @@ heal() {
 					fi
 				fi
 			fi
-			_h_stan=$(wifi_sta_count "$_h_if")
-			[ "$_h_stan" -gt 0 ] || continue
 			_h_multi=""
-			if [ "$_h_stan" -gt 1 ]; then
+			if [ "$_w_count" -gt 1 ]; then
 				_h_multi=1
 				_h_mw="/tmp/5gmodem/health.multi.$_h_if"
 				_h_mwt=$(cat "$_h_mw" 2>/dev/null)
@@ -1055,46 +1128,16 @@ heal() {
 				_h_attempt="$_h_n/$HEAL_MAX"
 			fi
 			if [ "$_h_step" -lt 1 ] && [ "$_h_st" = down ]; then
-				_h_next=1
-				_ev "healing $_h_if: reconnecting Wi-Fi ($_h_attempt)"
-				_heal_start _heal_reconnect "$_h_if"
+				_h_next=1; _h_action=reconnect
 			elif [ -n "$_h_anyup" ] || [ "$_h_step" -lt 2 ]; then
-				_h_next=2
-				_h_sta=$(printf '%s' "$_HDUMP" | jsonfilter \
-					-e "@.interface[@.interface=\"$_h_if\"].device" 2>/dev/null | head -1)
-				if [ -n "$_h_sta" ]; then
-					_ev "healing $_h_if: reconnecting station $_h_sta ($_h_attempt)"
-					( exec 9>&-
-					  _heal_cmd ubus call "wpa_supplicant.$_h_sta" control '{"command":"REASSOCIATE"}' \
-					    || _heal_cmd iw dev "$_h_sta" disconnect
-					  sleep 6; _heal_cmd iface_up "$_h_if" ) >/dev/null 2>&1 </dev/null &
-				else
-					_ev "healing $_h_if: station unknown, reconnecting the interface ($_h_attempt)"
-					_heal_start _heal_reconnect "$_h_if"
-				fi
+				_h_next=2; _h_action=reconnect
+				[ -z "$_w_sta" ] || _h_action=station
 			elif [ "$_h_step" -lt 3 ] || [ -n "$_h_multi" ]; then
-				_h_next=3
-				_h_radio=$(wifi_radio_for "$_h_if")
-				if [ -n "$_h_radio" ]; then
-					_ev "healing $_h_if: rebuilding radio $_h_radio ($_h_n/$HEAL_MAX)"
-					( exec 9>&-
-					  _heal_cmd ubus call network.wireless down "{\"device\":\"$_h_radio\"}"
-					  sleep 2
-					  _heal_cmd ubus call network.wireless up "{\"device\":\"$_h_radio\"}"
-					  sleep 3; _heal_cmd iface_up "$_h_if" ) >/dev/null 2>&1 </dev/null &
-				else
-					_ev "healing $_h_if: radio unknown, reconnecting the interface ($_h_n/$HEAL_MAX)"
-					_heal_start _heal_reconnect "$_h_if"
-				fi
+				_h_next=3; _h_action=radio
 			else
-				_h_next=4
-				_ev "healing $_h_if: rebuilding the whole network, network reload ($_h_n/$HEAL_MAX)"
-				( exec 9>&-
-				  _heal_cmd ubus call network reload; sleep 2; _heal_cmd wifi up; sleep 3
-				  _heal_cmd ifup "$_h_if" ) >/dev/null 2>&1 </dev/null &
+				_h_next=4; _h_action=reload
 			fi
-			printf '%s %s %s\n' "$_h_next" "$_h_now" "$_h_n" > "$HDIR/$_h_if.heal"
-			[ "$_h_n" -ge "$HEAL_MAX" ] && _ev "healing $_h_if: attempts exhausted - manual intervention needed"
+			_heal_start wifi_recover "$_h_if" "$_h_action" "$_h_next" "$_h_now" "$_h_n" "$_h_attempt"
 			continue
 		fi
 		case "$_h_st" in

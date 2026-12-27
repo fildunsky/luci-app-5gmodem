@@ -13,32 +13,63 @@ class WifiRecovery(unittest.TestCase):
         self.root = Path(tmp.name)
         self.state = self.root / 'client.heal'
         self.script = '\n'.join(function(name, 'health.sh') for name in (
-            '_global_ipv6', 'is_wifi_iface', 'wifi_secs_for', 'wifi_sta_count', 'wifi_radio_for',
+            '_global_ipv6', 'is_wifi_iface', 'wifi_secs_for', 'wifi_target', 'wifi_reload_allowed',
+            'wifi_recover', 'wifi_recheck',
             '_heal_cmd', '_heal_start', '_heal_reconnect', 'heal', 'judge', '_silent_recovery', '_recovery_note',
             'base_metric', 'enforce', '_rt4_args', '_watchdog_round'
         )).replace('/sys/class/net/', '$HDIR/.net/').replace('/tmp/5gmodem/', '$HDIR/.') + '\n' + function('uplink_manual_blocked', 'lib.sh') + r'''
 access_round() { :; }
-round() { :; }
+round() { _HDUMP=$(ubus call network.interface dump); }
 CFG=5gmodem
 H_HEALWIFI=1 H_HEAL=0 H_FO=1 H_OKN=2 PEN=1000 HEAL_MAX=6 HEAL_COOLDOWN=300
 _WLDUMP_DONE=1
-_WLDUMP="wireless.station.network='client'
-wireless.station.device='phy7'
-wireless.ap.network='inside'
+_WLDUMP="wireless.phy7=wifi-device
+wireless.phy8=wifi-device
+wireless.ap.network='${AP_NET:-inside}'
 wireless.ap.device='$AP'
 wireless.mesh.network='backhaul'
-wireless.mesh.device='$AP'"
+wireless.mesh.device='$AP'
+wireless.station.network='client'
+wireless.station.device='phy7'"
 [ -z "$MULTI" ] || _WLDUMP="$_WLDUMP
-wireless.extra.network='client'"
-uci() { case "$3" in
-    wireless.*.mode) echo sta;;
-    *.manual_selected) echo "$SELECTED";;
-    *.manual) echo "$MANUAL";;
-esac; }
+wireless.extra.network='client'
+wireless.extra.device='phy8'"
+uci() {
+    [ "$1" != show ] || { echo "$_WLDUMP"; return; }
+    case "$3" in
+        wireless.ap.mode) echo ap;;
+        wireless.mesh.mode) echo mesh;;
+        wireless.*.mode) echo sta;;
+        wireless.station.device) echo phy7;;
+        wireless.extra.device) echo phy8;;
+        wireless.ap.device) echo "$AP";;
+        wireless.station.disabled) echo "$STA_DISABLED";;
+        wireless.phy7.disabled) echo "$RADIO_DISABLED";;
+        wireless.phy8.disabled) echo "$OTHER_DISABLED";;
+        network.client.disabled) echo "$NET_DISABLED";;
+        network.client.auto) echo "$NET_AUTO";;
+        *.manual_selected) echo "$SELECTED";;
+        *.manual) echo "$MANUAL";;
+    esac
+}
 jsonfilter() {
-    case "$2" in
-        *.autostart) echo "$AUTO";;
-        *.device) echo "$STA";;
+    local source
+    read -r source
+    case "$source:$2" in
+        stopped:*phy7*autostart) echo false;;
+        pending:*phy7*pending) echo true;;
+        wireless:*phy7*autostart) echo "$RADIO_AUTO";;
+        wireless:*phy7*disabled) echo "$RADIO_FLAG";;
+        wireless:*phy7*pending) echo "$RADIO_PENDING";;
+        wireless:*phy7*station*ifname) echo "$STA";;
+        wireless:*phy8*extra*ifname) echo "$EXTRA";;
+        wireless:*phy8*autostart) echo "$OTHER_AUTO";;
+        wireless:*autostart) printf '%s\n' "$RADIO_AUTO" "$OTHER_AUTO";;
+        wireless:*disabled) printf '%s\n' "$RADIO_FLAG" "$RADIO_PENDING";;
+        network:*autostart) echo "$AUTO";;
+        network:*pending) echo "$NET_PENDING";;
+        network:*up) echo "$NET_UP";;
+        network:*device) echo "${DEV:-$STA}";;
         *ipv4-address*) echo "$IP";;
     esac
 }
@@ -48,7 +79,14 @@ mm_registered_now() { return 1; }
 GONE_HEAL_MIN=180
 standby_active() { return 1; }
 iface_dialing() { return 1; }
-sleep() { :; }
+sleep() {
+    case "$STOP_LATER" in
+        radio) RADIO_AUTO=false;;
+        station) STA_DISABLED=1;;
+        network) AUTO=false;;
+    esac
+    :
+}
 _ev() { :; }
 log() { echo "$*" >> "$HDIR/.calls"; }
 ifup() { log ifup "$@"; }
@@ -56,7 +94,20 @@ ifdown() { log ifdown "$@"; }
 iface_up() { log iface_up "$@"; }
 wifi() { log wifi "$@"; }
 iw() { if [ "$3" = link ]; then echo Connected; else log iw "$@"; fi; }
-ubus() { log ubus "$@"; [ "$2" != wpa_supplicant.sta7 ] || [ -z "$FAIL" ]; }
+ubus() {
+    case "$*" in
+        'call network.interface dump') echo network; return ;;
+        'call network.wireless status')
+            [ -z "$STATUS_FAIL" ] || return 1
+            if [ -n "$WORKER_CHANGE" ] && [ -f "$HDIR/.seen" ]; then echo "$WORKER_CHANGE"
+            else touch "$HDIR/.seen"; echo wireless; fi
+            return ;;
+        'call network.wireless down '*) RADIO_AUTO=false ;;
+        'call network.wireless up '*) RADIO_AUTO=true ;;
+    esac
+    log ubus "$@"
+    [ "$2" != wpa_supplicant.sta7 ] || [ -z "$FAIL" ]
+}
 ucinet_snapshot() { :; }
 ucinet_get() { [ "$2" = metric ] || return; case "$1" in client|cellular) echo "$BASE";; other) echo 80;; *) echo 100;; esac; }
 iface_dev() { echo "dev-$1"; }
@@ -76,12 +127,88 @@ uplink_notify() { :; }
     def cycle(self, now, commands='_watchdog_round heal', **options):
         calls = self.root / '.calls'
         calls.write_text('')
+        (self.root / '.seen').unlink(missing_ok=True)
         env = dict(HDIR=str(self.root), NOW=str(now), AP='phy7', BASE='110',
-                   PATH=os.environ['PATH'])
+                   AUTO='true', RADIO_AUTO='true', OTHER_AUTO='true', PATH=os.environ['PATH'])
         env.update(options)
         result = shell(self.script + commands + '\nwait\n', env)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         return calls.read_text().splitlines()
+
+    def test_admin_stops_block_every_stage_and_reset_history(self):
+        for status in ('gone', 'down'):
+            self.link('client', status)
+            for opts in (dict(RADIO_AUTO='false'), dict(RADIO_DISABLED='1'), dict(RADIO_FLAG='true'),
+                         dict(STA_DISABLED='1'), dict(AUTO='false'), dict(AUTO='', NET_DISABLED='1'),
+                         dict(AUTO='', NET_AUTO='0')):
+                with self.subTest(status=status, options=opts):
+                    for step in (0, 1, 2, 3):
+                        self.state.write_text(f'{step} 100 3\n')
+                        for now in (1000, 1300, 1600):
+                            self.assertEqual(self.cycle(now, STA='sta7', **opts), [])
+                            self.assertFalse(self.state.exists())
+        self.state.write_text('3 100 6\n')
+        self.assertEqual(self.cycle(1800, RADIO_AUTO='false'), [])
+        self.assertIn('ubus call network.interface.client down', self.cycle(1801, NET_AUTO='0'))
+        self.assertEqual(self.state.read_text(), '1 1801 1\n')
+
+    def test_no_device_and_old_status_without_autostart(self):
+        for auto in ('true', ''):
+            self.state.unlink(missing_ok=True)
+            opts = dict(RADIO_AUTO=auto, AUTO=auto, STA='')
+            self.assertIn('ubus call network.interface.client up', self.cycle(1000, **opts))
+            self.assertIn('ubus call network.wireless up {"device":"phy7"}', self.cycle(1300, **opts))
+            calls = self.cycle(1600, **opts)
+            self.assertIn('ubus call network reload', calls)
+            self.assertNotIn('wifi up', calls)
+
+    def test_runtime_start_on_older_netifd_overrides_no_boot(self):
+        self.assertIn('ubus call network.interface.client up',
+                      self.cycle(1000, AUTO='', NET_UP='true', NET_AUTO='0'))
+
+    def test_pending_or_unavailable_status_defers_recovery(self):
+        self.state.write_text('2 100 1\n')
+        for opts in (dict(RADIO_PENDING='true'), dict(NET_PENDING='true'), dict(STATUS_FAIL='1')):
+            self.assertEqual(self.cycle(1000, **opts), [])
+            self.assertEqual(self.state.read_text(), '2 100 1\n')
+
+    def test_choose_enabled_station_and_protect_other_stopped_radio(self):
+        opts = dict(AP_NET='client', AP='phy9', MULTI='1', STA='sta7', EXTRA='sta8', RADIO_AUTO='false')
+        calls = self.cycle(1000, **opts)
+        self.assertIn('wpa_supplicant.sta8', calls[0])
+        for now in (1300, 1600):
+            calls = self.cycle(now, **opts)
+            self.assertIn('ubus call network.wireless up {"device":"phy8"}', calls)
+            self.assertNotIn('ubus call network reload', calls)
+            self.assertNotIn('wifi up', calls)
+        self.assertEqual(self.cycle(1900, OTHER_AUTO='false', **opts), [])
+        self.assertFalse(self.state.exists())
+        self.assertIn('wpa_supplicant.sta8', self.cycle(2000, MULTI='1', EXTRA='sta8', STA='sta7', DEV='sta8')[0])
+
+    def test_unrelated_radio_stays_stopped_during_escalation(self):
+        for opts in (dict(OTHER_AUTO='false'), dict(OTHER_DISABLED='1')):
+            self.state.write_text('3 100 2\n')
+            calls = self.cycle(1000, **opts)
+            self.assertIn('ubus call network.wireless up {"device":"phy7"}', calls)
+            self.assertNotIn('ubus call network reload', calls)
+            self.assertNotIn('wifi up', calls)
+
+    def test_change_between_decision_and_worker_is_not_charged(self):
+        self.state.write_text('2 100 1\n')
+        self.assertEqual(self.cycle(1000, WORKER_CHANGE='pending'), [])
+        self.assertEqual(self.state.read_text(), '2 100 1\n')
+        self.assertEqual(self.cycle(1000, WORKER_CHANGE='stopped'), [])
+        self.assertFalse(self.state.exists())
+
+    def test_manual_stop_during_wait_cancels_delayed_interface_up(self):
+        for stop in ('radio', 'station', 'network'):
+            for step in (1, 2, 3):
+                with self.subTest(stop=stop, step=step):
+                    self.state.write_text(f'{step} 100 1\n')
+                    calls = self.cycle(1000, STOP_LATER=stop, STA='sta7')
+                    self.assertTrue(calls)
+                    self.assertNotIn('ubus call network.interface.client up', calls)
+                    self.assertFalse(self.state.exists())
 
     def test_working_path_protects_shared_and_dedicated_radios(self):
         self.link('fiber', 'up')
@@ -108,13 +235,13 @@ uplink_notify() { :; }
     def test_preferred_station_soft_reassociate_and_restore_priority(self):
         self.link('fiber', 'up')
         self.link('client', 'down')
-        self.assertEqual(self.cycle(1000, BASE='90'), ['ifdown client', 'iface_up client'])
+        self.assertEqual(self.cycle(1000, BASE='90'), ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
         self.assertEqual(self.cycle(1010, BASE='90'), [])
         for t, fail in ((1300, ''), (1600, '1'), (1900, '')):
             calls = self.cycle(t, BASE='90', STA='sta7', FAIL=fail)
             self.assertIn('REASSOCIATE', calls[0])
             self.assertEqual(calls[1:], (['iw dev sta7 disconnect'] if fail else [])
-                             + ['iface_up client'])
+                             + ['ubus call network.interface.client up'])
             self.assertEqual(self.state.read_text(), f'2 {t} 0\n')
         self.assertEqual(self.cycle(2000, 'judge client 1 4; judge client 1 4; _watchdog_round heal',
                                     BASE='90', ROUTES='1'), ['metric client 90', 'metric fiber 100'])
@@ -126,7 +253,7 @@ uplink_notify() { :; }
         self.link('fiber', 'up')
         self.assertEqual(self.cycle(1000, BASE='90'), [])
         self.link('other', 'gone')
-        self.assertEqual(self.cycle(1300, BASE='90'), ['ifdown client', 'iface_up client'])
+        self.assertEqual(self.cycle(1300, BASE='90'), ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
         self.assertEqual(self.cycle(1600, BASE='120'), [])
         self.assertFalse(self.state.exists())
 
@@ -136,17 +263,17 @@ uplink_notify() { :; }
         (self.root / 'client.demoted').touch()
         self.assertEqual(self.cycle(1300, BASE='90'), [])
         self.assertEqual(self.cycle(1600, MANUAL='client', SELECTED='client', BASE='90'),
-                         ['ifdown client', 'iface_up client'])
+                         ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
         (self.root / 'client.demoted').unlink()
         (self.root / 'fiber.demoted').touch()
-        self.assertEqual(self.cycle(1900), ['ifdown client', 'iface_up client'])
+        self.assertEqual(self.cycle(1900), ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
 
     def test_loss_of_last_path_starts_fresh_budget_then_escalates(self):
         self.link('fiber', 'up')
         self.state.write_text("3 950 6\n")
         self.assertEqual(self.cycle(1000), [])
         self.link('fiber', 'down', 1010)
-        self.assertEqual(self.cycle(1010), ['ifdown client', 'iface_up client'])
+        self.assertEqual(self.cycle(1010), ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
         self.assertEqual(self.state.read_text(), '2 1010 1\n')
         self.assertEqual(self.cycle(1309), [])
         self.assertIn('ubus call network.wireless down {"device":"phy7"}', self.cycle(1310))
