@@ -1554,7 +1554,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40235,
+	API: 40236,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
