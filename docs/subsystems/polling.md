@@ -444,8 +444,14 @@ only empty fields are filled. Modems without cdc-wdm (FM350 RNDIS) skip it.
   -6.2); the older formula `x*0.2-20` was worse, `+QCSQ` gave 9.5 dB at RSRQ -15.
   Cross-check on three modems showed QMI is the common reference; RSRP/RSRQ from
   AT are accurate and kept.
-- Timing advance: `distance = TA_us * 150 m`, coarse (~150 m steps), only in
-  RRC-connected.
+- Distance is an estimate to the serving LTE cell, including the LTE
+  anchor in NSA. QMI reports microseconds (about 150 m each). LTE MBIM,
+  Intel XMCI (hex) and supported MediaTek ECELL records use steps of
+  about 78 m. Never apply this conversion to GSM or NR. Ignore missing,
+  zero and invalid samples. Check serving channel and PCI before merging.
+  Short ECELL records without a channel must match the source CID and PCI.
+  The FM350 profile only consumes ECELL if it arrives with existing
+  measurements. Do not add a separate ECELL poll on this family.
 - RAT change: if mode is not 3G but `.b3g` is non-empty, the 3G files are stale
   (TTL 25 s) and are cleared. In 3G with an empty `.b3g` (CS fallback window for
   USSD ~10 s is shorter than the TTL) one synchronous rf-band-info / cell-location

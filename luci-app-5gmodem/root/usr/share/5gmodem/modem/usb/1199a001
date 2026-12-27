@@ -149,3 +149,7 @@ if [ -z "$PROTO" ] && [ -n "$_POLL_AM" ] && [ -d "/sys/bus/usb/devices/$_POLL_AM
 		esac
 	done
 fi
+
+if [ -n "$_EM_X" ] && [ -n "$EARFCN" ] && [ -n "$PCI" ]; then
+	BS_DIST=$(printf '%s\n' "$_EM_X" | awk -v ch="$EARFCN" -v pci="$PCI" -f "$RES/lte-ta.awk")
+fi

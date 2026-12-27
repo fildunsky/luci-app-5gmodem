@@ -716,3 +716,12 @@ case $NETDRV in
    "rndis_host")
      PROTO="ncm";;
 esac
+
+# Only consume unsolicited ECELL data. Polling ECELL explicitly has a
+# history of blocking the metrics port on this family.
+case "$O" in
+  *+ECELL:*)
+    if [ "$REGOK" = 1 ] && [ -n "$_LTE_SERVICE" ] && [ -n "$T_4G_PBAND" ]; then
+      BS_DIST=$(printf '%s\n' "$O" | awk -v ch="$EARFCN" -v pci="$PCI" -f "$RES/lte-ta.awk")
+    fi ;;
+esac

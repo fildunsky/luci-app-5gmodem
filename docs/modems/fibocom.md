@@ -34,6 +34,13 @@ owns dialling and recovery. The Ethernet socket is `wanb`, and the dynamic
 `wan_6` follows the mobile interface in Internet priorities. The original
 MIPC and Lua path remains available on vendor firmware.
 
+On the Telstra port the Network card estimates the distance to the LTE
+anchor, including in NSA mode. Field 11 of the first 15-field `AT+ECELL`
+record matched the serving LTE Timing Advance in MIPC
+`NW_GET_BASE_STATIONS` on the FG360. The estimate assumes 78.125 m per
+step. It can disappear in idle mode or when the cell changes. No extra
+modem query or data traffic is required.
+
 Start with Lite on this custom kernel. Full declares dependencies on USB
 kernel packages unrelated to the built-in modem. Check package availability
 on the target before installing. The adapter uses LuCI's ucode and fs module.

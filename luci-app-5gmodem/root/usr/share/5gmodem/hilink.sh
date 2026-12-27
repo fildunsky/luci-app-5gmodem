@@ -1240,13 +1240,14 @@ zte_metrics_json() {
 	_zbat=$(_zj "$_r" battery_vol_percent | tr -cd '0-9')
 	_zchg=$(_zj "$_r" battery_charging | tr -cd '0-9')
 	[ -n "$_zbat" ] || _zbat=$(zx_battery "$_HLP")
-	_zat_ok="" _z_web_radio=""
+	_zat_ok="" _z_web_radio="" _zec=""
 	if [ -z "$_z_mt60" ] && command -v profile_get >/dev/null 2>&1; then
 		_z_web_radio=$(profile_get "$(_vidpid_for "$_HLP")" web_radio)
 	fi
 	case "$_z_mt60:$_z_web_radio" in
 		:mtk)
-			_zat=$(mtk_cell "$_a" "$_HLP")
+			_zat_fresh=1
+			_zat=$(mtk_cell "$_a" "$_HLP") || _zat_fresh=""
 			_zes=$(printf '%s\n' "$_zat" | sed -n 's/^+ECSQ: *//p' | head -1)
 			if [ -n "$_zes" ]; then
 				_zat_ok=1
@@ -1431,6 +1432,12 @@ ZX_EOF
 	# PPP (or CGACT on a hybrid) confirms a session even if the firmware
 	# omits realtime_time and both traffic counters. A USB address alone cannot.
 	case "$_reg" in 1|5) printf '"data_connected":true,' ;; *) printf '"data_connected":false,' ;; esac
+	if [ -n "$_zec" ] && [ -n "$_zat_fresh" ] && [ -n "$_zat_ok" ] && [ "$_zx_nosim" != 1 ]; then
+		case "$_ntype" in *LTE*)
+			_zdist=$(printf '+ECELL: %s\n' "$_zec" | awk -v short_ecell=1 -v cid_now="$_cid" -v pci="$_zpci" -f "$RES/lte-ta.awk")
+			[ -z "$_zdist" ] || printf '"bs_distance":"%s",' "$_zdist" ;;
+		esac
+	fi
 	_zmode="$_ntype"
 	case "$_ntype" in *LTE*) [ -n "$_zpband" ] && _zmode="$_ntype $_zpband" ;; esac
 	printf '"mode":"%s",' "$(jsafe "$_zmode")"
@@ -3181,7 +3188,10 @@ mtk_cell() {
 	_mc_o=$(mtk_at "$1" "$2" AT+ECSQ AT+ECELL AT+CSQ)
 	case "$_mc_o" in
 		*+ECSQ:*) printf '%s\n' "$_mc_o" > "$_mc_f" ;;
-		*) [ -s "$_mc_f" ] && [ -z "$(find "$_mc_f" -mmin +10 2>/dev/null)" ] && _mc_o=$(cat "$_mc_f") ;;
+		*) # Keep fallback signal readings, but do not reuse old timing advance.
+			if [ -s "$_mc_f" ] && [ -z "$(find "$_mc_f" -mmin +10 2>/dev/null)" ]; then
+				cat "$_mc_f"; return 1
+			fi ;;
 	esac
 	printf '%s\n' "$_mc_o"
 }

@@ -19,6 +19,7 @@ for (const page of routes)
 assert.match(source('modemtabs'), /require view\.modem5g\.privacy /);
 // Exercise the actual cell renderer including the plain (no map URL) branch.
 const detail = source('5gdetail');
+assert.match(detail, /<span class="tginfo-freq tginfo-dist">/);
 const cells = detail.slice(detail.indexOf('var CELL_ROWS ='), detail.indexOf('function setRowVisible('));
 const render = new Function('document', 'mutil', 'sameRender', 'setRowVisible', 'dom', 'E', cells + '\nreturn renderCellRows;');
 const values = {cid: {}, pband: {}};

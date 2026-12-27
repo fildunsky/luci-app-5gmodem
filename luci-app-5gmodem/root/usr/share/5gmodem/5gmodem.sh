@@ -1706,6 +1706,7 @@ _sanv S3MIMO S3MOD S4MIMO S4MOD BANDWIDTH ENBID ULCC
 _sanv PATHLOSS TXPOWER TX_IDLE GPS_RADIO_LIMIT UECAT CQI VOLTE RSCP
 _sanv MAXDL MAXUL AMBRDL AMBRUL QCI
 _sanv ECIO RSRP RSRQ RSSI SINR _SN_CONNST
+case "$REG" in 0|2|3|4) BS_DIST="" ;; esac
 _sanv _SN_ALIAS _SN_CPORT BS_DIST TEMPS BATTERY BATTERY_CHG
 _SN_SIMWAIT='"sim_state":"unknown","waiting_sim":false'
 if [ -r "$RES/simwait.sh" ]; then
@@ -2059,9 +2060,8 @@ _qmi_refresh() {
 		END { flushs(); printf "%s", out }
 	')
 	_qr_cl=$(_qmi_metric_read "$_qr_w" --nas-get-cell-location-info 2>/dev/null)
-	_qr_ta=$(printf '%s\n' "$_qr_cl" | sed -n "s/.*LTE Timing Advance: *'\([0-9]*\)'.*/\1/p" | head -1)
-	_qr_dist=""
-	[ -n "$_qr_ta" ] && _qr_dist=$((_qr_ta * 150))
+	_qr_anchor=$(printf '%s\n' "$_qr_cl" | awk -v distance_only=1 -f "$RES/qmi-lte-cells.awk" -)
+	_qr_dist=${_qr_anchor##*|}
 	_qr_cell=$(printf '%s\n' "$_qr_cl" | awk '
 		/^Intrafrequency LTE Info/ { f=1; next }
 		/^[^ \t]/ { f=0 }
@@ -2138,11 +2138,12 @@ _qmi_refresh() {
 			printf '%s\n' "$_qr_rate" > "$_qr_p.rate.tmp" && mv "$_qr_p.rate.tmp" "$_qr_p.rate"
 		fi
 	fi
+	# Keep the last reading in idle mode only for the same LTE anchor.
+	_qr_key="${_qr_cell:-|}|${_qr_anchor%|*}"
 	if [ -n "$_qr_dist" ]; then
-		printf '%s' "$_qr_dist" > "$_qr_p.dist.tmp" && mv "$_qr_p.dist.tmp" "$_qr_p.dist"
-		printf '%s' "$_qr_cell" > "$_qr_p.distc"
-	elif [ -z "$_qr_cell" ] || [ "$(cat "$_qr_p.distc" 2>/dev/null)" != "$_qr_cell" ]; then
-		rm -f "$_qr_p.dist" "$_qr_p.distc"
+		printf '%s|%s\n' "$_qr_key" "$_qr_dist" > "$_qr_p.dist.tmp" && mv "$_qr_p.dist.tmp" "$_qr_p.dist"
+	elif [ -z "$_qr_cell" ] || [ -z "$_qr_anchor" ] || [ "$(cut -d'|' -f1-4 "$_qr_p.dist" 2>/dev/null)" != "$_qr_key" ]; then
+		rm -f "$_qr_p.dist"
 	fi
 	if [ -z "$(find "$_qr_p.ntz" -mmin -10 2>/dev/null)" ]; then
 		_qr_tz=$(_qmi_metric_read "$_qr_w" --nas-get-network-time 2>/dev/null | awk -F"'" '
@@ -2330,7 +2331,7 @@ _QS_STALE=300
 # Optional Basic Connect Extensions fallback. Query only an existing MBIM
 # proxy and explicitly match the USB instance. Do not start a second owner.
 _mbim_supplement() {
-	local wdm node gen file now then ch pci rp rq cid tac rows bn saved
+	local wdm node gen file now then ch pci rp rq cid tac rows bn saved dist
 	case "$MODE" in LTE*|4G*) ;; *) return ;; esac
 	case "$IFPROTO" in modemmanager|mbimp) ;; *) return ;; esac
 	[ -n "$_POLL_AM" ] && [ -n "$_MKEY" ] && command -v mbimcli >/dev/null || return
@@ -2382,6 +2383,10 @@ _mbim_supplement() {
 	case "$RSRQ" in ''|-) rq=$(jsonfilter -s "[$rows]" -e '@[0].rsrq'); [ -z "$rq" ] || RSRQ="$rq" ;; esac
 	case "$CID_DEC" in ''|-|0) [ -z "$cid" ] || { CID_DEC=$cid; CID_HEX=$(printf '%X' "$cid"); } ;; esac
 	case "$TAC" in ''|-) tac=$(jsonfilter -s "[$rows]" -e '@[0].tac'); [ -z "$tac" ] || TAC=$(printf '%X' "$tac") ;; esac
+	if [ -z "$BS_DIST" ]; then
+		dist=$(jsonfilter -s "[$rows]" -e '@[0].bs_distance' 2>/dev/null)
+		case "$dist" in ''|*[!0-9]*) ;; *) BS_DIST=$dist ;; esac
+	fi
 	EARFCN=$ch
 	PCI=$pci
 	case "$PBAND" in ''|-) bn=$(earfcn2band "$ch"); [ -z "$bn" ] || PBAND=$(band4g "$bn") ;; esac
@@ -2473,6 +2478,20 @@ _profile_lte_serving() {
 		''|-) bn=$(earfcn2band "$ch"); [ -z "$bn" ] || PBAND=$(band4g "$bn") ;;
 	esac
 	case "$MODE" in LTE|4G|LTE-A) [ -z "$PBAND" ] || MODE="$MODE | $PBAND" ;; esac
+	return 0
+}
+
+_qmi_distance() {
+	local tac cid ch pci meters
+	[ -z "$BS_DIST" ] && [ -s "$_QS_P.dist" ] || return 0
+	case "$MODE" in LTE*|4G*|*NSA*|*5G*4G*) ;; *) return 0 ;; esac
+	IFS='|' read -r tac cid ch pci meters < "$_QS_P.dist" || return 0
+	case "$meters" in ''|*[!0-9]*) return 0 ;; esac
+	case "$CID_DEC" in ''|-|0|"$cid") ;; *) return 0 ;; esac
+	case "$TAC_DEC" in ''|-|"$tac") ;; *) return 0 ;; esac
+	case "$EARFCN" in ''|-|"$ch") ;; *) return 0 ;; esac
+	case "$PCI" in ''|-|"$pci") ;; *) return 0 ;; esac
+	[ "$meters" -gt 0 ] && [ "$meters" -le 100200 ] && BS_DIST=$meters
 	return 0
 }
 
@@ -2591,7 +2610,7 @@ _qmi_fill() {
 	fi
 	case "$BANDWIDTH" in ''|-) [ -s "$_QS_P.bw" ] && BANDWIDTH=$(cat "$_QS_P.bw") ;; esac
 	case "$TXPOWER"  in ''|-) [ "$TX_IDLE" != 1 ] && [ -s "$_QS_P.tx" ] && TXPOWER=$(cat "$_QS_P.tx") ;; esac
-	[ -s "$_QS_P.dist" ] && BS_DIST=$(cat "$_QS_P.dist")
+	_qmi_distance
 	case "$MODE" in
 		UMTS*|WCDMA*|HSDPA*|HSUPA*|HSPA*|3G*)
 			_QS_B3C=$(cat "$_QS_P.b3g" 2>/dev/null)

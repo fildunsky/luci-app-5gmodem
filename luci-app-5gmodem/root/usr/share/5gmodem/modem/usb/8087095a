@@ -528,3 +528,7 @@ if [ -n "$PCI" ] && [ -n "$EARFCN" ]; then
 else
 	NEIGHBORS="$_XN"
 fi
+
+if [ -n "$_XMCI_RAW" ] && [ -n "$EARFCN" ] && [ -n "$PCI" ]; then
+	BS_DIST=$(printf '%s\n' "$_XMCI_RAW" | awk -v ch="$EARFCN" -v pci="$PCI" -f "$RES/lte-ta.awk")
+fi

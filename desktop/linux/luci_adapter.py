@@ -115,6 +115,14 @@ def metrics(modem, at):
     row["neighbors"] = details.get("neighbors", modem.get("neighbors", row.get("neighbors", [])))
     if not android:
         cell = modem.get("serving_cell", {})
+        # Match the serving anchor before merging asynchronous AT and NAS readings.
+        if (row["registration"] not in ("1", "5") or modem.get("mode") not in ("4G", "4G+", "5G | 4G")
+                or any(str(cell[k]) != str(row[name]) for k, name in
+                       (("earfcn", "earfcn"), ("pci", "pci"), ("id", "cid_dec"))
+                       if k in cell and row.get(name) not in (None, "", "-"))):
+            row.pop("bs_distance", None)
+        elif cell.get("bs_distance"):
+            row.setdefault("bs_distance", str(cell["bs_distance"]))
         # The tower belongs to the visited network, even on an MVNO or while roaming.
         network = modem.get("operator_code") or ""
         if re.fullmatch(r"[0-9]{5,6}", network):

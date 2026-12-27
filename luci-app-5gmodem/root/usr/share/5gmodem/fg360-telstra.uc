@@ -217,10 +217,10 @@ function extend(raw) {
 		out.ambrul = sprintf('%.1f', int(v[7])/1024.0);
 		break;
 	}
-	let cell = match(fields.ECELL || '', /\+ECELL: *[0-9]+,(.+)/);
+	let cell = match(fields.ECELL || '', /\+ECELL: *([0-9]+),(.+)/);
 	let anchor = sa ? 'NR' : 'LTE';
 	if (cell && out.earfcn && out.pci) {
-		let a = split(replace(cell[1], /"/g, ''), ',');
+		let a = split(replace(cell[2], /"/g, ''), ',');
 		for (let i = 0; i+14 < length(a); i += 15) {
 			if (a[i+5] != out.pci || a[i+14] != out.earfcn ||
 			    (sa ? a[i] != '11' : (a[i] != '7' && a[i] != '13'))) continue;
@@ -231,6 +231,15 @@ function extend(raw) {
 			out.tac_h = out.tac_hex = uc(a[i+2]);
 			out.tac_d = out.tac_dec = '' + int(out.tac_hex,16);
 			if (!sa) out.enbid = '' + (int(out.cid_dec) >> 8);
+			// FG360 ECELL uses 15 fields per cell. Field 11 of the first
+			// LTE record matches MIPC GET_BASE_STATIONS serving-cell TA.
+			// One LTE step (16 Ts round trip) is about 78 m one way.
+			if (i == 0 && !sa && (n.act == 7 || n.act == 13) &&
+			    length(a) == int(cell[1]) * 15 && int(out.cid_dec) > 0 &&
+			    int(out.cid_dec) < 0xfffffff && match(a[10], /^[0-9]{1,4}$/)) {
+				let ta = int(a[10], 10);
+				if (ta > 0 && ta <= 1282) out.bs_distance = '' + int(ta * 78.125 + 0.5);
+			}
 			break;
 		}
 	}

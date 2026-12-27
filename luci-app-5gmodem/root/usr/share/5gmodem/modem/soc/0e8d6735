@@ -48,6 +48,7 @@ case "$CSQ" in ''|*[!0-9]*) ;; *) [ "$CSQ" -lt 99 ] && RSSI=$(( CSQ * 2 - 113 ))
 
 O=$(sms_tool -d $DEVICE at "AT+ECELL" | tr -d '\r"' | sed -n 's/^+ECELL: *//p' | head -1)
 case "$O" in [1-9],*) ;; *) O="" ;; esac
+_live_ecell=$O
 O=$(_mtk_keep ecell "$O")
 if [ -n "$O" ]; then
 	_MTK_C=$(printf '%s' "$O" | awk -F, '{
@@ -76,6 +77,9 @@ EOF_MTK
 		TAC_HEX=$(echo "$T2" | tr 'a-f' 'A-F'); TAC_DEC=$(printf '%d' "0x$T2" 2>/dev/null) ;;
 	esac
 	[ -n "$T3" ] && PCI="$T3"
+	if [ -n "$_live_ecell" ] && [ "$MODE" = LTE ]; then
+		BS_DIST=$(printf '+ECELL: %s\n' "$_live_ecell" | awk -v short_ecell=1 -v cid_now="$CID_DEC" -v pci="$PCI" -f "$RES/lte-ta.awk")
+	fi
 	T=$(printf '%s\n' "$_MTK_C" | sed -n 's/^N //p')
 	[ -n "$T" ] && NEIGHBORS="$T"
 fi

@@ -117,7 +117,7 @@ def parse_mbim_cells(report):
         rows = json.loads('[' + reply.stdout + ']')
         if not rows or rows[0]['serving'] != 1:
             return {}, []
-        serving = {key: int(rows[0][key]) for key in ('earfcn', 'pci', 'id', 'tac') if key in rows[0]}
+        serving = {key: int(rows[0][key]) for key in ('earfcn', 'pci', 'id', 'tac', 'bs_distance') if key in rows[0]}
         # Only the first row belongs to the serving EARFCN and PCI pair.
         serving.update({key: float(rows[0][key]) for key in ('rsrp', 'rsrq', 'rssi') if rows[0].get(key)})
         intra = report.partition('Intrafrequency LTE Info')[2]
@@ -269,7 +269,17 @@ def apply_cells(modem, cells):
         tac = entry.get('tac')
         if isinstance(tac, str) and re.fullmatch('[a-fA-F0-9]{1,6}', tac):
             serving.setdefault('tac', int(tac, 16))
+        if any(k in serving and serving[k] != cell[k] for k in ('pci', 'earfcn')):
+            serving.pop('bs_distance', None)
         serving.update(pci=pci, earfcn=channel)
+        # MM GetCellInfo forwards the transport's original LTE units.
+        # Ignore NR, third-party protocols and unknown unsigned values.
+        ta = entry.get('timing-advance')
+        if not nr and type(ta) is int and modem.get('transport') == 'mm':
+            if modem.get('control') == 'qmi' and 0 < ta <= 668:
+                serving.setdefault('bs_distance', ta * 150)
+            elif modem.get('control') == 'mbim' and 0 < ta <= 255:
+                serving.setdefault('bs_distance', int(ta * 78.125 + 0.5))
         if cell.get('band'):
             modem.setdefault('band', cell['band'])
         if modem.get('metrics', {}).get('rat') == ('nr' if nr else 'lte'):
@@ -430,7 +440,8 @@ class ProfileProbes:
             self.native_sample = None
             return
         now = monotonic()
-        key = (modem['id'], modem.get('operator_code'), modem['mode'], modem.get('serving_cell', {}).get('id'))
+        key = (modem['id'], modem.get('operator_code'), modem['mode'], modem.get('serving_cell', {}).get('id'),
+               modem.get('control'), modem.get('primary_port'), modem.get('bus_path'))
         if self.native_job and self.native_job[1].done():
             previous, job = self.native_job
             self.native_job = None
@@ -486,12 +497,16 @@ class ProfileProbes:
                 f'{name}={value:g}' for name, value in self.temperature_sample[3].items())
 
     def fill_cells(self, modem):
+        # Never retain an old TA on a reused snapshot after a proxy change.
+        if modem and modem.get('transport') != 'direct' and modem.get('serving_cell'):
+            modem['serving_cell'].pop('bs_distance', None)
         key = None
         native_mbim = bool(modem and modem.get('transport') == 'mm' and modem.get('control') == 'mbim' and modem.get('state') == 'connected'
                            and modem.get('mode') in ('4G', '5G | 4G') and not proxy_lte(modem)
                            and not modem.get('neighbors') and which('mbimcli'))
         if native_mbim or proxy_lte(modem):
-            key = (modem["id"], modem.get("primary_port") or "", (modem.get("serving_cell") or {}).get("id"), native_mbim)
+            key = (modem["id"], modem.get("primary_port") or "", (modem.get("serving_cell") or {}).get("id"),
+                   native_mbim, modem.get("operator_code"), modem.get("bus_path"))
         now = monotonic()
         if self.cell_probe and self.cell_probe[0] != key:
             self.cell_probe[1].cancel()
