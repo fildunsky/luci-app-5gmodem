@@ -127,6 +127,7 @@ sms_tool() {
         self.assertEqual(write(eu, 'setbands2g 900'), 'at+qcfg="band",d1,0')
         self.assertIn('ERROR', write(el, 'setbands3g 1', 'invalid'))
         self.assertEqual(write(el, 'setbands 3'), 'at+qcfg="band",0,4')
+        self.assertEqual(write(el, 'setbands 20'), 'at+qcfg="band",0,80000')
         self.assertEqual(write(el, 'setmode 1'), 'Unsupported')
         self.assertEqual(write(el, 'setmode 2'), 'at+qcfg="nwscanmode",2')
         self.assertEqual(write('2c7c0125', 'setbands 3'), 'at+qcfg="band",0,4,0,1')

@@ -1093,7 +1093,7 @@ function _applyWatch(w) {
 
 // Send only edited groups. Untouched buttons can hold stale or partial lists.
 function _bandChanges(reset) {
-	var args = [ 'setall' ];
+	var args = [ 'setall' ], cleared = [];
 	for (var type in BAND_GROUPS) {
 		var buttons = document.querySelectorAll('#' + BAND_GROUPS[type] + ' button[data-btype="' + type + '"]');
 		if (!buttons.length) { continue; }
@@ -1104,9 +1104,19 @@ function _bandChanges(reset) {
 			if (b.getAttribute('data-on0') !== (on ? '1' : '0')) { changed = true; }
 		});
 		if (!reset && !changed) { continue; }
-		if (!reset && !selected.length) { return null; }
+		if (!reset && !selected.length) { cleared.push(buttons); continue; }
 		args.push(type + '=' + (reset ? 'default' : selected.join(' ')));
 	}
+	// Clearing a row cannot disable a radio technology. Keep its saved mask
+	// when applying another row, even if the next render has the same signature.
+	if (cleared.length && args.length === 1) { return null; }
+	cleared.forEach(function(buttons) {
+		buttons.forEach(function(b) {
+			var on = b.getAttribute('data-on0') === '1';
+			b.classList.toggle('cbi-button-action', on);
+			b.classList.toggle('important', on);
+		});
+	});
 	return args;
 }
 

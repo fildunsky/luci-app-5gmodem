@@ -34,7 +34,10 @@ function page() {
 }
 
 const button = (n, initial, now) => ({
-  classList: { contains: name => name === 'cbi-button-action' && now },
+  classList: {
+    contains: name => name === 'cbi-button-action' && now,
+    toggle(name, on) { if (name === 'cbi-button-action') now = on; }
+  },
   getAttribute: name => ({ 'data-band': String(n), 'data-on0': initial ? '1' : '0' })[name]
 });
 
@@ -142,5 +145,24 @@ const button = (n, initial, now) => ({
   assert.deepEqual(Array.from(b._bandChanges(true)), ['setall', 'lte=default', 'nsa=default', 'sa=default', '3g=default']);
   b.groups['3g'] = [button(1, true, false)];
   assert.equal(b._bandChanges(false), null);
+  const ec = page();
+  ec.bandSource = 'modemband';
+  ec.groups = { '3g': [1, 5, 8].map(n => button(n, true, false)),
+    lte: [button(3, true, false), button(20, true, true)] };
+  ec.fs.exec = async (_, args) => {
+    ec.writes.push(Array.from(args));
+    return { stdout: JSON.stringify({ id: '1', state: 'done' }) };
+  };
+  await ec.applyBands();
+  assert.deepEqual(ec.notices, []);
+  assert.deepEqual(ec.writes, [['setall', 'lte=20', 'for=1-1']]);
+  assert.ok(ec.groups['3g'].every(btn => btn.classList.contains('cbi-button-action')));
+  ec.groups = { lte: [button(20, true, false)], '3g': [button(8, false, true)],
+    nsa: [button(78, true, false)], '2g': [button(900, true, false)] };
+  assert.deepEqual(Array.from(ec._bandChanges(false)), ['setall', '3g=8']);
+  ec.groups = { lte: [button(20, true, false)], '3g': [button(8, true, false)] };
+  await ec.applyBands();
+  assert.equal(ec.writes.length, 1);
+  assert.deepEqual(ec.notices, [['Select at least one band', 'error']]);
   console.log('PASS: live radio readback, rapid mode changes, cell lock, tab switching and independent band sets');
 })().catch(err => { console.error(err); process.exitCode = 1; });
