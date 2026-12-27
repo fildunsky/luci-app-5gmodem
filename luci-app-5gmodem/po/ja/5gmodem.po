@@ -8117,3 +8117,9 @@ msgstr "このモデムが IPv4 の主回線で HNAT に登録されている間
 
 msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
 msgstr "バンドの変更はありません。選択がない行では以前の設定を維持します。1 種類の回線だけを使うには、ネットワークモードで選択してください。"
+
+msgid "Clear the recipient field before sending to a group."
+msgstr "一斉送信する前に宛先欄を空にしてください。"
+
+msgid "Send this SMS to all contacts (%d)?"
+msgstr "すべての連絡先（%d 件）にこの SMS を送信しますか？"

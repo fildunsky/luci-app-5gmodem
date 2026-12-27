@@ -2453,3 +2453,9 @@ msgstr ""
 
 msgid "Private data hidden. Close"
 msgstr ""
+
+msgid "Clear the recipient field before sending to a group."
+msgstr ""
+
+msgid "Send this SMS to all contacts (%d)?"
+msgstr ""

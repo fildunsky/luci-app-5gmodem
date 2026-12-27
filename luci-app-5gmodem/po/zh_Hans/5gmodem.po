@@ -8117,3 +8117,9 @@ msgstr "当此调制解调器是主要 IPv4 连接且在 HNAT 列表中时，禁
 
 msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
 msgstr "频段未更改。空行保留原来的选择。如需仅使用一种网络类型，请在网络模式中选择。"
+
+msgid "Clear the recipient field before sending to a group."
+msgstr "群发前请清空收件人栏。"
+
+msgid "Send this SMS to all contacts (%d)?"
+msgstr "向所有联系人（%d 位）发送此短信吗？"

@@ -43,7 +43,8 @@ function getDateTimeSuffix() {
 }
 
 let phonebookEditorDialog = baseclass.extend({
-	__init__: function(title, content) {
+	__init__: function(title, content, onSaved) {
+		this.onSaved = onSaved;
 		this.title = title;
 		this.content = content || '';
 	},
@@ -89,6 +90,7 @@ let phonebookEditorDialog = baseclass.extend({
 											fs.write(targetPath, content)
 												.then(function() {
 													popTimeout(null, E('p', {}, [ _('File uploaded and saved to') + ' ' + targetPath ]), 5000, 'info');
+													if (self.onSaved) self.onSaved(content);
 													return fs.read(targetPath);
 												})
 												.then(function(savedContent) {
@@ -130,6 +132,7 @@ let phonebookEditorDialog = baseclass.extend({
 							
 							fs.write('/etc/5gmodem/modem/phonebook.user', newContent)
 								.then(function() {
+									if (self.onSaved) self.onSaved(newContent);
 									popTimeout(null, E('p', {}, [ _('Phonebook saved successfully') ]), 5000, 'info');
 									ui.hideModal();
 								})

@@ -8117,3 +8117,9 @@ msgstr "Menonaktifkan HNAT di seluruh router selama modem ini menjadi koneksi IP
 
 msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
 msgstr "Pita tidak berubah. Baris kosong mempertahankan pilihan sebelumnya. Untuk memakai satu jenis jaringan saja, pilih di Mode jaringan."
+
+msgid "Clear the recipient field before sending to a group."
+msgstr "Kosongkan kolom penerima sebelum mengirim ke grup."
+
+msgid "Send this SMS to all contacts (%d)?"
+msgstr "Kirim SMS ini ke semua kontak (%d)?"

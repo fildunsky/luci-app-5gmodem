@@ -117,13 +117,14 @@ function mount() {
 	var web = document.querySelector('#top .web-bar');
 	var tabs = document.getElementById('tabmenu') || document.querySelector('#maincontent ul.cbi-tabmenu');
 	if (web) {
-		if (eye.parentNode !== web) web.insertBefore(eye, web.querySelector('#menu-style'));
+		var anchor = web.querySelector('#menu-style');
+		if (eye.parentNode !== web || eye.nextElementSibling !== anchor) web.insertBefore(eye, anchor);
 	} else if (tabs) {
 		if (!tabs.classList.contains('tg-privacy-tabs')) tabs.classList.add('tg-privacy-tabs');
 		if (tabs.matches('ul,ol')) {
 			if (eye.parentNode !== row) row.appendChild(eye);
-			if (row.parentNode !== tabs) tabs.appendChild(row);
-		} else if (eye.parentNode !== tabs) tabs.appendChild(eye);
+			if (tabs.lastElementChild !== row) tabs.appendChild(row);
+		} else if (tabs.lastElementChild !== eye) tabs.appendChild(eye);
 	} else if (eye.parentNode !== view.parentNode) {
 		// Some themes have no tab container. Keep the control out of the page flow.
 		view.parentNode.insertBefore(eye, view);

@@ -154,7 +154,17 @@ async function test() {
     check(masked(view.firstChild), 'switch');
     await pause();
     check(get('#tabmenu > .tg-privacy') === eye, 'stable placement');
-    get('#tabmenu').remove();
+    const tabs = get('#tabmenu');
+    tabs.appendChild(get('#tabmenu ul'));
+    await pause();
+    check(tabs.lastElementChild === eye && eye.getBoundingClientRect().left >= get('#tabmenu ul').getBoundingClientRect().right, 'late LuCI menu');
+    const list = tabs.querySelector('ul');
+    tabs.replaceWith(list);
+    await pause();
+    list.insertAdjacentHTML('beforeend', '<li>SMS</li>');
+    await pause();
+    check(list.lastElementChild.contains(eye), 'late tab in bare list');
+    list.remove();
     doc.body.insertAdjacentHTML('afterbegin','<div id="top"><div class="web-bar"><nav id="sections"></nav><button id="menu-style"></button></div></div>');
     await pause();
     check(get('#sections + .tg-privacy') === eye, 'Linux Web toolbar');

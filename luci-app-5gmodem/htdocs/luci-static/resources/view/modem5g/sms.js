@@ -928,17 +928,18 @@ return view.extend({
 		var isPhone = function() { return !!(window.matchMedia && window.matchMedia(PHONE_MQ).matches); };
 
 		/* contacts */
+		var bookChanged = false;
 		var loadBook = function(text) {
+			if (text != null) bookChanged = true;
 			smsBook = [];
 			String(text || '').trim().split('\n').forEach(function(line) {
 				var f = line.split(/;/);
-				var name = f[0], code = f[1] || f[0];
-				if (!code) { return; }
-				smsBook.push({ name: name, code: code });
+				var entry = { name: f[0].trim(), code: (f.length > 1 ? f[1] : f[0]).trim() };
+				if (entry.code && !self.isBundledContact(entry)) smsBook.push(entry);
 			});
 		};
 		loadBook(null);
-		Promise.resolve(self._bookP).then(function(text) { if (text) { loadBook(text); renderAll(); } });
+		Promise.resolve(self._bookP).then(function(text) { if (text && !bookChanged) { loadBook(text); paintChips(); renderAll(); } });
 		var bookName = function(raw) {
 			if (!sms_is_number(raw)) { return ''; }
 			var k = sms_dlg_key(raw);
@@ -1349,7 +1350,17 @@ return view.extend({
 		}
 		self._paintChips = paintChips;
 		self._nw = nw;
-		self._loadBook = loadBook;
+		self._bookSaved = function(text) {
+			var number = nw.num.value;
+			var selected = smsBook.some(function(entry) { return entry.code === number; });
+			loadBook(text);
+			if (selected && !smsBook.some(function(entry) { return entry.code === number; })) {
+				nw.num.value = '';
+				nw.comp.status.innerHTML = '';
+			}
+			paintChips();
+			renderAll();
+		};
 		paintChips();
 
 		var fab = mkWrite('tg-sms-fab', '');
@@ -1784,25 +1795,35 @@ return view.extend({
 
 		function sendTo(c, number, text, fromNew) {
 			if (c.busy) { return; }
+			function currentNumber() {
+				if (fromNew) return nw.num.value;
+				var d = openDlg();
+				return d && d.raw === number ? number : null;
+			}
+			function retry() {
+				var target = currentNumber();
+				if (target != null) return sendTo(c, target, c.ta.value, fromNew);
+			}
+			c.setBusy(true);
 			uci.unload('5gmodem');
 			return uci.load('5gmodem').then(function() {
+				if (currentNumber() !== number || c.ta.value !== text) return;
 				var phn = String(number || '').trim();
 				if (uci.get('5gmodem', 'sms', 'prefix') == '1' && /^\d{10}$/.test(phn)) {
 					var pn = String(uci.get('5gmodem', 'sms', 'pnumber') || '').replace(/[^0-9+]/g, '');
 					phn = pn + phn;
 				}
 				var port = smsPort('sendport') || '';
-				if (phn.length < 3) { ui.addNotification(null, E('p', _('Please enter phone number')), 'info'); return; }
+				if (!sms_is_number(phn)) { ui.addNotification(null, E('p', _('Please enter phone number')), 'info'); return; }
 				if (!smsCanSend(port)) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
-				c.setBusy(true);
 				c.status.innerHTML = '';
 				dom.content(c.status, E('div', { 'class': 'tg-sms-st q' }, [ E('span', { 'class': 'spinning' }, [ _('Sending…') ]) ]));
 				return smsExec([ 'send', phn, text, port ], true).then(function(res) {
 					var out = String((res && res.stdout) || '').trim(), err = String((res && res.stderr) || '').trim();
 					var state = /sms sent sucessfully/i.test(out) ? 'ok' : /^sms queued/im.test(out) ? 'q' : 'err';
 					var key = addSent(phn, text, state);
-					var retry = function() { sendTo(c, number, text, fromNew); };
+					if (currentNumber() !== number || c.ta.value !== text) { renderAll(); return; }
 					if (state !== 'err') {
 						c.ta.value = '';
 						c.update();
@@ -1819,26 +1840,41 @@ return view.extend({
 						showStatus(c, 'err', [ out, err ].filter(Boolean).join('\n'), retry);
 					}
 					renderAll();
-				}).catch(function(e) {
-					showStatus(c, 'err', String(e && e.message || e), function() { sendTo(c, number, text, fromNew); });
-				}).finally(function() { c.setBusy(false); });
-			});
+				});
+			}).catch(function(e) {
+				showStatus(c, 'err', String(e && e.message || e), retry);
+			}).finally(function() { c.setBusy(false); });
 		}
 
 		function sendGroup(c, text) {
-			if (c.busy) { return; }
+			if (c.busy) return;
+			if (nw.num.value.trim()) {
+				ui.addNotification(null, E('p', _('Clear the recipient field before sending to a group.')), 'info');
+				return;
+			}
+			c.setBusy(true);
 			uci.unload('5gmodem');
-			return uci.load('5gmodem').then(function() {
+			return Promise.all([uci.load('5gmodem'), fs.read_direct('/etc/5gmodem/modem/phonebook.user')]).then(function(data) {
+				if (nw.num.value.trim() || c.ta.value !== text || uci.get('5gmodem', 'sms', 'sendingroup') != '1') return;
+				loadBook(data[1]);
+				paintChips();
 				var port = smsPort('sendport') || '';
 				var dx = (uci.get('5gmodem', 'sms', 'delay') || 0) * 1000;
 				if (!smsCanSend(port)) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }
 				if (text.length < 1) { ui.addNotification(null, E('p', _('Please enter a message text')), 'info'); return; }
 				var xs = smsBook.slice(), log = '';
+				if (!xs.length || xs.some(function(ent) { return !sms_is_number(ent.code); })) {
+					ui.addNotification(null, E('p', _('Please enter phone number')), 'info');
+					return;
+				}
+				var prompt = _('Send this SMS to all contacts (%d)?').format(xs.length);
+				if (!document.documentElement.classList.contains('tg-private'))
+					prompt += '\n' + xs.map(function(ent) { return ent.code; }).join('\n');
+				if (!window.confirm(prompt)) return;
 				var pre = E('pre', { 'class': 'tg-sms-log' }, '');
 				dom.content(c.status, E('div', {}, [
 					E('div', { 'class': 'tg-sms-note', 'style': 'margin-bottom:4px' }, [ _('Sending to contacts: %d, delay %s s').format(xs.length, String(dx / 1000)) ]),
 					pre ]));
-				c.setBusy(true);
 				var chain = Promise.resolve();
 				xs.forEach(function(ent, i) {
 					chain = chain.then(function() {
@@ -1855,8 +1891,10 @@ return view.extend({
 						});
 					});
 				});
-				return chain.finally(function() { c.setBusy(false); renderAll(); });
-			});
+				return chain.then(function() { renderAll(); });
+			}).catch(function(e) {
+				ui.addNotification(null, E('p', String(e && e.message || e)), 'error');
+			}).finally(function() { c.setBusy(false); });
 		}
 
 		self._clearNew = function() {
@@ -2152,39 +2190,23 @@ return view.extend({
 		this._clearNew();
 	},
 
-	// Contact chip: fills the number; a thank-you text for the author's contact, as before.
 	handleCopy: function(pick) {
-		var nw = this._nw;
-		nw.num.value = String(pick.code || '');
-		var tx = nw.comp.ta;
-		var thanks = _('Hi! I really like your app. How can I thank you?');
+		if (!this._nw.comp.busy) this._nw.num.value = String(pick.code || '');
+	},
+
+	// Older installations may retain the bundled contact in a user-edited file.
+	isBundledContact: function(pick) {
 		var isAuthor = /^t\.me\/openwrt_fun$/i.test(String(pick.name || '').trim());
-		var cur = tx.value;
-		if (isAuthor && cur.trim() === '') { tx.value = thanks; }
-		else if (!isAuthor && cur === thanks) { tx.value = ''; }
-		else { return; }
-		nw.comp.update();
+		return isAuthor;
 	},
 
 	handleContacts: function() {
-		var self = this;
-		var reload = function() {
-			// the editor has no close callback: re-read the phonebook when its modal is gone
-			var t = window.setInterval(function() {
-				if (document.body.classList.contains('modal-overlay-active')) { return; }
-				window.clearInterval(t);
-				L.resolveDefault(fs.read_direct('/etc/5gmodem/modem/phonebook.user'), '').then(function(text) {
-					self._loadBook(text);
-					self._paintChips();
-					self._renderAll();
-				});
-			}, 700);
-		};
+		var saved = this._bookSaved;
 		return fs.trimmed('/etc/5gmodem/modem/phonebook.user').then(function(content) {
-			new editors.phonebookEditorDialog(_('Edit User Contacts'), content || '').show();
-		}).catch(function() {
-			new editors.phonebookEditorDialog(_('Edit User Contacts'), '').show();
-		}).then(reload);
+			new editors.phonebookEditorDialog(_('Edit User Contacts'), content || '', saved).show();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', String(e && e.message || e)), 'error');
+		});
 	},
 
 	handleForward: function(msgs) {

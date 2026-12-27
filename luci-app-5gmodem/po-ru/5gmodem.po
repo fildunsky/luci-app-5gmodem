@@ -8465,3 +8465,9 @@ msgstr "Отключает HNAT на всём роутере, пока этот 
 
 msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
 msgstr "Диапазоны не изменились. Для пустых строк сохранён прежний выбор. Чтобы использовать только одну технологию, выберите её в поле «Режим сети»."
+
+msgid "Clear the recipient field before sending to a group."
+msgstr "Перед групповой отправкой очистите поле получателя."
+
+msgid "Send this SMS to all contacts (%d)?"
+msgstr "Отправить SMS всем контактам (%d)?"
