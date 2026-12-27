@@ -4,6 +4,13 @@
 DEV="$1"
 IFACE="$2"
 USBDEV="$3"
+USB_ID="$4"
+same_modem() {
+	local path num
+	[ -n "$USB_ID" ] || return 0
+	path=$(readlink -f "/sys/class/usbmisc/${DEV##*/}/device") &&
+		read -r num < "${path%/*}/devnum" && [ "${path##*/}/$num/${DEV##*/}" = "$USB_ID" ]
+}
 MM_SYNC_AT=$(( $(cut -d. -f1 /proc/uptime) - 120 ))
 PERIOD=20
 MM_FIX_N=0
@@ -45,6 +52,7 @@ mm_report() {
 }
 
 mm_enable() {
+	[ -z "$USBDEV" ] || [ "$(uci -q get "5gmodem.$(secname "${USBDEV##*/}").mm_exclude")" != 1 ] || return 0
 	command -v mmcli >/dev/null 2>&1 || return 0
 	pidof ModemManager >/dev/null 2>&1 || return 0
 	_me_p=$(uci -q get "network.$IFACE.modem_path")
@@ -120,6 +128,7 @@ while :; do
 		_kl_n=$((_kl_n + 2))
 	done
 	[ -c "$DEV" ] || { logger -t 5gmodem "MBIM+MM: $DEV is gone - leaving interface $IFACE to netifd"; exit 1; }
+	same_modem || exit 1
 	probe
 	case $? in
 		0)

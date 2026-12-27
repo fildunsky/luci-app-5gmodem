@@ -8447,3 +8447,18 @@ msgstr "Показать личные данные"
 
 msgid "Private data hidden. Close"
 msgstr "Личные данные скрыты. Закрыть"
+
+msgid "Could not apply the USB modem setting."
+msgstr "Не удалось применить настройку USB-модема."
+
+msgid "Disable USB autosuspend for this modem"
+msgstr "Отключить автоприостановку USB для этого модема"
+
+msgid "Disable USB 2.0 link power management for this modem"
+msgstr "Отключить энергосбережение линии USB 2.0 для этого модема"
+
+msgid "Protect modem traffic from MediaTek HNAT"
+msgstr "Защита трафика модема от конфликтов с MediaTek HNAT"
+
+msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
+msgstr "Отключает HNAT на всём роутере, пока этот модем служит основным подключением IPv4 и входит в список HNAT. Используйте, если пинг проходит, а сайты не открываются."

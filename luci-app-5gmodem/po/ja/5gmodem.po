@@ -8099,3 +8099,18 @@ msgstr "個人情報を表示"
 
 msgid "Private data hidden. Close"
 msgstr "個人情報は非表示です。閉じる"
+
+msgid "Could not apply the USB modem setting."
+msgstr "USB モデムの設定を適用できませんでした。"
+
+msgid "Disable USB autosuspend for this modem"
+msgstr "このモデムの USB 自動サスペンドを無効にする"
+
+msgid "Disable USB 2.0 link power management for this modem"
+msgstr "このモデムの USB 2.0 リンク電源管理を無効にする"
+
+msgid "Protect modem traffic from MediaTek HNAT"
+msgstr "MediaTek HNAT によるモデム通信の障害を防ぐ"
+
+msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
+msgstr "このモデムが IPv4 の主回線で HNAT に登録されている間、ルーター全体の HNAT を無効にします。ping は通るのにサイトが開けない場合に使用してください。"

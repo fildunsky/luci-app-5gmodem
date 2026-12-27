@@ -1444,6 +1444,14 @@ fi
 [ -n "$PORT" ] || PORT=$("$RES/detect.sh" 2>/dev/null)
 [ -n "$PORT" ] || [ "$BOX" = delete-run ] || { echo "[]"; exit 0; }
 
+# Foreground readers can continue after a busy lock. A service port,
+# however, is never safe to open, even for a read-only SMS operation.
+case "$PORT" in
+	/dev/ttyUSB*)
+		. "$RES/noatports.sh"
+		tty_no_at "$PORT" && { echo '{"error":"invalid port"}'; exit 1; } ;;
+esac
+
 _SMS_SIM_ONLY=""
 case "$BOX" in
 	recv|unseen|sent|dump|status|archive-run|archive-why|delete|delete-start|delete-run)

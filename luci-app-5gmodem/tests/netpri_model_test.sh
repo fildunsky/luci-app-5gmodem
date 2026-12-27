@@ -21,11 +21,17 @@ src=${1:-$(dirname "$0")/../root/usr/share/5gmodem/netpri.sh}
 work=$(mktemp); trap 'rm -f "$work"' EXIT
 sed -n '/^model_for() {/,/^ssid_for() {/p' "$src" | sed '$d' > "$work"
 sed -n '/^at_strip_ok() {/,/^}/p; /^model_alias() {/,/^}/p' "$(dirname "$src")/lib.sh" >> "$work"
+# Exercise the same alias lookup and path argument used for each modem card.
+echo 'card_label() {' >> "$work"
+echo ' n="$1"; _np_alias=""' >> "$work"
+sed -n '/_np_path=$(modem_path_for "$n")/,/sub=$(model_for "$n" "$_np_path")/p' "$src" >> "$work"
+echo ' echo "$sub"' >> "$work"
+echo '}' >> "$work"
 . "$work"
 
 check() {
  PRODUCT="$1" MODEL="$2"; export PRODUCT MODEL
- result=$(model_for fixture)
+ result=$(card_label fixture)
  [ "$result" = "$3" ] || { printf 'expected %s, got %s\n' "$3" "$result" >&2; exit 1; }
 }
 check RG520N-EU RG520N-EU 'Quectel RG520N-EU'

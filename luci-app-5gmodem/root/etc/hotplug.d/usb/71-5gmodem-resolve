@@ -13,9 +13,44 @@ rm -f /tmp/5gmodem/listmodems.cache /tmp/5gmodem/listmodems.stamp 2>/dev/null
 rm -f /tmp/5gmodem/gnss_caps_* /tmp/5gmodem/gnss_port_* \
 	/tmp/5gmodem/fm350_caps_* 2>/dev/null
 
-touch /tmp/5gmodem/resolve.pending
+# Wait outside the global resolver lock. A cold modem may expose all
+# service ports well before the command channel starts replying.
+_wait_fox_at() {
+	local path="${DEVPATH##*/}" usb="/sys/bus/usb/devices/${DEVPATH##*/}" gen end now tty
+	[ "$ACTION" = add ] && [ -f "$usb/idVendor" ] &&
+		[ "$(cat "$usb/idVendor"):$(cat "$usb/idProduct")" = 1e2d:00b3 ] || return 0
+	. /usr/share/5gmodem/lib.sh
+	. /usr/share/5gmodem/atlock.sh
+	read -r gen < "$usb/devnum" || return 0
+	read -r now _ < /proc/uptime
+	end=$((${now%%.*} + 30))
+	while [ "${now%%.*}" -lt "$end" ]; do
+		[ "$(cat "$usb/devnum")" = "$gen" ] || return 1
+		bg_at_off "$path" && break
+		[ "$(uci -q get '5gmodem.@5gmodem[0].auto_port')" != 0 ] || break
+		[ ! -e /tmp/5gmodem/standby ] || break
+		for tty in "$usb"/"$path":*.2/ttyUSB* "$usb"/"$path":*.2/tty/ttyUSB*; do
+			[ -e "$tty" ] || continue
+			tty="/dev/${tty##*/}"
+			[ "$(tty_usbpath "$tty")" = "$path" ] && ! profile_at_blocked "$path" "$tty" || continue
+			[ "$tty" != "$(dial_port_for_path "$path")" ] && ! mm_owns_path "$path" || return 0
+			at_lock "$tty" nowait || continue
+			if /usr/share/5gmodem/atprobe.sh "$tty" model; then at_unlock; return 0; fi
+			at_unlock
+		done
+		sleep 2
+		read -r now _ < /proc/uptime
+	done
+	return 0
+}
+
+if grep -Eq 'usb_awake|usb_no_lpm|hnat_guard' /etc/config/5gmodem; then
+	/usr/share/5gmodem/usb-compat.sh apply "${DEVPATH##*/}" </dev/null >/dev/null 2>&1 &
+fi
 
 (
+	_wait_fox_at || exit 0
+	touch /tmp/5gmodem/resolve.pending
 	while :; do
 		flock -n 9 || exit 0
 		while [ -f /tmp/5gmodem/resolve.pending ]; do

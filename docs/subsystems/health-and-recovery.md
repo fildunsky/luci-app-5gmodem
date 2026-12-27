@@ -486,3 +486,32 @@ their existing API output.
 Automatic reconnection requires the modem itself to recognize an inserted SIM.
 Boards or firmware without working hot insertion may still require their normal
 reinitialization procedure. No speculative modem reset is performed while waiting.
+
+## USB power and MediaTek HNAT on OpenWrt
+
+On Routerich AX3000 v1 the manual power button can use the exported
+`usb-enable` GPIO. The board shares this supply across USB. The button
+rechecks the selected modem and refuses to cut power if a hub, storage
+interface or second USB device is present. The watchdog and boot scripts
+never request this board-wide reset. USB hotplug handles the return.
+
+The expert settings in the Modem tab are off by default. Each setting
+stores the USB ID in the modem's port section. The helper also checks the
+saved serial when available. With no unique identifier, identical devices
+swapped on the same port may be indistinguishable before identification.
+
+* `usb_awake` sets the device's `power/control` to `on`.
+* `usb_no_lpm` disables USB 2.0 hardware link power management where
+  `power/usb2_hardware_lpm` exists. Neither switch changes root hubs or
+  global usbcore parameters.
+* `hnat_guard` temporarily disables **router-wide** MediaTek HNAT when
+  TurboACC selects `mediatek_hnat`, the modem owns the unique preferred
+  IPv4 default route and HNAT lists its netifd device as external. Other
+  connections can lose acceleration during this time. The helper restores
+  HNAT only if it disabled the same hook and TurboACC still requests it.
+  The diagnostic report warns about possible TCP/UDP failures independently
+  of this setting. Successful ICMP probes alone cannot rule them out.
+
+The switches do not restart netifd or redial the modem. Runtime ownership
+records live under `/tmp/5gmodem/usb-compat`. Removal runs cleanup for both
+Full and Lite. Package upgrades skip cleanup.

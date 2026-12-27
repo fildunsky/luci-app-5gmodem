@@ -129,11 +129,66 @@ _cudy_cycle() (
 	_restore=0
 )
 
+# GPIO 14 feeds the whole USB rail. Never call this from automatic usbpower.
+_ROUTERICH=/sys/class/gpio/usb-enable/value
+_routerich_vbus() {
+	local path="$1" usb="/sys/bus/usb/devices/$1" vp entry serial modem=0
+	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = routerich,ax3000-v1 ] &&
+		[ -w "$_ROUTERICH" ] && [ "$(cat "$_ROUTERICH")" = 1 ] || return 1
+	printf '%s\n' "$path" | grep -Eq '^[0-9]+-[0-9]+$' || return 1
+	[ -r "$usb/idVendor" ] && [ -r "$usb/idProduct" ] || return 1
+	vp="$(cat "$usb/idVendor"):$(cat "$usb/idProduct")"
+	[ "$(uci -q get "5gmodem.m_${path%-*}_${path#*-}.vidpid")" = "$vp" ] || return 1
+	serial=$(uci -q get "5gmodem.m_${path%-*}_${path#*-}.serial")
+	[ -z "$serial" ] || [ "$serial" = "$(cat "$usb/serial" 2>/dev/null)" ] || return 1
+	for entry in /sys/bus/usb/devices/[0-9]*-*/idVendor; do
+		[ "$entry" = "$usb/idVendor" ] || return 1
+	done
+	case "$(cat "$usb/bDeviceClass")" in 08|09|'') return 1 ;; esac
+	for entry in "$usb"/"$path":*/bInterfaceClass; do
+		[ -r "$entry" ] || return 1
+		case "$(cat "$entry")" in
+			08|09|'') return 1 ;;
+			02|ff) modem=1 ;;
+		esac
+	done
+	[ "$modem" = 1 ]
+}
+
+_routerich_restore() {
+	local n
+	for n in 1 2 3; do
+		echo 1 > "$_ROUTERICH" && [ "$(cat "$_ROUTERICH")" = 1 ] && return 0
+		sleep 1
+	done
+	logger -p daemon.err -t 5gmodem "usbvbus: failed to restore USB power"
+	return 1
+}
+
+_routerich_cycle() (
+	mkdir /tmp/5gmodem-vbus.lock 2>/dev/null || exit 1
+	trap 'rmdir /tmp/5gmodem-vbus.lock' EXIT
+	_routerich_vbus "$1" || exit 1
+	# Keep the restore worker independent of the LuCI request. USB hotplug
+	# and netifd own the reconnect, including the manual-down policy.
+	trap '' HUP
+	trap 'exit 1' INT TERM
+	trap '_routerich_restore; rmdir /tmp/5gmodem-vbus.lock' EXIT
+	echo 0 > "$_ROUTERICH" && [ "$(cat "$_ROUTERICH")" = 0 ] || exit 1
+	(
+		trap 'exit 1' INT TERM
+		trap '_routerich_restore; rmdir /tmp/5gmodem-vbus.lock' EXIT
+		sleep 10
+	) </dev/null >/dev/null 2>&1 &
+	trap - EXIT
+)
+
 if [ "$MODE" = hasusbpower ]; then
 	_p="$PORT"
 	[ -n "$_p" ] || _p=$(_sel_modem)
 	_m=$(usb_power_method "$_p" 2>/dev/null)
 	_cudy_vbus "$_p" 2>/dev/null && _m=xhci-mtk
+	_routerich_vbus "$_p" 2>/dev/null && _m=usb-enable
 	echo "{\"path\":\"$_p\",\"method\":\"$_m\"}"
 	exit 0
 fi
@@ -143,6 +198,14 @@ if [ "$MODE" = usbpower ] || [ "$MODE" = usbvbus ]; then
 	[ -n "$_p" ] || _p=$(_sel_modem)
 	[ -n "$_p" ] || { echo '{"success":false,"error":"no modem path"}'; exit 0; }
 	if [ "$MODE" = usbvbus ]; then
+		if [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = routerich,ax3000-v1 ]; then
+			if _routerich_cycle "$_p" 2>/dev/null; then
+				echo '{"success":true,"mode":"usbvbus","method":"usb-enable"}'
+			else
+				echo '{"success":false,"error":"USB power cycle failed"}'
+			fi
+			exit 0
+		fi
 		if ! _cudy_cycle "$_p" 2>/dev/null; then
 			logger -p daemon.err -t 5gmodem "usbvbus: controller cycle failed or refused for $_p"
 			echo '{"success":false,"error":"USB power cycle failed"}'
@@ -219,6 +282,7 @@ if [ "$MODE" = haspower ]; then
 fi
 
 if [ "$MODE" = power ]; then
+	[ "$PORT" != usb-enable ] || { echo '{"success":false,"error":"Use the manual USB power button"}'; exit 0; }
 	G="$PORT"; [ -n "$G" ] || G=$(first_power_gpio)
 	GP="/sys/class/gpio/$G/value"
 	if [ -z "$G" ] || [ ! -e "$GP" ]; then

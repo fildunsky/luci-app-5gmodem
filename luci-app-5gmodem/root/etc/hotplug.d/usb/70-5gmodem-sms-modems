@@ -44,6 +44,8 @@ case "$PRODUCT" in
 	*) exit 0 ;;
 esac
 
+read -r generation < "/sys$DEVPATH/devnum" || exit 0
+[ "$(cat "/sys$DEVPATH/idVendor"):$(cat "/sys$DEVPATH/idProduct")" = "$WANTID" ] || exit 0
 _HOLD_IF=""
 if command -v qmicli >/dev/null 2>&1 && [ -f /usr/share/5gmodem/lib.sh ]; then
 	. /usr/share/5gmodem/lib.sh 2>/dev/null
@@ -78,7 +80,9 @@ fi
 			uci set "5gmodem.sms.$1=$2"
 	}
 
-	if command -v mmcli >/dev/null 2>&1; then
+	active=$(uci -q get '5gmodem.@5gmodem[0].active_modem')
+	if { [ -z "$active" ] || [ "$active" = "${DEVPATH##*/}" ]; } &&
+	   command -v mmcli >/dev/null 2>&1; then
 		set_if_empty ussd_via_mm '1'
 		set_if_empty sms_via_mm '1'
 	fi
@@ -121,32 +125,35 @@ fi
 
 	command -v sms_tool >/dev/null || exit 0
 
-	tty_vidpid() {
-		p=$(readlink -f "/sys/class/tty/$1/device" 2>/dev/null)
-		while [ -n "$p" ] && [ "$p" != "/" ]; do
-			if [ -f "$p/idVendor" ] && [ -f "$p/idProduct" ]; then
-				echo "$(cat "$p/idVendor"):$(cat "$p/idProduct")"
-				return
-			fi
-			p="${p%/*}"
-		done
-	}
-
+	. /usr/share/5gmodem/lib.sh
+	. /usr/share/5gmodem/atlock.sh
+	path="${DEVPATH##*/}"
 	ATPORT=""
 	for try in 1 2 3 4 5 6 7 8; do
 		sleep 5
-		for tty in /sys/class/tty/ttyUSB*; do
+		[ "$(cat "/sys$DEVPATH/devnum")" = "$generation" ] || exit 0
+		active=$(uci -q get '5gmodem.@5gmodem[0].active_modem')
+		[ -z "$active" ] || [ "$active" = "$path" ] || exit 0
+		bg_at_off "$path" && exit 0
+		mm_owns_path "$path" && exit 0
+		for tty in /sys"$DEVPATH"/*:*/ttyUSB* /sys"$DEVPATH"/*:*/tty/ttyUSB*; do
 			[ -e "$tty" ] || continue
-			t="${tty##*/}"
-			[ "$(tty_vidpid "$t")" = "$WANTID" ] || continue
-			if sms_tool -d "/dev/$t" at "AT" >/dev/null 2>&1; then
-				ATPORT="/dev/$t"
+			t="/dev/${tty##*/}"
+			[ "$(tty_usbpath "$t")" = "$path" ] && [ "$t" != "$(dial_port_for_path "$path")" ] || continue
+			at_lock "$t" nowait || continue
+			if /usr/share/5gmodem/atprobe.sh "$t"; then
+				ATPORT="$t"
+				at_unlock
 				break 2
 			fi
+			at_unlock
 		done
 	done
 
-	[ -n "$ATPORT" ] || exit 0
+	[ -n "$ATPORT" ] && [ "$(tty_usbpath "$ATPORT")" = "$path" ] &&
+		[ "$(cat "/sys$DEVPATH/devnum")" = "$generation" ] || exit 0
+	active=$(uci -q get '5gmodem.@5gmodem[0].active_modem')
+	[ -z "$active" ] || [ "$active" = "$path" ] || exit 0
 
 	set_if_empty readport "$ATPORT"
 	set_if_empty sendport "$ATPORT"

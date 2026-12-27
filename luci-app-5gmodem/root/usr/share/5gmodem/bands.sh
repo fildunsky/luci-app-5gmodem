@@ -693,6 +693,11 @@ _live_or_unsupported() {
 _ri_claim() {
 	[ -n "$_bs_am" ] || return 1
 	_ri_token="/tmp/5gmodem/reconnect.$_bs_sec"
+	_ri_gen=""
+	case "$_AVIDPID:$PROFILE_PROTO:$_sbg_how" in
+		0e8d712[67]:fibocom:mode)
+			read -r _ri_gen 2>/dev/null < "/sys/bus/usb/devices/$_bs_am/devnum" || return 1 ;;
+	esac
 	read -r _ri_owner _ < /proc/self/stat
 	printf '%s\n' "$_ri_owner" > "$_ri_token" || return 1
 	_ri_if=$(uci -q get "5gmodem.$_bs_sec.network")
@@ -707,6 +712,11 @@ _ri_current() {
 
 _ri_bound() {
 	local path
+	if [ -n "$_ri_gen" ]; then
+		[ "$(cat "/sys/bus/usb/devices/$_bs_am/devnum")" = "$_ri_gen" ] &&
+			[ "$(tty_usbpath "$_DEVICE")" = "$_bs_am" ] &&
+			[ "$(uci -q get "network.$_ri_if.proto")" = fibocom ] || return 1
+	fi
 	[ "$(uci -q get "5gmodem.$_bs_sec.network")" = "$_ri_if" ] || return 1
 	path=$(uci -q get "network.$_ri_if.modem_path")
 	[ -z "$path" ] || [ "$path" = "$_bs_am" ]
@@ -749,6 +759,11 @@ _ri_cycle() (
 	# back. Never leave it down when another request arrives during the pause.
 	flock -n 6 || return 0
 	_ri_bound && _ri_current || return 0
+	if [ -n "$_ri_gen" ]; then
+		# Keep sessionwatch from starting a parallel repair during verification.
+		read -r now _ < /proc/uptime
+		printf '%s\n' "${now%%.*}" > "/tmp/5gmodem/sw_last_$_ri_if"
+	fi
 	ubus call "network.interface.$_ri_if" down >/dev/null 2>&1
 	sleep 3
 	_ri_bound || return 0
@@ -756,8 +771,80 @@ _ri_cycle() (
 	ubus call "network.interface.$_ri_if" up >/dev/null 2>&1 || ifup "$_ri_if" >/dev/null 2>&1
 )
 
+# CGACT can be empty on a working FM350. Only a persistent mismatch
+# between CID 1 and this specific netdev warrants one extra reconnect.
+_ri_fm_status() {
+	local st
+	_ri_current && _ri_bound && [ ! -e /tmp/5gmodem/standby ] &&
+		[ ! -e "/tmp/5gmodem/simwait/$_ri_if" ] &&
+		[ "$(uci -q get "network.$_ri_if.auto")" != 0 ] &&
+		[ "$(uci -q get "network.$_ri_if.disabled")" != 1 ] &&
+		[ -z "$(uci -q changes network)" ] || return 1
+	st=$(ifstatus "$_ri_if") || return 1
+	[ "$(printf '%s' "$st" | jsonfilter -e '@.proto' -e '@.autostart')" = "fibocom
+true" ] || return 1
+	[ "$(printf '%s' "$st" | jsonfilter -e '@.pending')" != true ] || return 2
+	[ "$(printf '%s' "$st" | jsonfilter -e '@.up')" = true ] || return 1
+	dev=$(printf '%s' "$st" | jsonfilter -e '@.l3_device')
+	case "$dev" in ''|*[!0-9A-Za-z._-]*) return 1 ;; esac
+	case "$(readlink -f "/sys/class/net/$dev/device")" in
+		*/"$_bs_am"/"$_bs_am":*) ;; *) return 1 ;;
+	esac
+	ip=$(printf '%s' "$st" | jsonfilter -e '@["ipv4-address"][0].address')
+	[ -n "$ip" ] || return 2
+}
+
+_ri_fm_check() {
+	local dev ip n=0 previous="" retried="" addr host targets sample tries tcp
+	targets=$(uci -q get 5gmodem.health.targets)
+	while [ "$n" -lt 8 ]; do
+		n=$((n + 1))
+		sleep 5
+		_ri_fm_status || { [ "$?" = 2 ] || return 0; previous=""; continue; }
+		tries=0
+		for host in ${targets:-77.88.8.8 1.1.1.1}; do
+			case "$host" in ''|*[!0-9.]*) continue ;; esac
+			tries=$((tries + 1))
+			[ "$tries" -le 2 ] || break
+			if ping -I "$dev" -c 1 -W 2 "$host" >/dev/null 2>&1; then
+				logger -t 5gmodem "bands: $_ri_if ping confirmed after mode change"
+				return 0
+			fi
+			# As in health.sh, accept a TCP handshake even if TLS fails.
+			command -v curl >/dev/null || continue
+			tcp=$(curl -q -4 -s -m 3 --noproxy '*' --interface "if!$dev" -o /dev/null -w '%{time_connect}' "https://$host/" 2>/dev/null)
+			case "$tcp" in ''|0|0.000000) continue ;; esac
+			logger -t 5gmodem "bands: $_ri_if TCP confirmed after mode change"
+			return 0
+		done
+		[ "$tries" -gt 0 ] || return 0
+		_ri_current && _ri_bound || return 0
+		addr=$(at_query "$_DEVICE" 'AT+CGPADDR=1' 5 nowait 2>/dev/null |
+			tr -d '" \r' | sed -n 's/^+CGPADDR:1,\([0-9.]*\)\(,.*\)\{0,1\}$/\1/p' | head -1)
+		printf '%s\n' "$addr" | grep -Eq '^[0-9]{1,3}([.][0-9]{1,3}){3}$' || { previous=""; continue; }
+		[ "$addr" != "$ip" ] || { previous=""; continue; }
+		sample="$dev/$ip/$addr"
+		if [ "$sample" = "$previous" ] && [ -z "$retried" ]; then
+			_ri_fm_status && [ "$sample" = "$dev/$ip/$addr" ] || return 0
+			# A stale IPv4 address does not justify taking down IPv6.
+			if ip -6 addr show dev "$dev" scope global 2>/dev/null |
+				grep 'inet6 .*scope global' | grep -qvE 'tentative|dadfailed'; then
+				logger -t 5gmodem "bands: $_ri_if IPv4 mismatch, preserving IPv6"
+				return 0
+			fi
+			logger -t 5gmodem "bands: $_ri_if still has a stale address, retrying once"
+			_ri_cycle 6>"/tmp/5gmodem/reconnect.$_bs_sec.lock"
+			retried=1
+			previous=""
+		else
+			previous="$sample"
+		fi
+	done
+	logger -t 5gmodem "bands: $_ri_if traffic unconfirmed after mode change"
+}
+
 _reconnect_iface() {
-	[ -n "$_ri_token" ] || _ri_claim
+	[ -n "$_ri_token" ] || _ri_claim || return 0
 	[ -z "$_AT_LOCK_HELD" ] || at_unlock
 	[ -n "$_ri_if" ] && _ri_current || return 0
 	_ri_checks=${1:-$(_ri_domains "$_ri_mode")}
@@ -765,6 +852,7 @@ _reconnect_iface() {
 	_ri_t0=$(cut -d. -f1 /proc/uptime 2>/dev/null)
 	case "$_ri_t0" in ''|*[!0-9]*) _ri_t0=0 ;; esac
 	while [ "$_ri_n" -lt 40 ]; do
+		[ -z "$_ri_gen" ] || _ri_bound || return 0
 		_ri_registered && break
 		_ri_current || return 0
 		sleep 2
@@ -775,6 +863,7 @@ _reconnect_iface() {
 	done
 	# targeted down+up instead of ifup: see docs/subsystems/bands.md#reconnect-after-a-radio-cycle
 	_ri_cycle 6>"/tmp/5gmodem/reconnect.$_bs_sec.lock"
+	[ -z "$_ri_gen" ] || _ri_fm_check
 	if [ "$_ri_n" -gt 0 ] && [ "$1" = CEREG ] && _ri_current; then
 		AT_QUERY_RAW=1 at_query "$_DEVICE" AT 3 2 2>/dev/null | grep -qw OK ||
 			logger -t 5gmodem "cell-lock: no AT response after locking, check the modem if it does not recover"
@@ -1366,6 +1455,7 @@ if [ -n "$_bs_at" ] && ! at_lock "$_bs_at" "$_bs_lock_wait" && [ "$(uci -q get "
 		mgmtinfo|getsupportedmodes|applyresult) : ;;
 		restorebands)
 			case "$2" in prepare-fm350|retry-fm350) exit 4 ;; esac
+			profile_at_blocked "$_bs_am" "$_bs_at" && exit 4
 			at_lock "$_bs_at" 45 || logger -t 5gmodem "bands: port $_bs_at still busy, restoring bands without the queue" ;;
 		json)
 			_bs_cf="/tmp/5gmodem/bands_$_bs_am"

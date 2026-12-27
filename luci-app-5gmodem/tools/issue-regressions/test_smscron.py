@@ -67,6 +67,10 @@ class SmsCron(unittest.TestCase):
         hook = self.root / 'prerm'
         script = hook.read_text().replace('/usr/share/5gmodem/smscron.sh', str(self.tool))
         script = script.replace('/usr/lib/lua/luci/i18n/5gmodem.ru.lmo', str(self.root / 'translation'))
+        usb = self.root / 'usb-compat.sh'
+        usb.write_text('#!/bin/sh\necho "$1" >> ' + str(self.root / 'usb.log') + '\n')
+        usb.chmod(0o755)
+        script = script.replace('/usr/share/5gmodem/usb-compat.sh', str(usb))
         self.assertNotIn('/usr/', script)
         hook.write_text(script)
         return hook
@@ -77,6 +81,8 @@ class SmsCron(unittest.TestCase):
             for manager in ('apk', 'opkg'):
                 with self.subTest(package=package, manager=manager):
                     self.log.write_text('')
+                    usb_log = self.root / 'usb.log'
+                    usb_log.write_text('')
                     original = JOB + OTHER + JOB
                     self.cron.write_text(original)
                     cmd = ['busybox', 'sh', hook]
@@ -87,11 +93,13 @@ class SmsCron(unittest.TestCase):
                         self.invoke(*cmd, 'upgrade', '2')
                     self.assertEqual(self.cron.read_text(), original)
                     self.assertEqual(self.log.read_text(), '')
+                    self.assertEqual(usb_log.read_text(), '')
                     if manager == 'opkg':
                         self.invoke(*cmd, str(hook), 'remove', PKG_UPGRADE='0')
                     else:
                         self.invoke(*cmd, '1.0-r1')
                     self.assertEqual(self.cron.read_text(), OTHER)
+                    self.assertEqual(usb_log.read_text(), 'cleanup\n')
                     self.invoke(*cmd)
                     self.assertEqual(self.log.read_text(), 'cron running\ncron restart\n')
 

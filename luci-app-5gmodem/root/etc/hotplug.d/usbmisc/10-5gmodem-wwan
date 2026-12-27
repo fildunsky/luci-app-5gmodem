@@ -34,6 +34,14 @@ _wwan_mark() {
 		logger -t 5gmodem "wwan-hotplug: $DEVNAME is back - interface $cfg ($proto) marked available"
 	else
 		proto_set_available "$cfg" 0
+		if [ "$proto" = mbimp ] && [ -f /lib/netifd/proto/mbimp.sh ]; then
+			(
+				INCLUDE_ONLY=1
+				. /lib/netifd/proto/mbimp.sh
+				local parent="${DEVPATH%/usbmisc/*}"
+				_mbimp_removed "$cfg" "${parent##*/}" "$DEVNAME"
+			) </dev/null >/dev/null 2>&1 &
+		fi
 	fi
 }
 

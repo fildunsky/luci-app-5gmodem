@@ -3,6 +3,11 @@ AT_LOCK_FD=8
 at_lock() {
 	[ -n "$1" ] || return 0
 	_al_key="${1##*/}"
+	case "$_al_key" in
+		ttyUSB*)
+			command -v tty_no_at >/dev/null || . /usr/share/5gmodem/noatports.sh
+			tty_no_at "$1" && return 1 ;;
+	esac
 	[ "$_AT_LOCK_HELD" = "$_al_key" ] && return 0
 	if [ -n "$_AT_LOCK_HELD" ]; then
 		logger -t 5gmodem "at_lock: refused - already holding '$_AT_LOCK_HELD', requested '$_al_key' (at_unlock first)"

@@ -67,6 +67,105 @@ _catalog_dir=$PWD/modem
         return subprocess.run(['sh', 'modem/at-role.sh', 'ttyUSB' + str(suffix)],
                               cwd=self.root, capture_output=True, text=True, timeout=5).stdout.strip()
 
+    def fox(self, vendor='1e2d', product='00b3'):
+        self.attach('1-3', product, ['02', '0a'] + ['ff'] * 5, 40)
+        node = self.usb / '1-3'
+        (node / 'idVendor').write_text(vendor + '\n')
+        for n, proto in enumerate(['40', 'ff', '60', '30', '01'], 2):
+            interface = node / f'1-3:1.{n}'
+            (interface / 'bInterfaceSubClass').write_text('42\n' if n == 6 else 'ff\n')
+            (interface / 'bInterfaceProtocol').write_text(proto + '\n')
+        return node
+
+    def test_strict_fox_at_and_service_ports(self):
+        node = self.fox()
+        ports = ' '.join('/dev/ttyUSB' + str(i) for i in [44, 43, 42, 41, 9, 40])
+        self.assertEqual(self.shell('profile_at_candidates 1-3 ' + ports), '/dev/ttyUSB40')
+        self.assertEqual(self.hint(40), 'ID_MM_PORT_TYPE_AT_PRIMARY=1')
+        self.assertEqual(self.hint(42), 'ID_MM_PORT_TYPE_GPS=1')
+        for n in (41, 43, 44):
+            self.assertEqual(self.hint(n), 'ID_MM_PORT_IGNORE=1')
+        self.assertIn('00b3', at_hints(self.modem / 'catalog.tsv', '/test'))
+        self.shell('! tty_no_at /dev/ttyUSB40')
+        for n in range(41, 45):
+            self.shell(f'tty_no_at /dev/ttyUSB{n}')
+        (node / '1-3:1.2/bInterfaceProtocol').unlink()
+        self.assertEqual(self.shell('profile_at_candidates 1-3 ' + ports), '')
+        self.shell('tty_no_at /dev/ttyUSB40')
+
+    def test_other_oem_layouts_require_complete_signature(self):
+        node = self.fox()
+        ports = '/dev/ttyUSB42 /dev/ttyUSB40'
+        rows = [line.split()[0][4:] for line in (self.modem / 'catalog.tsv').read_text().splitlines()
+                if line.endswith(' at_layout=FOX')]
+        self.assertTrue({'04b79058', '05c69025', '05c690d5', '05c690d6', '413c81e0', '0489e0b4'} <= set(rows))
+        for code in rows:
+            (node / 'idVendor').write_text(code[:4] + '\n')
+            (node / 'idProduct').write_text(code[4:] + '\n')
+            proto = node / '1-3:1.4/bInterfaceProtocol'
+            proto.write_text('60\n')
+            self.assertEqual(self.shell('profile_at_candidates 1-3 ' + ports), '/dev/ttyUSB40', code)
+            proto.write_text('00\n')
+            self.assertEqual(self.shell('profile_at_candidates 1-3 ' + ports), ports, code)
+
+    def test_shared_messages_only_on_current_modem(self):
+        self.fox()
+        code = (RES / 'ensureports.sh').read_text().replace('/sys/', str(self.root) + '/sys/')
+        code = code.replace('/usr/share/5gmodem', str(self.root)).replace('-c "$PORT"', '-n "$PORT"')
+        (self.root / 'quirks.sh').touch()
+        (self.root / 'lib.sh').write_text(r'''
+sms_send_port() { :; }
+dial_port_for_path() { :; }
+mm_owns_path() { return 1; }
+uci() {
+    case "$2:$3" in
+        get:*.active_modem) echo 1-3 ;;
+        get:*.at_port) echo /dev/ttyUSB40 ;;
+        get:*.shared_at_port) echo 0 ;;
+        get:5gmodem.sms.*) echo /dev/ttyUSB42 ;;
+        set:*) echo "$3" ;;
+    esac
+}
+''')
+        result = self.shell(code)
+        for key in ('readport', 'sendport', 'ussdport', 'atport'):
+            self.assertIn(f'5gmodem.sms.{key}=/dev/ttyUSB40', result)
+        self.assertNotIn('shared_at_port=', result)
+        self.assertIn('"ok":0', self.shell('set -- /dev/ttyUSB9\n' + code))
+        self.assertIn('"ok":0', self.shell('set -- /dev/ttyUSB42\n' + code))
+
+    def test_compal_hotplug_never_borrows_identical_sibling(self):
+        node = self.fox('05c6', '90d5')
+        (node / 'devnum').write_text('8\n')
+        self.attach('1-4', '90d5', ['02', '0a'] + ['ff'] * 5, 50)
+        sibling = self.usb / '1-4'
+        (sibling / 'idVendor').write_text('05c6\n')
+        (sibling / 'devnum').write_text('9\n')
+        source = (RES.parents[2] / 'etc/hotplug.d/usb/70-5gmodem-sms-modems').read_text()
+        worker = source[source.index('\tpath="${DEVPATH##*/}"'):source.index('\tuci commit 5gmodem\n)')]
+        worker = worker.replace('/sys"$DEVPATH"', str(self.usb) + '"$DEVPATH"')
+        worker = worker.replace('/sys$DEVPATH', str(self.usb) + '$DEVPATH')
+        worker = worker.replace('/usr/share/5gmodem/atprobe.sh', 'probe')
+        stubs = r"""
+DEVPATH=/1-3 generation=8
+sleep() { :; }
+uci() { echo "${selected:-1-3}"; }
+tty_usbpath() { case "$1" in *USB4?) echo 1-3 ;; *) echo 1-4 ;; esac; }
+bg_at_off() { return 1; }
+mm_owns_path() { return 1; }
+dial_port_for_path() { :; }
+at_lock() { ! tty_no_at "$1"; }
+at_unlock() { :; }
+probe() { echo probe "$1"; [ "$fail" != 1 ]; }
+set_if_empty() { echo "$1" "$2"; }
+"""
+        self.assertEqual(self.shell(stubs + worker).splitlines(),
+                         ['probe /dev/ttyUSB40'] + [k + ' /dev/ttyUSB40' for k in
+                          ('readport', 'sendport', 'ussdport', 'atport')])
+        self.assertEqual(self.shell(stubs + 'fail=1\n' + worker).splitlines(), ['probe /dev/ttyUSB40'] * 8)
+        self.assertEqual(self.shell(stubs + 'selected=1-4\n' + worker), '')
+        self.assertEqual(self.shell(stubs + 'generation=7\n' + worker), '')
+
     def test_auto_selection_and_linux_hint(self):
         for pid in ('6001', '6002', '6004', '6005', '6026'):
             (self.usb / '1-1/idProduct').write_text(pid + '\n')

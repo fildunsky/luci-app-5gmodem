@@ -35,44 +35,44 @@ vendor/413c	-	gps=sierra
 vendor/8087	-	fibocom=xmm
 
 # USB
-usb/03f00857	-	label=HP_lt4220 metrics=usb/03f00857 bands=03f00857 gps=foxconn driver=option1 newid=ff coldplug=lt4220
+usb/03f00857	-	label=HP_lt4220 metrics=usb/03f00857 bands=03f00857 gps=foxconn driver=option1 newid=ff coldplug=lt4220 at_layout=FOX
 usb/03f00857	proto=qmi|qmiraw,owner=direct	band_fallback=lt4220 nas_access=read
-usb/03f00a57	-	label=HP_lt4220 metrics=usb/03f00a57 bands=03f00a57 gps=foxconn driver=option1 newid=ff coldplug=bind
+usb/03f00a57	-	label=HP_lt4220 metrics=usb/03f00a57 bands=03f00a57 gps=foxconn driver=option1 newid=ff coldplug=bind at_layout=FOX
 usb/03f0581d	-	metrics=usb/03f0581d bands=03f0581d
 usb/03f09d1d	-	label=HP_lt4120 metrics=usb/03f09d1d prefer=modemmanager PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=2 PROFILE_USB_MBIM_CONFIG=3 PROFILE_QMI_AT_CONFIG=1 PROFILE_USB_QMI_IFACE=1 PROFILE_USB_AT_IFACE=3 PROFILE_USB_SERIAL=option1 PROFILE_USB_ECM_IFACE=0 PROFILE_MBIM_NAS=1 PROFILE_IDLE_MBIM_RESET=1 PROFILE_TS_SENSORS=pa,pa_1 usbmode_fix=1
 usb/03f0a31d	-	metrics=usb/03f0a31d bands=03f0a31d
-usb/0489e0b4	-	metrics=usb/0489e0b4 bands=0489e0b4 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn carrier_note=1 fastboot=0489e0b7
+usb/0489e0b4	-	metrics=usb/0489e0b4 bands=0489e0b4 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn carrier_note=1 fastboot=0489e0b7 at_layout=FOX
 usb/0489e0b4	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/0489e0b5	-	metrics=usb/0489e0b5 bands=0489e0b5 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn carrier_note=1 fastboot=0489e0b8
+usb/0489e0b5	-	metrics=usb/0489e0b5 bands=0489e0b5 mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn carrier_note=1 fastboot=0489e0b8 at_layout=FOX
 usb/0489e0b5	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/0489e0ee	-	metrics=usb/0489e0ee bands=0489e0ee
-usb/0489e0f0	-	metrics=usb/0489e0f0 bands=0489e0f0 slots=qmi esim_reset=1 esim=1
-usb/04b79058	-	probe=compal
+usb/0489e0ee	-	metrics=usb/0489e0ee bands=0489e0ee at_layout=FOX
+usb/0489e0f0	-	metrics=usb/0489e0f0 bands=0489e0f0 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/04b79058	-	probe=compal at_layout=FOX
 usb/04b79058	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c66000	-	metrics=usb/05c66000
-usb/05c6901f	-	probe=compal
+usb/05c6901f	-	probe=compal at_layout=FOX
 usb/05c6901f	family=compal	family=compal metrics=usb/05c690d6 gps=compal
-usb/05c69025	-	generic_label=T99W175 metrics=usb/05c69025 bands=05c69025 gps=foxconn slots=qmi esim_reset=1 prefer=modemmanager probe=compal esim=1 driver=option1 data=4 adb=1 coldplug=bind
+usb/05c69025	-	generic_label=T99W175 metrics=usb/05c69025 bands=05c69025 gps=foxconn slots=qmi esim_reset=1 prefer=modemmanager probe=compal esim=1 driver=option1 data=4 adb=1 coldplug=bind at_layout=FOX
 usb/05c69025	module=T99W368	generic_label=T99W368 label=Qualcomm_T99W368
 usb/05c69025	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli
 usb/05c69025	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c69025	family=compal,owner=direct	band_access=read
-usb/05c69058	-	probe=compal
+usb/05c69058	-	probe=compal at_layout=FOX
 usb/05c69058	family=compal	family=compal metrics=usb/05c690d6 gps=compal
-usb/05c6905b	-	probe=compal
+usb/05c6905b	-	probe=compal at_layout=FOX
 usb/05c6905b	family=compal	family=compal metrics=usb/05c690d6 gps=compal
-usb/05c69063	-	family=compal metrics=usb/05c69063 bands=05c69063 gps=compal band_via=mmcli PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=1 PROFILE_USB_MBIM_CONFIG=3
+usb/05c69063	-	family=compal metrics=usb/05c69063 bands=05c69063 gps=compal band_via=mmcli PROFILE_USB_CONFIG_COUNT=3 PROFILE_USB_BOOT_CONFIG=1 PROFILE_USB_MBIM_CONFIG=3 at_layout=FOX
 usb/05c69063	owner=direct	band_access=read
-usb/05c69091	-	data=2 driver=option1 newid=ff adb=1 coldplug=bind probe=compal
+usb/05c69091	-	data=2 driver=option1 newid=ff adb=1 coldplug=bind probe=compal at_layout=FOX
 usb/05c69091	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c690b4	-	metrics=usb/05c690b4 bands=05c690b4 web=rndis,at driver=option1 newid=ff adb=1 coldplug=bind
-usb/05c690d5	-	generic_label=T99W175 metrics=usb/05c690d5 bands=05c690d5 gps=foxconn slots=qmi esim_reset=1 prefer=foxconn probe=compal esim=1 adb=1 coldplug=bind repair=modemmanager
+usb/05c690d5	-	generic_label=T99W175 metrics=usb/05c690d5 bands=05c690d5 gps=foxconn slots=qmi esim_reset=1 prefer=foxconn probe=compal esim=1 adb=1 coldplug=bind repair=modemmanager at_layout=FOX
 usb/05c690d5	proto=mbim|mbimp	mm_only=1 recovery_probe=compal
 usb/05c690d5	module=T99W368	generic_label=T99W368 label=Qualcomm_T99W368
 usb/05c690d5	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
 usb/05c690d5	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d5	family=compal,owner=direct	band_access=read
-usb/05c690d6	-	metrics=usb/05c690d6 bands=05c690d6 gps=foxconn slots=ceiswitchsim band_via=mmcli coldplug=bind probe=compal
+usb/05c690d6	-	metrics=usb/05c690d6 bands=05c690d6 gps=foxconn slots=ceiswitchsim band_via=mmcli coldplug=bind probe=compal at_layout=FOX
 usb/05c690d6	family=compal	family=compal gps=compal
 usb/05c690d6	proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/05c690d6	owner=direct	band_access=read
@@ -192,17 +192,17 @@ usb/1e0e9016	-	metrics=usb/1e0e9016 bands=1e0e9016
 usb/1e0e9018	-	metrics=usb/1e0e9018 bands=1e0e9018
 usb/1e0e9019	-	metrics=usb/1e0e9019 bands=1e0e9019
 usb/1e0e901e	-	metrics=usb/1e0e901e bands=1e0e901e
-usb/1e2d00b3	-	metrics=usb/1e2d00b3 bands=1e2d00b3 slots=qmi esim_reset=1 esim=1
-usb/1e2d00b7	-	generic_label=T99W175 metrics=usb/1e2d00b7 bands=1e2d00b7 slots=qmi esim_reset=1 probe=compal esim=1
+usb/1e2d00b3	-	metrics=usb/1e2d00b3 bands=1e2d00b3 slots=qmi esim_reset=1 esim=1 at_layout=FOX2 sms_primary=1
+usb/1e2d00b7	-	generic_label=T99W175 metrics=usb/1e2d00b7 bands=1e2d00b7 slots=qmi esim_reset=1 probe=compal esim=1 at_layout=FOX
 usb/1e2d00b7	family=compal	family=compal metrics=usb/05c690d6 bands=05c690d6 gps=compal band_via=mmcli slots=ceiswitchsim esim_reset=0
 usb/1e2d00b7	family=compal,proto=qmi|qmiraw	prefer=modemmanager mm_only=1
 usb/1e2d00b7	family=compal,owner=direct	band_access=read
-usb/1e2d00b8	-	generic_label=T99W175 metrics=usb/1e2d00b8 bands=1e2d00b8 slots=qmi esim_reset=1 esim=1
-usb/1e2d00b9	-	metrics=usb/1e2d00b9 bands=1e2d00b9 slots=qmi esim_reset=1 esim=1
-usb/1e2d00f1	-	metrics=usb/1e2d00f1 bands=1e2d00f1 slots=qmi esim_reset=1 esim=1
-usb/1e2d00f2	-	metrics=usb/1e2d00f2 bands=1e2d00f2 slots=qmi esim_reset=1 esim=1
-usb/1e2d00f3	-	metrics=usb/1e2d00f3 bands=1e2d00f3 slots=qmi esim_reset=1 esim=1
-usb/1e2d00f4	-	metrics=usb/1e2d00f4 bands=1e2d00f4 slots=qmi esim_reset=1 esim=1
+usb/1e2d00b8	-	generic_label=T99W175 metrics=usb/1e2d00b8 bands=1e2d00b8 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/1e2d00b9	-	metrics=usb/1e2d00b9 bands=1e2d00b9 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/1e2d00f1	-	metrics=usb/1e2d00f1 bands=1e2d00f1 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/1e2d00f2	-	metrics=usb/1e2d00f2 bands=1e2d00f2 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/1e2d00f3	-	metrics=usb/1e2d00f3 bands=1e2d00f3 slots=qmi esim_reset=1 esim=1 at_layout=FOX
+usb/1e2d00f4	-	metrics=usb/1e2d00f4 bands=1e2d00f4 slots=qmi esim_reset=1 esim=1 at_layout=FOX
 usb/20202033	-	metrics=usb/20202033 bands=20202033
 usb/216f0041	-	metrics=usb/216f0041 bands=216f0041
 usb/216f0043	-	metrics=usb/216f0043 bands=216f0043
@@ -279,27 +279,27 @@ usb/2dee4d64	-	metrics=usb/2dee4d64
 usb/33f80802	-	metrics=usb/33f80802
 usb/34663301	-	metrics=usb/34663301 bands=34663301 driver=option1 newid=ff coldplug=bind
 usb/35662001	-	web=probe,hilink
-usb/413c81a8	-	metrics=usb/413c81a8
-usb/413c81a9	-	metrics=usb/413c81a9
-usb/413c81b1	-	metrics=usb/413c81b1
-usb/413c81b3	-	metrics=usb/413c81b3
-usb/413c81b6	-	metrics=usb/413c81b6 bands=413c81b6
-usb/413c81b8	-	metrics=usb/413c81b8
-usb/413c81c2	-	metrics=usb/413c81c2 bands=413c81c2
-usb/413c81cc	-	metrics=usb/413c81cc bands=413c81cc
-usb/413c81cf	-	metrics=usb/413c81cf bands=413c81cf
-usb/413c81d0	-	metrics=usb/413c81d0 bands=413c81d0
-usb/413c81d2	-	metrics=usb/413c81d2 bands=413c81d2
-usb/413c81d7	-	metrics=usb/413c81d7 bands=413c81d7 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81d6
+usb/413c81a8	-	metrics=usb/413c81a8 at_layout=FOX
+usb/413c81a9	-	metrics=usb/413c81a9 at_layout=FOX
+usb/413c81b1	-	metrics=usb/413c81b1 at_layout=FOX
+usb/413c81b3	-	metrics=usb/413c81b3 at_layout=FOX
+usb/413c81b6	-	metrics=usb/413c81b6 bands=413c81b6 at_layout=FOX
+usb/413c81b8	-	metrics=usb/413c81b8 at_layout=FOX
+usb/413c81c2	-	metrics=usb/413c81c2 bands=413c81c2 at_layout=FOX
+usb/413c81cc	-	metrics=usb/413c81cc bands=413c81cc at_layout=FOX
+usb/413c81cf	-	metrics=usb/413c81cf bands=413c81cf at_layout=FOX
+usb/413c81d0	-	metrics=usb/413c81d0 bands=413c81d0 at_layout=FOX
+usb/413c81d2	-	metrics=usb/413c81d2 bands=413c81d2 at_layout=FOX
+usb/413c81d7	-	metrics=usb/413c81d7 bands=413c81d7 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81d6 at_layout=FOX
 usb/413c81d7	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/413c81d8	-	metrics=usb/413c81d8 bands=413c81d8 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi driver=option1 newid=ff coldplug=bind fcc=foxconn usbmode_fix=1
+usb/413c81d8	-	metrics=usb/413c81d8 bands=413c81d8 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi driver=option1 newid=ff coldplug=bind fcc=foxconn usbmode_fix=1 at_layout=FOX
 usb/413c81d8	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/413c81d9	-	xmm_switch=1 metrics=usb/413c81d9 bands=413c81d9 gps=foxconn
-usb/413c81e0	-	metrics=usb/413c81e0 bands=413c81e0 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81e1
+usb/413c81d9	-	xmm_switch=1 metrics=usb/413c81d9 bands=413c81d9 gps=foxconn at_layout=FOX
+usb/413c81e0	-	metrics=usb/413c81e0 bands=413c81e0 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1 carrier_note=1 fastboot=413c81e1 at_layout=FOX
 usb/413c81e0	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/413c81e4	-	metrics=usb/413c81e4 bands=413c81e4 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1
+usb/413c81e4	-	metrics=usb/413c81e4 bands=413c81e4 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi esim_reset=1 esim=1 fcc=foxconn usbmode_fix=1 at_layout=FOX
 usb/413c81e4	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
-usb/413c81e6	-	metrics=usb/413c81e6 bands=413c81e6 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn usbmode_fix=1
+usb/413c81e6	-	metrics=usb/413c81e6 bands=413c81e6 gps=foxconn mm_at=dedicated prefer=modemmanager cnmi=1 slots=qmi fcc=foxconn usbmode_fix=1 at_layout=FOX
 usb/413c81e6	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/808707f9	-	metrics=usb/808707f9
 usb/8087095a	-	xmm_switch=1 metrics=usb/8087095a bands=8087095a

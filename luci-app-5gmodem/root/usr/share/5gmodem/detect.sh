@@ -206,8 +206,8 @@ fi
 MODEMFILE=/tmp/5gmodem/modem
 touch $MODEMFILE
 DEVICE=$(cat $MODEMFILE)
-if [ -n "$DEVICE" ]; then
-	echo $DEVICE
+if [ -n "$DEVICE" ] && [ -c "$DEVICE" ] && ! profile_at_blocked "$(tty_usbpath "$DEVICE")" "$DEVICE"; then
+	echo "$DEVICE"
 	exit 0
 fi
 

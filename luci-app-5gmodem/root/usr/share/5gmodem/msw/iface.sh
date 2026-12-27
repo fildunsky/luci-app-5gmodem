@@ -102,7 +102,7 @@ ensure_iface() {
 	PROTO=$(uci -q get "network.$IF.proto")
 	if proto_in mm "$PROTO"; then
 		mm_auto_allowed "$IF" || return 0
-		[ "$(uci -q get "$CFG.$SEC.mm_exclude")" != 1 ] || return 0
+		[ "$PROTO" = mbimp ] || [ "$(uci -q get "$CFG.$SEC.mm_exclude")" != 1 ] || return 0
 		usb_path_present "$P" || return 0
 		[ "$(uci -q get "network.$IF.modem_path")" = "$P" ] || mm_moved=1
 	fi

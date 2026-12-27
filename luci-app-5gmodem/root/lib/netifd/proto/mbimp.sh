@@ -53,6 +53,7 @@ _mbimp_run() {
 
 _mbimp_cli() {
 	local _mc_t="$1"; shift
+	[ -z "$_MBIMP_ID" ] || [ "$(_mbimp_identity "$_MBIMP_DEV")" = "$_MBIMP_ID" ] || return 1
 	_mbimp_run "$_mc_t" mbimcli -p -d "$_MBIMP_DEV" "$@"
 }
 
@@ -78,33 +79,114 @@ _mbimp_ipcfg() {
 		}'
 }
 
-_mbimp_proxy() {
-	local _mp_pid
-	_mp_pid=$(pidof mbim-proxy 2>/dev/null | awk '{print $1}')
-	if [ -n "$_mp_pid" ]; then
-		case "$(tr '\0' ' ' < "/proc/$_mp_pid/cmdline" 2>/dev/null)" in
-			*--no-exit*) return 0 ;;
-		esac
-		pidof ModemManager >/dev/null 2>&1 && return 0
-		kill "$_mp_pid" 2>/dev/null
-		sleep 1
-	fi
-	local _mp_bin=""
-	for _mp_bin in /usr/libexec/mbim-proxy /usr/lib/libmbim/mbim-proxy /usr/lib/mbim-proxy; do
-		[ -x "$_mp_bin" ] && break
-		_mp_bin=""
+# Identify this enumeration, not just a reusable cdc-wdm number.
+_mbimp_identity() {
+	local path num
+	path=$(readlink -f "/sys/class/usbmisc/${1##*/}/device") || return 1
+	read -r num < "${path%/*}/devnum" || return 1
+	printf '%s/%s/%s\n' "${path##*/}" "$num" "${1##*/}"
+}
+
+_mbimp_caps() {
+	local budget=20 step=20 now end out
+	if [ "$1" = 1e2d:00b3 ]; then budget=35; step=8; fi
+	read -r now _ < /proc/uptime
+	end=$((${now%%.*} + budget))
+	while :; do
+		if out=$(_mbimp_cli "$step" --query-device-caps); then
+			case "$out" in *"Device ID"*) return 0 ;; esac
+		fi
+		[ "$1" = 1e2d:00b3 ] && [ -n "$_MBIMP_ID" ] &&
+			[ "$(_mbimp_identity "$_MBIMP_DEV")" = "$_MBIMP_ID" ] || return 1
+		read -r now _ < /proc/uptime
+		budget=$((end - ${now%%.*} - 2))
+		[ "$budget" -gt 0 ] || return 1
+		[ "$budget" -ge "$step" ] || step=$budget
+		sleep 2
 	done
-	[ -n "$_mp_bin" ] || return 0
-	if command -v start-stop-daemon >/dev/null 2>&1; then
-		start-stop-daemon -S -b -x "$_mp_bin" -- --no-exit >/dev/null 2>&1
-	else
-		( "$_mp_bin" --no-exit </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1
+}
+
+# One system proxy. Only retire our own process after its last USB client
+# leaves. Never replace a daemon already started by MM or another client.
+_mbimp_proxy_locked() {
+	local dir=/tmp/5gmodem/mbimp-proxy bin pid start identity file
+	mkdir -p "$dir" || return 1
+	flock 9 || return 1
+	file="$dir/use.$2"
+	if [ "$1" = release ]; then
+		# A fresh setup may have reclaimed the same interface and USB ID.
+		if [ "$4" = orphan ]; then
+			[ ! -e "$file" ] || return 0
+			identity="$3"
+		elif [ -s "$file" ]; then
+			read -r identity < "$file" || return 0
+			[ "$identity" = "$3" ] || return 0
+			rm -f "$file"
+		else
+			return 0
+		fi
+		for file in "$dir"/use.*; do [ ! -e "$file" ] || return 0; done
+		[ -s "$dir/owner" ] && read -r pid start < "$dir/owner" || return 0
+		[ "$4" != orphan ] || [ "$5" = "$pid/$start" ] || return 0
+		pidof ModemManager >/dev/null 2>&1 && return 0
+		if pidof mbimcli >/dev/null 2>&1; then
+			deferred_owner="$pid/$start"
+			return 2
+		fi
+		[ "$(pidof mbim-proxy)" = "$pid" ] && [ -n "$start" ] &&
+			[ "$(awk '{print $22}' "/proc/$pid/stat")" = "$start" ] || return 0
+		for file in /sys/class/usbmisc/cdc-wdm*; do
+			[ ! -e "$file" ] || [ "$(_mbimp_identity "$file")" = "$identity" ] || return 0
+		done
+		rm -f "$dir/owner"
+		kill -TERM "$pid" 2>/dev/null && sleep 1
+		return 0
 	fi
-	local _mp_n=0
-	while ! pidof mbim-proxy >/dev/null 2>&1 && [ "$_mp_n" -lt 5 ]; do
-		sleep 1; _mp_n=$((_mp_n + 1))
+	printf '%s\n' "$3" > "$file" || return 1
+	pidof mbim-proxy >/dev/null 2>&1 && return 0
+	for bin in /usr/libexec/mbim-proxy /usr/lib/libmbim/mbim-proxy /usr/lib/mbim-proxy; do
+		[ -x "$bin" ] || continue
+		rm -f "$dir/pid"
+		if command -v start-stop-daemon >/dev/null 2>&1; then
+			start-stop-daemon -S -b -m -p "$dir/pid" -x "$bin" -- --no-exit 9>&- >/dev/null 2>&1
+		else
+			( "$bin" --no-exit 9>&- </dev/null >/dev/null 2>&1 & echo $! > "$dir/pid" )
+		fi
+		sleep 1
+		[ -s "$dir/pid" ] && read -r pid < "$dir/pid" && [ "$(pidof mbim-proxy)" = "$pid" ] || return 0
+		start=$(awk '{print $22}' "/proc/$pid/stat") || return 0
+		printf '%s %s\n' "$pid" "$start" > "$dir/owner"
+		return 0
 	done
 	return 0
+}
+
+_mbimp_proxy() {
+	local status deferred_owner
+	_mbimp_proxy_locked "$@" 9>/tmp/5gmodem/mbimp-proxy.lock
+	status=$?
+	# An in-flight query can outlive a USB unplug. Retry without holding
+	# the shared lock. Recheck all clients and the exact owner each time.
+	if [ "$1:$status" = release:2 ]; then
+		(
+			local attempt
+			for attempt in 1 2 3 4 5; do
+				sleep 3
+				_mbimp_proxy_locked "$@" orphan "$deferred_owner" 9>/tmp/5gmodem/mbimp-proxy.lock
+				[ "$?" = 2 ] || break
+			done
+		) </dev/null >/dev/null 2>&1 &
+		return 0
+	fi
+	return "$status"
+}
+
+_mbimp_removed() {
+	local file="/tmp/5gmodem/mbimp-proxy/use.$1" identity
+	[ -s "$file" ] && read -r identity < "$file" || return 0
+	case "$identity" in "$2"/*/"$3") ;; *) return 0 ;; esac
+	[ -z "$(_mbimp_identity "$3" 2>/dev/null)" ] || return 0
+	_mbimp_proxy release "$1" "$identity"
 }
 
 _mbimp_mm_detach() {
@@ -145,6 +227,7 @@ proto_mbimp_setup() {
 	[ -n "$ctl_device" ] && device=$ctl_device
 	if [ -n "$devpath" ]; then
 		local _p
+		device=""
 		for _p in "$devpath"/usbmisc/cdc-wdm* "$devpath"/*/usbmisc/cdc-wdm* \
 		    "$devpath"/*/wwan[0-9]*/wwan[0-9]*mbim* "$devpath"/*/*/wwan[0-9]*/wwan[0-9]*mbim*; do
 			[ -e "$_p" ] || continue
@@ -156,12 +239,6 @@ proto_mbimp_setup() {
 	[ -c "$device" ] || { proto_set_available "$interface" 0; _mbimp_fail "$interface" NO_DEVICE "The control device $device does not exist"; return 1; }
 	command -v mbimcli >/dev/null 2>&1 || { _mbimp_fail "$interface" NO_MBIMCLI "mbimcli is not installed (package mbim-utils)" block; return 1; }
 
-	if [ -x /usr/share/5gmodem/simwait.sh ] && ! /usr/share/5gmodem/simwait.sh check-interface "$interface"; then
-		proto_notify_error "$interface" SIM_MISSING
-		proto_block_restart "$interface"
-		return 1
-	fi
-
 	local devname ifname syspath
 	devname="$(basename "$device")"
 	syspath="$(readlink -f "/sys/class/usbmisc/$devname/device/" || readlink -f "/sys/class/wwan/$devname/device/")"
@@ -169,7 +246,28 @@ proto_mbimp_setup() {
 	[ -n "$ifname" ] || { proto_set_available "$interface" 0; _mbimp_fail "$interface" NO_IFNAME "Failed to find the network interface of $device"; return 1; }
 	[ -n "$apn" ] || { _mbimp_fail "$interface" NO_APN "No APN specified" block; return 1; }
 
+	local _MBIMP_ID="" usb_id=""
+	if [ -f "${syspath%/*}/idVendor" ]; then
+		local bound
+		bound=$(uci -q get "network.$interface.modem_path")
+		if [ -n "$bound" ] && [ -z "$devpath" ]; then
+			case "$syspath" in
+				*/"$bound"/"$bound":*) ;;
+				*) _mbimp_fail "$interface" NO_DEVICE "Control device belongs to another USB port"; return 1 ;;
+			esac
+		fi
+		_MBIMP_ID=$(_mbimp_identity "$device") || return 1
+		[ "${_MBIMP_ID%%/*}" = "${syspath##*/}" ] || return 1
+		usb_id="$(cat "${syspath%/*}/idVendor"):$(cat "${syspath%/*}/idProduct")"
+	fi
+	if [ -x /usr/share/5gmodem/simwait.sh ] && ! /usr/share/5gmodem/simwait.sh check-interface "$interface"; then
+		proto_notify_error "$interface" SIM_MISSING
+		proto_block_restart "$interface"
+		return 1
+	fi
+
 	[ -n "$delay" ] && sleep "$delay"
+	[ -z "$_MBIMP_ID" ] || [ "$(_mbimp_identity "$device")" = "$_MBIMP_ID" ] || return 1
 	[ -n "$timeout" ] || timeout=30
 	_MBIMP_DEV="$device"
 	local usbdev="${syspath%/*}"
@@ -179,12 +277,17 @@ proto_mbimp_setup() {
 		usbdev=""
 	fi
 	_mbimp_mm_detach "$usbdev"
-	_mbimp_proxy
+	_mbimp_proxy acquire "$interface" "${_MBIMP_ID:-nonusb}" || return 1
+	uci_set_state network "$interface" mbimp_identity "${_MBIMP_ID:-nonusb}"
+	uci_set_state network "$interface" mbimp_device "$device"
 
 	local out
 	echo "MBIM+MM[$$] Reading capabilities"
-	out=$(_mbimp_cli 20 --query-device-caps) || { _mbimp_fail "$interface" NO_CAPS "Failed to read modem caps"; return 1; }
-	case "$out" in *"Device ID"*) ;; *) _mbimp_fail "$interface" NO_CAPS "Failed to read modem caps"; return 1 ;; esac
+	if ! _mbimp_caps "$usb_id"; then
+		_mbimp_proxy release "$interface" "${_MBIMP_ID:-nonusb}"
+		_mbimp_fail "$interface" NO_CAPS "Failed to read modem caps"
+		return 1
+	fi
 
 	if [ -n "$pincode" ]; then
 		echo "MBIM+MM[$$] Sending pin"
@@ -310,6 +413,13 @@ proto_mbimp_setup() {
 		[ -n "$v6addr" ] && [ "$dhcpv6" != 1 ] && v6static=1
 	}
 
+	# A replacement can inherit both the tty and the network device name.
+	if [ -n "$_MBIMP_ID" ] && { [ "$(_mbimp_identity "$device")" != "$_MBIMP_ID" ] ||
+	   [ ! -e "$syspath/net/$ifname" ]; }; then
+		_mbimp_proxy release "$interface" "$_MBIMP_ID"
+		_mbimp_fail "$interface" NO_DEVICE "USB device changed during setup"
+		return 1
+	fi
 	proto_init_update "$ifname" 1
 	if [ -n "$v4static" ]; then
 		for a in $v4addr; do
@@ -377,24 +487,27 @@ proto_mbimp_setup() {
 		*) [ "$mtu" -ge 576 ] && { echo "MBIM+MM[$$] Setting MTU of $ifname to $mtu"; ip link set "$ifname" mtu "$mtu" 2>/dev/null; } ;;
 	esac
 
-	uci_set_state network "$interface" mbimp_device "$device"
-	[ -x "$MBIMP_KEEPER" ] && proto_run_command "$interface" "$MBIMP_KEEPER" "$device" "$interface" "$usbdev"
+	[ -x "$MBIMP_KEEPER" ] && proto_run_command "$interface" "$MBIMP_KEEPER" "$device" "$interface" "$usbdev" "$_MBIMP_ID"
 }
 
 proto_mbimp_teardown() {
 	local interface="$1"
 	local device
 	device="$(uci_get_state network "$interface" mbimp_device)"
-	[ -n "$device" ] || { json_get_vars device; }
+	local identity _MBIMP_ID=""
+	identity=$(uci_get_state network "$interface" mbimp_identity)
+	[ "$identity" = nonusb ] || _MBIMP_ID="$identity"
 	echo "MBIM+MM[$$] Stopping network"
 	proto_kill_command "$interface"
-	if [ -n "$device" ] && [ -c "$device" ] && command -v mbimcli >/dev/null 2>&1; then
+	if [ -n "$identity" ] && [ -n "$device" ] && [ -c "$device" ] && command -v mbimcli >/dev/null 2>&1; then
 		_MBIMP_DEV="$device"
 		_mbimp_cli 15 --disconnect=0 >/dev/null 2>&1
 	fi
 	uci_revert_state network "$interface" mbimp_device
-	proto_init_update "*" 0
-	proto_send_update "$interface"
+	uci_revert_state network "$interface" mbimp_identity
+	_mbimp_proxy release "$interface" "$identity"
+	# netifd owns the down transition and rejects notify_proto in TEARDOWN.
+	return 0
 }
 
 [ -n "$INCLUDE_ONLY" ] || add_protocol mbimp

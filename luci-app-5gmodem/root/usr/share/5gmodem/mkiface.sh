@@ -622,6 +622,14 @@ if [ "$PROTO" = "mbimp" ]; then
 fi
 [ "$PROTO" = "modemmanager" ] && _MM_WANT=1
 proto_in proxy "$PROTO" && [ -f /lib/netifd/proto/modemmanager.sh ] && _MM_WANT=1
+# Direct MBIM through the proxy can run without MM on this layout.
+# Do not reinterpret the exclusion argument for existing MBIM+MM profiles.
+_mki_proxy_excluded=""
+if [ "$PROTO:$_mki_vp" = mbimp:1e2d:00b3 ] &&
+   [ "${MMEXCLARG:-$(uci -q get "5gmodem.$MSEC.mm_exclude")}" = 1 ]; then
+	_mki_proxy_excluded=1
+	_MM_WANT=0
+fi
 ATP=$(_mk_atport)
 
 if [ "$PROTO" = modemmanager ]; then
@@ -745,7 +753,7 @@ uci set "network.$IF.metric=${OLDMETRIC:-$(_def_metric)}"
 uci commit network
 
 _mk_set_owner() {
-	if proto_in mm "$PROTO"; then
+	if proto_in mm "$PROTO" && [ -z "$_mki_proxy_excluded" ]; then
 		uci -q set "5gmodem.$MSEC.mm_exclude=0"
 	else
 		case "$MMEXCLARG" in
@@ -754,7 +762,7 @@ _mk_set_owner() {
 		esac
 	fi
 	uci -q commit 5gmodem
-	if proto_in mm "$PROTO" && [ -n "$AMP" ]; then
+	if proto_in mm "$PROTO" && [ -z "$_mki_proxy_excluded" ] && [ -n "$AMP" ]; then
 		_mki_ipf="/var/run/5gmodem-mm-inhibit/$AMP.pid"
 		[ -f "$_mki_ipf" ] && { kill "$(cat "$_mki_ipf" 2>/dev/null)" 2>/dev/null; rm -f "$_mki_ipf"; }
 	fi
@@ -820,7 +828,7 @@ stamp_iface "$IF" "$AMP"
 uci -q commit 5gmodem
 
 if uci -q get 5gmodem.sms >/dev/null 2>&1; then
-	if proto_in mm "$PROTO"; then
+	if proto_in mm "$PROTO" && [ -z "$_mki_proxy_excluded" ]; then
 		uci -q set "5gmodem.sms.sms_via_mm=1"
 		uci -q set "5gmodem.sms.ussd_via_mm=1"
 	else

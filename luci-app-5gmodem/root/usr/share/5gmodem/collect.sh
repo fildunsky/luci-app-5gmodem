@@ -2157,6 +2157,7 @@ report() {
 	run 10 "Uncommitted uci changes (landmines)" sh -c 'uci changes 2>/dev/null | head -40 | sed -E "s/^([^=]*(token|secret|pass|psk|hook_url|hook_header|pincode|\\.pin|\\.puk)[^=]*|[^=]*[._]key\\+?)=.*/\\1='"'"'<hidden>'"'"'/"; [ -z "$(uci changes 2>/dev/null)" ] && echo "(empty - no landmines)"'
 	run 10 "netifd crashes (verdict)" netifd_crash_verdict
 	run 10 "USB power and stability (verdict)" usb_flap_verdict
+	run 5 "MediaTek hardware NAT (verdict)" "$RES/usb-compat.sh" diagnose
 	run 10 "On the bus but unconfigured? (verdict)" usb_unconfigured_verdict
 	run 15 "Did usb_modeswitch break the composition? (verdict)" usbmode_verdict
 	run 10 "Is the modem in bootloader mode? (verdict)" fastboot_verdict

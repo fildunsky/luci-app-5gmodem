@@ -1514,7 +1514,7 @@ function initPowerBtn() {
 		if (g) { _powerRebootMode = 'power'; b.style.display = ''; return; }
 		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out2) {
 			var m = ''; try { m = (JSON.parse(out2 || '{}').method) || ''; } catch (e) {}
-			if (m) { _powerRebootMode = m === 'xhci-mtk' ? 'usbvbus' : 'usbpower'; b.style.display = ''; }
+			if (m) { _powerRebootMode = (m === 'xhci-mtk' || m === 'usb-enable') ? 'usbvbus' : 'usbpower'; b.style.display = ''; }
 		});
 	});
 }

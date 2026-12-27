@@ -164,7 +164,7 @@ resolve_at_gate() {
 }
 
 quiet_at_port() {
-	[ -n "$_RG_PORT" ] && [ -c "$_RG_PORT" ] && { echo "$_RG_PORT"; return 0; }
+	[ -n "$_RG_PORT" ] && [ -c "$_RG_PORT" ] && ! profile_at_blocked "$1" "$_RG_PORT" && { echo "$_RG_PORT"; return 0; }
 	_qa_pin=$(uci -q get "$CFG.$2.at_port")
 	if [ -n "$_qa_pin" ] && [ -e "$_qa_pin" ] && ! profile_at_blocked "$1" "$_qa_pin" && ! tty_poll_unsafe "$_qa_pin" && modem_ttys "$1" | grep -qxF "$_qa_pin" \
 	   && [ "$_qa_pin" != "$(dial_port_for_path "$1")" ]; then
@@ -185,7 +185,7 @@ quiet_at_port() {
 	if [ -n "$_RG_MMK" ]; then
 		_qa_p=$(printf '%s\n' "$_RG_MMK" \
 			| sed -n 's/^modem\.generic\.ports\.value\[[0-9]*\] *: *\(tty[A-Za-z]*[0-9]*\) *(at)$/\1/p' | head -1)
-		[ -n "$_qa_p" ] && [ -e "/dev/$_qa_p" ] && { echo "/dev/$_qa_p"; return 0; }
+		[ -n "$_qa_p" ] && [ -e "/dev/$_qa_p" ] && ! profile_at_blocked "$1" "/dev/$_qa_p" && { echo "/dev/$_qa_p"; return 0; }
 	fi
 	return 1
 }
@@ -1251,6 +1251,7 @@ uiprofile)
 	if [ -n "${3:-}" ]; then
 		_ui_sec="m_$(printf '%s' "$3" | tr -c 'a-zA-Z0-9' '_')"
 		if [ "$(uci -q get "$CFG.$_ui_sec.vidpid")" = "$2" ]; then
+			"$RES/usb-compat.sh" profile "$3" "$2" 2>/dev/null
 			_ui_model=$(uci -q get "$CFG.$_ui_sec.model")
 			[ ! -f "/etc/5gmodem-private/panel/$_ui_sec.rejected" ] || echo web_rejected=1
 		fi

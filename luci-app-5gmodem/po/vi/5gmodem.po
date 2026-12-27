@@ -8099,3 +8099,18 @@ msgstr "Hiện thông tin cá nhân"
 
 msgid "Private data hidden. Close"
 msgstr "Thông tin cá nhân đã ẩn. Đóng"
+
+msgid "Could not apply the USB modem setting."
+msgstr "Không thể áp dụng cài đặt modem USB."
+
+msgid "Disable USB autosuspend for this modem"
+msgstr "Tắt tự động tạm ngưng USB cho modem này"
+
+msgid "Disable USB 2.0 link power management for this modem"
+msgstr "Tắt quản lý nguồn liên kết USB 2.0 cho modem này"
+
+msgid "Protect modem traffic from MediaTek HNAT"
+msgstr "Bảo vệ lưu lượng modem khỏi xung đột với MediaTek HNAT"
+
+msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
+msgstr "Tắt HNAT trên toàn bộ bộ định tuyến khi modem này là kết nối IPv4 chính và có trong danh sách HNAT. Dùng khi ping thành công nhưng không mở được trang web."

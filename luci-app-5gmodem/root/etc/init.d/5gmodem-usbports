@@ -5,6 +5,9 @@ START=50
 start() {
 	. /usr/share/5gmodem/netonly.sh
 	netonly_active && return 0
+	if grep -Eq 'usb_awake|usb_no_lpm|hnat_guard' /etc/config/5gmodem; then
+		/usr/share/5gmodem/usb-compat.sh apply </dev/null >/dev/null 2>&1 &
+	fi
 	# 55-5gmodem-usbports calls start for every matching USB event (two per device),
 	# so one worker runs the 30 s coldplug window and a new request restarts it
 	# instead of starting a parallel loop that races on new_id.

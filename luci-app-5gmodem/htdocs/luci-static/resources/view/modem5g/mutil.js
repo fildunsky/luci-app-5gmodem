@@ -49,10 +49,10 @@ function bandTitle(n, is5g) {
 function formatModeDisplay(mv, row) {
 	if (!mv) { return mv; }
 	var t = ratLabel(mv);
-	// A data provider may report the RAT and the physical carriers separately.
-	// Keep fully formatted vendor strings and repeated bands on different channels.
-	if (row && /^(?:4G\+?|5G(?:\s*\|\s*4G\+?)?)$/.test(t)) {
-		var carrier = function(v) { return (String(v || '').match(/^([Bn]\d{1,3})\b/) || [])[1]; };
+	// Some providers include only the primary carrier in the mode string.
+	var rat = t.match(/^(?:4G\+?|5G(?:\s*\|\s*4G\+?)?)(?=$|\s*\|?\s*[Bn]\d)/);
+	if (row && rat) {
+		var carrier = function(v) { return (String(v || '').trim().match(/^([Bn]\d{1,3})\b/) || [])[1]; };
 		var primary = carrier(row.pband);
 		if (primary) {
 			var labels = [ primary ];
@@ -60,8 +60,21 @@ function formatModeDisplay(mv, row) {
 				var extra = carrier(row['s' + i + 'band']);
 				if (extra && !/deactiv|inactiv/i.test(row['s' + i + 'state'] || '')) { labels.push(extra); }
 			}
-			if (t === '4G' && labels.length > 1 && labels.every(function(b) { return b[0] === 'B'; })) { t = '4G+'; }
-			t += ' | ' + labels.join(' + ');
+			// Match each occurrence once: two different channels can share a band.
+			// Leave conflicting vendor and telemetry snapshots separate.
+			var shown = t.match(/\b[Bn]\d{1,3}\b/g) || [];
+			var missing = labels.slice();
+			if ((!shown.length || shown[0] === primary) && shown.every(function(b) {
+				var index = missing.indexOf(b);
+				if (index < 0) { return false; }
+				missing.splice(index, 1);
+				return true;
+			}) && missing.length) {
+				if (rat[0] === '4G' && labels.length > 1 && labels.every(function(b) { return b[0] === 'B'; })) {
+					t = '4G+' + t.slice(2);
+				}
+				t += (shown.length ? ' + ' : ' | ') + missing.join(' + ');
+			}
 		}
 	}
 	var m = t.match(/^(5G|4G\+|4G|H\+|H|3G|2G|E)(\b|\s|$)/);

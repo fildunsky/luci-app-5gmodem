@@ -8099,3 +8099,18 @@ msgstr "顯示個人資訊"
 
 msgid "Private data hidden. Close"
 msgstr "個人資訊已隱藏。關閉"
+
+msgid "Could not apply the USB modem setting."
+msgstr "無法套用 USB 數據機設定。"
+
+msgid "Disable USB autosuspend for this modem"
+msgstr "停用此數據機的 USB 自動暫停"
+
+msgid "Disable USB 2.0 link power management for this modem"
+msgstr "停用此數據機的 USB 2.0 連結電源管理"
+
+msgid "Protect modem traffic from MediaTek HNAT"
+msgstr "防止 MediaTek HNAT 干擾數據機流量"
+
+msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
+msgstr "當此數據機為主要 IPv4 連線且列於 HNAT 清單中時，停用整台路由器的 HNAT。適用於能 ping 通卻無法開啟網站的情況。"

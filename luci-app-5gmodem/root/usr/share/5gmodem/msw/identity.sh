@@ -122,7 +122,7 @@ swap_cleanup() {
 		fi
 		uci -q commit network
 	fi
-	for o in at_port data_at_port network iface_proto imei serial celllock kind netdev \
+	for o in at_port data_at_port network iface_proto imei serial celllock kind netdev usb_awake usb_no_lpm hnat_guard \
 	         mm_exclude ussd_3g heal slot_type_0 slot_type_1 slot_type_2 \
 	         model_vp apn_plmn apn_imsi band_full save_band save_band5gnsa save_band5gsa save_mode \
 	         no_at mm_at mm_at_if mm_at_vp at_if ident_probe tether hl_api mtk_bandcap web_pass web_pass_empty web_user \
@@ -323,6 +323,9 @@ ensure_section() {
 	_es_previmei=$(uci -q get "$CFG.$SEC.imei" | tr -cd '0-9')
 	if [ -n "$_es_imei" ] && [ -n "$_es_previmei" ] && [ "$_es_imei" != "$_es_previmei" ]; then
 		logger -t 5gmodem "a different unit in port $1 with the same vid:pid (IMEI $_es_previmei -> $_es_imei) - re-reading model and ports"
+		uci -q delete "$CFG.$SEC.usb_awake" 2>/dev/null
+		uci -q delete "$CFG.$SEC.usb_no_lpm" 2>/dev/null
+		uci -q delete "$CFG.$SEC.hnat_guard" 2>/dev/null
 		uci -q delete "$CFG.$SEC.model" 2>/dev/null
 		uci -q delete "$CFG.$SEC.model_vp" 2>/dev/null
 		uci -q delete "$CFG.$SEC.at_port" 2>/dev/null

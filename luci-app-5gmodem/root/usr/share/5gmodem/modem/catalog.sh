@@ -85,6 +85,26 @@ $snapshot
 EOF
 }
 
+# Shared OEM IDs require the complete descriptor signature. FOX2 has
+# only one safe tty even during partial enumeration.
+_fox_descriptor() {
+	local c s p
+	read -r c < "$1/bInterfaceClass" && read -r s < "$1/bInterfaceSubClass" &&
+		read -r p < "$1/bInterfaceProtocol" && [ "$c/$s/$p" = "$2" ]
+}
+
+_fox_layout() {
+	local cfg base count
+	read -r cfg < "$1/bConfigurationValue" || return 1
+	base="$1/${1##*/}:$cfg"
+	if [ "$2" = FOX ]; then
+		read -r count < "$1/bNumInterfaces" && [ "$count" = 7 ] &&
+			_fox_descriptor "$base.4" ff/ff/60 && _fox_descriptor "$base.5" ff/ff/30 &&
+			_fox_descriptor "$base.6" ff/42/01 && _fox_descriptor "$base.2" ff/ff/40 || return 1
+	fi
+	if _fox_descriptor "$base.2" ff/ff/40; then echo CNADGDD; else echo DDDDDDD; fi
+}
+
 # One letter per USB interface, in bInterfaceNumber order. Never infer a
 # serial role from the tty suffix or from an alias to another modem parser.
 profile_at_layout() {
@@ -93,6 +113,10 @@ profile_at_layout() {
 	read -r vid < "$usb/idVendor" || return 1
 	read -r pid < "$usb/idProduct" || return 1
 	layout=$(profile_get "usb/$vid$pid" at_layout)
+	case "$layout" in
+		FOX2) _fox_layout "$usb" FOX2 || echo DDDDDDD; return 0 ;;
+		FOX) _fox_layout "$usb" FOX; return $? ;;
+	esac
 	[ -n "$layout" ] || return 1
 	read -r cfg < "$usb/bConfigurationValue" || return 1
 	read -r count < "$usb/bNumInterfaces" || return 1
@@ -140,6 +164,10 @@ profile_at_blocked() {
 	local layout
 	case "$2" in /dev/ttyUSB*) ;; *) return 1 ;; esac
 	layout=$(profile_at_layout "$1" 2>/dev/null) || return 1
+	case "$layout" in
+		CNADGDD|DDDDDDD)
+			[ "$(profile_at_role "$1" "$layout" "$2" 2>/dev/null)" != A ]; return $? ;;
+	esac
 	case "$(profile_at_role "$1" "$layout" "$2" 2>/dev/null)" in
 		D|G|L|Q) return 0 ;;
 	esac

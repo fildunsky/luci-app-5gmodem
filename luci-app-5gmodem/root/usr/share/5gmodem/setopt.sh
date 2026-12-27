@@ -7,6 +7,9 @@ _sec_for_path() { echo "m_$(echo "$1" | sed 's/[^A-Za-z0-9]/_/g')"; }
 _norm01() { [ "$1" = "1" ] && echo 1 || echo 0; }
 
 case "$1" in
+usbcompat)
+	shift
+	exec "$RES/usb-compat.sh" set "$@" ;;
 roaming)
 	[ -n "$2" ] || exit 1
 	_sec=$(_sec_for_path "$2")

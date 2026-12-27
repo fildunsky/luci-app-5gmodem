@@ -8099,3 +8099,18 @@ msgstr "Tampilkan data pribadi"
 
 msgid "Private data hidden. Close"
 msgstr "Data pribadi disembunyikan. Tutup"
+
+msgid "Could not apply the USB modem setting."
+msgstr "Pengaturan modem USB gagal diterapkan."
+
+msgid "Disable USB autosuspend for this modem"
+msgstr "Nonaktifkan penangguhan otomatis USB untuk modem ini"
+
+msgid "Disable USB 2.0 link power management for this modem"
+msgstr "Nonaktifkan penghematan daya tautan USB 2.0 untuk modem ini"
+
+msgid "Protect modem traffic from MediaTek HNAT"
+msgstr "Lindungi lalu lintas modem dari MediaTek HNAT"
+
+msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
+msgstr "Menonaktifkan HNAT di seluruh router selama modem ini menjadi koneksi IPv4 utama dan terdaftar di HNAT. Gunakan jika ping berhasil tetapi situs tidak terbuka."

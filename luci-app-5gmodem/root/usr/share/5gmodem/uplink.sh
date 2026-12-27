@@ -14,6 +14,11 @@ uplink_notify() {
 	(
 		exec 5>/tmp/5gmodem/uplink.lock 2>/dev/null || exit 0
 		flock 5
+		# hnat-detect can attach a WWAN device after the route appeared.
+		if [ -f /tmp/5gmodem/usb-compat/hnat ] ||
+		   { [ -e /sys/kernel/debug/hnat/hook_toggle ] && grep -q hnat_guard /etc/config/5gmodem; }; then
+			/usr/share/5gmodem/usb-compat.sh sync
+		fi
 		_un_dev=$(ip -4 route show default 2>/dev/null | awk '
 			$1 == "default" && $2 != "from" {
 				m = 0; d = ""

@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 from test_runtime_audit import SHARE
@@ -46,7 +47,10 @@ class CudyPower(unittest.TestCase):
 uci() { case "$*" in *5gmodem.m_2_1.vidpid) echo 1234:0001 ;; esac; }
 logger() { :; }
 sleep() {
-    if [ "$1" = 2 ] && [ -s "$XHCI/unbind" ]; then
+    if [ "$1" = 10 ]; then
+        cat "$GPIO" > "$GPIO.observed"
+        [ "$interrupt" != 1 ] || exit 1
+    elif [ "$1" = 2 ] && [ -s "$XHCI/unbind" ]; then
         [ "$detach" = 0 ] || unlink "$XHCI/$XHCI_ID"
         if [ "$interrupt" = 1 ]; then exit 1; fi
     elif [ "$1" = 1 ] && [ -s "$XHCI/bind" ]; then
@@ -54,12 +58,53 @@ sleep() {
     fi
 }
 """
-        env = dict(ctrl_path=str(self.controller), interrupt=str(int(interrupt)),
+        env = dict(GPIO=str(self.root / 'sys/class/gpio/usb-enable/value'),
+                   ctrl_path=str(self.controller), interrupt=str(int(interrupt)),
                    detach=str(int(detach)), PATH='/bin:/usr/bin')
         cmd = ['busybox', 'ash'] if shutil.which('busybox') else ['sh']
         r = subprocess.run(cmd + ['-c', prelude + self.script, 'reboot_modem.sh', action, 'for=' + path],
                            capture_output=True, timeout=4, env=env, text=True, check=True)
         return json.loads(r.stdout)
+
+    def routerich(self):
+        self.board.write_text('routerich,ax3000-v1')
+        gpio = self.root / 'sys/class/gpio/usb-enable/value'
+        gpio.parent.mkdir(parents=True)
+        gpio.write_text('1')
+        return gpio
+
+    def test_routerich_restore_on_success_and_interruption(self):
+        gpio = self.routerich()
+        self.assertEqual(self.run_button('hasusbpower')['method'], 'usb-enable')
+        for interrupt in (False, True):
+            gpio.write_text('1')
+            self.assertTrue(self.run_button('usbvbus', interrupt=interrupt)['success'])
+            lock = self.root / 'tmp/5gmodem-vbus.lock'
+            for _ in range(100):
+                if not lock.exists():
+                    break
+                time.sleep(0.01)
+            self.assertFalse(lock.exists())
+            self.assertEqual(gpio.with_suffix('.observed').read_text().strip(), '0')
+            self.assertEqual(gpio.read_text().strip(), '1')
+            gpio.with_suffix('.observed').unlink()
+        self.assertEqual(self.run_button('usbpower')['method'], 'authorized')
+        self.assertFalse(gpio.with_suffix('.observed').exists())
+
+    def test_routerich_never_cycles_a_shared_rail(self):
+        gpio = self.routerich()
+        for field, value in [(self.device / 'idProduct', '0002'), (self.device / 'bDeviceClass', '09'),
+                             (self.port / 'bInterfaceClass', '08'), (self.port / 'bInterfaceClass', '03')]:
+            old = field.read_text()
+            field.write_text(value)
+            self.assertFalse(self.run_button('usbvbus')['success'])
+            field.write_text(old)
+        self.assertFalse(self.run_button('usbvbus', '2-1.1')['success'])
+        other = self.root / 'sys/bus/usb/devices/1-1'
+        other.mkdir()
+        (other / 'idVendor').write_text('1234')
+        self.assertFalse(self.run_button('usbvbus')['success'])
+        self.assertEqual(gpio.read_text(), '1')
 
     def test_both_layouts_and_manual_cycle(self):
         self.assertEqual(self.run_button('hasusbpower')['method'], 'xhci-mtk')

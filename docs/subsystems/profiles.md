@@ -23,6 +23,15 @@ If they differ, OpenWrt keeps its existing search order and Linux supplies no
 udev hints. Check the actual composition before reusing a layout across IDs.
 The modem parser alias alone does not determine the serial roles.
 
+Two descriptor-based rules handle OEM layouts with service ports.
+`FOX` requires seven functions, with AT on interface 2 (`ff/ff/40`),
+GPS on 4 (`ff/ff/60`), diagnostics on 5 (`ff/ff/30`) and ADB on
+6 (`ff/42/01`). Other compositions retain their existing selection rules.
+`FOX2` restricts `1e2d:00b3` to interface 2 with the AT descriptor even
+during partial enumeration. If that descriptor is missing, no port is
+eligible. On a match, AT, SMS and USSD share the command port. The
+global shared-port preference stays unchanged.
+
 ## Adding a device
 
 For a new ID with the same commands as an existing modem, point to the existing

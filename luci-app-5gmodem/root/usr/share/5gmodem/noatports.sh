@@ -29,6 +29,11 @@ tty_no_at() {
 		[ "$_na_pt" != 12 ] && return 0
 	fi
 	read -r _na_n 2>/dev/null < "$_na_p/bInterfaceNumber"
+	case "$_na_v" in
+		413c|0489|1e2d|05c6|04b7|03f0)
+			command -v profile_at_blocked >/dev/null || . /usr/share/5gmodem/modem/catalog.sh
+			profile_at_blocked "${_na_d##*/}" "/dev/${1##*/}" && return 0 ;;
+	esac
 	noat_iface "$_na_v" "$_na_pr" "$_na_n"
 }
 

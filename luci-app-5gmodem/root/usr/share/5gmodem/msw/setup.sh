@@ -180,7 +180,7 @@ setup_one_modem() {
 		if proto_in mm "$oldproto"; then
 			local mm_return=""
 			[ "$(uci -q get "network.$_ex.modem_swapped")" != 1 ] || mm_return=returning
-			if ! mm_auto_allowed "$_ex" "$mm_return" || [ "$(uci -q get "$CFG.$SEC.mm_exclude")" = 1 ]; then
+			if ! mm_auto_allowed "$_ex" "$mm_return" || { [ "$oldproto" != mbimp ] && [ "$(uci -q get "$CFG.$SEC.mm_exclude")" = 1 ]; }; then
 				uci -q commit "$CFG"
 				return 0
 			fi
@@ -204,7 +204,7 @@ setup_one_modem() {
 				esac
 				;;
 		esac
-		if [ "$(active_path)" = "$P" ] && proto_in mm "$_pr" \
+		if [ "$(active_path)" = "$P" ] && proto_in mm "$_pr" && [ "$(uci -q get "$CFG.$SEC.mm_exclude")" != 1 ] \
 		   && uci -q get "$CFG.sms" >/dev/null 2>&1 && [ -z "$(uci -q get "$CFG.sms.sms_via_mm")" ]; then
 			uci -q set "$CFG.sms.sms_via_mm=1"
 			uci -q set "$CFG.sms.ussd_via_mm=1"
