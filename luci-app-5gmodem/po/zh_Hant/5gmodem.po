@@ -8114,3 +8114,6 @@ msgstr "防止 MediaTek HNAT 干擾數據機流量"
 
 msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
 msgstr "當此數據機為主要 IPv4 連線且列於 HNAT 清單中時，停用整台路由器的 HNAT。適用於能 ping 通卻無法開啟網站的情況。"
+
+msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
+msgstr "頻段未變更。空白列保留原先的選擇。如需僅使用一種網路類型，請在網路模式中選取。"

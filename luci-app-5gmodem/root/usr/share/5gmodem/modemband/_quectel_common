@@ -108,10 +108,10 @@ _qnl_key() {
 		common/4g|common/lte|none) echo "$_qk_v"; return ;;
 	esac
 	for _qk_t in common/4g common/lte; do
-		_qk_o=$(sms_tool -d $_DEVICE at "at+qnwlock=\"$_qk_t\"" 2>/dev/null | tr -d '\r' | grep -v '^AT')
-		case "$_qk_o" in
-			*QNWLOCK:*) [ "$_QNL_RETRY" = 1 ] || printf '%s' "$_qk_t" > "$_qk_f" 2>/dev/null; echo "$_qk_t"; return ;;
-		esac
+		if [ -n "$(_qnl_read "$_qk_t")" ]; then
+			[ "$_QNL_RETRY" = 1 ] || printf '%s' "$_qk_t" > "$_qk_f" 2>/dev/null
+			echo "$_qk_t"; return
+		fi
 	done
 	[ "$_QNL_RETRY" = 1 ] || printf 'none' > "$_qk_f" 2>/dev/null
 	echo "none"
@@ -120,24 +120,41 @@ _qnl_key() {
 _qnl_read() {
 	_qr_k="$1"
 	sms_tool -d $_DEVICE at "at+qnwlock=\"$_qr_k\"" 2>/dev/null | tr -d '\r' \
-		| grep -v '^AT' | sed -n 's/^+QNWLOCK: *"[^"]*", *//p' | head -1 | tr -d ' '
+		| awk -F '"' -v key="$_qr_k" '/^[[:space:]]*\+QNWLOCK:/ && tolower($2)==key && $3 ~ /^[[:space:]]*,/ {
+			sub(/^[[:space:]]*,/, "", $3); gsub(/[[:space:]]/, "", $3); print $3; exit
+		}'
 }
 
 getcelllock() {
-	_gc_k=$(_qnl_key)
-	[ "$_gc_k" = "none" ] && { echo "Unsupported"; return; }
-	_gc_v=$(_qnl_read "$_gc_k")
+	if [ "$_QNL_RETRY" = 1 ]; then
+		# EC200A probes on every read. Use the reply itself instead of
+		# discarding it and immediately sending the same request again.
+		for _gc_k in common/4g common/lte; do
+			_gc_v=$(_qnl_read "$_gc_k")
+			[ -z "$_gc_v" ] || break
+		done
+	else
+		_gc_k=$(_qnl_key)
+		[ "$_gc_k" = "none" ] && { echo "Unsupported"; return; }
+		_gc_v=$(_qnl_read "$_gc_k")
+	fi
 	[ -n "$_gc_v" ] || { echo "Unsupported"; return; }
 	_gc_a=$(echo "$_gc_v" | cut -d, -f1)
 	case "$_gc_a" in
 		''|*[!0-9]*) echo "Unsupported"; return ;;
 		0) echo "off"; return ;;
 	esac
+	# cut repeats an undelimited line for every requested field.
+	case "$_gc_v" in *,*) ;; *) echo "Unsupported"; return ;; esac
 	_gc_ar=$(echo "$_gc_v" | cut -d, -f2)
 	_gc_pc=$(echo "$_gc_v" | cut -d, -f3)
 	case "$_gc_ar" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
 	if [ "$_gc_k" = "common/lte" ] && [ "$_gc_a" = "1" ]; then
 		echo "arfcn $_gc_ar"; return
+	fi
+	if [ "$_QNL_RETRY" = 1 ]; then
+		case "$_gc_pc" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
+		[ "$_gc_pc" -le 503 ] || { echo "Unsupported"; return; }
 	fi
 	case "$_gc_pc" in ''|*[!0-9]*) echo "arfcn $_gc_ar"; return ;; esac
 	echo "cell $_gc_ar $_gc_pc"

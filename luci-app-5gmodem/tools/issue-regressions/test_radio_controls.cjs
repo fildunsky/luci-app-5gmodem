@@ -144,7 +144,25 @@ const button = (n, initial, now) => ({
   assert.deepEqual(Array.from(b._bandChanges(false)), ['setall', '3g=1']);
   assert.deepEqual(Array.from(b._bandChanges(true)), ['setall', 'lte=default', 'nsa=default', 'sa=default', '3g=default']);
   b.groups['3g'] = [button(1, true, false)];
-  assert.equal(b._bandChanges(false), null);
+  assert.deepEqual(Array.from(b._bandChanges(false)), ['setall']);
+  assert.ok(b.groups['3g'][0].classList.contains('cbi-button-action'));
+  const warm = page();
+  warm.window.localStorage = {getItem: () => JSON.stringify({m:'cell 1300 0', t:'vendor', j:{celllock:'off'}})};
+  warm.applyVendorJson = data => { warm.cached = data; };
+  warm.warmRenderBands();
+  assert.equal(warm.cached.celllock, undefined);
+  const existing = page();
+  existing.bandSource = 'modemband';
+  existing.groups = { '3g': [button(5, true, false)], lte: [button(3, false, false), button(20, true, true)] };
+  existing.ctx.blockExpanded = () => true;
+  existing.ctx.forPage = fn => fn;
+  existing.reply = '{"pending":true}';
+  await existing.applyBands();
+  assert.deepEqual(existing.writes, []);
+  assert.deepEqual(existing.reads, [['jsonrefresh','for=1-1']]);
+  assert.equal(existing.notices[0][1], 'info');
+  assert.ok(existing.groups['3g'][0].classList.contains('cbi-button-action'));
+  assert.ok(existing.groups.lte[1].classList.contains('cbi-button-action'));
   const ec = page();
   ec.bandSource = 'modemband';
   ec.groups = { '3g': [1, 5, 8].map(n => button(n, true, false)),

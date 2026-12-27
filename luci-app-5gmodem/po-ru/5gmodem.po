@@ -8462,3 +8462,6 @@ msgstr "Защита трафика модема от конфликтов с Me
 
 msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
 msgstr "Отключает HNAT на всём роутере, пока этот модем служит основным подключением IPv4 и входит в список HNAT. Используйте, если пинг проходит, а сайты не открываются."
+
+msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
+msgstr "Диапазоны не изменились. Для пустых строк сохранён прежний выбор. Чтобы использовать только одну технологию, выберите её в поле «Режим сети»."

@@ -8114,3 +8114,6 @@ msgstr "Bảo vệ lưu lượng modem khỏi xung đột với MediaTek HNAT"
 
 msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
 msgstr "Tắt HNAT trên toàn bộ bộ định tuyến khi modem này là kết nối IPv4 chính và có trong danh sách HNAT. Dùng khi ping thành công nhưng không mở được trang web."
+
+msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
+msgstr "Không có thay đổi băng tần. Các hàng trống giữ nguyên lựa chọn trước đó. Để chỉ dùng một loại mạng, hãy chọn loại đó trong Chế độ mạng."

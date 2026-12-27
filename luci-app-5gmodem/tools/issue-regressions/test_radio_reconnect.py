@@ -248,6 +248,28 @@ FAIL=0; LOCK=0; _celllock_write off
         self.assertEqual(output, ['off', 'mismatch', 'transport', 'rejection', 'cell 1300 0',
                                   'Unsupported', 'cleared'])
 
+    def test_ec200a_live_lock_and_watchdog_ownership(self):
+        output, trace = self.run_ash(r'''
+sms_tool() {
+    echo "$4" >> trace
+    case "$4" in
+        *common/4g*,0) echo 0,0,0 > live ;;
+        *common/4g*) echo "+QNWLOCK: \"common/4g\",$(cat live)" ;;
+    esac
+}
+echo 1,1400,0 > live
+_celllock_effective
+_release_expected="cell 1300 0"
+_celllock_write off || echo protected
+cat saved
+echo 1,1300,0 > live
+_celllock_write off && echo released
+_celllock_effective
+''', profile='2c7c6005EC200A-EL')
+        self.assertEqual(output, ['cell 1400 0', 'protected', 'cell 1300 0', 'released', 'off'])
+        self.assertEqual(trace.count('at+qnwlock="common/4g",0'), 1)
+        self.assertEqual(trace.index('at+qnwlock="common/4g",0'), 4)
+
     def test_write_only_modem_keeps_recovery_control(self):
         output, _ = self.run_ash(r'''
 _CELLLOCK_READBACK=

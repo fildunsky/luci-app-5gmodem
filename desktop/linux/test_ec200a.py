@@ -93,6 +93,19 @@ class EC200A(unittest.TestCase):
             self.assertEqual(row.get('enabled2g'), '900 1800' if gsm else None)
             self.assertEqual(row['enabled'].strip(), '3')
 
+    def test_live_lock_uses_one_matching_reply(self):
+        for state, expected in [('0,0,0', 'off'), ('1,1300,0', 'cell 1300 0'),
+                                ('1', None), ('1,1300', None), ('1,1300,999', None)]:
+            calls = []
+            def query(cmd):
+                calls.append(cmd)
+                if len(calls) == 1:
+                    return '+QNWLOCK: "common/5g",0\r\n+QNWLOCK: "common/4g",' + state
+                return 'ERROR'
+            row = run_profile(KEY, query, bands=True, cell='get')
+            self.assertEqual(row.get('celllock'), expected)
+            self.assertEqual(calls, ['at+qnwlock="common/4g"'])
+
     def test_cell_lock_requires_readback(self):
         for applied in (False, True):
             calls = []

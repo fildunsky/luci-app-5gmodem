@@ -227,6 +227,8 @@ function warmRenderBands() {
 		if (/^(cell|arfcn) /.test(c.j.celllock || '') && !/ (readonly|remembered)$/.test(c.j.celllock)) {
 			c.j.celllock += ' remembered';
 		}
+		// A cached "off" is not a live unlock confirmation either.
+		if (/^off( |$)/.test(c.j.celllock || '')) { delete c.j.celllock; }
 		if (c.t === 'mm') { applyMgmtMM(c.j); }
 		else if (c.t === 'vendor') { applyVendorJson(c.j); }
 	} catch (e) {}
@@ -1093,7 +1095,7 @@ function _applyWatch(w) {
 
 // Send only edited groups. Untouched buttons can hold stale or partial lists.
 function _bandChanges(reset) {
-	var args = [ 'setall' ], cleared = [];
+	var args = [ 'setall' ], cleared = [], anySelected = false;
 	for (var type in BAND_GROUPS) {
 		var buttons = document.querySelectorAll('#' + BAND_GROUPS[type] + ' button[data-btype="' + type + '"]');
 		if (!buttons.length) { continue; }
@@ -1103,13 +1105,15 @@ function _bandChanges(reset) {
 			if (on) { selected.push(b.getAttribute('data-band')); }
 			if (b.getAttribute('data-on0') !== (on ? '1' : '0')) { changed = true; }
 		});
+		if (selected.length) { anySelected = true; }
 		if (!reset && !changed) { continue; }
 		if (!reset && !selected.length) { cleared.push(buttons); continue; }
 		args.push(type + '=' + (reset ? 'default' : selected.join(' ')));
 	}
 	// Clearing a row cannot disable a radio technology. Keep its saved mask
 	// when applying another row, even if the next render has the same signature.
-	if (cleared.length && args.length === 1) { return null; }
+	// An unchanged LTE selection still counts when only the 3G row was cleared.
+	if (cleared.length && !anySelected) { return null; }
 	cleared.forEach(function(buttons) {
 		buttons.forEach(function(b) {
 			var on = b.getAttribute('data-on0') === '1';
@@ -1145,7 +1149,12 @@ function applyBandsModemband(reset, confirmed) {
 		ui.addNotification(null, E('p', _('Select at least one band')), 'error');
 		return Promise.resolve();
 	}
-	if (args.length < 2) { return Promise.resolve(); }
+	if (args.length < 2) {
+		var msg = E('p', _('No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode.'));
+		if (ui.addTimeLimitedNotification) { ui.addTimeLimitedNotification(null, msg, 6000, 'info'); }
+		else { ui.addNotification(null, msg, 'info'); }
+		return loadBandsModemband(true);
+	}
 	var key = _applyKeyNow();
 	return execW('/usr/share/5gmodem/bands.sh', args).then(function(res) {
 		if (_applyKeyNow() !== key) { return; }

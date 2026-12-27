@@ -644,6 +644,10 @@ _celllock_write() {
 			*) [ "$(getcelllock)" = off ] || return 1 ;;
 		esac
 	fi
+	# A watchdog request may refer to a lock that was since changed outside LuCI.
+	if [ -n "$_release_expected" ]; then
+		[ "$wanted" = off ] && [ "$(getcelllock)" = "$_release_expected" ] || return 1
+	fi
 	reply=$(setcelllock "$@" 2>/dev/null)
 	rc=$?
 	_bands_flush
@@ -1959,7 +1963,8 @@ fi
 
 if [ "$1" = "celllockrelease" ]; then
 	_clg_sec="m_$(active_modem | sed 's/[^A-Za-z0-9]/_/g')"
-	case "$(uci -q get "5gmodem.$_clg_sec.celllock")" in
+	_clg_saved=$(uci -q get "5gmodem.$_clg_sec.celllock")
+	case "$_clg_saved" in
 		arfcn\ *|cell\ *) : ;;
 		*) echo "not remembered"; exit 0 ;;
 	esac
@@ -1967,7 +1972,9 @@ if [ "$1" = "celllockrelease" ]; then
 	[ -n "$_PROFILE_LOADED" ] || { echo "Unsupported"; exit 0; }
 	if [ "$_CELLLOCK_EARFCN_ONLY" = 1 ]; then
 		# The watchdog must not erase a later, manually changed preference.
-		_dw_guard=$(uci -q get "5gmodem.$_clg_sec.celllock")
+		_dw_guard=$_clg_saved
+	elif [ "$_CELLLOCK_READBACK" = 1 ]; then
+		_release_expected=$_clg_saved
 	fi
 	set -- setcelllock off
 fi

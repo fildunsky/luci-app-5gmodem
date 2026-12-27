@@ -8114,3 +8114,6 @@ msgstr "Lindungi lalu lintas modem dari MediaTek HNAT"
 
 msgid "Disables HNAT for the entire router while this modem is the primary IPv4 connection and listed by HNAT. Use if ping works but websites fail."
 msgstr "Menonaktifkan HNAT di seluruh router selama modem ini menjadi koneksi IPv4 utama dan terdaftar di HNAT. Gunakan jika ping berhasil tetapi situs tidak terbuka."
+
+msgid "No band changes. Empty rows keep their previous selection. To use only one network type, select it in Network mode."
+msgstr "Pita tidak berubah. Baris kosong mempertahankan pilihan sebelumnya. Untuk memakai satu jenis jaringan saja, pilih di Mode jaringan."
