@@ -362,7 +362,7 @@ return baseclass.extend({
 			uci.get('5gmodem', section, 'product') === 'HandsomeMod Device';
 	},
 	icon: function(p) { return icons.url(p); },
-	API: 40234,
+	API: 40235,
 	signalSvg: networkcard.signalSvg,
 	signalSet: networkcard.signalSet,
 	QUAL_T: networkcard.QUAL_T,
