@@ -1938,6 +1938,18 @@ if [ "$_BAND_VIA" = "mmcli" ]; then
 	[ -n "$_IFACE" ] || _IFACE=$(_global_opt network)
 	_bs_ipr=$(uci -q get "network.$_IFACE.proto" 2>/dev/null)
 	_BAND_NO_TAKEOVER=""
+	if [ -n "$_MM8916_PATH" ] && [ -z "$_MMIDX" ]; then
+		# Direct QMI supports mode changes, never band-mask writes or
+		# temporary MM takeover. Reject stale pages before persisting masks.
+		_BAND_NO_TAKEOVER=1
+		case "$1" in
+			setbands*) echo "Band selection is read-only."; exit 1 ;;
+			setall)
+				if [ -n "$_SA_LTE$_SA_3G$_SA_2G$_SA_NSA$_SA_SA" ]; then
+					echo "Band selection is read-only."; exit 1
+				fi ;;
+		esac
+	fi
 	if [ "$_bs_ipr" = "mbimp" ]; then
 		_BAND_NO_TAKEOVER=1
 		_BANDS_APPLY_LIVE=1
@@ -2009,6 +2021,7 @@ if [ "$_BAND_IDENTIFY_FIRST" = 1 ] && [ "$_PORT_OK" = 1 ]; then
 fi
 
 _needs_mm_takeover() {
+	command -v ModemManager >/dev/null 2>&1 || return 1
 	[ "$(uci -q get 5gmodem.@5gmodem[0].band_takeover 2>/dev/null)" != "0" ] || return 1
 	[ "$_BAND_NO_TAKEOVER" = "1" ] && return 1
 	[ "$_BAND_VIA" = "mmcli" ] && [ "$_BAND_READONLY" = "1" ]
@@ -2345,6 +2358,7 @@ case $1 in
 			esac
 			if [ "$_so_rc" != 0 ] &&
 			   ! { [ "$1" = lte ] && [ "$_LTE_VERIFIED_WRITE" = 1 ]; } &&
+			   ! { [ "$1" = mode ] && [ "$_QMI8916_OK" = 1 ]; } &&
 			   _sa_same "$1" "$3"; then
 				_SA_OKJ="${_SA_OKJ}${_SA_OKJ:+,}\"$1\""
 				return 1
@@ -2712,7 +2726,10 @@ case $1 in
 		;;
 	"setmodelive")
 		[ -n "$2" ] || { echo "no mode"; exit 2; }
-		setmode "$2" >/dev/null 2>&1
+		if ! setmode "$2" >/dev/null 2>&1 && [ "$_QMI8916_OK" = 1 ]; then
+			_bands_flush
+			echo "fail"; exit 1
+		fi
 		_bands_flush
 		_smv=0
 		while [ "$_smv" -lt 3 ]; do
@@ -2819,7 +2836,12 @@ case $1 in
 			[ -n "$_MM_AT_STATIC$_NOAT_STATIC" ] || json_add_int nolive 1
 		fi
 		if [ "$_BAND_READONLY" = "1" ]; then
-			if _needs_mm_takeover; then json_add_int takeover 1; else json_add_int readonly 1; fi
+			if _needs_mm_takeover; then
+				json_add_int takeover 1
+			else
+				json_add_int readonly 1
+				[ "$_BAND_MODE_WRITABLE" = "1" ] && json_add_int mode_writable 1
+			fi
 		fi
 		[ -n "$_MM_AT_STATIC" ] && json_add_int mm_at_static 1
 		[ -n "$_NOAT_STATIC" ] && json_add_int noat_static 1

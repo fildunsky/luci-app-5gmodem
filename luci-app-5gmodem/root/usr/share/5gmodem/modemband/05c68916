@@ -20,6 +20,87 @@ _mm8916_target() {
 
 _mm8916_read || :
 
+_QMI8916_OK=""
+_QMI8916_CAP=""
+_QMI8916_SSP=""
+_QMI8916_WDM=""
+_qmi8916_call() {
+	local QMI_TARGET_PATH="$_MM8916_PATH" _QMI8916_PORT="$_QMI8916_WDM"
+	qmicli_p "$_QMI8916_WDM" "$@" 2>/dev/null
+}
+
+_qmi8916_read() {
+	case "$_MM8916_PATH" in *.remoteproc) ;; *) return 1 ;; esac
+	[ -z "$_MMIDX" ] && command -v qmicli >/dev/null 2>&1 || return 1
+	if ! command -v qmicli_p >/dev/null 2>&1; then
+		[ -r /usr/share/5gmodem/lib.sh ] || return 1
+		. /usr/share/5gmodem/lib.sh
+	fi
+	_QMI8916_WDM=$(/usr/share/5gmodem/modemswitch.sh wdm "$_MM8916_PATH" 2>/dev/null) || return 1
+	[ -c "$_QMI8916_WDM" ] || return 1
+	_QMI8916_CAP=$(_qmi8916_call --dms-get-band-capabilities) || return 1
+	_QMI8916_SSP=$(_qmi8916_call --nas-get-system-selection-preference) || return 1
+	[ -n "$_QMI8916_CAP" ] && [ -n "$_QMI8916_SSP" ] || return 1
+	_QWDM=$_QMI8916_WDM
+}
+
+_qmi8916_wcdma_nums() {
+	printf '%s\n' "$1" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk '
+		/^wcdma-2100$/       { print 1 }
+		/^wcdma-pcs-1900$/   { print 2 }
+		/^wcdma-dcs-1800$/   { print 3 }
+		/^wcdma-1700-us$/    { print 4 }
+		/^wcdma-850-us$/     { print 5 }
+		/^wcdma-800$/        { print 6 }
+		/^wcdma-2600$/       { print 7 }
+		/^wcdma-900$/        { print 8 }
+		/^wcdma-1700-japan$/ { print 9 }
+		/^wcdma-850-japan$/  { print 19 }
+	' | sort -nu | xargs
+}
+
+_qmi8916_lte_nums() {
+	printf '%s\n' "$1" | tr ',' '\n' | tr -d ' \t\r' | grep -E '^[1-9][0-9]?$' | sort -nu | xargs
+}
+
+_qmi8916_intersect() {
+	local sup="$1" cur="$2" b out=""
+	[ -n "$sup" ] || return 0
+	for b in $cur; do
+		case " $sup " in *" $b "*) out="${out}${out:+ }$b" ;; esac
+	done
+	echo "$out"
+}
+
+_qmi8916_field() {
+	printf '%s\n' "$1" | sed -n "s/^[[:space:]]*$2: *'\([^']*\)'.*/\1/p" | head -1
+}
+
+# NAS may return the same set in a different order. A partial set is
+# not Auto, even when it contains two radio technologies.
+_qmi8916_mode() {
+	local rats
+	rats=$(_qmi8916_field "$_QMI8916_SSP" "Mode preference" | tr -d ' ' | tr ',|' '\n' | sort -u | xargs)
+	case "$rats" in
+		gsm) echo 8 ;;
+		umts) echo 2 ;;
+		lte) echo 4 ;;
+		*) [ -n "$rats" ] && [ "$rats" = "$_QMI8916_ALL" ] && echo 1 ;;
+	esac
+}
+
+if _qmi8916_read; then
+	_QMI8916_OK=1
+	_BANDS_APPLY_LIVE=1
+	_qsm_b=$(_qmi8916_field "$_QMI8916_CAP" "Bands")
+	_QMI8916_ALL=$({
+		printf '%s' "$_qsm_b" | grep -qw 'gsm-[^, ]*' && echo gsm
+		[ -n "$(_qmi8916_lte_nums "$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")")" ] && echo lte
+		printf '%s' "$_qsm_b" | grep -qw 'wcdma-[^, ]*' && echo umts
+	} | xargs)
+	[ -n "$_QMI8916_ALL" ] && [ -n "$(_qmi8916_field "$_QMI8916_SSP" "Mode preference")" ] && _BAND_MODE_WRITABLE=1
+fi
+
 getinfo() {
 	_m=$(uci -q get "5gmodem.m_$(echo "$_MM8916_PATH" | sed 's/[^A-Za-z0-9]/_/g').model" 2>/dev/null)
 	[ -n "$_m" ] || _m=$(printf '%s\n' "$_MM8916_K" | sed -n 's/^modem\.generic\.model *: *//p' | head -1)
@@ -69,10 +150,20 @@ _mm8916_set() {
 }
 
 getsupportedbands() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		_qmi8916_lte_nums "$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")"
+		return
+	fi
 	_mm_band_nums supported-bands eutran
 }
 
 getbands() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		_ql_s=$(_qmi8916_lte_nums "$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")")
+		_ql_c=$(_qmi8916_lte_nums "$(_qmi8916_field "$_QMI8916_SSP" "LTE band preference")")
+		_qmi8916_intersect "$_ql_s" "$_ql_c"
+		return
+	fi
 	_mm_band_nums current-bands eutran
 }
 
@@ -83,10 +174,20 @@ setbands() {
 bands3g_style() { echo mask; }
 
 getsupportedbands3g() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		_qmi8916_wcdma_nums "$(_qmi8916_field "$_QMI8916_CAP" "Bands")"
+		return
+	fi
 	_mm_band_nums supported-bands utran
 }
 
 getbands3g() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		_qg_s=$(_qmi8916_wcdma_nums "$(_qmi8916_field "$_QMI8916_CAP" "Bands")")
+		_qg_c=$(_qmi8916_wcdma_nums "$(_qmi8916_field "$_QMI8916_SSP" "Band preference")")
+		_qmi8916_intersect "$_qg_s" "$_qg_c"
+		return
+	fi
 	_mm_band_nums current-bands utran
 }
 
@@ -96,6 +197,14 @@ setbands3g() {
 
 getsupportedmodes() {
 	local modes result=""
+	if [ "$_QMI8916_OK" = 1 ]; then
+		case "$_QMI8916_ALL" in *" "*) result="1:Auto" ;; esac
+		case " $_QMI8916_ALL " in *" umts "*) result="${result}${result:+ }2:3G" ;; esac
+		case " $_QMI8916_ALL " in *" lte "*) result="${result}${result:+ }4:4G" ;; esac
+		case " $_QMI8916_ALL " in *" gsm "*) result="${result}${result:+ }8:2G" ;; esac
+		echo "$result"
+		return
+	fi
 	modes=$(printf '%s\n' "$_MM8916_K" | sed -n 's/^modem\.generic\.supported-modes\.value\[[0-9]*\] *: *allowed: *\([^;]*\);.*/\1/p')
 	printf '%s\n' "$modes" | grep -Eq '3g.*4g|4g.*3g|^any$' && result="1:Auto"
 	printf '%s\n' "$modes" | grep -qx 3g && result="${result}${result:+ }2:3G"
@@ -104,6 +213,10 @@ getsupportedmodes() {
 }
 
 getmode() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		_qmi8916_mode
+		return
+	fi
 	_gm_al=$(printf '%s\n' "$_MM8916_K" \
 		| sed -n 's/^modem\.generic\.current-modes *: *allowed: *\([^;]*\).*/\1/p' | head -1 | tr -d ' ')
 	case "$_gm_al" in
@@ -115,6 +228,23 @@ getmode() {
 }
 
 setmode() {
+	if [ "$_QMI8916_OK" = 1 ]; then
+		local _sm_q
+		[ "$_BAND_MODE_WRITABLE" = 1 ] || return 1
+		case " $(getsupportedmodes) " in *" $1:"*) ;; *) return 1 ;; esac
+		case "$1" in
+			1) _sm_q=$(printf '%s' "$_QMI8916_ALL" | tr ' ' '|') ;;
+			2) _sm_q=umts ;;
+			4) _sm_q=lte ;;
+			8) _sm_q=gsm ;;
+			*) return 1 ;;
+		esac
+		_QMI8916_SSP=""
+		_qmi8916_call "--nas-set-system-selection-preference=$_sm_q" >/dev/null || return 1
+		_QMI8916_SSP=$(_qmi8916_call --nas-get-system-selection-preference) || return 1
+		[ "$(_qmi8916_mode)" = "$1" ]
+		return
+	fi
 	_mm8916_target && _mm8916_read || return 1
 	case " $(getsupportedmodes) " in *" $1:"*) ;; *) return 1 ;; esac
 	_sm_sec="m_$(echo "$_MM8916_PATH" | sed 's/[^A-Za-z0-9]/_/g')"

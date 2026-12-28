@@ -1570,7 +1570,44 @@ _qmi_target_iface() {
 	printf '%s' "$_qti"
 }
 
+# Direct QMI has no per-reader receive queue. Only the MSM8916 GPS and
+# band clients opt in, under qmicli_p's per-port lock. Recheck ownership
+# after waiting for the lock, including the final direct invocation.
+_msm8916_qmi_free() {
+	local path="$QMI_TARGET_PATH" dev="$_QMI8916_PORT" iface node status ids id ports owner
+	case "$path" in *.remoteproc) ;; *) return 1 ;; esac
+	printf '%s\n' "$dev" | grep -Eq '^/dev/wwan[0-9]+qmi[0-9]+$' || return 1
+	[ -c "$dev" ] && [ "$(soc_modem_vidpid)" = 05c6:8916 ] || return 1
+	node=$(soc_modem_node "$path") || return 1
+	[ -n "$node" ] || return 1
+	case "$(readlink -f "/sys/class/wwan/${dev##*/}/device")" in "$node"|"$node"/*) ;; *) return 1 ;; esac
+	iface=$(uci -q get "5gmodem.$(secname "$path").network") || return 1
+	[ -n "$iface" ] && [ "$iface" = "$(_qmi_target_iface)" ] || return 1
+	[ "$(uci -q get "network.$iface.proto")" = qmi ] &&
+		[ "$(uci -q get "network.$iface.device")" = "$dev" ] || return 1
+	status=$(ubus call "network.interface.$iface" status 2>/dev/null) || return 1
+	[ "$(jsonfilter -s "$status" -e '@.pending' 2>/dev/null)" = false ] || return 1
+	if pidof ModemManager >/dev/null 2>&1; then
+		ids=$(mmcli -L 2>/dev/null) || return 1
+		for id in $(printf '%s\n' "$ids" | grep -oE '/Modem/[0-9]+' | cut -d/ -f3); do
+			ports=$(mmcli -m "$id" -K 2>/dev/null) || return 1
+			[ -n "$ports" ] || return 1
+			for owner in $(printf '%s\n' "$ports" | sed -n 's/^modem\.generic\.\(physdev\|device\) *: *//p'); do
+				mm_path_matches "$owner" "$path" && return 1
+			done
+			case "$ports" in *": ${dev##*/} ("*) return 1 ;; esac
+		done
+	fi
+	pgrep -f "uqmi .*$dev" >/dev/null 2>&1 && return 1
+	pgrep -f "umbim .*$dev" >/dev/null 2>&1 && return 1
+	return 0
+}
+
 qmi_channel_free() {
+	if [ -n "$_QMI8916_PORT" ]; then
+		_msm8916_qmi_free
+		return
+	fi
 	_qcf_if=$(_qmi_target_iface)
 	[ -n "$_qcf_if" ] || return 0
 	proto_in direct "$(uci -q get "network.$_qcf_if.proto" 2>/dev/null)" || return 0
@@ -1669,6 +1706,7 @@ lt4220_qmi_read() (
 )
 
 qmicli_p() {
+	[ -z "$_QMI8916_PORT" ] || [ "$_QMI8916_PORT" = "$1" ] || return 1
 	command -v qmicli >/dev/null 2>&1 || return 1
 	command -v qmi_channel_free >/dev/null 2>&1 || return 1
 	qmi_channel_free || return 1
