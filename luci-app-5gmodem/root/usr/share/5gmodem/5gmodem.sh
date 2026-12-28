@@ -832,6 +832,13 @@ _SN_DEVICE_GEN=$(modem_generation "$_POLL_AM")
 
 # Respect the polled modem's setting before discovery or any serial lock.
 _hl_noat=$(uci -q get "5gmodem.$_hl_sec.no_at" 2>/dev/null)
+# Burst AT polling on the rpmsg data channels can crash the modem.
+_BAM_QMI=""
+case "$_POLL_AM" in
+	*.remoteproc)
+		_BAM_QMI=$(bam_qmi_port "$_POLL_AM" "$(uci -q get "5gmodem.$_hl_sec.network")")
+		[ -z "$_BAM_QMI" ] || _hl_noat=1 ;;
+esac
 if [ "$_hl_noat" = 1 ]; then
 	DEVICE=""
 elif [ -n "$_PINNED" ]; then
@@ -927,7 +934,7 @@ if [ -z "$DEVICE" ] && [ -n "$_POLL_AM" ]; then
 	_LT4220_MBIM=$(lt4220_mbim_port "$_POLL_AM")
 	[ -n "$_LT4220_MBIM" ] || _LT4220_QMI=$(lt4220_qmi_port "$_POLL_AM" "$(uci -q get "5gmodem.$_hl_sec.network")")
 fi
-if [ -z "$DEVICE$_LT4220_QMI$_LT4220_MM_QMI" ]; then
+if [ -z "$DEVICE$_LT4220_QMI$_LT4220_MM_QMI$_BAM_QMI" ]; then
 	_amp0_if=$(uci -q get "5gmodem.$_hl_sec.network")
 	if [ -z "$_LT4220_MBIM" ] && [ "$(uci -q get "network.$_amp0_if.proto" 2>/dev/null)" != modemmanager ] \
 	   && ! { [ "$_hl_noat" = "1" ] && [ "$(_active_onbus)" = 1 ]; } \
@@ -1056,7 +1063,9 @@ else
 fi
 
 O=""
-if [ -n "$_LT4220_MBIM" ]; then
+if [ -n "$_BAM_QMI" ]; then
+	_CPORT_MM=$_BAM_QMI
+elif [ -n "$_LT4220_MBIM" ]; then
 	_CPORT_MM=$_LT4220_MBIM
 	_SN_NOAT=1
 elif [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
@@ -1204,17 +1213,22 @@ if [ -n "$NETUP" ]; then
 		fi
 fi
 
-if [ -n "$_LT4220_QMI" ] && [ -n "$NETUP" ] && proto_in uqmi "$(uci -q get "network.$SEC.proto")"; then
+_nas_port="${_BAM_QMI:-$_LT4220_QMI}"
+if [ -n "$_nas_port" ] && [ -n "$NETUP" ] && proto_in uqmi "$(uci -q get "network.$SEC.proto")"; then
 	# These NAS queries use their own client, independent of the WDS bearer.
 	# Wait for netifd to finish setting it up before opening the channel.
 	case "$SECSTATUS" in
 		*'"pending": true'*|*'"teardown": true'*) ;;
 		*)
 			_lt_sample=$(
-				exec 9>"/var/lock/5gmodem_qmi_${_LT4220_QMI##*/}.lock"
+				if [ -n "$_BAM_QMI" ]; then
+					_QMI8916_PORT=$_BAM_QMI
+					qmi_channel_free || exit 1
+				fi
+				exec 9>"/var/lock/5gmodem_qmi_${_nas_port##*/}.lock"
 				for _lt_try in 1 2 3; do
 					if flock -n 9; then
-						uqmi -s -d "$_LT4220_QMI" -t 1500 --get-serving-system --get-signal-info
+						uqmi -s -d "$_nas_port" -t 1500 --get-serving-system --get-signal-info
 						break
 					fi
 					sleep 1
@@ -1931,7 +1945,7 @@ if { [ "$_pf_proto" = modemmanager ] || [ -n "$_MM_OWNS" ]; } && [ -z "$REG" ] &
 	fi
 fi
 
-if [ -n "$_LT4220_QMI" ]; then
+if [ -n "$_nas_port" ]; then
 	RSSI=$(jsonfilter -s "$_lt_sig" -e '@.rssi' 2>/dev/null)
 	RSRP=$(jsonfilter -s "$_lt_sig" -e '@.rsrp' 2>/dev/null)
 	RSRQ=$(jsonfilter -s "$_lt_sig" -e '@.rsrq' 2>/dev/null)
@@ -2396,6 +2410,7 @@ _mbim_supplement() {
 }
 
 _qmi_supplement() {
+	local _QMI8916_PORT="$_BAM_QMI"
 	command -v qmicli >/dev/null 2>&1 || return 0
 	if [ -n "$_LT4220_QMI$_LT4220_MM_QMI" ]; then
 		_QS_WDM="${_LT4220_QMI:-$_LT4220_MM_QMI}"
@@ -2419,7 +2434,7 @@ _qmi_supplement() {
 	[ -c "$_QS_WDM" ] || return 0
 
 	qmi_channel_free || return 0
-	_poll_chan_free || return 0
+	[ -n "$_BAM_QMI" ] || _poll_chan_free || return 0
 	_QS_P="/tmp/5gmodem/qmi_$_MKEY"
 
 	if [ -z "$MAXDL" ]; then

@@ -753,6 +753,16 @@ autoapn)
 	logger -t 5gmodem "autoapn: $IFACE -> APN $_apn (was \"${_cur:-empty}\", operator \"$_op\", $_plmn)"
 	ifdown "$IFACE" >/dev/null 2>&1
 	sleep 3
+	# BAM-DMUX waits for packet service on its own QMI port. A separate
+	# AT registration loop can race the rpmsg endpoint during SIM changes.
+	case "$_am_path:$(uci -q get "network.$IFACE.proto")" in
+		*.remoteproc:qmiraw)
+			if [ "$(soc_modem_vidpid)" = 05c6:8916 ] &&
+			   [ "$(uci -q get "network.$IFACE.modem_path")" = "$_am_path" ]; then
+				ifup "$IFACE"
+				exit $?
+			fi ;;
+	esac
 	_aa_mi=""
 	command -v mmcli >/dev/null 2>&1 && _aa_mi=$(mm_index_for_path "$_am_path" 2>/dev/null)
 	if [ -n "$_aa_mi" ]; then

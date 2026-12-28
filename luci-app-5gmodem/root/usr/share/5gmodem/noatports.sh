@@ -12,6 +12,10 @@ tty_no_at() {
 			_na_w=$(readlink -f "/sys/class/wwan/${1##*/}" 2>/dev/null)
 			case "$_na_w" in */*.remoteproc/*) ;; *) return 1 ;; esac
 			_na_w=${_na_w%%.remoteproc/*}.remoteproc
+			# Do not probe a DATA channel as a serial port while BAM owns it.
+			if command -v bam_qmi_port >/dev/null; then
+				bam_qmi_port "${_na_w##*/}" "$(uci -q get "5gmodem.$(secname "${_na_w##*/}").network")" >/dev/null && return 0
+			fi
 			[ "$(uci -q get "5gmodem.m_$(echo "${_na_w##*/}" | sed 's/[^A-Za-z0-9]/_/g').mm_at" 2>/dev/null)" = 1 ] && return 1
 			pidof ModemManager >/dev/null 2>&1
 			return $? ;;

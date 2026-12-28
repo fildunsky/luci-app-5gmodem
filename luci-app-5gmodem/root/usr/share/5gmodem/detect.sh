@@ -17,6 +17,7 @@ if [ -n "$_dt_am" ]; then
 		exit 0
 	fi
 	_dt_nif=$(uci -q get "5gmodem.$_dt_sec.network")
+	bam_qmi_port "$_dt_am" "$_dt_nif" >/dev/null && exit 0
 	if proto_in mm "$(uci -q get "network.$_dt_nif.proto" 2>/dev/null)"; then
 		. /usr/share/5gmodem/quirks.sh 2>/dev/null
 		mm_at_allowed "$_dt_am" "$_dt_sec" || exit 0

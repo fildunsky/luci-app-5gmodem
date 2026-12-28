@@ -106,6 +106,21 @@ simwait_control_state() {
 simwait_state() {
 	local section="$1" path="$2" port="$3" owner="$4" answer index state interface
 	interface=$(uci -q get "5gmodem.$section.network")
+	case "$path" in
+		*.remoteproc)
+			local _QMI8916_PORT QMI_TARGET_PATH="$path"
+			_QMI8916_PORT=$(bam_qmi_port "$path" "$interface")
+			if [ -n "$_QMI8916_PORT" ]; then
+				answer=$(qmicli_p "$_QMI8916_PORT" --uim-get-card-status) || { echo unknown; return; }
+				case "$answer" in
+					*"Card state: 'present'"*"Application state: 'ready'"*) echo ready ;;
+					*"Card state: 'present'"*) echo unknown ;;
+					*"Card state: 'absent'"*) echo absent ;;
+					*) echo unknown ;;
+				esac
+				return
+			fi ;;
+	esac
 	if [ "$(uci -q get "5gmodem.$section.kind")" = hilink ]; then
 		answer=$(/usr/share/5gmodem/hilink.sh json "$path" 2>/dev/null)
 		state=$(printf '%s' "$answer" | jsonfilter -e '@.registration' 2>/dev/null)

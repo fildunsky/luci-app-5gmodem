@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -538,6 +539,63 @@ qmicli_p() {
             uci.write_text(uci.read_text().replace('19d2:1485', '05c6:9063'))
             j = run('caps')
             self.assertEqual((j['family'], j['source'], j['supported']), ('compal', 'qmi', 1))
+
+    def test_rpmsg_loc_survives_metadata_only_poll_and_releases_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / 'res').mkdir()
+            (t / 'bin').mkdir()
+            (t / 'res/lib.sh').write_text(r"""
+secname() { echo m_soc; }
+_qmi_target_iface() { echo mobile; }
+qmi_channel_free() { [ ! -f "$GPS_TMP/busy" ]; }
+qmicli_p() {
+    echo "$*" >> "$GPS_TMP/calls"
+    case "$*" in
+        *--get-service-version-info*) echo ' loc (2.0)' ;;
+        *--loc-get-engine-lock*) echo 'Successfully retrieved engine lock: none' ;;
+        *--loc-start*) echo "Successfully started"; echo "CID: '5'" ;;
+        *--loc-get-position-report*) echo "Client ID not released:"; echo "CID: '5'"; return 1 ;;
+        *--loc-stop*) echo 'Successfully stopped' ;;
+    esac
+}
+""")
+            devices = t / 'res/listmodems.sh'
+            devices.write_text('#!/bin/sh\necho \'[{"path":"4080000.remoteproc","wdm":["/dev/null"],"tty":[]}]\'\n')
+            devices.chmod(0o755)
+            uci = t / 'bin/uci'
+            uci.write_text("""#!/bin/sh
+case "$*" in
+    *active_modem) echo 4080000.remoteproc ;;
+    *m_soc.vidpid) echo 05c6:8916 ;;
+    *network.mobile.proto) echo qmi ;;
+    *network.mobile.device) echo /dev/null ;;
+    "-q get "*gps_on) echo 1 ;;
+esac
+""")
+            uci.chmod(0o755)
+            env = dict(stub_bin(t), GPS_RES=str(t / 'res'), GPS_TMP=str(t))
+            def run(action):
+                return json.loads(shell(f'sh {GPS} {action}', env=env).stdout)
+            hold = t / 'gnss_qcid_m_soc.hold'
+            (t / 'busy').touch()
+            self.assertEqual(run('on')['ok'], 0)
+            self.assertFalse(hold.exists())
+            (t / 'busy').unlink()
+            self.assertEqual(run('on')['ok'], 1)
+            try:
+                pid = int(hold.read_text())
+                time.sleep(1.2)  # let the detached holder check ownership
+                self.assertEqual(os.readlink(f'/proc/{pid}/fd/5'), '/dev/null')
+                status = run('status')
+                self.assertEqual((status['state'], status['fix']), ('on', 0))
+                self.assertEqual(run('on')['ok'], 1)
+                self.assertEqual(int(hold.read_text()), pid)
+                self.assertNotIn('--loc-stop', (t / 'calls').read_text())
+            finally:
+                run('off')
+            self.assertFalse(hold.exists())
+            self.assertIn('--client-cid=5 --loc-stop', (t / 'calls').read_text())
 
     def test_quectel_position(self):
         r, sent = self.run_gps('2c7c:0800', {

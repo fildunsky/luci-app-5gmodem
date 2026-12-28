@@ -5,8 +5,8 @@ const path = require('node:path');
 const tabs = fs.readFileSync(path.resolve(__dirname,
     '../../htdocs/luci-static/resources/view/modem5g/modemtabs.js'), 'utf8');
 const seen = tabs.slice(tabs.indexOf('var GPS_SEEN_BASE'), tabs.indexOf('var USSD_SEEN_BASE'));
-const apply = tabs.slice(tabs.indexOf('function applyGpsTabVisibility()'), tabs.indexOf('function ghostBar()'));
-const make = new Function('uci', 'localStorage', 'gateHideRule', 'L', 'fs', 'mutil',
+const apply = tabs.slice(tabs.indexOf('function applyGpsTabVisibility('), tabs.indexOf('function ghostBar()'));
+const make = new Function('uci', 'localStorage', 'gateHideRule', 'L', 'fs', 'mutil', 'window',
     seen + apply + 'return applyGpsTabVisibility;');
 
 async function main() {
@@ -32,6 +32,7 @@ async function main() {
     const originalKey = prefix + '.1-1';
     const storage = new Map([[originalKey, '0']]);
     let hidden, response, pendingResponse;
+    const timers = [];
     const refresh = make(
         { load: () => Promise.resolve(), get: (_config, _section, option) => option === 'active_modem' ? active : '1' },
         { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
@@ -42,6 +43,7 @@ async function main() {
             return pendingResponse || Promise.resolve(response);
         } },
         { lsTouch: () => {} },
+        { setTimeout: fn => timers.push(fn) },
     );
 
     assert.equal(hidden, true);
@@ -84,6 +86,26 @@ async function main() {
     await refresh();
     assert.equal(hidden, true);
     assert.equal(storage.get(originalKey), '0');
+    timers.length = 0;
+    active = '4080000.remoteproc';
+    response = { code: 0, stdout: '{"supported":0,"pending":true}' };
+    await refresh();
+    assert.equal(hidden, true);
+    assert.equal(timers.length, 1);
+    response = { code: 0, stdout: '{"supported":1,"source":"qmi"}' };
+    timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(hidden, false);
+    assert.equal(storage.get(prefix + '.' + active), '1');
+    assert.equal(timers.length, 0);
+    response = { code: 0, stdout: '{"supported":0,"busy":1}' };
+    await refresh();
+    active = '1-1';
+    timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(timers.length, 0);
+    assert.equal(storage.get(originalKey), '0');
+
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

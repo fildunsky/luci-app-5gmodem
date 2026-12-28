@@ -335,6 +335,20 @@ after `delprofile` is not nameless.
 
 ## qmiraw
 
+On an integrated MSM8916 with BAM-DMUX, select QMI or QMI raw-ip for
+direct dialing. Automatic selection still prefers ModemManager when
+available. Direct mode uses `qmicli` and currently requires IPv4, an
+unlocked SIM and an APN without credentials. Use ModemManager for other
+profiles.
+
+For this path, netifd runs `bam-qmi.sh`. It matches the control port and
+BAM-DMUX channel zero under the same remoteproc, binds WDS to
+`a2-mux-rmnet0` and keeps the rpmsg descriptor open for the session.
+Closing the last descriptor can drop the client. GPS and signal queries
+share the port lock. Background AT polling stays off during direct dialing.
+
+### USB and PCIe
+
 Fork of the stock `qmi.sh` for modems whose 802.3/DHCP path yields an address
 without traffic (SimCom SIM7100E, Telit LM960, natively raw-ip QMI modems):
 `--set-data-format raw-ip` and `--wda-set-data-format raw-ip`, static addressing

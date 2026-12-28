@@ -78,8 +78,8 @@ class Direct(unittest.TestCase):
         return result
 
     def test_scoped_gps_only_on_selected_idle_control_port(self):
-        gps = RADIO + function('_q', 'gps.sh') + '\n_q --loc-start'
-        for env in ({}, dict(MM='other.remoteproc')):
+        gps = RADIO + function('_direct8916', 'gps.sh') + '\n' + function('_q', 'gps.sh') + '\n_q --loc-start'
+        for env in ({}, dict(MM='other.remoteproc'), dict(PROTO='qmiraw')):
             self.assertEqual(self.run_ash(gps, **env).stdout.strip(), 'loc')
         for change in (dict(PENDING='true'), dict(PENDING=''), dict(BUSY='yes'),
                        dict(MM='4080000.remoteproc:bam-dmux'), dict(MM='error'),

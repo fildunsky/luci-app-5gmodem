@@ -611,6 +611,21 @@ if [ -n "$_mki_dial" ] && proto_in direct "$PROTO"; then
 	fi
 fi
 
+# Stock uqmi expects USB. Only map an explicit direct choice on this SoC.
+_mki_bam=""
+case "$AMP:$PROTO" in
+	*.remoteproc:qmi|*.remoteproc:qmiraw)
+		if [ "$(soc_modem_vidpid)" = 05c6:8916 ]; then
+			DEV=$(/usr/share/5gmodem/modemswitch.sh wdm "$AMP")
+			case "$DEV" in /dev/wwan*qmi*) ;; *) json nomodem "$REQ" ""; exit 1 ;; esac
+			if ! command -v qmicli >/dev/null || [ ! -x /usr/share/5gmodem/bam-qmi.sh ]; then
+				json "Missing QMI tools" "$REQ" ""; exit 1
+			fi
+			_mki_bam=1
+			PROTO=qmiraw
+			MMEXCLARG=1
+		fi ;;
+esac
 _MM_WANT=0
 if [ "$PROTO" = "mbimp" ]; then
 	_mki_wdrv=$(basename "$(readlink -f "/sys/class/usbmisc/$(basename "${DEV:-none}")/device/driver" 2>/dev/null)" 2>/dev/null)
@@ -667,7 +682,7 @@ if [ "$_MM_WANT" = "1" ]; then
 fi
 # A switch from MM can make netifd dial immediately on reload. For
 # generic USB profiles release only the verified control port's owner.
-if [ -z "$_mki_dial" ] && proto_in direct "$PROTO" && [ "$MMEXCLARG" != 0 ] &&
+if [ -z "$_mki_bam" ] && [ -z "$_mki_dial" ] && proto_in direct "$PROTO" && [ "$MMEXCLARG" != 0 ] &&
    [ -n "$AMP" ] && [ "$(path_for_wdm "$IDEV")" = "$AMP" ] &&
    proto_in mm "$(uci -q get "network.$IF.proto")" && pidof ModemManager >/dev/null 2>&1 &&
    ! /usr/share/5gmodem/mm-inhibit.sh handoff "$AMP" 7>&- 8>&- 9>&-; then
@@ -694,11 +709,18 @@ OLDEPS_IPT=$(uci -q get "network.$IF.init_iptype")
 OLDEPS_AUTH=$(uci -q get "network.$IF.init_allowedauth")
 OLDEPS_USER=$(uci -q get "network.$IF.init_username")
 OLDEPS_PASS=$(uci -q get "network.$IF.init_password")
+if [ -n "$_mki_bam" ]; then
+	case "${PDPARG:-${OLDPDP:-ipv4}}:${OLDAUTH:-none}:$OLDUSER:$OLDPASS:$(uci -q get "network.$IF.pincode")" in
+		ipv4:none:::|IPV4:none:::) ;;
+		*) json "BAM-DMUX requires IPv4 without authentication or SIM PIN" "$REQ" "$DEV"; exit 1 ;;
+	esac
+fi
 _mk_guard_if "$IF"
 _mk_reset_transport "$IF" "$PROTO"
 uci set "network.$IF.proto=$PROTO"
 [ -f "/lib/netifd/proto/$PROTO.sh" ] || logger -t 5gmodem "mkiface: protocol $PROTO has no handler on this router (/lib/netifd/proto/$PROTO.sh is missing) - the interface will not come up until its package is installed (mbim: umbim, qmi: uqmi)"
 uci set "network.$IF.device=$IDEV"
+[ -z "$_mki_bam" ] || uci set "network.$IF.modem_path=$AMP"
 set_apn_opt "$IF" "$OLDAPN"
 case "$PROTO" in
 	modemmanager)

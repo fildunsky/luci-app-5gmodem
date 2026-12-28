@@ -768,6 +768,10 @@ uptime_s() {
 bg_at_off() {
 	_bao_p="${1:-$(uci -q get 5gmodem.@5gmodem[0].active_modem)}"
 	[ -n "$_bao_p" ] || return 1
+	case "$_bao_p" in
+		*.remoteproc)
+			bam_qmi_port "$_bao_p" "$(uci -q get "5gmodem.$(secname "$_bao_p").network")" >/dev/null && return 0 ;;
+	esac
 	[ "$(uci -q get "5gmodem.$(secname "$_bao_p").no_at" 2>/dev/null)" = "1" ]
 }
 
@@ -1573,6 +1577,21 @@ _qmi_target_iface() {
 # Direct QMI has no per-reader receive queue. Only the MSM8916 GPS and
 # band clients opt in, under qmicli_p's per-port lock. Recheck ownership
 # after waiting for the lock, including the final direct invocation.
+bam_qmi_port() {
+	local path="$1" iface="$2" dev node
+	case "$path" in *.remoteproc) ;; *) return 1 ;; esac
+	[ -n "$iface" ] && [ "$(uci -q get "network.$iface.proto")" = qmiraw ] &&
+		[ "$(uci -q get "network.$iface.modem_path")" = "$path" ] &&
+		[ "$(soc_modem_vidpid)" = 05c6:8916 ] || return 1
+	dev=$(uci -q get "network.$iface.device")
+	case "$dev" in /dev/wwan*qmi*) ;; *) return 1 ;; esac
+	node=$(soc_modem_node "$path") || return 1
+	case "$(readlink -f "/sys/class/wwan/${dev##*/}/device")" in
+		"$node"/wwan/*) [ -c "$dev" ] && printf '%s\n' "$dev" ;;
+		*) return 1 ;;
+	esac
+}
+
 _msm8916_qmi_free() {
 	local path="$QMI_TARGET_PATH" dev="$_QMI8916_PORT" iface node status ids id ports owner
 	case "$path" in *.remoteproc) ;; *) return 1 ;; esac
@@ -1583,7 +1602,7 @@ _msm8916_qmi_free() {
 	case "$(readlink -f "/sys/class/wwan/${dev##*/}/device")" in "$node"|"$node"/*) ;; *) return 1 ;; esac
 	iface=$(uci -q get "5gmodem.$(secname "$path").network") || return 1
 	[ -n "$iface" ] && [ "$iface" = "$(_qmi_target_iface)" ] || return 1
-	[ "$(uci -q get "network.$iface.proto")" = qmi ] &&
+	case "$(uci -q get "network.$iface.proto")" in qmi|qmiraw) ;; *) return 1 ;; esac
 		[ "$(uci -q get "network.$iface.device")" = "$dev" ] || return 1
 	status=$(ubus call "network.interface.$iface" status 2>/dev/null) || return 1
 	[ "$(jsonfilter -s "$status" -e '@.pending' 2>/dev/null)" = false ] || return 1

@@ -557,34 +557,84 @@ _wdm() {
 }
 QCID="$TD/gnss_qcid_$_K"
 
+_direct8916() {
+	case "$(uci -q get "network.$1.proto")" in qmi|qmiraw) return 0 ;; *) return 1 ;; esac
+}
+
 _q() {
 	command -v qmicli_p >/dev/null 2>&1 || return 1
 	_q_w=$(_wdm); [ -n "$_q_w" ] || return 1
 	local _QMI8916_PORT=""
 	case "$_TGT" in
 		*.remoteproc)
-			if [ "$_vp" = 05c6:8916 ] && [ "$(uci -q get "network.$(_qmi_target_iface).proto")" = qmi ]; then
+			if [ "$_vp" = 05c6:8916 ] && _direct8916 "$(_qmi_target_iface)"; then
 				_QMI8916_PORT=$_q_w
 			fi ;;
 	esac
 	qmicli_p "$_q_w" "$@"
 }
 
-_qstart() {
+# On rpmsg the last close destroys the endpoint, including unreleased LOC
+# clients. Keep one descriptor open without reading any other client's data.
+_qhold() {
+	while [ -s "$QCID" ] && [ "$(cat "$QCID.hold")" = "$1" ] &&
+		_direct8916 "$2" &&
+		[ "$(uci -q get "network.$2.device")" = "$3" ] && _qwant; do
+		sleep 3
+	done
+}
+
+_qsession() {
+	[ -s "$QCID" ] || return 1
+	[ -f "$QCID.hold" ] || return 0
+	local pid
+	read -r pid < "$QCID.hold"
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$(readlink "/proc/$pid/fd/5")" = "$(_wdm)" ]
+}
+
+_qstart() (
+	local _QMI8916_PORT="" iface=""
+	case "$_TGT:$_vp" in
+		*.remoteproc:05c6:8916)
+			iface=$(_qmi_target_iface)
+			if _direct8916 "$iface"; then
+				_QMI8916_PORT=$(_wdm)
+				[ -n "$_QMI8916_PORT" ] && qmi_channel_free || return 1
+				exec 6>"$QCID.lock"
+				flock -n 6 || return 1
+				_qsession && return 0
+				exec 5<"$_QMI8916_PORT"
+			fi ;;
+	esac
 	_qs=$(_q --loc-start --client-no-release-cid) || return 1
 	_qc=$(printf '%s\n' "$_qs" | sed -n "s/^.*CID: *'\([0-9]*\)'.*$/\1/p" | head -n 1)
 	case "$_qc" in ''|*[!0-9]*) return 1 ;; esac
 	printf '%s' "$_qs" | grep -q 'Successfully started' || { _q --client-cid="$_qc" --loc-noop >/dev/null; return 1; }
+	if [ -n "$_QMI8916_PORT" ]; then
+		(
+			# $$ in an ash subshell still refers to the parent.
+			read -r _pid _rest < /proc/self/stat
+			sleep 1
+			_qhold "$_pid" "$iface" "$_QMI8916_PORT"
+		) </dev/null >/dev/null 2>&1 6>&- 7>&- 8>&- 9>&- &
+		echo "$!" > "$QCID.hold"
+	fi
 	echo "$_qc" > "$QCID"
-}
+)
 
-_qstop() {
+_qstop() (
+	if [ -f "$QCID.hold" ]; then
+		exec 6>"$QCID.lock"
+		flock -n 6 || return 1
+	fi
 	_qc=$(cat "$QCID" 2>/dev/null)
-	rm -f "$QCID"
-	case "$_qc" in ''|*[!0-9]*) return 0 ;; esac
-	# without --client-no-release-cid the client is released together with its session
-	_q --client-cid="$_qc" --loc-stop >/dev/null
-}
+	case "$_qc" in
+		''|*[!0-9]*) ;;
+		*) _qsession && _q --client-cid="$_qc" --loc-stop >/dev/null ;;
+	esac
+	rm -f "$QCID" "$QCID.hold"
+)
 
 # ModemManager location API (mmcli). Every call is limited in time: mmcli --timeout covers the
 # D-Bus call, "timeout" the whole process. The MM index of this modem is kept in gnss_mmidx_<modem>
@@ -770,6 +820,16 @@ _caps() {
 		return
 	fi
 	_gps_profile
+	case "$_TGT:$_vp" in
+		*.remoteproc:05c6:8916)
+			# Same hardware, different owner after switching dialers.
+			_transport=mm
+			_direct8916 "$(_qmi_target_iface)" && _transport=qmi
+			if [ -s "$CAPS" ] && ! grep -Fxq "loc=$_transport" "$CAPS"; then
+				rm -f "$CAPS" "$LAST" "$TD/gnss_mmidx_$_K"
+			fi
+			;;
+	esac
 	if [ -n "$_attachment" ]; then
 		for _cf in "$CAPS" "$CAPS.neg"; do
 			if [ -s "$_cf" ] && ! grep -Fxq "attachment=$_attachment" "$_cf"; then
@@ -793,7 +853,9 @@ _caps() {
 	# the FM350 probe walks every tty of the modem, 4 s each, on every status poll otherwise
 	if [ -s "$CAPS.neg" ]; then
 		_cn_a=$(( $(date +%s) - $(date -r "$CAPS.neg" +%s 2>/dev/null || echo 0) ))
-		if [ "$_cn_a" -ge 0 ] && [ "$_cn_a" -lt 60 ]; then
+		_neg_ttl=60
+		[ "$_vp" != 05c6:8916 ] || _neg_ttl=4
+		if [ "$_cn_a" -ge 0 ] && [ "$_cn_a" -lt "$_neg_ttl" ]; then
 			cat "$CAPS.neg"
 			printf '%s\n' 'pending=1'
 			return
@@ -1085,11 +1147,11 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 		if [ "$(_kv "$_c" loc)" = qmi ]; then
 			_src=qmi
 			if [ "$_fam" = foxconn ] && [ "$_st" = off ]; then
-				rm -f "$QCID"
+				rm -f "$QCID" "$QCID.hold"
 			else
-				[ -s "$QCID" ] || { _qwant && _qstart; }
+				_qsession || { _qwant && _qstart; }
 				_st=off
-				if [ -s "$QCID" ]; then
+				if _qsession; then
 					_st=on
 					_qo=$(_q --client-cid="$(cat "$QCID")" --client-no-release-cid \
 						--loc-get-position-report --loc-timeout=4)
@@ -1097,7 +1159,12 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 					if [ -n "$_qo" ]; then
 						_d=$(printf '%s\n' "$_qo" | gnss_parse_qmi)
 						case "$(_kv "$_d" qmi)" in
-							none|phone-offline|engine-locked|general-failure)
+							none)
+								# qmicli prints CID metadata even on a report timeout.
+								# A live rpmsg session can still be searching for satellites.
+								if [ -f "$QCID.hold" ]; then _d="fix=0"
+								else _qstop; _st=""; fi ;;
+							phone-offline|engine-locked|general-failure)
 								# the client is gone (modem restart) or the session died: start over next time
 								_qstop; _st="" ;;
 						esac
@@ -1262,10 +1329,10 @@ _power() {
 		if [ "$1" = on ]; then
 			case "$(_kv "$_c" lock)" in ''|none) ;; *) _q --loc-set-engine-lock=none >/dev/null; rm -f "$CAPS" ;; esac
 			_qwant_set 1
-			[ -s "$QCID" ] || _qstart || { _reply 0 "modem refused"; return; }
+			_qsession || _qstart || { _reply 0 "modem refused"; return; }
 		else
 			# only the session stops: on Foxconn this never sends AT+GPS=0 (a restart, and a boot loop on some firmware)
-			_qwant_set 0; _qstop
+			_qstop; _qwant_set 0
 		fi
 		_reply 1 "$1"; return
 	fi

@@ -22,6 +22,7 @@ proto_qmiraw_init_config() {
 	proto_config_add_int profile
 	proto_config_add_int v6profile
 	proto_config_add_string devpath
+	proto_config_add_string modem_path
 	proto_config_add_boolean dhcp
 	proto_config_add_boolean dhcpv6
 	proto_config_add_boolean sourcefilter
@@ -121,8 +122,8 @@ proto_qmiraw_setup() {
 	local apn auth delay device modes password pdptype pincode username v6apn
 	json_get_vars apn auth delay device modes password pdptype pincode username v6apn
 
-	local profile v6profile devpath dhcp dhcpv6 autoconnect plmn timeout
-	json_get_vars profile v6profile devpath dhcp dhcpv6 autoconnect plmn timeout
+	local modem_path profile v6profile devpath dhcp dhcpv6 autoconnect plmn timeout
+	json_get_vars profile v6profile devpath dhcp dhcpv6 autoconnect plmn timeout modem_path
 	[ -n "$dhcp" ] || dhcp=0
 
 	[ "$timeout" = "" ] && timeout="10"
@@ -130,6 +131,19 @@ proto_qmiraw_setup() {
 	[ "$metric" = "" ] && metric="0"
 
 	[ -n "$ctl_device" ] && device=$ctl_device
+	case "$device" in
+		/dev/wwan*qmi*)
+			[ -n "$modem_path" ] || modem_path=$(uci -q get "network.$interface.modem_path")
+			case "$modem_path" in
+				*.remoteproc)
+					case "$pdptype:$auth:$username:$password:$pincode" in
+						ipv4:none:::|ipv4::::|:none:::|::::) ;;
+						*) proto_notify_error "$interface" UNSUPPORTED_PROFILE; return 1 ;;
+					esac
+					proto_run_command "$interface" /usr/share/5gmodem/bam-qmi.sh "$interface" "$device" "$modem_path" "$defaultroute" "$peerdns"
+					return ;;
+			esac ;;
+	esac
 
 	if [ -n "$devpath" ]; then
 		local usbmisc_or_wwan_path
@@ -659,10 +673,19 @@ qmi_wds_stop() {
 proto_qmiraw_teardown() {
 	local interface="$1"
 
-	local device devpath cid_4 pdh_4 cid_6 pdh_6
-	json_get_vars device devpath
+	local modem_path device devpath cid_4 pdh_4 cid_6 pdh_6
+	json_get_vars device devpath modem_path
 
 	[ -n "$ctl_device" ] && device=$ctl_device
+	case "$device" in
+		/dev/wwan*qmi*)
+			[ -n "$modem_path" ] || modem_path=$(uci -q get "network.$interface.modem_path")
+			case "$modem_path" in
+				*.remoteproc)
+					proto_kill_command "$interface"
+					return ;;
+			esac ;;
+	esac
 
 	if [ -n "$devpath" ]; then
 		local usbmisc_or_wwan_path
