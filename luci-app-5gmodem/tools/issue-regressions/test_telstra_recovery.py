@@ -15,6 +15,8 @@ class TelstraRecovery(unittest.TestCase):
             src += '\n' + function('uplink_manual_blocked', 'lib.sh')
             src = src.replace('/sys/class/net/', '$HDIR/.net/').replace('/tmp/5gmodem/health.', '$HDIR/.')
             src = src.replace('/tmp/5gmodem/metrics_ccci_.json', '$HDIR/.snapshot')
+            # Strict ash builds reject hyphens in shell function names.
+            src = src.replace("telstra-cli ", "mock_telstra_cli ")
             src += r"""
 CFG=5gmodem H_HEAL=1 H_HEALWIFI=0 H_FAILN=3 H_OKN=5 H_PG=1
 GONE_HEAL_MIN=180 HEAL_MAX=6 HEAL_COOLDOWN=300
@@ -53,7 +55,7 @@ ubus() {
         *) echo "unexpected $*";;
     esac
 }
-telstra-cli() {
+mock_telstra_cli() {
     [ -z "$BUSY" ] || return 75
     if [ -n "$TRAFFIC" ]; then rx 11; fi
     if [ -n "$RESTART" ]; then echo 0 > "$HDIR/.net/ccmni1/carrier"; fi
