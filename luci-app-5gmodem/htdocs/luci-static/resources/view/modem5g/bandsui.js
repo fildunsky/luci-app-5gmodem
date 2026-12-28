@@ -635,7 +635,16 @@ function renderCellLock(state, earfcnOnly) {
 	var locked = (parts[0] === 'cell' || parts[0] === 'arfcn');
 	var unlockable = (parts[parts.length - 1] === 'unlockable');
 	var txt;
-	if (!locked) {
+	if (parts[0] === 'multi' && parts[parts.length - 1] === 'readonly') {
+		for (var i = 1; i + 1 < parts.length - 1; i += 2) {
+			cell.appendChild(E('div', {}, [ _('Locked to cell: EARFCN %s, PCI %s').format(parts[i], parts[i + 1]) ]));
+		}
+		cell.appendChild(E('small', {}, [ _('Multiple cell locks are read-only to preserve the full list.') ]));
+		return;
+	}
+	if (parts[0] === 'unknown') {
+		txt = _('Cell lock status temporarily unavailable');
+	} else if (!locked) {
 		txt = unlockable ? _('Lock state unknown - this modem does not report it')
 		                 : _('Not locked');
 	} else if (parts[parts.length - 1] === 'remembered') {
@@ -1668,7 +1677,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40242,
+	API: 40243,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

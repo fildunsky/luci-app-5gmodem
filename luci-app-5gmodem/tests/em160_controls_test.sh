@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 src=${1:-$(dirname "$0")/../root/usr/share/5gmodem/modemband/2c7c0620}
+RES=${src%/*}
 . "$src"
 _DEVICE=/dev/test
 sms_tool() {
@@ -24,6 +25,8 @@ LOCK='+QNWLOCK: "common/4g",1,1300,123'; export LOCK
 [ "$(getcelllock)" = 'cell 1300 123' ]
 LOCK=ERROR; export LOCK
 [ "$(getcelllock)" = Unsupported ]
+if setcelllock cell 1300 123 >/dev/null; then exit 1; fi
+LOCK='+QNWLOCK: "common/4g",0'
 setcelllock cell 1300 123
 setcelllock off
 if setcelllock cell 1300 504 >/dev/null; then exit 1; fi

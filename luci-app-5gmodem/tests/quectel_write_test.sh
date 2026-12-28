@@ -8,11 +8,13 @@ sms_tool() {
  case "$*" in
   *qnwprefcfg*lte_band*,*) return 1 ;;
   *qnwprefcfg*lte_band*) printf '+QNWPREFCFG: "lte_band",8\n'; return 0 ;;
-  *qnwlock*common/4g*) [ "${MODE:-fail}" = ok ] && return 0; return 1 ;;
+  *qnwlock*common/4g*","*) [ "${MODE:-fail}" = ok ] && return 0; return 1 ;;
+  *qnwlock*common/4g*) printf '+QNWLOCK: "common/4g",0\n'; return 0 ;;
   *save_ctrl*) saved=$((saved + 1)); return 0 ;;
  esac
  return 1
 }
+RES=${src%/*}
 . "$src"
 result=$(setcelllock cell 3648 439); code=$?
 [ "$code" -ne 0 ] && [ "$result" = Unsupported ] || { echo 'FAIL lock transport failure'; exit 1; }

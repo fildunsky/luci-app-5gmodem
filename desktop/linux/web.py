@@ -101,6 +101,8 @@ class DesktopBackend:
                     sample = self.provider.read(configure_signal=True)
                 self.widgets.update_modems(sample["modems"])
                 self.adapter.update(sample)
+                if self.features.settings["collect"]:
+                    self.adapter.links.sample(sample["modems"], self.adapter.config["main"].get("desktop_hidden", []))
                 panels = self.provider.web.modems
                 panel = next((m for m in sample["modems"] if m["id"] in panels), None)
                 publish_panel(panel, panels[panel["id"]].stamp if panel else 0)

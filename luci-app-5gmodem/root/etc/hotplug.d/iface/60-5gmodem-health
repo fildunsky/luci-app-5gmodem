@@ -1,6 +1,23 @@
 #!/bin/sh
 [ "$ACTION" = ifup ] || [ "$ACTION" = ifdown ] || exit 0
 [ -x /usr/share/5gmodem/health.sh ] || exit 0
+# Invalidate before any asynchronous DNS repair, including for a child
+# renewing with the same address. An in-flight lookup checks this stamp too.
+case "$INTERFACE" in
+	''|*[!A-Za-z0-9_-]*) ;;
+	*)
+		_dns_parent=${INTERFACE%_[46]}
+		# An explicit interface such as travel_6 owns its own session.
+		if [ "$_dns_parent" != "$INTERFACE" ] && [ -n "$(uci -q get "network.$INTERFACE.proto")" ]; then
+			_dns_parent=$INTERFACE
+		fi
+		_dns_base="/tmp/5gmodem/mbimdns.$_dns_parent"
+		if [ -e "$_dns_base.session" ] || [ "$(uci -q get "network.$_dns_parent.proto")" = mbim ]; then
+			mkdir -p /tmp/5gmodem
+			cat /proc/sys/kernel/random/uuid > "$_dns_base.session.$$" && mv "$_dns_base.session.$$" "$_dns_base.session"
+			rm -f "$_dns_base" "$_dns_base.logged"
+		fi ;;
+esac
 ( /usr/share/5gmodem/health.sh event "$INTERFACE" ) >/dev/null 2>&1 </dev/null &
 [ "$ACTION" = ifup ] && ( /usr/share/5gmodem/health.sh dnsfix "$INTERFACE" ) >/dev/null 2>&1 </dev/null &
 exit 0

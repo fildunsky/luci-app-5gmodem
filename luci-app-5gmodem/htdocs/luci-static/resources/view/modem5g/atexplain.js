@@ -444,7 +444,18 @@ function pQnwlock(L) {
 	// Some LTE firmwares pad a disabled lock with zero EARFCN and PCI.
 	var n = intv(r[1]);
 	if (n == null || n < 0) { return null; }
-	if (n === 0 && (r.length === 2 || /^common\/4g$/i.test(r[0]))) { return [ _('Cell lock is off') ]; }
+	if (/^common\/4g$/i.test(r[0])) {
+		if (!n) {
+			return r.length === 2 || (r.length === 4 && intv(r[2]) === 0 && intv(r[3]) === 0)
+				? [ _('Cell lock is off') ] : null;
+		}
+		if (n > 32 || r.length !== 2 + n * 2) { return null; }
+		for (var i = 2; i < r.length; i += 2) {
+			var ch = intv(r[i]), pci = intv(r[i + 1]);
+			if (ch == null || pci == null || ch < 0 || ch > 262143 || pci < 0 || pci > 503) { return null; }
+		}
+	}
+	if (n === 0 && r.length === 2) { return [ _('Cell lock is off') ]; }
 	return [ _('Cell lock is on') ];
 }
 
@@ -818,7 +829,7 @@ function explain(cmd, stdout) {
 }
 
 return baseclass.extend({
-	API: 40242,
+	API: 40243,
 	explain: explain,
 	splitCmd: splitCmd,
 	fields: fields

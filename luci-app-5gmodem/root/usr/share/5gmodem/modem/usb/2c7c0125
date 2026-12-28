@@ -1,9 +1,6 @@
 . "$RES/modem/usb/_quectel_common"
 
-O=$(sms_tool -d $DEVICE at "at+qtemp")
-
-T=$(echo "$O" | awk -F[,:] '/^\+QTEMP/ {t=$2*1;if($3*1>t)t=$3*1;if($4*1>t)t=$4*1;printf "%d", t}')
-[ -n "$T" ] && TEMP="$T &deg;C"
+_qc_temperature
 
 if [ "$REGOK" = "1" ]; then
 	_qc_ec25_lte

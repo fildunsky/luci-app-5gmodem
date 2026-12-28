@@ -106,6 +106,10 @@ assert.doesNotMatch(qcsq, /RSSI|SINR/);
 has('AT+QCSQ', '+QCSQ: "LTE",-67,-78,170,-10', 'RSSI -67 dBm');
 has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",0', 'Cell lock is off');
 has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",1,1300,0', 'Cell lock is on');
+has('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",2,1300,0,1749,503', 'Cell lock is on');
+for (const malformed of ['2,1749,226', '1,1300,504', '0,1300,15']) {
+    assert.ok(!lines('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",' + malformed).includes('Cell lock is on'));
+}
 assert.ok(!lines('AT+QNWLOCK="common/4g"', '+QNWLOCK: "common/4g",-').includes('Cell lock is on'));
 has('at+qeng="servingcell"', '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",250,01,1A2B3C4D,500,ABCDEF,627264,78,12,-101,-11,8,1,-',
 	'5G SA n78 @100 MHz', 'RSRP -101 dBm (good)');

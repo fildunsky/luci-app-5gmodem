@@ -346,6 +346,25 @@ _take_lock() {
 	return 1
 }
 
+# A recycled USB path or an address shared by two sticks is not an identity.
+_hl_instance() {
+	local n
+	n=-
+	if [ -r "/sys/bus/usb/devices/$_POLL_AM/devnum" ]; then
+		read -r n < "/sys/bus/usb/devices/$_POLL_AM/devnum" || return 1
+	fi
+	printf '%s:%s:%s' "$_POLL_AM" "$n" "$(uci -q get "5gmodem.$_hl_sec.network")"
+}
+
+_hl_fresh() {
+	local t owner age
+	[ -s "$_hl_cache" ] && [ -f "$_hl_cache.t" ] && read -r t owner < "$_hl_cache.t" || return 1
+	case "$t" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$owner" = "$_hl_owner" ] || return 1
+	age=$(( $(uptime_s) - t ))
+	[ "$age" -ge 0 ] && [ "$age" -lt "$1" ] && cat "$_hl_cache"
+}
+
 _hl_sec=$(secname "$_POLL_AM")
 export QMI_TARGET_PATH="$_POLL_AM"
 _hl_at=$(uci -q get "5gmodem.$_hl_sec.at_port")
@@ -440,7 +459,8 @@ if [ "$1" = "peek" ]; then
 		exit 0
 	fi
 	if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
-		[ -s "/tmp/5gmodem/hilink_metrics_$_MKEY" ] && cat "/tmp/5gmodem/hilink_metrics_$_MKEY" || echo '{}'
+		_hl_cache="/tmp/5gmodem/hilink_metrics_$_MKEY"
+		_hl_owner=$(_hl_instance) && _hl_fresh 120 || echo '{}'
 		exit 0
 	fi
 	_age=$(_snapshot_age) && { serve_cache "$_age"; exit 0; }
@@ -728,13 +748,27 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 	_hl_cache="/tmp/5gmodem/hilink_metrics_$_MKEY"
 	_hl_ttl="${2:-5}"
 	case "$_hl_ttl" in ''|*[!0-9]*) _hl_ttl=5 ;; esac
-	_hl_t=$(cat "$_hl_cache.t" 2>/dev/null)
-	case "$_hl_t" in ''|*[!0-9]*) _hl_t=0 ;; esac
-	if [ -s "$_hl_cache" ] && [ -z "$(find "$_hl_cache" -mmin +1 2>/dev/null)" ] 	   && [ "$(( $(uptime_s) - _hl_t ))" -lt "$_hl_ttl" ]; then
-		cat "$_hl_cache"
-		exit 0
-	fi
-	_hl_out=$("$RES/hilink.sh" json "$_POLL_AM" 2>/dev/null)
+	_hl_owner=$(_hl_instance) || { echo '{}'; exit 0; }
+	_hl_fresh "$_hl_ttl" && exit 0
+	# Serialize only collection for this modem. Never unlink the lock on hotplug.
+	exec 6>"/tmp/5gmodem/hl_read_$_MKEY.lock"
+	_hl_wait=0
+	while ! flock -n 6; do
+		[ "$_hl_wait" -lt 5 ] || { _hl_fresh 30 || echo '{}'; exit 0; }
+		sleep 1
+		_hl_wait=$((_hl_wait + 1))
+		[ "$(_hl_instance)" = "$_hl_owner" ] || { echo '{}'; exit 0; }
+		_hl_fresh "$_hl_ttl" && exit 0
+	done
+	[ "$(_hl_instance)" = "$_hl_owner" ] || { echo '{}'; exit 0; }
+	_hl_fresh "$_hl_ttl" && exit 0
+	_hl_out=$("$RES/hilink.sh" json "$_POLL_AM" 6>&- 2>/dev/null) || _hl_out=""
+	[ "$(_hl_instance)" = "$_hl_owner" ] || { echo '{}'; exit 0; }
+	case "$_hl_out" in
+		'{}'|*'"error":'*) _hl_out="" ;;
+		'{'*'}') printf '%s' "$_hl_out" | jsonfilter -e '@' >/dev/null 2>&1 || _hl_out="" ;;
+		*) _hl_out="" ;;
+	esac
 	case "$_hl_out" in
 		'{'*)
 			case "$_hl_out" in
@@ -750,15 +784,16 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 					[ -n "$_hl_x" ] && _hl_out="{\"rx\":\"${_hl_x%%|*}\",\"tx\":\"${_hl_x##*|}\",$_hl_ifj${_hl_out#\{}"
 					;;
 			esac
-			printf '%s\n' "$_hl_out" > "$_hl_cache.tmp" && mv "$_hl_cache.tmp" "$_hl_cache"
-			cut -d. -f1 /proc/uptime > "$_hl_cache.t.tmp" && mv "$_hl_cache.t.tmp" "$_hl_cache.t"
+			if printf '%s\n' "$_hl_out" > "$_hl_cache.tmp.$$" && mv "$_hl_cache.tmp.$$" "$_hl_cache"; then
+				printf '%s %s\n' "$(uptime_s)" "$_hl_owner" > "$_hl_cache.t.tmp.$$" && mv "$_hl_cache.t.tmp.$$" "$_hl_cache.t"
+			fi
 			# The snapshot that telemetry, sessionwatch and local screens read
 			# (metrics_<key>.json + .stamp) was never written for web-API sticks, so
 			# their band, levels, IP and APN never reached tele.json.
 			case "$_hl_out" in *'"iface":'*) _hl_sj="$_hl_out" ;;
 				*) _hl_sj="{\"iface\":\"$(uci -q get "5gmodem.$_hl_sec.network")\",${_hl_out#\{}" ;;
 			esac
-			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && mv "$CACHE.h$$" "$CACHE" && uptime_s > "$STAMP"
+			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && mv "$CACHE.h$$" "$CACHE" && uptime_s > "$STAMP.h$$" && mv "$STAMP.h$$" "$STAMP"
 			printf '%s\n' "$_hl_out"
 			_hl_on=$(printf '%s' "$_hl_out" | jsonfilter -e '@.operator_name' 2>/dev/null)
 			_hl_oi=$(uci -q get "5gmodem.$_hl_sec.network")
@@ -774,12 +809,7 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 			fi
 			;;
 		*)
-			_hl_a=$(( $(uptime_s) - _hl_t ))
-			if [ -s "$_hl_cache" ] && [ "$_hl_a" -lt 30 ] 2>/dev/null; then
-				cat "$_hl_cache"
-			else
-				echo "{\"error\":\"Device not found\",\"onbus\":\"$(_active_onbus)\"}"
-			fi
+			_hl_fresh 30 || echo "{\"error\":\"Device not found\",\"onbus\":\"$(_active_onbus)\"}"
 			;;
 	esac
 	exit 0

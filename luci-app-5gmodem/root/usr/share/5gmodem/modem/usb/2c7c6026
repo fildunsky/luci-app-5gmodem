@@ -1,11 +1,6 @@
 . "$RES/modem/usb/_quectel_common"
 
-O=$(sms_tool -d $DEVICE at "at+qtemp")
-
-T=$(echo "$O" | awk -F[,:] '/^\+QTEMP/ {print $2}' | tr -d '"' | sort -rn | head -n1 | xargs)
-if [ -n "$T" ]; then
-	TEMP="$T &deg;C"
-fi
+_qc_temperature
 
 O=$(sms_tool -d $DEVICE at "at+qnwinfo;+qspn")
 

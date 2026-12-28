@@ -8123,3 +8123,75 @@ msgstr "群发前请清空收件人栏。"
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "向所有联系人（%d 位）发送此短信吗？"
+
+msgid "Active"
+msgstr "当前线路"
+
+msgid "Backup in use"
+msgstr "正在使用备用线路"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "暂时无法读取锁定小区状态"
+
+msgid "Connection history"
+msgstr "连接历史"
+
+msgid "Connection restored"
+msgstr "连接已恢复"
+
+msgid "Current"
+msgstr "当前"
+
+msgid "Default route changed"
+msgstr "默认路由已更改"
+
+msgid "Full access"
+msgstr "完全访问"
+
+msgid "Limited access"
+msgstr "访问受限"
+
+msgid "Manually disabled"
+msgstr "已手动停用"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "已锁定多个小区。为保留完整列表，仅可查看。"
+
+msgid "No Internet"
+msgstr "无法访问互联网"
+
+msgid "Preferred for full access"
+msgstr "优先使用可完全访问的线路"
+
+msgid "Previous link disabled manually"
+msgstr "上一条线路已手动停用"
+
+msgid "Previous link failed"
+msgstr "上一条线路检查失败"
+
+msgid "Previous link lost"
+msgstr "上一条线路已断开"
+
+msgid "Selected manually"
+msgstr "已手动选择"
+
+msgid "Show more"
+msgstr "显示更多"
+
+msgid "Set limit"
+msgstr "设置限额"
+
+msgid "Edit limit"
+msgstr "修改限额"
+
+msgid "Remove limit"
+msgstr "取消限额"
+
+msgid "Monthly limit"
+msgstr "每月流量限额"
+
+msgid "1 h"
+msgstr "1 小时"
+
+msgid "24 h"
+msgstr "24 小时"

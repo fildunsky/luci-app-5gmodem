@@ -8410,7 +8410,7 @@ msgid "Average / peak"
 msgstr "Средняя / пиковая"
 
 msgid "Billing day"
-msgstr "День начала расчётного периода"
+msgstr "День начала периода"
 
 msgid "Check the modem settings manually."
 msgstr "Проверьте настройки модема вручную."
@@ -8434,7 +8434,7 @@ msgid "Select a cell or edit a band group first."
 msgstr "Сначала выберите соту или измените набор диапазонов."
 
 msgid "Statistics warning only. Routing stays unchanged."
-msgstr "Только предупреждение в статистике. Маршруты не изменятся."
+msgstr "При достижении порога в статистике появится предупреждение. Интернет продолжит работать."
 
 msgid "Warning threshold"
 msgstr "Порог предупреждения"
@@ -8471,3 +8471,75 @@ msgstr "Перед групповой отправкой очистите пол
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "Отправить SMS всем контактам (%d)?"
+
+msgid "Active"
+msgstr "Активный канал"
+
+msgid "Backup in use"
+msgstr "Работает резервный канал"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "Пока не удалось проверить фиксацию соты"
+
+msgid "Connection history"
+msgstr "История подключений"
+
+msgid "Connection restored"
+msgstr "Связь восстановлена"
+
+msgid "Current"
+msgstr "Сейчас"
+
+msgid "Default route changed"
+msgstr "Изменился основной маршрут"
+
+msgid "Full access"
+msgstr "Полный доступ"
+
+msgid "Limited access"
+msgstr "Ограниченный доступ"
+
+msgid "Manually disabled"
+msgstr "Отключено вручную"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "Закреплено несколько сот. Чтобы сохранить весь список, его можно только просмотреть."
+
+msgid "No Internet"
+msgstr "Нет доступа в интернет"
+
+msgid "Preferred for full access"
+msgstr "Выбран канал с полным доступом"
+
+msgid "Previous link disabled manually"
+msgstr "Предыдущий канал отключён вручную"
+
+msgid "Previous link failed"
+msgstr "Предыдущий канал не прошёл проверку"
+
+msgid "Previous link lost"
+msgstr "Пропал предыдущий канал"
+
+msgid "Selected manually"
+msgstr "Выбрано вручную"
+
+msgid "Show more"
+msgstr "Показать ещё"
+
+msgid "Set limit"
+msgstr "Задать лимит"
+
+msgid "Edit limit"
+msgstr "Изменить лимит"
+
+msgid "Remove limit"
+msgstr "Снять лимит"
+
+msgid "Monthly limit"
+msgstr "Лимит в месяц"
+
+msgid "1 h"
+msgstr "1 ч"
+
+msgid "24 h"
+msgstr "24 ч"

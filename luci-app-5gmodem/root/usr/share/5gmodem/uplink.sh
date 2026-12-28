@@ -48,6 +48,11 @@ uplink_notify() {
 		[ "$_un_if" = "$_un_prev" ] && [ "$_un_dev" = "$_un_pdev" ] && exit 0
 		echo "$_un_if $_un_dev" > /tmp/5gmodem/uplink.primary.tmp &&
 			mv /tmp/5gmodem/uplink.primary.tmp /tmp/5gmodem/uplink.primary || exit 0
+		if [ "${1:-}" = netpri ]; then
+			printf '%s\n' "$_un_dev" > /tmp/5gmodem/uplink.manual
+		else
+			rm -f /tmp/5gmodem/uplink.manual
+		fi
 		# Results from the previous route do not describe the new one.
 		[ ! -d /tmp/5gmodem/ping ] || rm -f /tmp/5gmodem/ping/*.json
 		logger -t 5gmodem "uplink: primary ${_un_prev:-none} -> ${_un_if:-none} (${1:-unknown})"

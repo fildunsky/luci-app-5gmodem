@@ -1,8 +1,6 @@
 . "$RES/modem/usb/_quectel_common"
 
-O=$(sms_tool -d $DEVICE at "at+qtemp")
-T=$(echo "$O" | awk -F[,:] '/^\+QTEMP/ {t=-999; for(i=2;i<=4;i++){v=$i*1; if(v!=255 && v>t) t=v} if(t>-999) printf "%d", t}')
-[ -n "$T" ] && TEMP="$T &deg;C"
+_qc_temperature
 
 # QCELL has no channel. Keep its idle-only results out of lock/trial targets.
 _ec200_cells() {

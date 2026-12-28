@@ -100,69 +100,12 @@ setmode() {
 	sms_tool -d $_DEVICE at "at+qcfg=\"nwscanmode\",$1,1"
 }
 
-_qnl_key() {
-	_qk_f="/tmp/5gmodem/qnwlock_$(echo "${_DEVICE##*/}" | tr -c 'A-Za-z0-9' '_')"
-	_qk_v=""
-	[ "$_QNL_RETRY" = 1 ] || _qk_v=$(cat "$_qk_f" 2>/dev/null)
-	case "$_qk_v" in
-		common/4g|common/lte|none) echo "$_qk_v"; return ;;
-	esac
-	for _qk_t in common/4g common/lte; do
-		if [ -n "$(_qnl_read "$_qk_t")" ]; then
-			[ "$_QNL_RETRY" = 1 ] || printf '%s' "$_qk_t" > "$_qk_f" 2>/dev/null
-			echo "$_qk_t"; return
-		fi
-	done
-	[ "$_QNL_RETRY" = 1 ] || printf 'none' > "$_qk_f" 2>/dev/null
-	echo "none"
-}
-
-_qnl_read() {
-	_qr_k="$1"
-	sms_tool -d $_DEVICE at "at+qnwlock=\"$_qr_k\"" 2>/dev/null | tr -d '\r' \
-		| awk -F '"' -v key="$_qr_k" '/^[[:space:]]*\+QNWLOCK:/ && tolower($2)==key && $3 ~ /^[[:space:]]*,/ {
-			sub(/^[[:space:]]*,/, "", $3); gsub(/[[:space:]]/, "", $3); print $3; exit
-		}'
-}
-
-getcelllock() {
-	if [ "$_QNL_RETRY" = 1 ]; then
-		# EC200A probes on every read. Use the reply itself instead of
-		# discarding it and immediately sending the same request again.
-		for _gc_k in common/4g common/lte; do
-			_gc_v=$(_qnl_read "$_gc_k")
-			[ -z "$_gc_v" ] || break
-		done
-	else
-		_gc_k=$(_qnl_key)
-		[ "$_gc_k" = "none" ] && { echo "Unsupported"; return; }
-		_gc_v=$(_qnl_read "$_gc_k")
-	fi
-	[ -n "$_gc_v" ] || { echo "Unsupported"; return; }
-	_gc_a=$(echo "$_gc_v" | cut -d, -f1)
-	case "$_gc_a" in
-		''|*[!0-9]*) echo "Unsupported"; return ;;
-		0) echo "off"; return ;;
-	esac
-	# cut repeats an undelimited line for every requested field.
-	case "$_gc_v" in *,*) ;; *) echo "Unsupported"; return ;; esac
-	_gc_ar=$(echo "$_gc_v" | cut -d, -f2)
-	_gc_pc=$(echo "$_gc_v" | cut -d, -f3)
-	case "$_gc_ar" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
-	if [ "$_gc_k" = "common/lte" ] && [ "$_gc_a" = "1" ]; then
-		echo "arfcn $_gc_ar"; return
-	fi
-	if [ "$_QNL_RETRY" = 1 ]; then
-		case "$_gc_pc" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
-		[ "$_gc_pc" -le 503 ] || { echo "Unsupported"; return; }
-	fi
-	case "$_gc_pc" in ''|*[!0-9]*) echo "arfcn $_gc_ar"; return ;; esac
-	echo "cell $_gc_ar $_gc_pc"
-}
+_QNL_LTE=1
+. "$RES/_quectel_lock"
 
 setcelllock() {
-	_sc_k=$(_qnl_key)
-	[ "$_sc_k" = "none" ] && { echo "Unsupported"; return 1; }
+	_qnl_can_write "$@" || { echo "Unsupported"; return 1; }
+	_sc_k=$_qnl_form
 	case "$1" in
 		off)
 			_sc_c="at+qnwlock=\"$_sc_k\",0" ;;
@@ -180,7 +123,7 @@ setcelllock() {
 			fi ;;
 		*) return 1 ;;
 	esac
-	_sc_o=$(sms_tool -d $_DEVICE at "$_sc_c" 2>&1 | tr -d '\r')
+	_sc_o=$(sms_tool -d "$_DEVICE" at "$_sc_c" 2>&1) || { echo "Unsupported"; return 1; }
 	case "$_sc_o" in
 		*ERROR*)
 			logger -t 5gmodem "celllock: firmware rejected \"$_sc_c\": $(echo "$_sc_o" | tr '\n' ' ' | head -c 120)"

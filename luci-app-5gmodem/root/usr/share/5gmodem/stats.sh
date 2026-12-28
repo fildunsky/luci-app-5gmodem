@@ -595,6 +595,26 @@ _series_pts() {
 	printf ']'
 }
 
+# Fields are strictly enumerated. Never expose log text, addresses, SSIDs
+# or an interface that was hidden after the sample was collected.
+_link_history_json() {
+	local last=0
+	[ ! -s "$DIR/links.last" ] || read -r last _ < "$DIR/links.last"
+	case "$last" in ''|*[!0-9]*) last=0 ;; esac
+	printf '{"until":%s,"events":[' "$last"
+	[ ! -s "$DIR/links" ] || awk -v hidden=" $_ST_HIDDEN " '
+		$1~/^[0-9]+$/ && $2~/^[0-9]+$/ {
+			s=""
+			for (i=3;i<=NF;i++) {
+				if ($i !~ /^[A-Za-z0-9_.-]+:(unknown|up|full|limited|down|gone|manual):(active|idle|backup|preferred|selected)$/) continue
+				split($i,f,":")
+				if (!index(hidden," " f[1] " ")) s=s (s=="" ? "" : " ") $i
+			}
+			printf "%s[%d,%d,\"%s\"]", (n++ ? "," : ""),$1,$2,s
+		}' "$DIR/links"
+	printf ']}'
+}
+
 # everything one page refresh needs (list, every chart series, traffic) in one exec
 _bundle_json() {
 	printf '{"list":'
@@ -616,6 +636,8 @@ _bundle_json() {
 	done
 	printf '},"traffic":'
 	_traffic_json | tr -d '\n'
+	printf ',"links":'
+	_link_history_json
 	printf '}\n'
 }
 

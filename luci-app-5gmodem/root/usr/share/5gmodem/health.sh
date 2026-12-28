@@ -666,6 +666,7 @@ enforce() {
 	# and persistent failback penalties. Ignore temporary penalties on dead links.
 	_e_best_up=""; _e_selected="$selected"
 	_e_anyup=""; _e_cnt=0; _e_dead=""
+	_history_devices=""
 	for _e_f in "$HDIR"/*; do
 		[ -f "$_e_f" ] || continue; case "$_e_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
 		read -r _e_st failures _ _ _ < "$_e_f" || continue
@@ -702,6 +703,7 @@ enforce() {
 		read -r _e_st _ _ _ _ < "$_e_f" || continue
 		mbim_dns_fix "$_e_if"
 		_e_dev=$(iface_dev "$_e_if")
+		_history_devices="$_history_devices $_e_if:$_e_dev"
 		[ -n "$_e_dev" ] || continue
 		if uplink_manual_blocked "$_e_if" "$selected" "$H_MAN"; then
 			case "$devices " in *" $_e_dev "*) ;; *) uplink_drop_main_defaults "$_e_dev" ;; esac
@@ -1533,6 +1535,77 @@ _off_cleanup() {
 	exit 0
 }
 
+# Sample the result of enforcement under health.lock. No AT, probe, route
+# change, flash write or independent timer. Store only transitions in RAM.
+_link_history() {
+	local dir=/tmp/5gmodem/stats now wall last prev primary device pair name dev state access role
+	local hidden snapshot="" auto chosen="" metric best="" manual="" gap=0
+	[ "$(uci -q get "$CFG.@5gmodem[0].show_stats")" != 0 ] || return 0
+	[ -d "$dir" ] || mkdir -p "$dir" || return 0
+	hidden=$(conf hidden_uplinks)
+	primary=""; device=""
+	[ ! -f /tmp/5gmodem/uplink.primary ] || read -r primary device < /tmp/5gmodem/uplink.primary
+	case "$primary" in *_4|*_6) ucinet_has "$primary" || primary=${primary%_[46]} ;; esac
+	if [ -z "$device" ]; then
+		device=$(ip -6 route show default 2>/dev/null | awk '
+			$1=="default" && !/(linkdown|dead|unreachable)/ {
+				d=""; m=0
+				for (i=2;i<NF;i++) { if ($i=="dev") d=$(i+1); if ($i=="metric") m=$(i+1)+0 }
+				if (d!="" && (best=="" || m<metric)) {best=d; metric=m}
+			} END {print best}')
+	fi
+	[ ! -f "$HDIR/.chosen_full" ] || read -r chosen < "$HDIR/.chosen_full"
+	[ ! -f /tmp/5gmodem/uplink.manual ] || read -r manual < /tmp/5gmodem/uplink.manual
+	for pair in $_history_devices; do
+		name=${pair%%:*}
+		uplink_manual_blocked "$name" "$_e_selected" "$H_MAN" && continue
+		metric=$(base_metric "$name")
+		if [ -z "$best" ] || [ "$metric" -lt "$best" ]; then best=$metric; fi
+	done
+	for pair in $_history_devices; do
+		name=${pair%%:*}; dev=${pair#*:}
+		case "$name" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+		uplink_is_hidden "$name" "$hidden" && continue
+		read -r state _ < "$HDIR/$name" || continue
+		case "$state" in up|down|gone|unknown) ;; *) continue ;; esac
+		if uplink_manual_blocked "$name" "$_e_selected" "$H_MAN"; then
+			state=manual
+		elif [ "$state" = up ]; then
+			access=""
+			[ ! -s "$HDIR/.access_$name" ] || read -r access _ < "$HDIR/.access_$name"
+			case "$access" in limited|full) state=$access ;; esac
+			[ "$state" != up ] || [ ! -f "$HDIR/.restricted_$name" ] || state=limited
+		elif [ "$state" = gone ] || [ "$state" = down ]; then
+			auto=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$name\"].autostart" 2>/dev/null)
+			if [ "$auto" = false ] || [ "$(ucinet_get "$name" disabled)" = 1 ] ||
+			   [ "$(ucinet_get "$name" auto)" = 0 ]; then state=manual; fi
+		fi
+		role=idle
+		if [ -n "$dev" ] && [ "$dev" = "$device" ] &&
+		   { [ -z "$primary" ] || [ "$primary" = "$name" ] || [ "$primary" = "$dev" ]; }; then
+			role=active
+			[ "$(base_metric "$name")" -le "${best:-0}" ] || role=backup
+			[ "$chosen" != "$name" ] || role=preferred
+			[ "$_e_selected" != "$name" ] && [ "$manual" != "$device" ] || role=selected
+		fi
+		snapshot="${snapshot:+$snapshot }$name:$state:$role"
+	done
+	now=$(uptime_s)
+	prev=""; last=0
+	[ ! -s "$dir/links.last" ] || read -r last prev < "$dir/links.last"
+	case "$last" in ''|*[!0-9]*) last=0 ;; esac
+	[ "$((now - last))" -le "$((H_INT * 3 + 30))" ] || gap=$last
+	if [ "$snapshot" != "$prev" ] || [ "$gap" != 0 ]; then
+		wall=$(date +%s)
+		{
+			[ ! -s "$dir/links" ] || tail -n 62 "$dir/links"
+			[ "$gap" = 0 ] || printf '%s 0 -\n' "$gap"
+			printf '%s %s %s\n' "$now" "$wall" "${snapshot:--}"
+		} > "$dir/links.$$" && mv "$dir/links.$$" "$dir/links" || return 0
+	fi
+	printf '%s %s\n' "$now" "$snapshot" > "$dir/links.last.$$" && mv "$dir/links.last.$$" "$dir/links.last"
+}
+
 _watchdog_round() {
 	standby_active && return 0
 	round || return 0
@@ -1540,6 +1613,7 @@ _watchdog_round() {
 	access_round
 	standby_active && return 0
 	enforce
+	( _link_history ) >/dev/null 2>&1 || :
 	[ "$1" != heal ] || _heal_cmd heal "$_e_best_up" "$_e_selected"
 }
 
@@ -1590,6 +1664,9 @@ event)
 dnsfix)
 	# works with the watchdog off too: without it nobody else gives an MBIM link its DNS back
 	_df_if="${2%_[46]}"
+	if [ "$_df_if" != "$2" ] && [ -n "$(uci -q get "network.$2.proto")" ]; then
+		_df_if=$2
+	fi
 	[ -n "$_df_if" ] && mbim_dns_fix "$_df_if"
 	exit 0
 	;;

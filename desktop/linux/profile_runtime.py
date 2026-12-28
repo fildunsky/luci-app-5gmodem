@@ -135,7 +135,7 @@ def cell_command(command, operation):
 
 
 def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, resources=RES,
-                context=None, trace=None, proto="", owner="", product="", cell=None, expected=""):
+                context=None, trace=None, proto="", owner="", product="", cell=None, expected="", temperature=None):
     busybox = which('busybox')
     if not busybox or not valid(key):
         return {}
@@ -172,6 +172,11 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
     with TemporaryDirectory(dir=root) as work:
         path = Path(work)
         (path / 'tmp/5gmodem').mkdir(parents=True)
+        # Pass only this owner's small FM350 filter state across isolated
+        # profile runs. /dev/null is the runner's synthetic transport.
+        sensor = path / 'tmp/5gmodem/temp_null'
+        if not bands and temperature and temperature.get('previous'):
+            sensor.write_text(temperature['previous'])
         (path / 'framework').symlink_to(root / 'framework')
         deadline = monotonic() + (40 if cell is not None else 10)
         with Popen([busybox, 'ash', str(Path(__file__).with_name('profile-run.sh')),
@@ -219,6 +224,8 @@ def run_profile(key, query, *, model='', mode='4G', revision='', bands=False, re
         data = dict(zip(pairs[::2], pairs[1::2]))
         if data.pop('_complete', None) != '1':
             return {}
+        if not bands and temperature is not None and sensor.is_file():
+            temperature['previous'] = sensor.read_text()[:128]
         if trace is not None:
             trace.update(complete=True, fields=data.copy())
         if bands:

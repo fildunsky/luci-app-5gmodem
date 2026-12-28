@@ -1058,23 +1058,37 @@ remote_tele() {
 # that state; empty when it is not (another proto, peerdns=0, DNS present, link down).
 mbim_lost_dns() {
 	_mld_if="$1"
-	[ -n "$_mld_if" ] || return 1
+	case "$_mld_if" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	_mld_c="/tmp/5gmodem/mbimdns.$_mld_if"
 	[ "$(uci -q get "network.$_mld_if.proto")" = mbim ] || return 1
 	[ "$(uci -q get "network.$_mld_if.peerdns")" = 0 ] && return 1
+	_mld_gen=$(cat "$_mld_c.session" 2>/dev/null)
 	_mld_st=$(ubus call "network.interface.$_mld_if" status 2>/dev/null) || return 1
 	case "$_mld_st" in *'"up": true'*) ;; *) return 1 ;; esac
-	_mld_key=""
+	# Use the same ownership rules as priorities and recovery. A stale
+	# section may still point at an interface now used by a second modem.
+	_mld_sec=$(uplink_modem_owner "$_mld_if" "$(uplink_modem_map)") || _mld_sec=""
+	_mld_node=$(uci -q get "network.$_mld_if.device")
+	_mld_path=$(uci -q get "network.$_mld_if.modem_path")
+	_mld_key="v2:$_mld_gen:$_mld_sec:$_mld_node:$_mld_path"
+	_mld_ip=-
 	for _mld_n in "$_mld_if" "${_mld_if}_4" "${_mld_if}_6"; do
-		[ "$_mld_n" = "$_mld_if" ] || _mld_st=$(ubus call "network.interface.$_mld_n" status 2>/dev/null) || continue
+		if [ "$_mld_n" != "$_mld_if" ]; then
+			_mld_st=$(ubus call "network.interface.$_mld_n" status 2>/dev/null) || continue
+			[ -z "$(uci -q get "network.$_mld_n.proto")" ] || continue
+		fi
 		[ -n "$(printf '%s' "$_mld_st" | jsonfilter -e '@["dns-server"][*]' 2>/dev/null)" ] && return 1
-		[ "$_mld_n" = "${_mld_if}_4" ] && _mld_key=$(printf '%s' "$_mld_st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+		_mld_v4=$(printf '%s' "$_mld_st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+		_mld_v6=$(printf '%s' "$_mld_st" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)
+		[ -z "$_mld_v4" ] || _mld_ip="$_mld_v4"
+		_mld_key="$_mld_key/$_mld_n:$_mld_v4:$_mld_v6"
 	done
-	[ -n "$_mld_key" ] || _mld_key=-
-	# one lookup per connection: the cache is keyed by the address the modem gave
-	_mld_c="/tmp/5gmodem/mbimdns.$_mld_if"
-	if [ -s "$_mld_c" ]; then
+	# No ifup stamp yet (e.g. first install on a running router): do not
+	# reuse a previous lease just because its address happens to match.
+	if [ -n "$_mld_gen" ] && [ -s "$_mld_c" ]; then
 		read -r _mld_ck _mld_cv < "$_mld_c"
 		if [ "$_mld_ck" = "$_mld_key" ] && [ -n "$_mld_cv" ] && [ "$_mld_cv" != - ]; then
+			[ "$(cat "$_mld_c.session" 2>/dev/null)" = "$_mld_gen" ] || return 1
 			printf '%s' "$_mld_cv"
 			return 0
 		fi
@@ -1084,9 +1098,20 @@ mbim_lost_dns() {
 		| awk '/mbim\[[0-9]+\] Setting up/ { n = "" } /ipv[46]dnsserver:/ { n = n " " $NF } END { print n }')
 	if [ -z "$(printf '%s' "$_mld_ns" | tr -d ' ')" ]; then
 		# log rotated or disabled: ask the modem (the cdc-wdm node belongs to umbim, AT does not)
-		_mld_at=$(uci -q get "5gmodem.$(sec_for_iface "$_mld_if").at_port")
+		[ -n "$_mld_sec" ] && [ "$(uci -q get "5gmodem.$_mld_sec.no_at")" != 1 ] || return 1
+		_mld_at=$(uci -q get "5gmodem.$_mld_sec.at_port")
+		_mld_owner=$(uci -q get "5gmodem.$_mld_sec.path")
+		if [ -n "$_mld_path" ] && [ -n "$_mld_owner" ] && [ "$_mld_owner" != "$_mld_path" ]; then return 1; fi
+		_mld_owner=${_mld_path:-$_mld_owner}
+		# A disappearing tty can reappear under a different USB parent.
+		local AT_PORT_INSTANCE="" AT_REQUIRE_LOCK=1
+		case "$_mld_at" in
+			/dev/ttyUSB*|/dev/ttyACM*)
+				AT_PORT_INSTANCE=$(ls -i "$_mld_at" 2>/dev/null) || return 1
+				[ -z "$_mld_owner" ] || [ "$(tty_usbpath "$_mld_at")" = "$_mld_owner" ] || return 1 ;;
+		esac
 		[ -n "$_mld_at" ] && _mld_ns=$(at_query "$_mld_at" 'AT+CGCONTRDP' 6 2>/dev/null \
-			| awk -F, -v ip="$_mld_key" '/^\+CGCONTRDP:/ {
+			| awk -F, -v ip="$_mld_ip" '/^\+CGCONTRDP:/ {
 				gsub(/"/, ""); s = $6 " " $7
 				if (ip != "-" && index($4, ip ".") != 1) { if (any == "") any = s; next }
 				print s; found = 1; exit }
@@ -1106,7 +1131,12 @@ mbim_lost_dns() {
 	# Cache successful lookups only so the child ifup or next watchdog round can retry.
 	[ -n "$_mld_v" ] || return 1
 	mkdir -p /tmp/5gmodem
-	printf '%s %s\n' "$_mld_key" "$_mld_v" > "$_mld_c"
+	[ "$(cat "$_mld_c.session" 2>/dev/null)" = "$_mld_gen" ] || return 1
+	if [ -n "$_mld_gen" ]; then
+		_mld_tmp=$(mktemp "$_mld_c.XXXXXX") && {
+			printf '%s %s\n' "$_mld_key" "$_mld_v" > "$_mld_tmp" && mv "$_mld_tmp" "$_mld_c" || rm -f "$_mld_tmp"
+		}
+	fi
 	printf '%s' "$_mld_v"
 }
 
@@ -1122,15 +1152,20 @@ mbim_dns_fix() {
 _mbim_dns_fix_l() {
 	_mdf_f=/tmp/resolv.conf.d/resolv.conf.auto
 	# netifd can leave the file absent when all interfaces lack DNS.
-	if [ -s "$_mdf_f" ] && awk -v iface="$1" '
-		$1 == "#" && $2 == "Interface" { match_iface = ($3 == iface || $3 == iface "_4" || $3 == iface "_6") }
+	[ "$(ucinet_get "$1" proto)" = mbim ] || return 1
+	_mdf_v4="${1}_4"
+	_mdf_v6="${1}_6"
+	[ -z "$(ucinet_get "$_mdf_v4" proto)" ] || _mdf_v4=$1
+	[ -z "$(ucinet_get "$_mdf_v6" proto)" ] || _mdf_v6=$1
+	if [ -s "$_mdf_f" ] && awk -v iface="$1" -v v4="$_mdf_v4" -v v6="$_mdf_v6" '
+		$1 == "#" && $2 == "Interface" { match_iface = ($3 == iface || $3 == v4 || $3 == v6) }
 		match_iface && $1 == "nameserver" && NF >= 2 { found = 1; exit }
 		END { exit !found }' "$_mdf_f"; then
 		return 0
 	fi
 	_mdf_ns=$(mbim_lost_dns "$1") || return 1
 	mkdir -p "${_mdf_f%/*}" || return 1
-	{ printf '# Interface %s_4\n' "$1"; printf 'nameserver %s\n' $_mdf_ns; } >> "$_mdf_f" 2>/dev/null || return 1
+	{ printf '# Interface %s\n' "$_mdf_v4"; printf 'nameserver %s\n' $_mdf_ns; } >> "$_mdf_f" 2>/dev/null || return 1
 	killall -HUP dnsmasq 2>/dev/null
 	_mdf_m="/tmp/5gmodem/mbimdns.$1.logged"
 	if [ "$(cat "$_mdf_m" 2>/dev/null)" != "$_mdf_ns" ]; then
@@ -1947,6 +1982,7 @@ at_query() {
 	fi
 	[ -n "$AT_LOCK_FD" ] || . /usr/share/5gmodem/atlock.sh 2>/dev/null
 
+	[ "$AT_REQUIRE_LOCK" != 1 ] || command -v at_lock >/dev/null 2>&1 || return 2
 	_aq_mine=0
 	if command -v at_lock >/dev/null 2>&1 \
 	   && [ "$_AT_LOCK_HELD" != "${_aq_p##*/}" ]; then
@@ -1957,6 +1993,11 @@ at_query() {
 		fi
 	fi
 
+	if [ -n "$AT_PORT_INSTANCE" ] && [ "$(ls -i "$_aq_p" 2>/dev/null)" != "$AT_PORT_INSTANCE" ]; then
+		[ "$_aq_mine" != 1 ] || at_unlock
+		echo "unknown port" >&2
+		return 1
+	fi
 	_aq_o=$(mktemp /tmp/5gmodem/atq.XXXXXX 2>/dev/null) || _aq_o="/tmp/5gmodem/atq.$$.$(date +%s)"
 	sleep_tick_init
 	if [ "$_TICKS_PER_SEC" = 1 ]; then

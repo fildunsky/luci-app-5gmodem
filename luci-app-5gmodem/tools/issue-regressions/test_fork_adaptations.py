@@ -57,7 +57,7 @@ p.write_text(json.dumps(s))
             self.assertEqual(got['network.modem'], 'interface')
             self.assertEqual(got.get('network.modem.modes'), state.get('network.modem.modes'))
 
-    def qmi(self, mode='3', proto='qmi', path='1-1', extra='', action='mode setmode'):
+    def qmi(self, mode='3', proto='qmi', path='1-1', extra='', action='mode setmode', dispatcher=False):
         setup = '''
 _AVIDPID=2c7c0801; _APROD=RM520N-GL; _AMP=1-1; _bs_am=1-1; _bs_sec=m_1_1
 uqmi() { echo 'Available modes: all umts lte 5gnr'; }
@@ -67,10 +67,31 @@ _bands_flush() { :; }
 at_unlock() { :; }
 '''
         setup = (SHARE/'modem/catalog.sh').read_text().replace('/usr/share/5gmodem', str(SHARE)) + setup
-        return self.run_mock(function('_bands_qmi_mode','bands.sh') +
-            f'\n_bands_qmi_mode {action} {mode}; rc=$?; cat "$STATE.trace" 2>/dev/null; exit "$rc"', {
-                '5gmodem.m_1_1.network':'modem', 'network.modem.proto':proto,
-                'network.modem.modem_path':path}, setup + extra)
+        code = function('_bands_qmi_mode', 'bands.sh')
+        if dispatcher:
+            src = (SHARE/'bands.sh').read_text()
+            arm = src[src.index('\n\t"setmode")\n'):].split('\n\t"setmodelive")', 1)[0]
+            code += '\n' + function('_bands_set_bg', 'bands.sh')
+            code += f'\nset -- setmode {mode}\ncase "$1" in' + arm + '\nesac\n' + src.rstrip().splitlines()[-1]
+        else:
+            code += f'\n_bands_qmi_mode {action} {mode}; rc=$?; cat "$STATE.trace" 2>/dev/null; exit "$rc"'
+        return self.run_mock(code, {
+            '5gmodem.m_1_1.network': 'modem', 'network.modem.proto': proto,
+            'network.modem.modem_path': path}, setup + extra)
+
+    def test_dispatcher_returns_qmi_error_and_allows_same_mode_retry(self):
+        result, state = self.qmi(dispatcher=True, extra='export PENDING=network.test.mtu=1400')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('network.modem.modes', state)
+        result, state = self.qmi(dispatcher=True, extra='ubus() { return 1; }')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mode saved', result.stdout)
+        self.assertEqual(state['network.modem.modes'], 'lte,5gnr')
+        result, _ = self.qmi(dispatcher=True, extra='uci -q set network.modem.modes=lte,5gnr\nubus() { [ "$2 $3" != "network reload" ] || return 1; }')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mode saved', result.stdout)
+        result, _ = self.qmi(dispatcher=True, extra='uci -q set network.modem.modes=lte,5gnr')
+        self.assertEqual(result.returncode, 0)
 
     def test_all_mode_mappings(self):
         for mode, value in enumerate(('all', 'umts', 'lte', 'lte,5gnr', '5gnr')):

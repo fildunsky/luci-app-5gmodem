@@ -18,7 +18,7 @@ from time import monotonic, sleep, time
 
 from web_net import ipv4, usb_socket, PRODUCT, USB_ID
 from radio_common import SENSOR_NAMES, csq_from_rssi, lte_fields, sim_fields
-from uplink_health import uplinks
+from uplink_health import LinkHistory, uplinks
 import openstick_radio
 
 MODES = {"auto": ("1", "Auto"), "2g": ("8", "2G"), "3g": ("2", "3G"), "4g": ("4", "4G")}
@@ -291,6 +291,7 @@ class OpenStick:
         self.status_at = self.messages_at = None
         self.connected_at = self.last_ip = None
         self.history = deque(maxlen=1440)
+        self.links = LinkHistory()
         self.radio = {}
         self.seen = set()
         self.ids = {}
@@ -323,6 +324,8 @@ class OpenStick:
                     self.connected_at = self.status_at
             else:
                 self.connected_at = None
+            if not self.panel.interface:
+                self.links.sample([{'connection': {'interface': 'wwan0'}}])
             if not self.history or time() - self.history[-1][0] >= 10:
                 percent = self.radio.get('metrics', {}).get('signal')
                 self.history.append((int(time()), int(percent) if percent else modem.get("signal"),
@@ -619,7 +622,7 @@ class OpenStick:
                 for k in totals:
                     if k in prev[3] and k in row[3]:
                         totals[k] += max(0, row[3][k] - prev[3][k])
-        return {"list": listing, "series": series, "traffic": traffic}
+        return {"list": listing, "series": series, "traffic": traffic, "links": self.links.snapshot()}
 
     def modems(self):
         with self.lock:
@@ -707,6 +710,7 @@ class OpenStick:
                            ip=sample.get('ipaddr'), proto='qmi')
                 if verb == 'list' and not self.panel.interface:
                     uplinks.decorate([row])
+                    self.links.observe([row])
                 return [row] if verb == 'visibility' else [row, {"visibility": True, "hidden_active": ""}]
             if name in ("esim.sh", "simslot.sh", "health.sh", "buttons.sh",
                         "netpri.sh", "extip.sh", "notmodem.sh", "stapark.sh"):

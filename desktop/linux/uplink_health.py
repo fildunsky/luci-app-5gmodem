@@ -1,11 +1,13 @@
 """Non-blocking per-interface reachability for the LuCI Internet priority cards."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import os
 import re
 import socket
 from subprocess import run, SubprocessError
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 # Match the IPv4 defaults in health.sh. IPv6-only links need their own targets.
 TARGETS = {4: ('77.88.8.8', '1.1.1.1'), 6: ('2a02:6b8::feed:0ff', '2606:4700:4700::1111')}
@@ -62,7 +64,7 @@ class UplinkHealth:
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix='uplink')
         self.rows = {}
 
-    def decorate(self, rows):
+    def decorate(self, rows, owners=None):
         now = monotonic()
         with self.lock:
             seen = set()
@@ -73,7 +75,7 @@ class UplinkHealth:
                 if not row.get('has_route') or not families:
                     row.update(health='down', hms=0)
                     continue
-                key = (row['iface'], row.get('ip'), families)
+                key = (row['iface'], row.get('ip'), families, (owners or {}).get(row['iface']))
                 seen.add(key)
                 status, ms, expiry, job = self.rows.get(key, ('unknown', 0, 0, None))
                 if job and job.done():
@@ -90,6 +92,117 @@ class UplinkHealth:
                 if job:
                     job.cancel()
         return rows
+
+
+class LinkHistory:
+    """Passive, process-local counterpart of health.sh's transition buffer."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.events = deque(maxlen=64)
+        self.until = 0
+        self.observed = {}
+        self.owners = {}
+        self.selection = None
+        self.preferred = None
+
+    def clear(self):
+        with self.lock:
+            self.events.clear()
+            self.observed.clear()
+            self.owners.clear()
+            self.selection = None
+            self.preferred = None
+            self.until = 0
+
+    def selected(self, name):
+        with self.lock:
+            self.selection = (name, monotonic() + 30)
+            self.preferred = None
+
+    def observe(self, rows):
+        """Reuse only existing Internet priority probes. Never initiate one."""
+        with self.lock:
+            self.observed = {
+                row['iface']: (monotonic(), 'limited' if row.get('limited') else row['health'])
+                for row in rows if row.get('visible') and row.get('has_route')
+                and row.get('health') in ('up', 'down')}
+
+    @staticmethod
+    def routes():
+        # No nmcli, DBus, external DNS or ICMP on the polling thread.
+        candidates = {}
+        for line in Path('/proc/net/route').read_text().splitlines()[1:]:
+            f = line.split()
+            if len(f) >= 8 and f[1] == f[7] == '00000000' and int(f[3], 16) & 0x201 == 1:
+                candidates[f[0]] = min(candidates.get(f[0], (9, 0)), (4, int(f[6])))
+        path = Path('/proc/net/ipv6_route')
+        for line in path.read_text().splitlines() if path.exists() else ():
+            f = line.split()
+            if (len(f) == 10 and f[0] == '0' * 32 and f[1] == '00' and f[9] != 'lo'
+                    and int(f[8], 16) & 0x201 == 1):
+                candidates[f[9]] = min(candidates.get(f[9], (9, 0)), (6, int(f[5], 16)))
+        return candidates
+
+    def sample(self, modems, hidden=()):
+        try:
+            routes = self.routes()
+        except (ValueError, OSError):
+            return  # Do not record a read failure as a network outage.
+        owners = {(m.get('connection') or {}).get('interface'): (m.get('id'), m.get('bus_path'))
+                  for m in modems if (m.get('connection') or {}).get('interface')}
+        now = int(monotonic())
+        with self.lock:
+            for name in self.owners.keys() | owners.keys():
+                if self.owners.get(name) != owners.get(name):
+                    self.observed.pop(name, None)
+            self.owners = owners
+            primary = min(routes, key=routes.get, default=None)
+            if self.selection and self.selection[1] < now:
+                self.selection = None
+            if self.selection and self.selection[1] == float('inf') and primary != self.selection[0]:
+                self.selection = None
+            # A vanished default is an observable loss of the route, not
+            # evidence of failed probes. Keep its interval through failback.
+            if self.preferred and (self.preferred[0] in hidden or now - self.until > 45):
+                self.preferred = None
+            if primary and primary not in hidden and (
+                    not self.preferred or self.preferred[0] in routes or
+                    routes[primary] <= self.preferred[1]):
+                self.preferred = primary, routes[primary]
+            names = routes.keys() | owners.keys()
+            if self.preferred:
+                names.add(self.preferred[0])
+            self.observed = {k:v for k,v in self.observed.items() if k in routes}
+            states = []
+            for name in sorted(names):
+                if name in hidden or not re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', name):
+                    continue
+                stamp, health = self.observed.get(name, (0, 'unknown'))
+                if name not in routes:
+                    health = 'gone'
+                    self.observed.pop(name, None)
+                elif now - stamp > 30:
+                    health = 'unknown'
+                role = 'active' if name == primary else 'idle'
+                if name == primary and self.preferred and self.preferred[0] not in routes:
+                    role = 'backup'
+                if name == primary and self.selection and self.selection[0] == name:
+                    role = 'selected'
+                    self.selection = (name, float('inf'))
+                states.append(f'{name}:{health}:{role}')
+            state = ' '.join(states)
+            if self.events and now - self.until > 45:
+                self.events.append((self.until, 0, ''))
+            if not self.events or self.events[-1][2] != state:
+                self.events.append((now, int(time()), state))
+            self.until = now
+
+    def snapshot(self, hidden=()):
+        with self.lock:
+            return dict(until=self.until, events=[
+                (t, wall, ' '.join(item for item in state.split() if item.split(':')[0] not in hidden))
+                for t, wall, state in self.events])
 
 
 # All tabs of one server share the in-flight requests and last successful poll.

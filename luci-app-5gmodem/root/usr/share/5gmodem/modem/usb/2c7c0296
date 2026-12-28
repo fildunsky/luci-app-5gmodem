@@ -1,14 +1,6 @@
 . "$RES/modem/usb/_quectel_common"
 
-O=$(sms_tool -d $DEVICE at "at+qtemp")
-T=$(echo "$O" | tr -d '\r' | awk '
-	/^\+QTEMP:/ {
-		s = $0; sub(/^\+QTEMP:/, "", s)
-		n = split(s, a, /[^0-9-]+/)
-		for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9]+$/ && a[i] + 0 > 0 && a[i] + 0 < 120 && a[i] + 0 > m) m = a[i] + 0
-	}
-	END { if (m) print m }')
-[ -n "$T" ] && TEMP="$T &deg;C"
+_qc_temperature
 
 if [ "$REGOK" = "1" ]; then
 	O=$(sms_tool -d $DEVICE at "at+qeng=\"servingcell\";+qspn")

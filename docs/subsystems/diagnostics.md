@@ -634,6 +634,18 @@ ssh, which forked a full poll each time. Verbs: `write`, `publish` (MQTT via `mo
 
 ## Statistics (stats.sh)
 
+Connection history uses the `links` field in the statistics bundle. The watchdog
+records at most 64 changes in RAM. Linux Web keeps the same format in memory,
+using local routes and the existing connectivity results from Internet priorities.
+The history never starts its own network checks. Missing or expired probe data
+leaves Internet access unknown. The presence of a default route alone does not
+prove connectivity.
+
+Each change holds a monotonic timestamp, the wall clock for display and the
+state and role of each visible link. The UI computes durations up to the last
+sample and breaks intervals at gaps in collection. Clearing statistics clears
+the timeline. Monthly traffic persistence does not include these records.
+
 Series for the Statistics tab: `ping` (RTT from the watchdog's state files
 `/tmp/5gmodem/health/<iface>`, field `ms`; no own probes), `signal` (percent from the snapshot field
 `signal`, already modem-specific, e.g. FM350 uses CSQ), `temp` (from `mtemp`, which arrives as

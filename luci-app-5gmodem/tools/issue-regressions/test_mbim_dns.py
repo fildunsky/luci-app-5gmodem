@@ -18,7 +18,9 @@ uci() {
 		*.at_port) echo /dev/null ;;
 	esac
 }
-sec_for_iface() { echo m_test; }
+ucinet_get() { uci -q get "network.$1.$2"; }
+uplink_modem_map() { echo tmodem=m_test; }
+uplink_modem_owner() { echo m_test; }
 ubus() {
 	case "$2" in
 		network.interface.tmodem)

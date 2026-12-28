@@ -105,7 +105,7 @@ Instant-save verbs for the Modem/Settings pages: roaming, atdebug, mmat, noat, d
 
 ## atcmd.sh
 `atcmd.sh <port> <command> [timeout]` - the only entry for an arbitrary AT command from the AT console page. Previously the page exec'ed /usr/bin/sms_tool directly with browser-supplied arguments (ACL allowed exec on the binary), so anything could be sent: `send <number> <text>`, `delete all`, any /dev port. Same model as setopt.sh: a narrow verb instead of a generic executor. Checks port (is_devpath), command (is_atcmd: no CR/LF inside, otherwise `AT<CR>AT+CPIN=1234` would run as two commands), and that the port belongs to a known modem (listmodems.sh tty list; is_devpath accepts any ttyUSB, incl. foreign USB-UART adapters). Timeout capped at 40 s.
-- User command always runs: waits for the AT queue up to 8 s, then runs bypassing the lock (rc=2 from at_query) with its own kill timer. Rationale: the port is usually busy with our own metrics poll and "busy, retry" never succeeds (2026-08-05 a band reset never went through). Queue wait must stay below the ubus client limit of 20 s; 25 s wait + command timeout always produced "XHR error".
+- The serial AT console waits up to 8 seconds for the per-port queue. On timeout it reports `port busy` and sends nothing. After taking the lock it checks the device inode again so a newly attached modem cannot inherit a queued command. A retry requires explicit user action.
 
 ## atprobe.sh
 `atprobe.sh <tty> [model]` - bounded AT probe (exit 0 if the port answers within ~2 s). sms_tool and gcom have no timeout and block ~35 s on a silent DIAG port; that froze the info page and port auto-detection whenever a DIAG port was selected.

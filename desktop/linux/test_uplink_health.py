@@ -122,3 +122,51 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(conn.setsockopt.call_args.args[2], b'wwan9\0')
             conn.setsockopt.side_effect = PermissionError
             self.assertEqual(limited_probe('wwan9')[0], 'unknown')
+
+
+class HistoryTests(unittest.TestCase):
+    def test_change_only_no_probes_hidden_replacement_and_gap(self):
+        from uplink_health import LinkHistory
+        history = LinkHistory()
+        rows = [dict(iface='cell', has_route=True, visible=True, health='up', limited=True)]
+        modems = [dict(connection={'interface': 'cell'}, id='first')]
+        routes = {'wifi': (4, 10), 'cell': (4, 20)}
+        with patch.object(history, 'routes', return_value=routes), patch('uplink_health.probe') as probe, \
+                patch('uplink_health.monotonic', return_value=100) as now:
+            history.sample(modems)
+            history.observe(rows)
+            history.sample(modems)
+            now.return_value = 110
+            history.sample(modems)
+            self.assertEqual(len(history.events), 2)
+            del routes['wifi']
+            now.return_value = 115
+            history.sample(modems)
+            self.assertEqual(history.events[-1][2], 'cell:limited:backup wifi:gone:idle')
+            modems[0]['id'] = 'second'
+            now.return_value = 120
+            history.sample(modems)
+            self.assertEqual(history.events[-1][2], 'cell:unknown:backup wifi:gone:idle')
+            now.return_value = 180
+            history.selected('cell')
+            history.sample(modems)
+            self.assertEqual(history.events[-2], (120, 0, ''))
+            self.assertEqual(history.events[-1][2], 'cell:unknown:selected')
+            self.assertNotIn('cell', str(history.snapshot(['cell'])))
+            for n in range(80):
+                now.return_value += 1
+                routes['wifi'] = (4, 10 if n % 2 else 30)
+                history.sample(modems)
+            self.assertEqual(len(history.events), 64)
+            history.clear()
+            self.assertFalse(history.events)
+            probe.assert_not_called()
+
+    def test_default_routes_skip_reject_and_pick_ipv6_without_ipv4(self):
+        from uplink_health import LinkHistory
+        data = ['Iface Destination Gateway Flags RefCnt Use Metric Mask\n'
+                'eth0 00000000 00000000 0201 0 0 1 00000000\n',
+                '0'*32 + ' 00 ' + '0'*32 + ' 00 ' + '0'*32 + ' 00000064 1 2 00000001 wwan0\n']
+        with patch('uplink_health.Path.exists', return_value=True), \
+                patch('uplink_health.Path.read_text', side_effect=data):
+            self.assertEqual(LinkHistory.routes(), {'wwan0': (6, 100)})

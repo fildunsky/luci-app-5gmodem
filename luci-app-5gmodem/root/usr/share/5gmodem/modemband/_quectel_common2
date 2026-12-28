@@ -209,23 +209,11 @@ setbands5gsa() {
 }
 
 _CELLLOCK_READBACK=1
-getcelllock() {
-	_gcl_o=$(sms_tool -d $_DEVICE at "at+qnwlock=\"common/4g\"" 2>/dev/null | tr -d '\r' \
-		| sed -n 's/^+QNWLOCK: *"common\/4g", *//p' | head -1)
-	[ -n "$_gcl_o" ] || { echo "Unsupported"; return; }
-	_gcl_n=$(echo "$_gcl_o" | awk -F, '{gsub(/ /,"",$1); print $1}')
-	case "$_gcl_n" in
-		''|*[!0-9]*) echo "Unsupported"; return ;;
-		0) echo "off"; return ;;
-	esac
-	_gcl_ar=$(echo "$_gcl_o" | awk -F, '{gsub(/ /,"",$2); print $2}')
-	_gcl_pc=$(echo "$_gcl_o" | awk -F, '{gsub(/ /,"",$3); print $3}')
-	case "$_gcl_ar" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
-	case "$_gcl_pc" in ''|*[!0-9]*) echo "Unsupported"; return ;; esac
-	echo "cell $_gcl_ar $_gcl_pc"
-}
+_QNL_LTE=0
+. "$RES/_quectel_lock"
 
 setcelllock() {
+	_qnl_can_write "$@" || { echo "Unsupported"; return 1; }
 	case "$1" in
 		off)
 			_scl_o=$(sms_tool -d $_DEVICE at "at+qnwlock=\"common/4g\",0" 2>&1); _scl_rc=$?

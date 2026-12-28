@@ -68,6 +68,7 @@ class Fibocom:
         self.owned = False
         self.address = ''
         self.bands = None
+        self.temperature = {}
         self.refresh = 0
         self.card = None
 
@@ -104,6 +105,7 @@ class Fibocom:
         row = dict(state='searching', sim_state=sim, mode=None, signal=None, metrics=dict(rat=None, values={}))
         if sim != 'ready':
             self.bands = None
+            self.temperature.clear()
             self.card = None
             return row
         row['details'] = self.subscriber()
@@ -133,7 +135,7 @@ class Fibocom:
                 cache[cmd] = self.query(cmd)
             return cache[cmd]
         values, bands = read_profile(measurements, row, self.device.profile,
-                                     self.bands is None or monotonic() >= self.refresh)
+                                     self.bands is None or monotonic() >= self.refresh, self.temperature)
         apply_profile(row, values)
         if (values.get('signal') or '').isdigit() and int(values['signal']) <= 100:
             row['signal'] = int(values['signal'])

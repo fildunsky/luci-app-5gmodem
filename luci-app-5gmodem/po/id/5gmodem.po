@@ -8123,3 +8123,75 @@ msgstr "Kosongkan kolom penerima sebelum mengirim ke grup."
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "Kirim SMS ini ke semua kontak (%d)?"
+
+msgid "Active"
+msgstr "Jalur aktif"
+
+msgid "Backup in use"
+msgstr "Jalur cadangan digunakan"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "Status penguncian sel belum tersedia"
+
+msgid "Connection history"
+msgstr "Riwayat koneksi"
+
+msgid "Connection restored"
+msgstr "Koneksi pulih"
+
+msgid "Current"
+msgstr "Saat ini"
+
+msgid "Default route changed"
+msgstr "Rute utama berubah"
+
+msgid "Full access"
+msgstr "Akses penuh"
+
+msgid "Limited access"
+msgstr "Akses terbatas"
+
+msgid "Manually disabled"
+msgstr "Dinonaktifkan manual"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "Beberapa sel terkunci. Daftar hanya dapat dilihat agar tetap utuh."
+
+msgid "No Internet"
+msgstr "Tidak ada akses Internet"
+
+msgid "Preferred for full access"
+msgstr "Jalur dengan akses penuh diprioritaskan"
+
+msgid "Previous link disabled manually"
+msgstr "Jalur sebelumnya dinonaktifkan manual"
+
+msgid "Previous link failed"
+msgstr "Pemeriksaan jalur sebelumnya gagal"
+
+msgid "Previous link lost"
+msgstr "Jalur sebelumnya terputus"
+
+msgid "Selected manually"
+msgstr "Dipilih manual"
+
+msgid "Show more"
+msgstr "Tampilkan lagi"
+
+msgid "Set limit"
+msgstr "Tetapkan batas"
+
+msgid "Edit limit"
+msgstr "Ubah batas"
+
+msgid "Remove limit"
+msgstr "Hapus batas"
+
+msgid "Monthly limit"
+msgstr "Batas bulanan"
+
+msgid "1 h"
+msgstr "1 jam"
+
+msgid "24 h"
+msgstr "24 jam"

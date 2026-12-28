@@ -8123,3 +8123,75 @@ msgstr "一斉送信する前に宛先欄を空にしてください。"
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "すべての連絡先（%d 件）にこの SMS を送信しますか？"
+
+msgid "Active"
+msgstr "使用中"
+
+msgid "Backup in use"
+msgstr "予備回線を使用中"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "セル固定状態を一時的に取得できません"
+
+msgid "Connection history"
+msgstr "接続履歴"
+
+msgid "Connection restored"
+msgstr "接続が復旧しました"
+
+msgid "Current"
+msgstr "現在"
+
+msgid "Default route changed"
+msgstr "デフォルトルートが変わりました"
+
+msgid "Full access"
+msgstr "制限なし"
+
+msgid "Limited access"
+msgstr "アクセス制限あり"
+
+msgid "Manually disabled"
+msgstr "手動で無効化"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "複数のセルが固定されています。一覧を保護するため、表示のみ可能です。"
+
+msgid "No Internet"
+msgstr "インターネット接続なし"
+
+msgid "Preferred for full access"
+msgstr "制限のない回線を優先"
+
+msgid "Previous link disabled manually"
+msgstr "前の回線を手動で無効化"
+
+msgid "Previous link failed"
+msgstr "前の回線の確認に失敗"
+
+msgid "Previous link lost"
+msgstr "前の回線が切断されました"
+
+msgid "Selected manually"
+msgstr "手動で選択"
+
+msgid "Show more"
+msgstr "さらに表示"
+
+msgid "Set limit"
+msgstr "上限を設定"
+
+msgid "Edit limit"
+msgstr "上限を変更"
+
+msgid "Remove limit"
+msgstr "上限を解除"
+
+msgid "Monthly limit"
+msgstr "月間上限"
+
+msgid "1 h"
+msgstr "1 時間"
+
+msgid "24 h"
+msgstr "24 時間"

@@ -8123,3 +8123,75 @@ msgstr "群發前請清空收件人欄位。"
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "要傳送這則簡訊給所有聯絡人（%d 位）嗎？"
+
+msgid "Active"
+msgstr "目前線路"
+
+msgid "Backup in use"
+msgstr "正在使用備援線路"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "暫時無法讀取小區鎖定狀態"
+
+msgid "Connection history"
+msgstr "連線歷史"
+
+msgid "Connection restored"
+msgstr "連線已恢復"
+
+msgid "Current"
+msgstr "目前"
+
+msgid "Default route changed"
+msgstr "預設路由已變更"
+
+msgid "Full access"
+msgstr "完整存取"
+
+msgid "Limited access"
+msgstr "存取受限"
+
+msgid "Manually disabled"
+msgstr "已手動停用"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "已鎖定多個小區。為保留完整清單，僅供檢視。"
+
+msgid "No Internet"
+msgstr "無法連上網際網路"
+
+msgid "Preferred for full access"
+msgstr "優先使用可完整存取的線路"
+
+msgid "Previous link disabled manually"
+msgstr "上一條線路已手動停用"
+
+msgid "Previous link failed"
+msgstr "上一條線路檢查失敗"
+
+msgid "Previous link lost"
+msgstr "上一條線路已中斷"
+
+msgid "Selected manually"
+msgstr "已手動選取"
+
+msgid "Show more"
+msgstr "顯示更多"
+
+msgid "Set limit"
+msgstr "設定限額"
+
+msgid "Edit limit"
+msgstr "變更限額"
+
+msgid "Remove limit"
+msgstr "取消限額"
+
+msgid "Monthly limit"
+msgstr "每月流量限額"
+
+msgid "1 h"
+msgstr "1 小時"
+
+msgid "24 h"
+msgstr "24 小時"

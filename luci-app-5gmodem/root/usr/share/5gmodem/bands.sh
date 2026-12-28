@@ -976,7 +976,10 @@ _bands_qmi_mode() {
 	fi
 	if [ "$_qm_old" = "$_qm_modes" ]; then
 		ubus call "network.interface.$_qm_if" down >/dev/null 2>&1 &&
-			ubus call "network.interface.$_qm_if" up >/dev/null 2>&1 || return 1
+			ubus call "network.interface.$_qm_if" up >/dev/null 2>&1 || {
+				echo "Failed to restart QMI interface; mode saved, retry applying it"
+				return 1
+			}
 	fi
 	return 0
 }
@@ -2518,6 +2521,9 @@ case $1 in
 		if [ "$_CELLLOCK_WRITEONLY" != 1 ] && [ "$_PORT_OK" = 1 ] && [ -n "$MM_AT_PORT" ]; then
 			_mi_state=$(_celllock_effective)
 			case "$_mi_state" in
+				multi\ *\ readonly|unknown\ readonly)
+					printf '%s\n' "$_mi_state" | grep -Eq '^(unknown|multi( [0-9]+ [0-9]+){2,32}) readonly$' &&
+						_mi_lock=$(printf '"celllock":"%s",' "$_mi_state") ;;
 				off|arfcn\ *|cell\ *)
 					printf '%s\n' "$_mi_state" | grep -Eq '^(off|arfcn [0-9]+|cell [0-9]+ [0-9]+)( remembered)?$' || _mi_state=Unsupported
 					_mi_only=1
@@ -2722,7 +2728,7 @@ case $1 in
 		getmode
 		;;
 	"setmode")
-		[ -n "$2" ] && _bands_set_bg mode setmode "$2"
+		if [ -n "$2" ]; then _bands_set_bg mode setmode "$2" || exit $?; fi
 		;;
 	"setmodelive")
 		[ -n "$2" ] || { echo "no mode"; exit 2; }

@@ -14,7 +14,14 @@ class CellTrial(unittest.TestCase):
                 commands = subprocess.check_output(['busybox', 'ash', '-c', """
                     exec 3>&1
                     RES=$1; . "$RES/$2"; _DEVICE=/dev/null; CELL_TRIAL_OWNER=1
-                    sms_tool() { echo "$4" >&3; echo OK; }
+                    sms_tool() {
+                        echo "$4" >&3
+                        case "$4" in
+                            *qnwlock*4g*","*) echo OK ;;
+                            *qnwlock*) echo '+QNWLOCK: "common/4g",1,1500,0' ;;
+                            *) echo OK ;;
+                        esac
+                    }
                     setcelllock off
                 """, 'ash', str(RES / 'modemband'), profile], text=True)
                 self.assertRegex(commands, 'LTE_LOCK|qnwlock')

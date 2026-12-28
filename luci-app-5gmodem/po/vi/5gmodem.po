@@ -8123,3 +8123,75 @@ msgstr "Xóa nội dung trường người nhận trước khi gửi cho nhóm."
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr "Gửi SMS này đến tất cả liên hệ (%d)?"
+
+msgid "Active"
+msgstr "Đang dùng"
+
+msgid "Backup in use"
+msgstr "Đang dùng đường dự phòng"
+
+msgid "Cell lock status temporarily unavailable"
+msgstr "Tạm thời chưa đọc được trạng thái khóa ô"
+
+msgid "Connection history"
+msgstr "Lịch sử kết nối"
+
+msgid "Connection restored"
+msgstr "Đã khôi phục kết nối"
+
+msgid "Current"
+msgstr "Hiện tại"
+
+msgid "Default route changed"
+msgstr "Tuyến mặc định đã thay đổi"
+
+msgid "Full access"
+msgstr "Truy cập đầy đủ"
+
+msgid "Limited access"
+msgstr "Truy cập hạn chế"
+
+msgid "Manually disabled"
+msgstr "Đã tắt thủ công"
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr "Đã khóa nhiều ô. Chỉ có thể xem để giữ nguyên danh sách."
+
+msgid "No Internet"
+msgstr "Không có Internet"
+
+msgid "Preferred for full access"
+msgstr "Ưu tiên đường truy cập đầy đủ"
+
+msgid "Previous link disabled manually"
+msgstr "Đã tắt thủ công đường trước đó"
+
+msgid "Previous link failed"
+msgstr "Kiểm tra đường trước đó thất bại"
+
+msgid "Previous link lost"
+msgstr "Đã mất đường trước đó"
+
+msgid "Selected manually"
+msgstr "Đã chọn thủ công"
+
+msgid "Show more"
+msgstr "Xem thêm"
+
+msgid "Set limit"
+msgstr "Đặt hạn mức"
+
+msgid "Edit limit"
+msgstr "Sửa hạn mức"
+
+msgid "Remove limit"
+msgstr "Bỏ hạn mức"
+
+msgid "Monthly limit"
+msgstr "Hạn mức hằng tháng"
+
+msgid "1 h"
+msgstr "1 giờ"
+
+msgid "24 h"
+msgstr "24 giờ"

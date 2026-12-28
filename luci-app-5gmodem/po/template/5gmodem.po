@@ -2459,3 +2459,75 @@ msgstr ""
 
 msgid "Send this SMS to all contacts (%d)?"
 msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "Backup in use"
+msgstr ""
+
+msgid "Cell lock status temporarily unavailable"
+msgstr ""
+
+msgid "Connection history"
+msgstr ""
+
+msgid "Connection restored"
+msgstr ""
+
+msgid "Current"
+msgstr ""
+
+msgid "Default route changed"
+msgstr ""
+
+msgid "Full access"
+msgstr ""
+
+msgid "Limited access"
+msgstr ""
+
+msgid "Manually disabled"
+msgstr ""
+
+msgid "Multiple cell locks are read-only to preserve the full list."
+msgstr ""
+
+msgid "No Internet"
+msgstr ""
+
+msgid "Preferred for full access"
+msgstr ""
+
+msgid "Previous link disabled manually"
+msgstr ""
+
+msgid "Previous link failed"
+msgstr ""
+
+msgid "Previous link lost"
+msgstr ""
+
+msgid "Selected manually"
+msgstr ""
+
+msgid "Show more"
+msgstr ""
+
+msgid "Set limit"
+msgstr ""
+
+msgid "Edit limit"
+msgstr ""
+
+msgid "Remove limit"
+msgstr ""
+
+msgid "Monthly limit"
+msgstr ""
+
+msgid "1 h"
+msgstr ""
+
+msgid "24 h"
+msgstr ""

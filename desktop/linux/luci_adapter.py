@@ -25,7 +25,7 @@ from sms_common import decorate_inbox, shared_inbox, request_seen, owner_key, fi
 from service_cards import DEFAULT_CARD_BACKGROUND, service_status
 from connection import NetworkError, automatic_apn, link_control, owner_priority
 from direct_client import control as direct_control
-from uplink_health import uplinks
+from uplink_health import LinkHistory, uplinks
 from gi.repository import GLib
 
 CONFIG = RES.parents[2] / "etc/config/5gmodem"
@@ -173,6 +173,7 @@ def ping_result(result):
 class LuCIAdapter:
     def __init__(self, features):
         self.features = features
+        self.links = LinkHistory()
         self.device_lock = Lock()
         self.trial_gate = Lock()
         self.network_jobs = None
@@ -514,6 +515,7 @@ class LuCIAdapter:
                           if m.get("transport") in ("mm", "direct") and m.get("connection", {}).get("interface")]
                 self.features.dispatch("routes.prefer", {"name": order[0], "order": order,
                                                          "pinned": pinned}, None)
+            self.links.selected(order[0])
             return ""
         if action == "worder":
             self.config["main"]["widget_order"] = " ".join(args)
@@ -551,7 +553,10 @@ class LuCIAdapter:
         if action == "visibility":
             return self.route_list(peer)
         if action == "list":
-            rows = uplinks.decorate(self.route_list(peer))
+            owners = {(m.get('connection') or {}).get('interface'): (m.get('id'), m.get('bus_path'))
+                      for m in self.snapshots[0]}
+            rows = uplinks.decorate(self.route_list(peer), owners)
+            self.links.observe(rows)
             hidden = next((row["iface"] for row in rows if row["live"] and not row["visible"]), "")
             return [row for row in rows if row["visible"]] + [{"visibility": True, "hidden_active": hidden}]
         return {}
@@ -589,6 +594,7 @@ class LuCIAdapter:
         if action == "reset":
             self.features.save("stats.json", {})
             self.features.history.clear()
+            self.links.clear()
             self.features.monthly = {}
             self.features.save("monthly.json", {})
             return ""
@@ -636,7 +642,10 @@ class LuCIAdapter:
                         totals[field] += max(0, row[field] - previous[field])
         if action == "traffic":
             return traffic
-        return {"list": listing, "traffic": traffic, "series": series} if action == "bundle" else listing
+        if action == "bundle":
+            return {"list": listing, "traffic": traffic, "series": series,
+                    "links": self.links.snapshot(self.config["main"].get("desktop_hidden", []))}
+        return listing
 
     def sms_call(self, action, args, modem):
         if not modem or "sms_read" not in modem.get("capabilities", []):

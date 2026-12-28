@@ -174,6 +174,7 @@ return view.extend({
 		return fs.exec(exec, args).then(function(res) {
 			var so = (res && res.stdout || '').replace(/^(?=\n)$|^\s*|\s*$|\n\n+/gm, '');
 			var se = (res && res.stderr || '').replace(/^(?=\n)$|^\s*|\s*$|\n\n+/gm, '');
+			if (se === 'port busy') { se = _('The modem AT port is busy, try again'); }
 			self.fillEntry(entry, so, se);
 		}).catch(function(err) {
 			self.fillEntry(entry, '', String(err));
@@ -459,7 +460,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40242, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40243, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

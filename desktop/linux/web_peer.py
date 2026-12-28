@@ -386,6 +386,10 @@ class Combined:
             return self.native.exec(command, args, {**(overrides or {}), 'SMS_MODEM': target})
         if target == PATH:
             row = self.stick.exec(command, args, overrides)
+            if command == BIN + 'stats.sh' and verb == 'bundle' and isinstance(row, dict):
+                # Internet priorities belong to the computer, including when
+                # the selected modem is a paired stick.
+                row = {**row, 'links': self.native.links.snapshot(self.native.config['main'].get('desktop_hidden', []))}
             if command == BIN + '5gmodem.sh' and isinstance(row, dict) and row.get('openstick'):
                 row = {**row, 'iface': self.stick.panel.interface}
             return row

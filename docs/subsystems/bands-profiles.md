@@ -235,7 +235,7 @@ On FN980 the ten-field layout dedicates fields 7 and 10 to mmWave. The SA pair s
 - Writes accept hex only without `0x` (`0x93` is silently ignored), reads return `0x`.
 - Parse the `+QCFG:` line, not the echo (the mask was always 0). A collision can cut the answer to `+QCFG: "band",0x`, and `$((0x))` kills the whole script in ash; digits after the prefix are required.
 - Mode via `nwscanmode` 0 Auto, 1 GSM, 2 WCDMA, 3 LTE, trailing `,1` applies immediately. Opt-in per model with `_QMODES`, `_DEFAULT_2G_BANDS`, `_DEFAULT_3G_BANDS`. EP06-E has no 2G (GSM bits empty in `0x8d0`).
-- Cell lock `AT+QNWLOCK`, two firmware forms, chosen by which one answers (revisions overlap, ATI does not tell): Rev4 `"common/4g",1,<earfcn>,<pci>` / `,0`; Rev3 `"common/lte",1,<earfcn>,0` (frequency) / `,2,<earfcn>,<pci>` (cell) / `,0`. Rev4 has no frequency-only form and PCI 0 would be taken literally. The lock is lost on every modem reboot (hence uci stamp and restore). Form and negative result cached in `/tmp`.
+- Cell lock `AT+QNWLOCK`, two firmware forms, chosen by which one answers (revisions overlap, ATI does not tell): Rev4 `"common/4g",1,<earfcn>,<pci>` / `,0`; Rev3 `"common/lte",1,<earfcn>,0` (frequency) / `,2,<earfcn>,<pci>` (cell) / `,0`. Rev4 has no frequency-only form and PCI 0 would be taken literally. The lock is lost on every modem reboot (hence uci stamp and restore). The shared `_quectel_lock` reader checks the form on each operation. A missing reply leaves the status unknown and read-only until the next successful query.
 - 256QAM: `AT+QCFG="256qam"` before EP06ELAR04A04M4G, `"dl_256qam"` from it on; chosen by answer, cached.
 - EC21 identifies itself as "Android" in USB descriptors; `bands.sh` falls back to `AT+CGMM`. EC21-E bands B1 B3 B5 B7 B8 B20 confirmed by QMI; other EC21 variants need their own model file. EC200A-EL write is unverified.
 
@@ -247,7 +247,7 @@ On FN980 the ten-field layout dedicates fields 7 and 10 to mmWave. The SA pair s
 - WCDMA uses `gw_band`. Parse the matching line in `ue_capability_band` (Quectel RG50xQ/RM5xxQ AT Commands Manual v1.2, section 5.25.11) or the numeric list in `AT+QNWPREFCFG=?`. On RG500Q-EA, merge the profile's known bands with the advertised list because the modem can report a partial list. Use the current selection only for highlighting and readback verification. Require a valid current list before writing. RG200U-CN uses zero for automatic selection. Other profiles reset by sending the full supported list.
 - `_qnw_write` skips unchanged lists (NVM wear) and verifies by reading back: a successful write sometimes prints nothing.
 - `mode_pref` values are words (`AUTO`, `LTE`, `NR5G`, `LTE:NR5G`); numeric ids are exposed because `id:label` is split on the first colon. Match `LTE:NR5G` before its parts. RM520N resets `mode_pref` to AUTO on reboot (restored by `save_mode`).
-- Cell lock `AT+QNWLOCK="common/4g",1,<earfcn>,<pci>` plus `"save_ctrl",1,1` to survive reboot; `arfcn` is refused (PCI 0 would be literal). Up to three cells, first one shown. No 5G lock (no confirmed apply). No live read dump: unparsed answers return Unsupported.
+- Cell lock `AT+QNWLOCK="common/4g",1,<earfcn>,<pci>` plus `"save_ctrl",1,1` to survive reboot; `arfcn` is refused (PCI 0 would be literal). The UI shows all validated EARFCN and PCI pairs. Multiple selections are read-only to protect locks entered outside the application. No 5G lock (no confirmed apply). No live read dump: unparsed answers return Unsupported.
 
 ## SIMCom (AT+CNBP)
 

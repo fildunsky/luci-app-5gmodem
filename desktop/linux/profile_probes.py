@@ -295,7 +295,7 @@ def apply_cells(modem, cells):
                     row['s%d%s' % (n, field)] = str(cell[field])
 
 
-def read_profile(query, modem, key, read_bands):
+def read_profile(query, modem, key, read_bands, temperature=None):
     network = modem.get('operator_code') or ''
     context = dict(CSQ=modem.get('metrics', {}).get('values', {}).get('csq'),
                    CSQ_PER=modem.get('signal'))
@@ -305,7 +305,7 @@ def read_profile(query, modem, key, read_bands):
                   owner=modem.get('transport'), proto=modem.get('control'),
                   product=modem.get('details', {}).get('product'),
                   revision=modem.get('details', {}).get('firmware') or '')
-    row = run_profile(key, query, **kwargs)
+    row = run_profile(key, query, temperature=temperature, **kwargs)
     bands = run_profile(key, query, bands=True, **kwargs) if read_bands else None
     return row, bands
 
@@ -331,7 +331,7 @@ def apply_profile(modem, row):
             modem.setdefault('serving_cell', {}).setdefault(name, int(row[name]))
 
 
-def _vendor_read(manager, modem, key, read_bands):
+def _vendor_read(manager, modem, key, read_bands, temperature=None):
     from gi.repository import GLib
     from modem import MODEM
     path = modem['id'].removeprefix('mm:')
@@ -351,11 +351,11 @@ def _vendor_read(manager, modem, key, read_bands):
             def serial_query(command):
                 with exclusive_port(*port) as fd:
                     return exchange(fd, command, 3)
-            return read_profile(serial_query, modem, key, read_bands)
+            return read_profile(serial_query, modem, key, read_bands, temperature)
         # ModemManager normally disallows raw commands. Do not change its
         # configuration, open a tty behind it, or repeat a denied request.
         query('AT')
-        return read_profile(query, modem, key, read_bands)
+        return read_profile(query, modem, key, read_bands, temperature)
     except GLib.Error as error:
         # A timeout while registering should not suppress the profile until USB replug.
         from gi.repository import Gio
@@ -369,6 +369,7 @@ def _vendor_read(manager, modem, key, read_bands):
 
 class ProfileProbes:
     def __init__(self):
+        self.vendor_sensor = (None, {})
         self.vendor_job = self.vendor_sample = self.vendor_denied = None
         self.vendor_bands = None
         self.band_sample = None
@@ -554,6 +555,8 @@ class ProfileProbes:
                   bool(modem.get('reserved_at'))) if eligible else None
         key = (device, modem.get('state'), modem.get('mode'), modem.get('serving_cell', {}).get('id')) if eligible else None
         now = monotonic()
+        if self.vendor_sensor[0] != device:
+            self.vendor_sensor = (device, {})
         if self.vendor_job and self.vendor_job[1].done():
             previous, job = self.vendor_job
             self.vendor_job = None
@@ -579,7 +582,7 @@ class ProfileProbes:
                 return
         if self.vendor_job is None:
             self.vendor_job = key, self.cell_executor.submit(_vendor_read, manager, modem, profile,
-                                                              'profile_bands' not in modem)
+                                                              'profile_bands' not in modem, self.vendor_sensor[1])
 
     def close(self):
         self.cell_executor.shutdown(wait=False, cancel_futures=True)

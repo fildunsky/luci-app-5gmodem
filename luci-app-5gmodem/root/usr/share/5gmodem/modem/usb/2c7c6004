@@ -1,9 +1,6 @@
 . "$RES/modem/usb/_quectel_common"
 
-O=$(sms_tool -d $DEVICE at "at+qtemp")
-
-T=$(echo "$O" | awk -F[,:] '/^\+QTEMP/ {t=-999; for(i=2;i<=NF;i++){v=$i; gsub(/[^0-9-]/,"",v); if(v ~ /^-?[0-9]+$/ && v*1>t) t=v*1}; if(t>-999) printf "%d", t}')
-[ -n "$T" ] && TEMP="$T &deg;C"
+_qc_temperature
 
 O=$(sms_tool -d $DEVICE at "at+qnwinfo;+qeng=\"servingcell\";+qspn")
 
@@ -74,7 +71,7 @@ if [ -z "$BANDWIDTH" ]; then
 	esac
 fi
 
-_qc_neighbours "1 2 3 4 5 7 8 20 28 32 38 40 41"
+_qc_neighbours
 
 MODE=$(echo $MODE | sed 's,/,+,' | sed 's, / \(B[0-9]\), + \1,g' | sed "s/LTE_A/LTE-A | /g")
 

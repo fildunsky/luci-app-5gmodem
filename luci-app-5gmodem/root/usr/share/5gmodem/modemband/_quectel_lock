@@ -1,0 +1,71 @@
+# common/4g starts with a count. common/lte starts with a mode.
+# Keep the entire validated list, but never replace a list with a single cell.
+_qnl_probe() {
+	local _key _response _result _empty
+	_empty=0
+	for _key in common/4g common/lte; do
+		[ "$_key" = common/4g ] || [ "${_QNL_LTE:-0}" = 1 ] || break
+		_response=$(sms_tool -d "$_DEVICE" at "at+qnwlock=\"$_key\"" 2>/dev/null)
+		_result=$(printf '%s\n' "$_response" | awk -F, -v key="$_key" '
+			function valid(n, max) { return n ~ /^[0-9]+$/ && n+0 <= max }
+			function parse(  i,s) {
+				if ($1=="0" && (NF==1 || (NF==3 && $2=="0" && $3=="0") ||
+				    (key=="common/lte" && NF==4 && $2=="0" && $3=="0" && $4=="0"))) return "off"
+				if (key=="common/lte") {
+					if (!valid($2,262143) || NF>4 || (NF==4 && $4!="0")) return "Unsupported"
+					if ($1=="1" && (NF==2 || $3=="0")) return "arfcn " ($2+0)
+					if ($1=="2" && valid($3,503)) return "cell " ($2+0) " " ($3+0)
+					return "Unsupported"
+				}
+				if (!valid($1,32) || $1+0<1 || NF!=1+2*$1) return "Unsupported"
+				s=($1+0==1 ? "cell" : "multi")
+				for (i=2; i<NF; i+=2) {
+					if (!valid($i,262143) || !valid($(i+1),503)) return "Unsupported"
+					s=s " " ($i+0) " " ($(i+1)+0)
+				}
+				return s ($1+0==1 ? "" : " readonly")
+			}
+			/^[[:space:]]*\+QNWLOCK:/ {
+				gsub(/[[:space:]]/, "")
+				prefix="+QNWLOCK:\"" key "\","
+				if (index($0,prefix)!=1) next
+				$0=substr($0,length(prefix)+1)
+				state=parse(); seen++
+			}
+			END { if (seen) print (seen==1 ? state : "Unsupported") }')
+		if [ -n "$_result" ]; then
+			_qnl_form=$_key
+			_qnl_state=$_result
+			return 0
+		fi
+		case "$_response" in *ERROR*) ;; *) _empty=1 ;; esac
+	done
+	_qnl_state=Unsupported
+	[ "$_empty" != 1 ] || _qnl_state="unknown readonly"
+}
+
+getcelllock() {
+	_qnl_probe
+	echo "$_qnl_state"
+}
+
+_qnl_can_write() {
+	_qnl_probe
+	# If another controller changed the lock during a trial, do not
+	# release its selection. The final probe is the one that matters.
+	[ -z "${_release_expected:-}" ] || [ "$_qnl_state" = "$_release_expected" ] || return 1
+	[ -z "${CELL_TRIAL_EXPECTED:-}" ] || [ "$1" != off ] || [ "$_qnl_state" = "$CELL_TRIAL_EXPECTED" ] || return 1
+	[ -z "${CELL_EXPECTED:-}" ] || [ "$_qnl_state" = "$CELL_EXPECTED" ] || return 1
+	case "$_qnl_state" in off|arfcn\ *|cell\ *) ;; *) return 1 ;; esac
+	case "$1" in
+		off) return 0 ;;
+		arfcn|cell)
+			[ "${CELL_TRIAL_OWNER:-}" != 1 ] || [ "$_qnl_state" = off ] || return 1
+			case "$2" in ''|*[!0-9]*) return 1 ;; esac
+			[ "$2" -le 262143 ] || return 1
+			if [ "$1" = arfcn ]; then [ "$_qnl_form" = common/lte ]; return; fi
+			case "$3" in ''|*[!0-9]*) return 1 ;; esac
+			[ "$3" -le 503 ] ;;
+		*) return 1 ;;
+	esac
+}

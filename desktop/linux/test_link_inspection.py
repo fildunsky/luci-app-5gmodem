@@ -41,6 +41,9 @@ class LinkChecks(TestCase):
             reopened=Features(None,tmp)
             api=LuCIAdapter.__new__(LuCIAdapter)
             api.features=reopened
+            from uplink_health import LinkHistory
+            api.links = LinkHistory()
+            api.config = {"main": {}}
             api.snapshots=([last],monotonic())
             bundle=api.stats_call('bundle',[])
             self.assertEqual(sorted(r['rx'] for r in bundle['traffic'].values()),[300,1200])
