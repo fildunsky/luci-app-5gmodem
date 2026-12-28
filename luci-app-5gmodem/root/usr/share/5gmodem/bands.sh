@@ -1938,6 +1938,18 @@ if [ "$_BAND_VIA" = "mmcli" ]; then
 	[ -n "$_IFACE" ] || _IFACE=$(_global_opt network)
 	_bs_ipr=$(uci -q get "network.$_IFACE.proto" 2>/dev/null)
 	_BAND_NO_TAKEOVER=""
+	if [ -n "$_MM8916_PATH" ] && [ -z "$_MMIDX" ]; then
+		# Direct QMI supports mode changes, never band-mask writes or
+		# temporary MM takeover. Reject stale pages before persisting masks.
+		_BAND_NO_TAKEOVER=1
+		case "$1" in
+			setbands*) echo "Band selection is read-only."; exit 1 ;;
+			setall)
+				if [ -n "$_SA_LTE$_SA_3G$_SA_2G$_SA_NSA$_SA_SA" ]; then
+					echo "Band selection is read-only."; exit 1
+				fi ;;
+		esac
+	fi
 	if [ "$_bs_ipr" = "mbimp" ]; then
 		_BAND_NO_TAKEOVER=1
 		_BANDS_APPLY_LIVE=1
@@ -2346,6 +2358,7 @@ case $1 in
 			esac
 			if [ "$_so_rc" != 0 ] &&
 			   ! { [ "$1" = lte ] && [ "$_LTE_VERIFIED_WRITE" = 1 ]; } &&
+			   ! { [ "$1" = mode ] && [ "$_QMI8916_OK" = 1 ]; } &&
 			   _sa_same "$1" "$3"; then
 				_SA_OKJ="${_SA_OKJ}${_SA_OKJ:+,}\"$1\""
 				return 1
@@ -2713,7 +2726,10 @@ case $1 in
 		;;
 	"setmodelive")
 		[ -n "$2" ] || { echo "no mode"; exit 2; }
-		setmode "$2" >/dev/null 2>&1
+		if ! setmode "$2" >/dev/null 2>&1 && [ "$_QMI8916_OK" = 1 ]; then
+			_bands_flush
+			echo "fail"; exit 1
+		fi
 		_bands_flush
 		_smv=0
 		while [ "$_smv" -lt 3 ]; do

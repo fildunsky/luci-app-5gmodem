@@ -560,6 +560,13 @@ QCID="$TD/gnss_qcid_$_K"
 _q() {
 	command -v qmicli_p >/dev/null 2>&1 || return 1
 	_q_w=$(_wdm); [ -n "$_q_w" ] || return 1
+	local _QMI8916_PORT=""
+	case "$_TGT" in
+		*.remoteproc)
+			if [ "$_vp" = 05c6:8916 ] && [ "$(uci -q get "network.$(_qmi_target_iface).proto")" = qmi ]; then
+				_QMI8916_PORT=$_q_w
+			fi ;;
+	esac
 	qmicli_p "$_q_w" "$@"
 }
 

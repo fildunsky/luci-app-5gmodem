@@ -24,26 +24,25 @@ _QMI8916_OK=""
 _QMI8916_CAP=""
 _QMI8916_SSP=""
 _QMI8916_WDM=""
-_qmi8916_read() {
-	_QMI8916_CAP=""
-	_QMI8916_SSP=""
-	[ -z "$_MMIDX" ] || return 1
-	command -v qmicli >/dev/null 2>&1 || return 1
-	command -v qmicli_p >/dev/null 2>&1 || { [ -r /usr/share/5gmodem/lib.sh ] && . /usr/share/5gmodem/lib.sh 2>/dev/null; }
-	command -v qmicli_p >/dev/null 2>&1 || return 1
-	[ -n "$_QMI8916_WDM" ] || _QMI8916_WDM="${_QWDM:-$(/usr/share/5gmodem/modemswitch.sh wdm ${_MM8916_PATH:+"$_MM8916_PATH"} 2>/dev/null)}"
-	[ -c "$_QMI8916_WDM" ] || return 1
-	_QWDM="$_QMI8916_WDM"
-	_QMI8916_CAP=$(qmicli_p "$_QMI8916_WDM" --dms-get-band-capabilities 2>/dev/null) || return 1
-	_QMI8916_SSP=$(qmicli_p "$_QMI8916_WDM" --nas-get-system-selection-preference 2>/dev/null) || return 1
-	[ -n "$_QMI8916_CAP" ] && [ -n "$_QMI8916_SSP" ]
+_qmi8916_call() {
+	local QMI_TARGET_PATH="$_MM8916_PATH" _QMI8916_PORT="$_QMI8916_WDM"
+	qmicli_p "$_QMI8916_WDM" "$@" 2>/dev/null
 }
 
-if [ -z "$_MM8916_K" ] && _qmi8916_read; then
-	_QMI8916_OK=1
-	_BAND_MODE_WRITABLE=1
-	_BANDS_APPLY_LIVE=1
-fi
+_qmi8916_read() {
+	case "$_MM8916_PATH" in *.remoteproc) ;; *) return 1 ;; esac
+	[ -z "$_MMIDX" ] && command -v qmicli >/dev/null 2>&1 || return 1
+	if ! command -v qmicli_p >/dev/null 2>&1; then
+		[ -r /usr/share/5gmodem/lib.sh ] || return 1
+		. /usr/share/5gmodem/lib.sh
+	fi
+	_QMI8916_WDM=$(/usr/share/5gmodem/modemswitch.sh wdm "$_MM8916_PATH" 2>/dev/null) || return 1
+	[ -c "$_QMI8916_WDM" ] || return 1
+	_QMI8916_CAP=$(_qmi8916_call --dms-get-band-capabilities) || return 1
+	_QMI8916_SSP=$(_qmi8916_call --nas-get-system-selection-preference) || return 1
+	[ -n "$_QMI8916_CAP" ] && [ -n "$_QMI8916_SSP" ] || return 1
+	_QWDM=$_QMI8916_WDM
+}
 
 _qmi8916_wcdma_nums() {
 	printf '%s\n' "$1" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk '
@@ -61,12 +60,12 @@ _qmi8916_wcdma_nums() {
 }
 
 _qmi8916_lte_nums() {
-	printf '%s\n' "$1" | tr ',' '\n' | tr -d ' \t\r' | grep -E '^[0-9]+$' | sort -nu | xargs
+	printf '%s\n' "$1" | tr ',' '\n' | tr -d ' \t\r' | grep -E '^[1-9][0-9]?$' | sort -nu | xargs
 }
 
 _qmi8916_intersect() {
 	local sup="$1" cur="$2" b out=""
-	[ -n "$sup" ] || { echo "$cur"; return; }
+	[ -n "$sup" ] || return 0
 	for b in $cur; do
 		case " $sup " in *" $b "*) out="${out}${out:+ }$b" ;; esac
 	done
@@ -76,6 +75,31 @@ _qmi8916_intersect() {
 _qmi8916_field() {
 	printf '%s\n' "$1" | sed -n "s/^[[:space:]]*$2: *'\([^']*\)'.*/\1/p" | head -1
 }
+
+# NAS may return the same set in a different order. A partial set is
+# not Auto, even when it contains two radio technologies.
+_qmi8916_mode() {
+	local rats
+	rats=$(_qmi8916_field "$_QMI8916_SSP" "Mode preference" | tr -d ' ' | tr ',|' '\n' | sort -u | xargs)
+	case "$rats" in
+		gsm) echo 8 ;;
+		umts) echo 2 ;;
+		lte) echo 4 ;;
+		*) [ -n "$rats" ] && [ "$rats" = "$_QMI8916_ALL" ] && echo 1 ;;
+	esac
+}
+
+if _qmi8916_read; then
+	_QMI8916_OK=1
+	_BANDS_APPLY_LIVE=1
+	_qsm_b=$(_qmi8916_field "$_QMI8916_CAP" "Bands")
+	_QMI8916_ALL=$({
+		printf '%s' "$_qsm_b" | grep -qw 'gsm-[^, ]*' && echo gsm
+		[ -n "$(_qmi8916_lte_nums "$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")")" ] && echo lte
+		printf '%s' "$_qsm_b" | grep -qw 'wcdma-[^, ]*' && echo umts
+	} | xargs)
+	[ -n "$_QMI8916_ALL" ] && [ -n "$(_qmi8916_field "$_QMI8916_SSP" "Mode preference")" ] && _BAND_MODE_WRITABLE=1
+fi
 
 getinfo() {
 	_m=$(uci -q get "5gmodem.m_$(echo "$_MM8916_PATH" | sed 's/[^A-Za-z0-9]/_/g').model" 2>/dev/null)
@@ -174,16 +198,10 @@ setbands3g() {
 getsupportedmodes() {
 	local modes result=""
 	if [ "$_QMI8916_OK" = 1 ]; then
-		_qsm_b=$(_qmi8916_field "$_QMI8916_CAP" "Bands")
-		_qsm_l=$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")
-		_qsm_g=""; _qsm_w=""; _qsm_n=0
-		printf '%s' "$_qsm_b" | grep -q 'gsm-' && { _qsm_g=1; _qsm_n=$((_qsm_n + 1)); }
-		printf '%s' "$_qsm_b" | grep -q 'wcdma-' && { _qsm_w=1; _qsm_n=$((_qsm_n + 1)); }
-		[ -n "$_qsm_l" ] && _qsm_n=$((_qsm_n + 1))
-		[ "$_qsm_n" -ge 2 ] && result="1:Auto"
-		[ -n "$_qsm_w" ] && result="${result}${result:+ }2:3G"
-		[ -n "$_qsm_l" ] && result="${result}${result:+ }4:4G"
-		[ -n "$_qsm_g" ] && result="${result}${result:+ }8:2G"
+		case "$_QMI8916_ALL" in *" "*) result="1:Auto" ;; esac
+		case " $_QMI8916_ALL " in *" umts "*) result="${result}${result:+ }2:3G" ;; esac
+		case " $_QMI8916_ALL " in *" lte "*) result="${result}${result:+ }4:4G" ;; esac
+		case " $_QMI8916_ALL " in *" gsm "*) result="${result}${result:+ }8:2G" ;; esac
 		echo "$result"
 		return
 	fi
@@ -196,14 +214,7 @@ getsupportedmodes() {
 
 getmode() {
 	if [ "$_QMI8916_OK" = 1 ]; then
-		_gm_mp=$(_qmi8916_field "$_QMI8916_SSP" "Mode preference" | tr -d ' ')
-		case "$_gm_mp" in
-			umts) echo 2 ;;
-			lte) echo 4 ;;
-			gsm) echo 8 ;;
-			*umts*lte*|*lte*umts*|*gsm*lte*|*lte*gsm*|*gsm*umts*|*umts*gsm*) echo 1 ;;
-			*) return 1 ;;
-		esac
+		_qmi8916_mode
 		return
 	fi
 	_gm_al=$(printf '%s\n' "$_MM8916_K" \
@@ -218,25 +229,20 @@ getmode() {
 
 setmode() {
 	if [ "$_QMI8916_OK" = 1 ]; then
+		local _sm_q
+		[ "$_BAND_MODE_WRITABLE" = 1 ] || return 1
 		case " $(getsupportedmodes) " in *" $1:"*) ;; *) return 1 ;; esac
 		case "$1" in
-			1)
-				_sm_q=""
-				_qsm_b=$(_qmi8916_field "$_QMI8916_CAP" "Bands")
-				_qsm_l=$(_qmi8916_field "$_QMI8916_CAP" "LTE bands")
-				printf '%s' "$_qsm_b" | grep -q 'gsm-' && _sm_q="gsm"
-				printf '%s' "$_qsm_b" | grep -q 'wcdma-' && _sm_q="${_sm_q}${_sm_q:+|}umts"
-				[ -n "$_qsm_l" ] && _sm_q="${_sm_q}${_sm_q:+|}lte"
-				;;
-			2) _sm_q="umts" ;;
-			4) _sm_q="lte" ;;
-			8) _sm_q="gsm" ;;
+			1) _sm_q=$(printf '%s' "$_QMI8916_ALL" | tr ' ' '|') ;;
+			2) _sm_q=umts ;;
+			4) _sm_q=lte ;;
+			8) _sm_q=gsm ;;
 			*) return 1 ;;
 		esac
-		[ -n "$_sm_q" ] || return 1
-		qmicli_p "$_QMI8916_WDM" "--nas-set-system-selection-preference=$_sm_q" >/dev/null 2>&1 || return 1
-		_QMI8916_SSP=$(qmicli_p "$_QMI8916_WDM" --nas-get-system-selection-preference 2>/dev/null) || return 1
-		[ "$(getmode)" = "$1" ]
+		_QMI8916_SSP=""
+		_qmi8916_call "--nas-set-system-selection-preference=$_sm_q" >/dev/null || return 1
+		_QMI8916_SSP=$(_qmi8916_call --nas-get-system-selection-preference) || return 1
+		[ "$(_qmi8916_mode)" = "$1" ]
 		return
 	fi
 	_mm8916_target && _mm8916_read || return 1
