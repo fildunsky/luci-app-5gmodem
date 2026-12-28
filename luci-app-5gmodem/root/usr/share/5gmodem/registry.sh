@@ -108,9 +108,16 @@ EOF
 _all_paths() { _jq -e '@[*].path'; }
 
 _flat() {
-	for _f_p in $(_all_paths); do
+	local paths map
+	paths=$(_all_paths | tr '\n' ' ')
+	map=$(uplink_modem_map)
+	for _f_p in $paths; do
 		_f_s=$(secname "$_f_p")
 		_f_if=$(uci5g_get "$_f_s" network)
+		# Suppress redial on duplicate or stale bindings, not the device itself.
+		if [ -n "$_f_if" ] && [ "$(uplink_modem_owner "$_f_if" "$map" " $paths ")" != "$_f_s" ]; then
+			_f_if=""
+		fi
 		_f_pr=""
 		[ -n "$_f_if" ] && _f_pr=$(ucinet_get "$_f_if" proto)
 		_f_at=$(uci5g_get "$_f_s" at_port)

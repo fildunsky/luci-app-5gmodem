@@ -127,6 +127,7 @@ cell_trial_active() { return 1; }
 iface_dialing() { return 1; }
 iface_up_or_dialing() { [ "$pending" = yes ]; }
 sec_for_iface_h() { echo unit; }
+ucinet_has() { return 1; }
 heal_cap() { echo 2; }
 usb_path_present() { return 0; }
 iface_dev() { echo ''; }

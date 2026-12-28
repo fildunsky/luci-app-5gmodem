@@ -53,9 +53,15 @@ assert.equal(el.connst.textContent, 'Online');
 assert.equal(el['sc-text'].textContent, 'Online');
 paint({...zte, data_connected:undefined, ipaddr:'-', ipaddr6:'2001:db8::1'});
 assert.equal(el.connst.textContent, 'Online');
+assert.equal(el['sc-lamp'].className, 'netpri-svcdot on');
+for (const [ipaddr, ipaddr6] of [['0.0.0.0','::'], ['169.254.1.2','fe80::1'], ['-', '::1']]) {
+    assert.equal(paint({...zte, data_connected:undefined, ipaddr, ipaddr6}).ok, false);
+    assert.equal(el['sc-lamp'].className, 'netpri-svcdot unknown');
+}
 paint({...zte, data_connected:undefined, ipaddr:'0.0.0.0'});
 assert.match(el.connst.innerHTML, /Obtaining IP/);
-paint({...zte, data_connected:false, conn_status:'ppp_disconnected'});
+assert.equal(paint({...zte, data_connected:false, conn_status:'ppp_disconnected'}).ok, false);
+assert.equal(el['sc-lamp'].className, 'netpri-svcdot unknown');
 assert.doesNotMatch(el.connst.innerHTML, /Obtaining IP/);
 assert.match(el.connst.innerHTML, /Establishing connection/);
 paint({...zte, registration:'SIM PIN required'});

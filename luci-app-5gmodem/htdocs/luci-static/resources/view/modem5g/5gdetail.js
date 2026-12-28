@@ -155,12 +155,12 @@ function refreshSlotsIfChanged(json) {
 function pollSlotUntilSwitched(wantId, delays) {
 	if (!delays.length) { return; }
 	var ms = delays.shift();
-	window.setTimeout(function() {
-		loadSimSlots(function(st) {
+	window.setTimeout(forPage(function() {
+		loadSimSlots(forPage(function(st) {
 			if (st && String(st.active) === String(wantId)) { return; }
 			pollSlotUntilSwitched(wantId, delays);
-		});
-	}, ms);
+		}));
+	}), ms);
 }
 
 // newcount forks jsonfilter+awk (an adb round trip on phones): ask at most every
@@ -194,17 +194,18 @@ function switchSimSlot(id, label, type, ev) {
 	if (type !== 'android') { ui.showModal(null, E('p', { 'class': 'spinning' }, _('Switching SIM slot...'))); }
 	var args = [ 'set', String(id) ];
 	if (pageModemPath) { args.push('for=' + pageModemPath); }
-	return fs.exec('/usr/share/5gmodem/simslot.sh', args).then(function(res) {
+	return fs.exec('/usr/share/5gmodem/simslot.sh', args).then(forPage(function(res) {
 		if (type !== 'android') { ui.hideModal(); }
-		var ok = res && res.stdout && res.stdout.indexOf('"ok"') >= 0;
-		if (type === 'android') { try { ok = JSON.parse((res && res.stdout) || '{}').ok === true; } catch (e) { ok = false; } }
+		var result = {};
+		try { result = JSON.parse((res && res.stdout) || '{}') || {}; } catch (e) {}
+		var ok = (type === 'android') ? result.ok === true : result.result === 'ok' || result.ok === true;
 		if (!ok && type === 'android') { clearModemBusy(true); }
 		if (ok && type !== 'android') { setModemBusy(_('The modem is restarting after the SIM switch…')); }
 		var notification = E('p', ok ? _('SIM slot switched: %s').format(label) : _('SIM slot switch failed'));
 		if (ui.addTimeLimitedNotification) { ui.addTimeLimitedNotification(null, notification, 6000, ok ? 'info' : 'error'); }
 		else { ui.addNotification(null, notification, ok ? 'info' : 'error'); }
 		if (ok) { pollSlotUntilSwitched(id, [ 3000, 8000, 15000, 25000, 40000, 60000, 90000 ]); }
-	}).catch(function() { if (type === 'android') { clearModemBusy(true); } else { ui.hideModal(); } });
+	})).catch(forPage(function() { if (type === 'android') { clearModemBusy(true); } else { ui.hideModal(); } }));
 }
 
 function renderSimSlots(st, cb) {
@@ -786,9 +787,10 @@ function forArgs(args) {
 function execW(bin, args) {
 	var p = window.__5gmSwitchP || Promise.resolve();
 	var a = forArgs(args);
-	return p.then(function() { return fs.exec(bin, a); });
+	return p.then(forPage(function() { return fs.exec(bin, a); }));
 }
 var pollTickFn = null;
+var metricsEpoch = 0, pendingMetrics = null;
 
 function resetStickyForModem() {
 	_qualRat = 'lte';
@@ -849,6 +851,8 @@ function resetStickyForModem() {
 function switchModemInPlace(path) {
 	if (!path || path === pageModemPath) { return; }
 	pageModemPath = String(path);
+	var epoch = ++metricsEpoch;
+	pendingMetrics = null;
 	_histSeedAt = 0;
 	try { window.sessionStorage.setItem('5gm-tab', pageModemPath); } catch (e) {}
 	ifaceProtoIsMM = false;
@@ -863,6 +867,9 @@ function switchModemInPlace(path) {
 	var _ssb = document.getElementById('simslotn');
 	if (_ssb) { _ssb.style.display = 'none'; _ssb.innerHTML = ''; _ssb.removeAttribute('data-sig'); }
 	resetStickyForModem();
+	resetDoctor();
+	updateIpRows({});
+	initPowerBtn();
 	histDraw(null);
 	if (typeof bandsui.resetForModem === 'function') { bandsui.resetForModem(); }
 	if (typeof mobileview.reset === 'function') { try { mobileview.reset(); } catch (e) {} }
@@ -872,14 +879,15 @@ function switchModemInPlace(path) {
 	if (modemtabs.refreshGpsTab) { modemtabs.refreshGpsTab(); }
 	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'peek', pageModemPath ]), '{}')
 		.then(function(out) {
+			if (metricsEpoch !== epoch || _lastJson) { return; }
 			var j = null; try { j = JSON.parse(out); } catch (e) {}
 			if (j && (j.modem || j.signal)) { applyMetrics(j); }
 			else { setModemBusy(_('Switching to the modem…')); }
 		});
 	if (typeof pollTickFn === 'function') {
 		pollTickFn();
-		window.setTimeout(function() { if (pollTickFn) { pollTickFn(); } }, 900);
-		window.setTimeout(function() { if (pollTickFn) { pollTickFn(); } }, 2200);
+		window.setTimeout(function() { if (metricsEpoch === epoch && pollTickFn) { pollTickFn(); } }, 900);
+		window.setTimeout(function() { if (metricsEpoch === epoch && pollTickFn) { pollTickFn(); } }, 2200);
 	}
 }
 var foreignTicks = 0;
@@ -887,9 +895,9 @@ var _inPlaceAt = 0;
 var _mmIdxAt = 0;
 
 function forPage(fn, onStale) {
-	var p = pageModemPath;
+	var p = pageModemPath, epoch = metricsEpoch;
 	return function(v) {
-		if (p !== pageModemPath) { return onStale ? onStale(v) : undefined; }
+		if (p !== pageModemPath || epoch !== metricsEpoch) { return onStale ? onStale(v) : undefined; }
 		return fn(v);
 	};
 }
@@ -1442,12 +1450,12 @@ function reloadWhenDebugReady(tries) {
 	tries = tries || 0;
 	var _rdArgs = [ 'cached', '4' ];
 	if (pageModemPath) { _rdArgs.push('for=' + pageModemPath); }
-	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _rdArgs), '').then(function(out) {
+	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _rdArgs), '').then(forPage(function(out) {
 		var ready = false;
 		try { var j = JSON.parse(out || '{}'); ready = ((String(j.backend || '').toLowerCase() !== 'hilink') && (j.at_debug === '1')) || j.web_debug === 'ready'; } catch (e) {}
 		if (ready || tries >= 18) { window.location.reload(); }
-		else { window.setTimeout(function() { reloadWhenDebugReady(tries + 1); }, 3000); }
-	});
+		else { window.setTimeout(forPage(function() { reloadWhenDebugReady(tries + 1); }), 3000); }
+	}));
 }
 
 function mapPinButton(c4, label) {
@@ -1485,8 +1493,9 @@ function rebootModem(hard) {
 	});
 }
 
-var _powerRebootMode = 'power';
+var _powerRebootMode = '';
 function rebootModemPower() {
+	if (!_powerRebootMode) { return; }
 	setModemBusy(_('The modem is restarting…'), 120);
 	return execW('/usr/share/5gmodem/reboot_modem.sh', [ _powerRebootMode ]).then(function(res) {
 		var d = {}; try { d = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
@@ -1508,15 +1517,17 @@ function rebootModemPower() {
 
 function initPowerBtn() {
 	var b = document.getElementById('btn-power-reboot');
+	_powerRebootMode = '';
 	if (!b) { return; }
-	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'haspower' ])), '').then(function(out) {
+	b.style.display = 'none';
+	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'haspower' ])), '').then(forPage(function(out) {
 		var g = ''; try { g = (JSON.parse(out || '{}').gpio) || ''; } catch (e) {}
 		if (g) { _powerRebootMode = 'power'; b.style.display = ''; return; }
-		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out2) {
+		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(forPage(function(out2) {
 			var m = ''; try { m = (JSON.parse(out2 || '{}').method) || ''; } catch (e) {}
 			if (m) { _powerRebootMode = (m === 'xhci-mtk' || m === 'usb-enable') ? 'usbvbus' : 'usbpower'; b.style.display = ''; }
-		});
-	});
+		}));
+	}));
 }
 
 function applyTTL(has6) {
@@ -1562,14 +1573,21 @@ function simProblem(reg) {
 	}
 }
 
+function hasSessionAddress(json) {
+	// A tether can keep its local address while the mobile session is down.
+	if (json.data_connected === false) { return false; }
+	return [json.ipaddr, json.ipaddr6].some(function(addr) {
+		var ip = String(addr || '').trim().split('/')[0];
+		if (ip.indexOf(':') >= 0) { return !/^(?:::$|::1$|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:)/i.test(ip); }
+		return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && !/^(?:0\.|127\.|169\.254\.)/.test(ip);
+	});
+}
+
 function dataSessionUp(json) {
 	if (!/^(1|5)$/.test(String(json.registration))) { return false; }
 	if (json.data_connected != null) { return json.data_connected === true; }
 	// Older web backends supply a session state without a duration.
-	var ip = [json.ipaddr, json.ipaddr6].some(function(addr) {
-		return !!addr && !/^(?:-|0\.0\.0\.0|::)$/.test(addr);
-	});
-	return ip && /^(?:ppp_connected|connected|online|901)$/i.test(String(json.conn_status || '').trim());
+	return hasSessionAddress(json) && /^(?:ppp_connected|connected|online|901)$/i.test(String(json.conn_status || '').trim());
 }
 
 function connStageText(json) {
@@ -1748,7 +1766,7 @@ function active_select() {
 
 var _connBase = null;
 function connTick() {
-	if (!_connBase) { return; }
+	if (document.hidden || !_connBase) { return; }
 	var el = document.getElementById('conndur');
 	if (!el) { return; }
 	var sec = _connBase.sec + Math.floor((Date.now() - _connBase.at) / 1000);
@@ -1801,7 +1819,7 @@ function noModemRemembered() {
 var _simpleOverride = null;
 var _advSticky = false;
 var _lastJson = null;
-var _docRun = false;
+var _docRun = null;
 function netOnlyOn() {
 	return uci.get('5gmodem', '@5gmodem[0]', 'netonly') === '1';
 }
@@ -1977,7 +1995,7 @@ function updateSimpleLine(json) {
 	if (!lamp || !text || !simpleOn()) { return; }
 	var reg = String(json.registration || '');
 	var regOk = (reg === '1' || reg === '5');
-	var hasIp = !!(json.ipaddr && json.ipaddr !== '-');
+	var hasIp = hasSessionAddress(json);
 	var st, txt;
 	if (simProblem(reg))  { st = 'off';     txt = simProblem(reg); }
 	else if (regOk && json.data_connected === true) { st = 'on'; txt = _('Online'); }
@@ -2023,64 +2041,78 @@ function updateSimpleLine(json) {
 function doctorOk() {
 	var j = _lastJson || {};
 	var reg = String(j.registration || '');
-	var hasIp = !!(j.ipaddr && j.ipaddr !== '-');
+	var hasIp = hasSessionAddress(j);
 	if (j.no_at == '1' && (reg === '' || reg === '-')) { return hasIp; }
 	return (reg === '1' || reg === '5') && (hasIp || j.data_connected === true);
 }
-function doctorWait(secs) {
+function resetDoctor() {
+	if (_docRun) { _docRun.button.disabled = false; _docRun = null; }
+	var log = document.getElementById('doctor-log');
+	if (log) { log.innerHTML = ''; log.style.display = 'none'; }
+}
+function doctorWait(secs, run) {
+	if (_docRun !== run) { return Promise.resolve(false); }
 	return new Promise(function(res) {
 		var t0 = Date.now();
 		var iv = window.setInterval(function() {
-			if (doctorOk()) { window.clearInterval(iv); res(true); }
+			if (_docRun !== run) { window.clearInterval(iv); res(false); }
+			else if (doctorOk()) { window.clearInterval(iv); res(true); }
 			else if (Date.now() - t0 > secs * 1000) { window.clearInterval(iv); res(false); }
 		}, 1500);
 	});
 }
 function runDoctor(btn) {
 	if (_docRun) { return; }
-	_docRun = true; btn.disabled = true;
+	// Each delayed stage belongs to the original click, even after A -> B -> A.
+	var run = _docRun = { button: btn };
+	btn.disabled = true;
 	var log = document.getElementById('doctor-log');
 	log.innerHTML = ''; log.style.display = '';
 	var line = function(t) { var el = E('div', {}, t); log.appendChild(el); return el; };
 	var mark = function(el, ok, t) { el.textContent = (ok ? '\u2713 ' : '\u2717 ') + t; };
-	var finish = function() { _docRun = false; btn.disabled = false; };
+	var finish = function() { if (_docRun === run) { _docRun = null; btn.disabled = false; } };
 	var giveup = function() {
 		line(_('Automatic fixes did not help — check the SIM card, the antennas and the balance'));
 		finish();
 	};
 	var l1 = line(_('Checking the connection…'));
 	window.setTimeout(function() {
-	if (doctorOk()) {
-		mark(l1, true, _('The connection is fine'));
-		line(_('If sites still do not open, check the SIM balance and tariff'));
-		finish(); return;
-	}
-	mark(l1, false, _('No connection'));
-	var l2 = line(_('Reconnecting…'));
-	execW('/usr/share/5gmodem/setopt.sh', [ 'reconnect' ]).then(function() {
-		return doctorWait(35);
-	}).then(function(ok) {
-		if (ok) { mark(l2, true, _('Done — the internet is back')); finish(); return; }
-		mark(l2, false, _('Did not help'));
-		var l3 = line(_('Restarting the modem…'));
-		return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'soft' ]).then(function() {
-			return doctorWait(80);
-		}).then(function(ok2) {
-			if (ok2) { mark(l3, true, _('Done — the internet is back')); finish(); return; }
-			mark(l3, false, _('Did not help'));
-			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out) {
-				var m = ''; try { m = (JSON.parse(out || '{}').method) || ''; } catch (e) {}
-				if (!m) { giveup(); return; }
-				var l4 = line(_('Power-cycling the modem over USB…'));
-				return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'usbpower' ]).then(function() {
-					return doctorWait(120);
-				}).then(function(ok3) {
-					if (ok3) { mark(l4, true, _('Done — the internet is back')); finish(); }
-					else { mark(l4, false, _('Did not help')); giveup(); }
+		if (_docRun !== run) { return; }
+		if (doctorOk()) {
+			mark(l1, true, _('The connection is fine'));
+			line(_('If sites still do not open, check the SIM balance and tariff'));
+			finish(); return;
+		}
+		mark(l1, false, _('No connection'));
+		var l2 = line(_('Reconnecting…'));
+		execW('/usr/share/5gmodem/setopt.sh', [ 'reconnect' ]).then(function() {
+			return doctorWait(35, run);
+		}).then(function(ok) {
+			if (_docRun !== run) { return; }
+			if (ok) { mark(l2, true, _('Done — the internet is back')); finish(); return; }
+			mark(l2, false, _('Did not help'));
+			var l3 = line(_('Restarting the modem…'));
+			return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'soft' ]).then(function() {
+				return doctorWait(80, run);
+			}).then(function(ok2) {
+				if (_docRun !== run) { return; }
+				if (ok2) { mark(l3, true, _('Done — the internet is back')); finish(); return; }
+				mark(l3, false, _('Did not help'));
+				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out) {
+					if (_docRun !== run) { return; }
+					var m = ''; try { m = (JSON.parse(out || '{}').method) || ''; } catch (e) {}
+					if (!m) { giveup(); return; }
+					var l4 = line(_('Power-cycling the modem over USB…'));
+					return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'usbpower' ]).then(function() {
+						return doctorWait(120, run);
+					}).then(function(ok3) {
+						if (_docRun !== run) { return; }
+						if (ok3) { mark(l4, true, _('Done — the internet is back')); finish(); }
+						else { mark(l4, false, _('Did not help')); giveup(); }
+					});
 				});
 			});
-		});
-	}).catch(finish);
+		}).catch(finish);
 	}, 400);
 }
 
@@ -2190,7 +2222,7 @@ function applyMetrics(json) {
 					} else if (modemBusyActive()) {
 						var _reg = String(json.registration || '');
 						var _sig = parseInt(json.signal, 10);
-						var _noAtUp = (json.no_at == '1' && (_reg === '' || _reg === '-') && !!(json.ipaddr && json.ipaddr !== '-'));
+						var _noAtUp = (json.no_at == '1' && (_reg === '' || _reg === '-') && hasSessionAddress(json));
 						var _fresh = !json.error && !_stale && (isNaN(_age) || Date.now() - _age * 1000 >= _modemBusySince);
 						if (_fresh && (_reg === '1' || _reg === '5' || (!isNaN(_sig) && _sig > 0) || _noAtUp)) { clearModemBusy(); }
 					}
@@ -2835,7 +2867,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40241, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40242, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -3017,22 +3049,26 @@ simDialog: baseclass.extend({
 
 			pollTickFn = function() {
 				if (document.hidden) { return Promise.resolve(); }
-				var requestedPath = pageModemPath;
+				var requestedPath = pageModemPath, epoch = metricsEpoch;
+				if (pendingMetrics) { return pendingMetrics; }
 				var _mArgs = [ 'cached', ifaceProtoIsMM ? '6' : '10' ];
 				if (pageModemPath) { _mArgs.push('for=' + pageModemPath); }
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _mArgs), '')
+				pendingMetrics = L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', _mArgs), '')
 					.then(function(res) {
+						if (epoch !== metricsEpoch || requestedPath !== pageModemPath) { return; }
 						var _mj = null;
 						try { _mj = JSON.parse(res); } catch (e) {}
 						if (L.env.desktop && _mj) {
-							if (requestedPath !== pageModemPath) { return; }
 							// An already open window can outlive a USB port or its owner.
 							var next = _mj.error === 'not_active' ? _mj.replacement_path :
 								(!requestedPath && !_mj.error && _mj.path);
 							if (next && next !== requestedPath) { switchModemInPlace(next); return; }
 						}
 						if (_mj) { applyMetrics(_mj); }
+					}).finally(function() {
+						if (epoch === metricsEpoch) { pendingMetrics = null; }
 					});
+				return pendingMetrics;
 				};
 				if (!_netOnly) { poll.add(pollTickFn); }
 				if (!_netOnly && L.env.desktop) {

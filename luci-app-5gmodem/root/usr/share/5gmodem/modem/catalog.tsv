@@ -103,6 +103,8 @@ usb/11999078	-	metrics=usb/11999078 bands=11999078
 usb/11999079	-	metrics=usb/11999079 bands=11999079
 usb/1199907b	-	metrics=usb/1199907b bands=1199907b
 usb/11999091	-	metrics=usb/11999091 bands=11999091
+# Lenovo EM7565. Use existing serial ports only, never bind a new driver here.
+usb/119990c3	-	metrics=usb/11999091
 usb/119990d3	-	metrics=usb/119990d3 bands=119990d3 slots=uims
 usb/119990e3	-	metrics=usb/119990e3 bands=119990e3 slots=uims
 usb/1199a001	-	metrics=usb/1199a001 bands=1199a001 band_access=read
@@ -225,6 +227,10 @@ usb/2c7c0203	-	metrics=usb/2c7c0203
 usb/2c7c0296	-	metrics=usb/2c7c0296 at_layout=QGAMX
 usb/2c7c0306	-	metrics=usb/2c7c0306 variants=EG06-E,EP06-A,EP06-E slots=qmi at_layout=QGAMX
 usb/2c7c0306	model=EP06-E|EG06-E	ussd=off
+# Microsoft MBIM composition. Do not copy the QGAMX port assignments.
+usb/2c7c0307	-	metrics=usb/2c7c0512
+usb/2c7c0307	model=EM06	metrics=usb/2c7c0306
+usb/2c7c0307	module=EM12GMSFT|QUECTELEM12GMSFT	bands=2c7c0512EM12G-MSFT
 usb/2c7c030a	-	metrics=usb/2c7c030a
 usb/2c7c030b	-	metrics=usb/2c7c030b bands=2c7c030b variants=EG120K-EA at_layout=QGAMX
 usb/2c7c030c	-	metrics=usb/2c7c030c
@@ -279,6 +285,9 @@ usb/2dee4d64	-	metrics=usb/2dee4d64
 usb/33f80802	-	metrics=usb/33f80802
 usb/34663301	-	metrics=usb/34663301 bands=34663301 driver=option1 newid=ff coldplug=bind
 usb/35662001	-	web=probe,hilink
+# Sierra HSPA+ variants. No LTE band programming.
+usb/413c81a3	-	label=Dell_DW5570 metrics=usb/11999071
+usb/413c81a4	-	label=Dell_DW5570e metrics=usb/11999071
 usb/413c81a8	-	metrics=usb/413c81a8 at_layout=FOX
 usb/413c81a9	-	metrics=usb/413c81a9 at_layout=FOX
 usb/413c81b1	-	metrics=usb/413c81b1 at_layout=FOX

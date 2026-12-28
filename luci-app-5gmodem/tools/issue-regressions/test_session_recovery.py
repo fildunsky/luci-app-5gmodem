@@ -13,7 +13,7 @@ class Recovery(unittest.TestCase):
         self.root = Path(tmp.name)
 
     def run_script(self, source, **env):
-        result = shell(source, dict(PATH=os.environ['PATH'], HDIR=str(self.root), **env))
+        result = shell("ucinet_has() { return 1; }\n" + source, dict(PATH=os.environ['PATH'], HDIR=str(self.root), **env))
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         return result.stdout.splitlines()
 
@@ -59,7 +59,7 @@ at_query() {
     echo "$2" >> "$HDIR/calls"
     case "$2" in
         *CGACT*) printf '+CGACT: 1,0\n+CGACT: 2,%s\n' "${ACTIVE:-1}" ;;
-        *CGPADDR=2) echo '+CGPADDR: 2,"192.0.2.3"' ;;
+        *CGPADDR=2) printf '+CGPADDR: 2,"%s"\n' "${IP:-192.0.2.3}" ;;
     esac
 }
 ''' + script + '\n:', **env)
@@ -88,6 +88,8 @@ for STATE in noip noip "$LAST"; do check_one fixture data qmi ""; done
         self.assertEqual(self.session(cmd, CID='2'), [])
         self.assertEqual((self.root / 'calls').read_text().splitlines(), ['AT+CGPADDR=2', 'AT+CGACT?'])
         self.assertEqual(self.session(cmd, CID='2', ACTIVE='0'), ['restart'])
+        self.assertEqual(self.session(cmd, CID='2', IP='0.0.0.0'), [])
+        self.assertEqual(self.session(cmd, CID='2', IP='192.0.2.50'), ['restart'])
 
     def test_dns_children_restore_independently(self):
         path = self.root / 'resolv'

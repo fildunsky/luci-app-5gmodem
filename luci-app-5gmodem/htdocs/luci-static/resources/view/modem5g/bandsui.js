@@ -14,7 +14,8 @@ function execW(bin, args) {
 	var p = window.__5gmSwitchP || Promise.resolve();
 	var path = (ctx && ctx.pagePath && ctx.pagePath()) || '';
 	var a = path ? (args || []).concat([ 'for=' + path ]) : args;
-	return p.then(function() { return fs.exec(bin, a); });
+	function send() { return fs.exec(bin, a); }
+	return p.then(ctx && ctx.forPage ? ctx.forPage(send) : send);
 }
 
 var ctx = null;
@@ -1156,7 +1157,7 @@ function applyBandsModemband(reset, confirmed) {
 		return loadBandsModemband(true);
 	}
 	var key = _applyKeyNow();
-	return execW('/usr/share/5gmodem/bands.sh', args).then(function(res) {
+	return execW('/usr/share/5gmodem/bands.sh', args).then(ctx.forPage(function(res) {
 		if (_applyKeyNow() !== key) { return; }
 		var d = null;
 		try { d = JSON.parse(String((res && res.stdout) || '').trim()); } catch (e) { d = null; }
@@ -1177,9 +1178,9 @@ function applyBandsModemband(reset, confirmed) {
 			if (d.busy) { return; }
 		}
 		return loadBandsModemband(true);
-	}).catch(function(err) {
+	})).catch(ctx.forPage(function(err) {
 		ui.addNotification(null, E('p', _('Failed to set bands') + ': ' + (err.message || err)), 'error');
-	});
+	}));
 }
 
 function revealMgmtWhenReady(tries) {
@@ -1206,13 +1207,13 @@ function applyBands() {
 		ui.addNotification(null, E('p', _('ModemManager does not manage this modem')), 'error');
 		return Promise.resolve();
 	}
-	return execW('/usr/share/5gmodem/bands.sh', [ 'mmsetbands', bandsOther.concat(sel).filter(Boolean).join('|'), String(ctx.getMmIdx()) ]).then(function(res) {
+	return execW('/usr/share/5gmodem/bands.sh', [ 'mmsetbands', bandsOther.concat(sel).filter(Boolean).join('|'), String(ctx.getMmIdx()) ]).then(ctx.forPage(function(res) {
 		if (res.code !== 0) {
 			ui.addNotification(null, E('p', [ _('Failed to set bands') + ': ' + (res.stderr || res.stdout || '') ]), 'error');
 			return false;
 		}
 		return nrAt ? execW('/usr/share/5gmodem/bands.sh', [ 'setbands5gnsa', nrSel.join(' ') ]) : true;
-	}).then(function(res2) {
+	})).then(ctx.forPage(function(res2) {
 		if (res2 === false) { return; }
 		if (res2 !== true && res2.code !== 0) {
 			ui.addNotification(null, E('p', [ _('Failed to set bands') + ': ' + (res2.stderr || res2.stdout || '') ]), 'error');
@@ -1221,11 +1222,11 @@ function applyBands() {
 		if (ui.addTimeLimitedNotification) {
 			ui.addTimeLimitedNotification(null, E('p', _('Bands applied, refreshing…')), 4000, 'info');
 		}
-		window.setTimeout(loadBands, 1200);
-		window.setTimeout(loadBands, 4000);
-	}).catch(function(err) {
+		window.setTimeout(ctx.forPage(loadBands), 1200);
+		window.setTimeout(ctx.forPage(loadBands), 4000);
+	})).catch(ctx.forPage(function(err) {
 		ui.addNotification(null, E('p', _('Failed to set bands') + ': ' + (err.message || err)), 'error');
-	});
+	}));
 }
 
 function resetBands() {
@@ -1245,7 +1246,7 @@ function setNetMode(allowed, preferred, label) {
 	var isAuto = (allowed == '2g|3g|4g|5g' && preferred == '5g');
 	var args = isAuto ? [ 'setmodemm', 'default' ]
 		: (preferred ? [ 'setmodemm', allowed, preferred ] : [ 'setmodemm', allowed ]);
-	return execW('/usr/share/5gmodem/bands.sh', args).then(function(res) {
+	return execW('/usr/share/5gmodem/bands.sh', args).then(ctx.forPage(function(res) {
 		ui.hideModal();
 		if (res.code === 0 && /"error"/.test(String(res.stdout || ''))) { res.code = 1; }
 		if (res.code === 0) {
@@ -1254,14 +1255,14 @@ function setNetMode(allowed, preferred, label) {
 			} else {
 				ui.addNotification(null, E('p', _('Network mode set: %s').format(label)), 'info');
 			}
-			[ 2000, 8000, 16000, 25000 ].forEach(function(t) { window.setTimeout(loadBands, t); });
+			[ 2000, 8000, 16000, 25000 ].forEach(function(t) { window.setTimeout(ctx.forPage(loadBands), t); });
 		} else {
 			ui.addNotification(null, E('p', [ _('Failed to set network mode') + ': ' + (res.stderr || res.stdout || '') ]), 'error');
 		}
-	}).catch(function(err) {
+	})).catch(ctx.forPage(function(err) {
 		ui.hideModal();
 		ui.addNotification(null, E('p', _('Failed to set network mode') + ': ' + err.message), 'error');
-	});
+	}));
 }
 
 var _lastPoll = null;
@@ -1344,7 +1345,7 @@ function applyNetModeAT(id, label) {
 
 function setBands3gAT(id, label) {
 	ui.showModal(null, E('p', { 'class': 'spinning' }, _('Applying 3G bands...')));
-	return execW('/usr/share/5gmodem/bands.sh', [ 'setbands3g', String(id) ]).then(function(res) {
+	return execW('/usr/share/5gmodem/bands.sh', [ 'setbands3g', String(id) ]).then(ctx.forPage(function(res) {
 		ui.hideModal();
 		if (res && typeof res.code === 'number' && res.code !== 0) {
 			ui.addNotification(null, E('p', [ _('Failed to set 3G bands') + ': ' + String(res.stdout || res.stderr || '').trim() ]), 'error');
@@ -1355,11 +1356,11 @@ function setBands3gAT(id, label) {
 		} else {
 			ui.addNotification(null, E('p', _('3G bands set: %s').format(label)), 'info');
 		}
-		window.setTimeout(loadBandsModemband, 4000);
-	}).catch(function(err) {
+		window.setTimeout(ctx.forPage(loadBandsModemband), 4000);
+	})).catch(ctx.forPage(function(err) {
 		ui.hideModal();
 		ui.addNotification(null, E('p', _('Failed to set 3G bands') + ': ' + err.message), 'error');
-	});
+	}));
 }
 
 function onModemBusyCleared() {
@@ -1650,11 +1651,11 @@ function hwTick(json) {
 		bandsStaticNote = false;
 		bandSource = 'mmcli';
 		_bandsRetry = 0; _bandsRetryMax = 3; _revealTries = 0;
-		[ 'bands-3g', 'bands-lte', 'bands-nr', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
+		[ 'bands-3g', 'bands-lte', 'bands-nr', 'bands-nr-sa', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
 			var c = document.getElementById(id);
 			if (c) { c.innerHTML = ''; c.removeAttribute('data-sig'); }
 		});
-		window.setTimeout(loadBands, 300);
+		window.setTimeout(ctx.forPage(loadBands), 300);
 	}
 	if (hw !== '|') { window.__hwSig = hw; }
 }
@@ -1667,7 +1668,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40241,
+	API: 40242,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },
@@ -1706,12 +1707,12 @@ return baseclass.extend({
 		bandSource = 'mmcli';
 		_revealTries = 0; _bandsRetryMax = 3;
 		bandsOther = [];
-		[ 'bands-3g', 'bands-lte', 'bands-nr', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
+		[ 'bands-3g', 'bands-lte', 'bands-nr', 'bands-nr-sa', 'bands-2g', 'modesw-btns' ].forEach(function(id) {
 			var c = document.getElementById(id);
 			if (c) { c.innerHTML = ''; c.removeAttribute('data-sig'); }
 		});
 		window.__hwSig = null;
-		window.setTimeout(loadBands, 300);
+		window.setTimeout(ctx.forPage(loadBands), 300);
 		if (_modeRequest && _modeRequest.pending) { ui.hideModal(); }
 		_modeRequest = _lockRequest = null;
 		render5gMode(null);

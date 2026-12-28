@@ -874,6 +874,51 @@ ucinet_has() {
 	uci -q get "network.$1" >/dev/null 2>&1
 }
 
+# A previous USB slot can still point at an interface now used by another
+# modem. Keep one owner for recovery, session checks and priority cards.
+uplink_modem_map() {
+	_uci5g_dump | sed -n "s/^5gmodem\.\(m_[^.]*\)\.network='\?\([^']*\)'\?\$/\2=\1/p" | tr '\n' ' '
+}
+
+uplink_modem_owner() {
+	local net="$1" entries="$2" present="$3" item sec path identity expected port
+	local best=-1 score winner="" live="" any_live="" winner_live=""
+	[ -n "$net" ] || return 1
+	expected=$(ucinet_get "$net" modem_imei)
+	port=$(ucinet_get "$net" modem_path)
+	[ -n "$port" ] || port=$(ucinet_get "$net" usbpath)
+	for item in $entries; do
+		[ "${item%%=*}" = "$net" ] || continue
+		sec=${item#*=}
+		path=$(uci5g_get "$sec" path)
+		[ -n "$path" ] && [ "$(uci5g_get "$sec" parked)" != 1 ] || continue
+		live=""
+		if [ -n "$present" ]; then
+			case "$present" in *" $path "*) live=1 ;; esac
+		elif usb_path_present "$path"; then live=1; fi
+		[ -z "$live" ] || any_live=1
+		score=0
+		if [ -n "$expected" ]; then
+			identity=$(uci5g_get "$sec" imei)
+			[ -z "$identity" ] || [ "$identity" = "$expected" ] || continue
+			[ -z "$identity" ] || score=2
+		fi
+		if [ -n "$port" ]; then
+			if [ "$port" = "$path" ]; then score=$((score + 1))
+			elif [ "$score" = 0 ] || usb_path_present "$port"; then continue
+			fi
+		fi
+		[ -z "$live" ] || score=$((score + 4))
+		if [ "$score" -gt "$best" ]; then
+			best=$score; winner=$sec; winner_live=$live
+		elif [ "$score" = "$best" ]; then winner=""
+		fi
+	done
+	# Only a unique missing device may use the existing USB power fallback.
+	[ -n "$winner" ] && [ "$winner_live" = "$any_live" ] || return 1
+	printf '%s\n' "$winner"
+}
+
 sec_for_iface() {
 	[ -n "$1" ] || return 1
 	_uci5g_dump \
@@ -2450,7 +2495,7 @@ route_add_default() {
 		case "$_rad_e" in *"File exists"*) ;; *) break ;; esac
 		_rad_x=$(ip "$_rad_f" route show default $_rad_t 2>/dev/null \
 			| grep -v '^default from ' \
-			| grep -E " dev $_rad_d( |$)" \
+			| awk -v d="$_rad_d" 'index($0 " ", " dev " d " ")' \
 			| grep -E " metric $_rad_mx( |$)")
 		if [ -n "$_rad_gw" ]; then
 			printf '%s\n' "$_rad_x" | grep -Fq " via $_rad_gw " && { RAD_METRIC=$_rad_mx; return 0; }
@@ -2484,7 +2529,7 @@ uplink_nets() {
 	local zone members="" nets="" n
 	zone=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\\.\\([^.]*\\)\\.name='wan'\$/\\1/p" | head -1)
 	[ -z "$zone" ] || members=$(uci -q get "firewall.$zone.network")
-	for n in $members $(extra_uplink_nets "$members"); do
+	for n in $members $(extra_uplink_nets "$members" "$1"); do
 		case "$n" in *_4|*_6) n=$(uplink_policy_net "$n") ;; esac
 		case " $nets " in *" $n "*) continue ;; esac
 		nets="${nets:+$nets }$n"
@@ -2494,7 +2539,8 @@ uplink_nets() {
 
 extra_uplink_nets() {
 	_eu_wan=" $1 "
-	_eu_dump=$(ubus call network.interface dump 2>/dev/null)
+	_eu_dump="$2"
+	[ -n "$_eu_dump" ] || _eu_dump=$(ubus call network.interface dump 2>/dev/null)
 	[ -n "$_eu_dump" ] || return 0
 	ip -4 route show default 2>/dev/null \
 		| sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u | while read -r _eu_dev; do

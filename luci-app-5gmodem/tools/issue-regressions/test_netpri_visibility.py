@@ -202,7 +202,7 @@ jsonfilter() { :; }
 _metric_base() { echo 10; }
 ''' + "\nnetpri_hidden() { uplink_is_hidden \"$1\" \"$_NP_HIDDEN\"; }\n_NP_HIDDEN=$HIDDEN\n"
         helpers = '\n'.join(function(name, 'netpri.sh') for name in (
-            'netpri_prepare_rank', 'netpri_promote_before_commit', 'netpri_reorder_devices',
+            'netpri_prepare_rank', 'netpri_promote_before_commit', '_policy_dev', '_retry_metrics',
             'netpri_main_route_device', 'netpri_fixed_device', 'netpri_rank_slot'))
         def run(*command, active='wg-device', hidden_metric=10, no_route='none', fail_rerank=0):
             setup = f'ACTIVE_DEV={active} HIDDEN_METRIC={hidden_metric} NO_ROUTE={no_route} FAIL_RERANK={fail_rerank}\n'

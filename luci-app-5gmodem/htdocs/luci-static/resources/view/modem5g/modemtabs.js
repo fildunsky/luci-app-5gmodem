@@ -574,7 +574,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40241,
+	API: 40242,
 
 	serialLabel: function(m) {
 		if (!m) return '';

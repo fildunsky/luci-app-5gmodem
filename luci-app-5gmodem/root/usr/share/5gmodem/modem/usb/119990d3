@@ -1,6 +1,6 @@
 _SG_RAW=$(sms_tool -d $DEVICE at "at!gstatus?" 2>/dev/null | tr -d '\r')
 case "$_SG_RAW" in
-	*OK*|*ERROR*) ;;
+	*OK*|*ERROR*|*"System mode:"*) ;;
 	*) _SG_RAW=$(sms_tool -d $DEVICE at "at!gstatus?" 2>/dev/null | tr -d '\r') ;;
 esac
 
@@ -77,6 +77,12 @@ _sg NRBAND; _NRBAND=$_V
 
 _sg TEMP; T=$_V
 [ -n "$T" ] && TEMP="$T &deg;C"
+case "$_SYSMODE" in
+	WCDMA|HSPA|UMTS)
+		_sg_umts_raw="$_SG_RAW"
+		. "$RES/modem/usb/_sierra_umts"
+		return 0 ;;
+esac
 
 _sg TACHEX; T=$_V
 if [ -n "$T" ]; then
@@ -165,7 +171,7 @@ fi
 
 _LI=$(sms_tool -d $DEVICE at "at!lteinfo?" 2>/dev/null | tr -d '\r')
 case "$_LI" in
-	*OK*|*ERROR*) ;;
+	*OK*|*ERROR*|*"Serving:"*) ;;
 	*) _LI=$(sms_tool -d $DEVICE at "at!lteinfo?" 2>/dev/null | tr -d '\r') ;;
 esac
 
@@ -239,22 +245,4 @@ esac
 if [ -n "$_SYSMODE" ] && [ -n "$PBAND" ]; then
 	MODE="$MODE | ${PBAND%% @*}$_CABANDS"
 	[ -n "$_NRBAND" ] && MODE="$MODE + $(band5g ${_NRBAND#n})"
-fi
-
-PV=$(cat /sys/kernel/debug/usb/devices)
-_PVID="1199"; _PPID="90d3"
-if [ -n "$_POLL_AM" ] && [ -f "/sys/bus/usb/devices/$_POLL_AM/idVendor" ]; then
-	_PVID=$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null)
-	_PPID=$(cat "/sys/bus/usb/devices/$_POLL_AM/idProduct" 2>/dev/null)
-fi
-PVCUT=$(echo $PV | awk -F "Vendor=$_PVID ProdID=$_PPID" '{print $2}' | cut -c-1100)
-if echo "$PVCUT" | grep -q "Driver=qmi_wwan"
-then
-    PROTO="qmi"
-elif echo "$PVCUT" | grep -q "Driver=cdc_mbim"
-then
-    PROTO="mbim"
-elif echo "$PVCUT" | grep -q "Driver=cdc_ether"
-then
-    PROTO="ecm"
 fi

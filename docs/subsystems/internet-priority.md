@@ -24,7 +24,7 @@ selected explicitly while a hidden uplink is active.
 ### Add first, then delete (`_rerank_default_route`)
 
 - Between `del` and `add` the router has no default route; a call interrupted exactly there leaves it offline until the next netifd event. So the new route is added first and the old one removed after.
-- If the wanted metric is held by a neighbouring managed uplink, `_free_metric` releases it, but never removes the last default route of a table. If the metric stays taken, the first pass takes any free metric and a second pass finishes the job once our own route exists.
+- When another uplink holds the requested metric, the first pass tries the next eight metrics without removing the other route. After the other uplinks have moved, `_retry_metrics` checks the device again and retries the requested metric once. If adding a route fails, the existing defaults stay in place.
 - Success is checked by inspecting the table, not by exit code: `add` on an existing route answers "File exists" and that is success.
 - `ip route del default dev X` removes exactly one route per call. With several defaults on one device (different metrics, `via` and on-link forms) the leftovers accumulated with every switch (six default routes instead of two were observed). `_del_default_family` deletes them one by one from the actual list.
 
@@ -35,12 +35,12 @@ selected explicitly while a hidden uplink is active.
 - qmi/mbim protocols put the IPv4 address and gateway on a dynamic child `<name>_4` (proto dhcp) on the same device; the parent's route list is empty. The child is consulted too. Without it an on-link default was installed, which on 802.3 framing (ECM/NCM, some MBIM) means "the whole internet is directly reachable": the device ARPs every address and traffic dies.
 - No gateway and the device is not point-to-point: no route is invented. A cabled WAN that got a /16 address without a router option (WH3000 Pro, 25.08.2026) used to get `default dev eth1 scope link`, which looks like success but is a black hole.
 - `0.0.0.0`/`::` gateway means a real on-link route (cellular point-to-point) and needs `scope link`. For a /32 address (Wi-Fi client, cellular) the gateway is not on-link, so a host route to the gateway is added first, as netifd does.
-- The IPv6 default usually lives on a sibling network (`wan6`, `<name>_6`) on the same device. The delete phase removes both families from the device, so the IPv6 gateway is also looked up on siblings; otherwise every priority switch killed the IPv6 default until the next netifd event.
+- The IPv6 gateway can come from the parent, its conventional IPv6 sibling (`wan6`), or a dynamic `<name>_6` on the same device. Each address family keeps its existing defaults until a replacement is available in the same table.
 - One default per device (`_add_once`): the IPv6 sibling shares `l3_device`, and adding a route per network piled up entries (5 routes after one click, 7 after six).
 
 ### Source-specific IPv6 defaults
 
-`default from <prefix>` routes (one per delegated prefix, installed by netifd) are excluded everywhere (`_default_metrics`, `_del_default_family`, `_free_metric`). Add/del by dev+metric is not the inverse operation and loses the `from` selector; such routes were being rebuilt as plain defaults (VOS 5G / SG500M2-X, 13.09.2026). They also must not count as "the last default in the table", or the guard would remove the last plain default. Known limitation: IPv6 priority of source-specific routes is not re-ranked.
+`default from <prefix>` routes (one per delegated prefix, installed by netifd) are excluded everywhere (`_default_metrics`, `_del_default_family`). Add/del by dev+metric is not the inverse operation and loses the `from` selector; such routes were being rebuilt as plain defaults (VOS 5G / SG500M2-X, 13.09.2026). They also must not count as "the last default in the table", or the guard would remove the last plain default. Known limitation: IPv6 priority of source-specific routes is not re-ranked.
 
 ### Non-default routes (`_rerank_iface_routes`)
 
@@ -50,7 +50,7 @@ netifd applies the interface metric to subnet routes as well (`10.31.67.0/24 dev
 
 - uci order and reality differ while the watchdog has moved traffic with a penalty metric, so the active uplink is the device of the default route with the lowest live metric. A route without a `metric` field is metric 0, the most preferred; take the minimum over all lines, not the first line.
 - `list` (field `live`) and `status` share the same function, so two parts of one panel cannot show different active uplinks.
-- Device to interface uses the same `_IFMAP`. The parent name is returned even when the address sits on the `<name>_4` child; the child (suffix cut) is only a fallback.
+- Device lookup uses the same `_IFMAP`. Only dynamic netifd children named exactly `<name>_4` or `<name>_6` inherit the parent policy. A separate UCI network with either suffix keeps its own address, routing table and DNS servers. The watchdog records the exact resolver sections it removes and retries restoration if DHCPv6 has yet to supply the servers.
 - `status` is a cheap read-only verb for theme widgets/status pages/third-party apps: routing table, interface dump and the watchdog section only, no loop over interfaces. Because it never writes, it can be granted to a read-only ACL group. No default route gives an empty field, not an error. It also returns the metric base so readers can interpret metrics.
 
 ## `list` performance
@@ -60,7 +60,7 @@ netifd applies the interface metric to subnet routes as well (`10.31.67.0/24 dev
 - `ifdump_snapshot`: one `ubus call network.interface dump` per call instead of `ifstatus | jsonfilter` per field (byte-identical answers were checked against ifstatus).
 - `ifmap_build`: one awk pass over the pretty-printed dump builds `iface|up|l3_device|ipv4`. The name opens a record, first values win, the `"inactive"` block (it holds previous addresses) stops collection, and a `want4` flag keeps IPv4 addresses apart from IPv6/routes. `_ifmap_get` matches from line start only (a prepended newline), otherwise `wan` would match the tail of `wwan`. The map is authoritative for absent interfaces too: a missing `<name>_4` child is normal and returns empty instead of falling back to jsonfilter.
 - `ucimap_build`: `_NETMAP` (`iface|proto|device|disabled|metric`) and `_M5MAP` (`m_* section|network|path|parked|kind`) from the uci snapshots; a lookup in a 300-byte map is far cheaper than scanning a 3-5 KB dump (about 80 ms per interface before).
-- `ms_map_build`: interface -> modem section map. The previous memoisation never worked: `modem_section` is called from `$(...)`, and an assignment in a subshell dies with it (same trap the registry had). `_if_scan` must likewise be filled from the main shell, at the top of the loop body.
+- `ms_map_build` resolves each network once per listing. The watchdog, the flat device registry and the priority cards share `uplink_modem_owner`. It checks presence, configured identity and port hints. Ambiguous assignments do not trigger recovery. Operator probes check the current USB owner of a saved AT port and skip reserved ports.
 - `lm_snapshot`: `listmodems.sh` once per call instead of three times.
 - `json_esc` only forks `sed` when there is a quote or backslash to escape (practically never).
 - Wireless config snapshot (`_np_wlsnap`) is taken once and only on demand.
@@ -148,10 +148,11 @@ Three independent branches, each with its own card, state, cache and poll (sever
 ## Ping cards and Telegram (`ping`)
 
 - One ICMP packet, 2 s timeout, over the default route.
+- The router clears ping results when the primary changes and checks the uplink again before publishing a delayed probe. The page keeps results in memory and discards late replies. Only widgets with a polling interval run again automatically.
 - Clash fake-IP results (198.18.0.0/15) are measured with an HTTPS request through the normal route (that is, through clash), like a client browser; ICMP to a fake IP measures the tunnel or clash's local responder.
 - Every HTTPS measurement (`_curl_rtt`, also Telegram and the custom Bot API URL) works like mihomo `unified-delay: true`: one `curl` call fetches the URL twice over one connection and reports the second request's time to first byte, so DNS, TCP and TLS setup are not counted. A single fresh request showed 3.1 s for youtube.com where the reused connection showed 0.18 s. If the second request fails, the first one's time is used. A slow server (github.com builds its page for 0.7-1.9 s) stays slow: only the handshake is removed. ICMP results are a single round trip already and are unchanged; `_clash_ping` uses the controller's own delay test, which follows the clash config's `unified-delay`.
 - ICMP silence gets a second opinion over HTTPS, because operators and services filter ICMP while the site works. Without curl: `wget --spider` and coarse timing from `/proc/uptime`.
-- The router's own traffic bypasses clash (tproxy only intercepts LAN forwarding), so blocked services look dead from the router while clients reach them. The HTTP/mixed port of clash is used when present; the tproxy port is not an HTTP proxy. In fully transparent configs only tproxy exists (05.08.2026), so `_clash_ping` asks clash itself via its delay API on up to four proxy groups from `/proxies` (service groups skipped; group names are URL-encoded for spaces, non-ASCII names like flag emoji are skipped). The API secret is sent as a Bearer header, otherwise it answers 401. `/generate_204` is tried first, then `/`. The host is saved before `set --` builds the auth header, because `set --` overwrites the positional parameters.
+- The router's own traffic bypasses clash (tproxy only intercepts LAN forwarding), so blocked services look dead from the router while clients reach them. The HTTP/mixed port of clash is used when present; the tproxy port is not an HTTP proxy. In fully transparent configs only tproxy exists (05.08.2026), so `_clash_ping` asks clash itself via its delay API on up to four proxy groups from `/proxies`. URLTest, Selector, Fallback and LoadBalance names are encoded as single URL components, including spaces and non-ASCII characters. When configured, the Bearer header is passed to curl over standard input to keep the secret out of the process list. Each group tries `/generate_204` first, then `/` within the shared time budget.
 - Telegram is never pinged: ICMP to its servers does not pass, and in RU the domain is spoofed by operator resolvers. The probe resolves `api.telegram.org`, checks the address against Telegram's official `cidr.txt`, then connects to 443 with the correct SNI (any HTTP answer is success; the root returns 404). DNS failure: fall back to 149.154.167.220 (api.telegram.org). A non-matching address returns `why=dns`, shown as spoofing, not "no connection". A fake-IP answer goes straight to the tunnel probe. No direct path (RU operators close direct 443; 03.08.2026: honest DNS, direct `000`, via mixed-port `302`): mixed-port, then `_clash_ping`.
 - `cidr.txt` ships in the package; a fresh copy goes to `/etc/5gmodem` (not `/usr/share`, which the package manager overwrites). It is refreshed in the background after a successful probe, at most every 30 days, and only accepted if every line is a network, there are at least five, and none is shorter than /8 (a captive page or `0.0.0.0/0` would turn spoof detection into a sieve).
 - busybox awk has no bitwise AND; `_tg_cidr_has` compares `int(ip / 2^(32-N))`. IPv6 lines are skipped.
@@ -177,7 +178,8 @@ Three independent branches, each with its own card, state, cache and poll (sever
 - Uplinks write metrics via `order`; widgets write a key list via `worder` (`p:<host>`, `s:<service>`, `speed`) into one uci option. `worder` also reorders the contents of the anonymous `pingwidget`/`svcwidget` sections over existing slots so the settings page shows the same order (section IDs stay stable); values are compared literally (`case`, not `grep`, because hosts contain dots). Unknown keys self-clean on the next drag; cards not in the saved order go to the end.
 - FLIP animation in 2D; the "before" map is keyed by element, not by `data-iface` (widgets have none, all shared the key `null` and jumped). Hit testing subtracts the transform from `getBoundingClientRect`, otherwise neighbours oscillated.
 - `netpri-rightstart` (`margin-left:auto`) is recomputed after every move and on drop, including the placeholder slot, otherwise widgets "stuck" to the uplinks.
-- The family is captured before teardown (teardown clears `_npDrag`). The post-drop click is suppressed once for both families (a dragged widget used to start a speed test or open a panel, and the flag then ate the next uplink click). Listeners are on `document` so a lost pointer capture cannot leave a stuck drag; a stuck drag is recovered on the next pointerdown.
+- Widget drags start after 10 CSS pixels of movement with a mouse or pen and 12 with touch. Uplinks keep their 5-pixel threshold. Only the original pointer can move or drop the card.
+- After a drop, the row intercepts the click from that gesture. The next pointer press clears the guard immediately, and it expires after 600 ms even if the browser sends no click. Keyboard activation stays available. A cancelled drag restores the previous order.
 - Poll pauses while dragging and while `order` is applied (a tick reading `list` mid-write redrew the old order); a safety timeout clears `_npApplying` if the call hangs or redraw throws (audit 12.09.2026). Redraws from the external-IP tick are also blocked during drag.
 - The in-memory widget order is updated at once and the uci.js cache is reset, because the write goes through `fs.exec` and the next tick would otherwise rebuild the old order (07.08.2026).
 - A click is "make first": the new order is the clicked card followed by the rest, applied via `order`, with optimistic highlighting.
@@ -199,7 +201,7 @@ The USB ID 2c7c:0801 is shared by RG520N-EU and RM520N variants. When no stronge
 
 netpri and the watchdog move default routes with `ip route` directly, so netifd sends no event when the primary uplink changes. Other packages (for example a proxy core that keeps per-uplink DNS) learn about it from a hotplug event instead of polling.
 
-**Primary uplink** = the device of the IPv4 default route with the lowest metric in the main table (`default from` source routes are ignored). Its logical interface is the netifd interface on that `l3_device` that has an IPv4 address (so `wan`, not `wan6`; `modem`, not `modem_6`).
+**Primary uplink** = the device of the IPv4 default route with the lowest metric in the main table (ignoring source-specific, `dead` and `linkdown` routes). Its logical interface is the netifd interface on that `l3_device` that has an IPv4 address (so `wan`, not `wan6`; `modem`, not `modem_6`).
 
 When it differs from the last one seen (`/tmp/5gmodem/uplink.primary`, holds `<interface> <device>`), `uplink_notify` (`uplink.sh`, also loaded by `lib.sh`) runs, in the background and after the routes are already in place:
 
@@ -215,9 +217,11 @@ ubus send 5gmodem.uplink '{"action":"primary","interface":...,"device":...,"prev
 | `health` | a watchdog pass: an uplink was penalised or got its priority back ("restoring priority"), a missing default route was restored, or the watchdog was switched off and metrics were restored |
 | `iface` | 5 s after a netifd `ifup`, `ifdown` or `ifupdate` (`/etc/hotplug.d/iface/62-5gmodem-uplink`), which covers an uplink going down or up on its own. The hook loads only `uplink.sh`, not `lib.sh`, since it fires on every DHCP/RA renewal; `loopback` events are ignored |
 
+The SSClash subscriber uses `svcwidget.restart_on_uplink=1` for `clash` or `ssclash`. It waits five seconds, checks the current kernel route and the saved device, then restarts only a running, selected service. A per-service lock and a 20-second quiet period coalesce repeated events. A disabled SSClash-Go core is left alone. Loss of ICMP replies alone never triggers this hook. The restart can briefly interrupt proxy connections and cannot restore access to an endpoint blocked upstream.
+
 Rules for subscribers:
 
-- Scripts go to `/etc/hotplug.d/5gmodem-uplink/` (the package does not create the directory). They run one after another in the background, so a slow script does not hold netpri or the watchdog, but it delays the scripts after it.
+- Scripts go to `/etc/hotplug.d/5gmodem-uplink/`. They run one after another in the background, so a slow script does not hold netpri or the watchdog, but it delays the scripts after it.
 - The event fires only on a change. A watchdog pass that keeps the same primary sends nothing. Two reasons may race for the same change; the lock makes only the first one fire.
 - `INTERFACE` and `DEVICE` are empty when no IPv4 default route is left. `PREVIOUS` is empty on the first event after boot (`/tmp` is cleared).
 - `INTERFACE` falls back to the device name when no netifd interface owns the device.

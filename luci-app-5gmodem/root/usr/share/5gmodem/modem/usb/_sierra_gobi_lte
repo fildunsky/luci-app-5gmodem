@@ -60,6 +60,12 @@ _pb=""; _scb=""
 _sg TEMP; [ -n "$_V" ] && TEMP="$_V &deg;C"
 
 _sg SYSMODE; _sysmode="$_V"
+case "$_sysmode" in
+	WCDMA|HSPA|UMTS)
+		_sg_umts_raw="$O"
+		. "$RES/modem/usb/_sierra_umts"
+		return 0 ;;
+esac
 if [ "x$MODE_NUM" = "x7" ] || [ "$_sysmode" = "LTE" ]; then
 	_sg TACHEX
 	if [ -n "$_V" ]; then

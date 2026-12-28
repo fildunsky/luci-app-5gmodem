@@ -47,6 +47,17 @@ def validate(config):
     return config
 
 
+def _default_routes(interface=None):
+    if os.name == 'nt':
+        from windows_backend import route_key
+        return route_key(interface, '4'), route_key(interface, '6')
+    # Ignore counters, which can change between identical probes.
+    routes = tuple((*fields[:4], fields[6])
+                   for line in Path('/proc/net/route').read_text().splitlines()
+                   if len(fields := line.split()) >= 7 and fields[1] == '00000000')
+    return routes, ipv6_routes(interface)
+
+
 class Widgets:
     def __init__(self, path, stick):
         self.path = Path(path)
@@ -62,6 +73,8 @@ class Widgets:
         self.ip_revision = 0
         self.ip_owners = None
         self.ip_epochs = {}
+        self.ping_routes = None
+        self.ping_epoch = 0
         self.order = ''
         defaults = {'align_enabled': '0', 'services': [], 'widget_services': '0',
                     'netpri_rank': DEFAULT_CARD_BACKGROUND}
@@ -137,6 +150,8 @@ class Widgets:
                 self._expire_links(changed | {None})
 
     def _current(self, key):
+        if key[0] == 'ping':
+            return key[-1] == self.ping_epoch
         return key[0] != 'ip' or key[-1] == self.ip_epochs.get(key[1], 0)
 
     def cached(self, key, ttl, function, pending, wait=0):
@@ -181,23 +196,15 @@ class Widgets:
             cfg = self.config
         if cfg['extip_enabled'] != '1':
             return {}
+        try:
+            route, routes6 = _default_routes(interface)
+        except OSError:
+            return {}
         if os.name == 'nt':
-            from windows_backend import route_key
-            try:
-                route, routes6 = route_key(interface, '4'), route_key(interface, '6')
-            except OSError:
-                return {}
             if not route and not routes6:
                 return {}
             addr, addresses6 = '', ()
         else:
-            try:
-                route = tuple(tuple(line.split()[:4]) + (line.split()[6],)
-                              for line in Path('/proc/net/route').read_text().splitlines()
-                              if len(line.split()) >= 7 and line.split()[1] == '00000000')
-            except OSError:
-                return {}
-            routes6 = ipv6_routes(interface)
             try:
                 addr = str(ipv4(interface)) if interface else ''
             except OSError:
@@ -225,7 +232,17 @@ class Widgets:
     def check(self, host):
         if self.config['widget_status'] != '1' or not any(p['host'] == host for p in self.config['pings']):
             raise ValueError('Host not configured')
-        return self.cached(('ping', host), 3, lambda: ping(host), {'pending': 1, 'busy': 1})
+        try:
+            routes = _default_routes()
+        except OSError:
+            routes = None
+        with self.lock:
+            signature = (routes, self.ip_epochs.get(None, 0))
+            if self.ping_routes != signature:
+                self.ping_routes = signature
+                self.ping_epoch += 1
+            key = ('ping', host, self.ping_epoch)
+        return self.cached(key, 3, lambda: ping(host), {'pending': 1, 'busy': 1})
 
     def speed(self, action):
         with self.lock:

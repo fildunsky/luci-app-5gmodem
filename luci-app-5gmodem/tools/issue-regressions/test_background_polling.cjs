@@ -21,7 +21,7 @@ function networkPoll(document, hit, desktop = false, initial = '1-1') {
     const start = source.indexOf('pollTickFn = function() {') + 'pollTickFn = '.length;
     const end = source.indexOf('\n\t\t\t\t};', start) + '\n\t\t\t\t}'.length;
     const create = new Function('document', 'L', 'fs', 'ifaceProtoIsMM', 'pageModemPath',
-        'applyMetrics', 'return { tick: ' + source.slice(start, end) +
+        'applyMetrics', 'var metricsEpoch=0, pendingMetrics=null; return { tick: ' + source.slice(start, end) +
         ', switchModemInPlace, path: () => pageModemPath }; function switchModemInPlace(p) { pageModemPath = p; }');
     const samples = [];
     return { ...create(document, { env: { desktop }, resolveDefault: p => Promise.resolve(p) },
@@ -30,6 +30,18 @@ function networkPoll(document, hit, desktop = false, initial = '1-1') {
 
 async function main() {
     await checkToggle((document, hit) => networkPoll(document, hit).tick);
+    let resolveMetrics, metricCalls = 0;
+    const modem = networkPoll({}, () => {
+        metricCalls++;
+        return new Promise(resolve => { resolveMetrics = resolve; });
+    });
+    const first = modem.tick();
+    const second = modem.tick();
+    assert.equal(metricCalls, 1);
+    modem.switchModemInPlace('other');
+    resolveMetrics('{"signal":99}');
+    await Promise.all([first, second]);
+    assert.deepEqual(modem.samples, []);
     const changed = JSON.stringify({ error: 'not_active', replacement_path: 'direct_new' });
     const native = networkPoll({}, () => changed, true);
     await native.tick();

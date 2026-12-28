@@ -185,6 +185,60 @@ class Catalog(unittest.TestCase):
 
 @unittest.skipUnless(which('busybox'), 'OpenWrt shell required')
 class SharedCases(unittest.TestCase):
+    def test_additional_oem_compositions_share_readers_without_changing_dialers(self):
+        for key, model, expected in (
+                ('119990c3', 'EM7565', '11999091'), ('413c81a3', 'DW5570', '11999071'),
+                ('413c81a4', 'DW5570e', '11999071'), ('2c7c0307', 'EM06-E', '2c7c0306'),
+                ('2c7c0307', 'EM12-G', '2c7c0512'), ('2c7c0307', '', '2c7c0512')):
+            key = 'usb/' + key
+            row = resolve(key, model)
+            self.assertEqual(row['metrics'], 'usb/' + expected)
+            self.assertEqual(ash('profile_get "$KEY" metrics "$MODEL"', KEY=key, MODEL=model), row['metrics'])
+            self.assertFalse(set(row) & {'bands', 'at_layout', 'prefer', 'driver', 'coldplug', 'newid'})
+        self.assertEqual(resolve('usb/2c7c0307', 'Quectel EM12G-MSFT')['bands'], '2c7c0512EM12G-MSFT')
+        self.assertNotIn('bands', resolve('usb/2c7c0307', 'EM12G-MSFT2'))
+        self.assertNotIn('metrics', resolve('usb/413c81b5'))
+
+    def test_sierra_umts_channel_and_strongest_primary_rssi(self):
+        for key in ('119990c3', '413c81a3', '413c81a4', '11999071', '119990d3'):
+            calls = []
+
+            def query(command):
+                calls.append(command.lower())
+                if command.lower() == 'at!gstatus?':
+                    return ('!GSTATUS:\r\nSystem mode:   WCDMA    PS state: Attached\r\n'
+                            'WCDMA band: WCDMA 2100\r\nWCDMA channel: 10762\r\n'
+                            'RxM RSSI C0: -93     RxD RSSI C0: -79\r\n'
+                            'RxM RSSI C1: -50     RxD RSSI C1: ---\r\n')
+                return ''
+
+            with self.subTest(key=key):
+                row = run_profile('usb/' + key, query, mode='3G')
+                self.assertEqual(row['earfcn'], '10762')
+                self.assertEqual(row['pband'], 'B1 (2100 MHz)')
+                self.assertEqual(row['rssi'], '-79')
+                self.assertNotIn('at!lteinfo?', calls)
+
+    def test_sierra_umts_idle_sentinels_are_not_signal_or_channel(self):
+        def query(command):
+            return ('System mode: WCDMA\nWCDMA band: WCDMA 2100\nWCDMA channel: 0\n'
+                    'RxM RSSI C0: --- RxD RSSI C0: -255')
+
+        row = run_profile('usb/119990c3', query, mode='3G')
+        self.assertEqual(row.get('mode'), 'WCDMA')
+        for field in ('rssi', 'earfcn', 'pband'):
+            self.assertFalse(row.get(field))
+
+    def test_sierra_payload_without_final_ok_is_not_polled_twice(self):
+        calls = []
+        def query(command):
+            calls.append(command.lower())
+            if command.lower() == 'at!gstatus?':
+                return '!GSTATUS:\\nSystem mode: LTE\\nLTE band: B3 LTE bw: 15 MHz'
+            return '!LTEINFO:\\nServing:\\n'
+        run_profile('usb/119990c3', query, model='EM7565')
+        self.assertEqual(calls, ['at!gstatus?', 'at!lteinfo?'])
+
     def test_shared_1e2d_profiles_keep_the_reported_model(self):
         from profile_catalog import model_alias
         for pid in ('00b3', '00b7', '00b8', '00b9', '00f1', '00f2', '00f3', '00f4'):

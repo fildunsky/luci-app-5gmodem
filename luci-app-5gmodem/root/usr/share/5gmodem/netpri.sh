@@ -3,7 +3,7 @@
 _NP_WN=""; _NP_WN_DONE=""
 wan_nets() {
 	[ -n "$_NP_WN_DONE" ] && { printf '%s\n' "$_NP_WN"; return; }
-	uplink_nets
+	uplink_nets "$_IFDUMP"
 }
 # list reads the uplink set twice; routes do not change there, so scan once
 wan_nets_cache() { _NP_WN=$(wan_nets); _NP_WN_DONE=1; }
@@ -194,17 +194,6 @@ ifup_state() {
 	fi
 	ifstatus "$1" 2>/dev/null | jsonfilter -e "$2" 2>/dev/null
 }
-_ifdump_names() {
-	if [ -n "$_IFMAP" ]; then
-		printf '%s\n' "$_IFMAP" | cut -d'|' -f1
-		return
-	fi
-	if [ -n "$_IFDUMP" ]; then
-		printf '%s' "$_IFDUMP" | jsonfilter -e '@.interface[*].interface' 2>/dev/null
-		return
-	fi
-	ubus call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[*].interface' 2>/dev/null
-}
 json_esc() {
 	case "$1" in
 		*\\*|*\"*) printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' ;;
@@ -255,46 +244,43 @@ _lm() {
 }
 
 iface_ip() {
-	p="$1"
-	ip=$(ifup_state "$p" '@["ipv4-address"][0].address')
-	[ -n "$ip" ] && { echo "$ip"; return; }
-	if [ -n "$_IFMAP" ]; then
-		_iim="$_IFMAP$_IFNL"
-		while [ -n "$_iim" ]; do
-			_iil="${_iim%%"$_IFNL"*}"
-			_iim="${_iim#*"$_IFNL"}"
-			case "$_iil" in
-				"${p}_"*) _iip="${_iil##*|}"
-				          [ -n "$_iip" ] && { echo "$_iip"; return; } ;;
-			esac
-		done
-		return
-	fi
-	for c in $(_ifdump_names | grep -E "^${p}_"); do
-		ip=$(ifup_state "$c" '@["ipv4-address"][0].address')
-		[ -n "$ip" ] && { echo "$ip"; return; }
+	local name addr
+	for name in "$1" "${1}_4" "${1}_6"; do
+		addr=$(ifup_state "$name" '@["ipv4-address"][0].address')
+		case "$addr" in ''|0.0.0.0|169.254.*) continue ;; esac
+		[ "$name" = "$1" ] || ! ucinet_has "$name" || continue
+		printf '%s\n' "$addr"
+		return 0
 	done
 }
 
-_MS_MAP=""
+_MS_MAP=""; _MS_OWNERS=""
 ms_map_build() {
-	_MS_MAP=" $(_uci5g_dump \
-		| sed -n "s/^5gmodem\.\(m_[^.]*\)\.network='\?\([^']*\)'\?\$/\2=\1/p" \
-		| tr '\n' ' ') "
+	local pair iface owner seen=""
+	_MS_MAP=" $(uplink_modem_map) "
+	_MS_OWNERS=" "
+	for pair in $_MS_MAP; do
+		iface=${pair%%=*}
+		case " $seen " in *" $iface "*) continue ;; esac
+		seen="$seen $iface"
+		owner=$(uplink_modem_owner "$iface" "$_MS_MAP" "$PRESENT_PATHS") || continue
+		_MS_OWNERS="$_MS_OWNERS$iface=$owner "
+	done
 }
 modem_section() {
 	[ -n "$1" ] || return 1
-	case "$_MS_MAP" in
+	case "$_MS_OWNERS" in
 		*" $1="*)
-			_msv="${_MS_MAP#* $1=}"
+			_msv="${_MS_OWNERS#* $1=}"
 			printf '%s' "${_msv%% *}"
 			return 0 ;;
 	esac
-	[ -n "$_MS_MAP" ] && return 0
+	[ -z "$_MS_MAP" ] || return 1
 	sec_for_iface "$1"
 }
 is_modem() {
 	[ -n "$(modem_section "$1")" ] && return 0
+	case "$_MS_MAP" in *" $1="*) return 1 ;; esac
 	[ -n "$1" ] && [ "$1" = "$(uci5g_get "@5gmodem[0]" network)" ] && return 0
 	return 1
 }
@@ -350,9 +336,6 @@ _npri_at() {
 }
 
 operator_cached() {
-	if [ -f "/tmp/5gmodem/op_$1" ] && [ -s "/tmp/5gmodem/op_$1" ]; then
-		operator_clean "$(cat "/tmp/5gmodem/op_$1")"; return
-	fi
 	if [ -s "/tmp/5gmodem/op_$1" ]; then operator_clean "$(cat "/tmp/5gmodem/op_$1")"; return; fi
 	cf="/tmp/5gmodem/netpri_op_$1"
 	if [ -f "$cf" ] && [ -z "$(find "$cf" -mmin +30 2>/dev/null)" ]; then
@@ -360,10 +343,19 @@ operator_cached() {
 	fi
 }
 
+_operator_port() {
+	[ -c "$1" ] && [ "$1" != "$3" ] || return 1
+	case "$2" in
+		[0-9]*-[0-9]*) [ "$(tty_usbpath "$1")" = "$2" ] || return 1 ;;
+	esac
+	! tty_poll_unsafe "$1"
+}
+
 operator_probe() {
+	local dial="" cands port path
 	i="$1"
 	is_modem "$i" || return
-	_op_sec=$(sec_for_iface "$i")
+	_op_sec=$(modem_section "$i")
 	if [ -n "$_op_sec" ] && [ "$(uci5g_get "$_op_sec" kind)" = "hilink" ]; then
 		_op_p=$(uci5g_get "$_op_sec" path)
 		_op_n=$(/usr/share/5gmodem/hilink.sh json "$_op_p" 2>/dev/null \
@@ -395,15 +387,16 @@ operator_probe() {
 	if command -v bg_at_off >/dev/null 2>&1 && bg_at_off ${path:+"$path"}; then
 		return
 	fi
+	# A live device node can have been reassigned to another modem since
+	# the last scan. Do not mix the stale hint into the fresh port list.
+	[ -z "$path" ] || dial=$(dial_port_for_path "$path")
 	cands=$(modem_atport_for "$i")
-	_op_known=0
-	for _op_c in $cands; do [ -c "$_op_c" ] && _op_known=1; done
-	if [ "$_op_known" = 0 ] && [ -n "$path" ] && [ -x /usr/share/5gmodem/listmodems.sh ]; then
-		cands=$(drop_dial_port "$path" $cands \
-			$(_lm | jsonfilter -e "@[@.path=\"$path\"].tty[*]" 2>/dev/null))
+	if ! _operator_port "$cands" "$path" "$dial"; then
+		[ -n "$path" ] && [ -x /usr/share/5gmodem/listmodems.sh ] || return
+		cands=$(drop_dial_port "$path" $(_lm | jsonfilter -e "@[@.path=\"$path\"].tty[*]" 2>/dev/null))
 	fi
 	for port in $cands; do
-		[ -n "$port" ] && [ -e "$port" ] || continue
+		_operator_port "$port" "$path" "$dial" || continue
 		name=$(_npri_at "$port" "AT+COPS=3,0;+COPS?" | tr -d '\r' \
 			| sed -n 's/.*+COPS[^"]*"\([^"]*\)".*/\1/p' | head -1)
 		name=$(printf '%s' "$name" | awk '{
@@ -413,6 +406,7 @@ operator_probe() {
 			print }')
 		num=""
 		if [ -z "$name" ] || echo "$name" | grep -qE '^[0-9 ]*$'; then
+			_operator_port "$port" "$path" "$dial" || continue
 			num=$(_npri_at "$port" "AT+COPS=3,2;+COPS?" | tr -d '\r' \
 				| sed -n 's/.*+COPS[^"]*"\([0-9]\{4,\}\)".*/\1/p' | head -1)
 			[ -n "$num" ] && name=$(awk -F';' '/^'"$num"';/{print $3}' \
@@ -520,43 +514,66 @@ _metric_base() {
 	[ "$(uci5g_get "@5gmodem[0]" mwan3_metrics)" = "1" ] && echo 10 || echo 100
 }
 
+# Dynamic DHCP children may be the only interface with an L3 device.
+# A separately configured network ending in _4 or _6 has its own policy.
+_policy_dev() {
+	local name device
+	for name in "$1" "${1}_4" "${1}_6"; do
+		device=$(ifup_state "$name" '@["l3_device"]')
+		[ -n "$device" ] || continue
+		[ "$name" = "$1" ] || ! ucinet_has "$name" || continue
+		printf '%s' "$device"
+		return 0
+	done
+	return 1
+}
+
 _add_default_route() {
-	_dev=$(ifup_state "$1" '@["l3_device"]'); [ -n "$_dev" ] || return 0
-	_t4=$(uci -q get "network.$1.ip4table" 2>/dev/null)
-	_ta4=""; [ -n "$_t4" ] && _ta4="table $_t4"
-	_gw4=$(ifup_state "$1" '@.route[@.target="0.0.0.0"].nexthop')
-	if [ -z "$_gw4" ] || [ "$_gw4" = "0.0.0.0" ]; then
-		_gw4=$(ifup_state "${1}_4" '@.route[@.target="0.0.0.0"].nexthop')
-	fi
-	if [ -n "$_gw4" ] && [ "$_gw4" != "0.0.0.0" ]; then
-		route_add_default -4 "$_dev" "$2" "$_gw4" "$_ta4"
-	elif is_p2p_dev "$_dev" \
-		|| [ -n "$(ifup_state "$1" '@.route[@.target="0.0.0.0"].target')" ] \
-		|| [ -n "$(ifup_state "${1}_4" '@.route[@.target="0.0.0.0"].target')" ]; then
-		route_add_default -4 "$_dev" "$2" "" "$_ta4"
-	else
-		logger -t 5gmodem "netpri: $1 ($_dev) has no gateway - cannot make it the default route; check the upstream DHCP server (option router)"
-	fi
-	_gw6=$(ifup_state "$1" '@.route[@.target="::"].nexthop')
-	_t6=$(uci -q get "network.$1.ip6table" 2>/dev/null)
-	if [ -z "$_gw6" ] || [ "$_gw6" = "::" ]; then
-		for _sat in "${1}6" "${1}_6"; do
-			_gw6=$(ifup_state "$_sat" '@.route[@.target="::"].nexthop')
-			if [ -n "$_gw6" ] && [ "$_gw6" != "::" ]; then
-				_t6=$(uci -q get "network.$_sat.ip6table" 2>/dev/null)
-				break
+	local dev="$3" gateway table args child peer onlink=""
+	[ -n "$dev" ] && [ "$(_policy_dev "$1")" = "$dev" ] || return 1
+	if [ -z "$_rd_k4" ]; then
+		table=$(ucinet_get "$1" ip4table)
+		args=""; [ -z "$table" ] || args="table $table"
+		for child in "$1" "${1}_4"; do
+			if [ "$child" != "$1" ]; then
+				ucinet_has "$child" && continue
+				peer=$(ifup_state "$child" '@["l3_device"]')
+				[ -z "$peer" ] || [ "$peer" = "$dev" ] || continue
 			fi
+			gateway=$(ifup_state "$child" '@.route[@.target="0.0.0.0"].nexthop')
+			case "$gateway" in
+				0.0.0.0) onlink=1; gateway="" ;;
+				'') [ -z "$(ifup_state "$child" '@.route[@.target="0.0.0.0"].target')" ] || onlink=1 ;;
+				*) break ;;
+			esac
 		done
+		if [ -n "$gateway$onlink" ] || is_p2p_dev "$dev"; then
+			route_add_default -4 "$dev" "$2" "$gateway" "$args" && _rd_k4=$RAD_METRIC
+		fi
 	fi
-	_ta6=""; [ -n "$_t6" ] && _ta6="table $_t6"
-	[ -n "$_gw6" ] && [ "$_gw6" != "::" ] && \
-		route_add_default -6 "$_dev" "$2" "$_gw6" "$_ta6"
+	[ -z "$_rd_k6" ] || return 0
+	for child in "$1" "${1}6" "${1}_6"; do
+		[ "$child" != "${1}_6" ] || ! ucinet_has "$child" || continue
+		gateway=$(ifup_state "$child" '@.route[@.target="::"].nexthop')
+		case "$gateway" in ''|::) continue ;; esac
+		if [ "$child" != "$1" ]; then
+			peer=$(ifup_state "$child" '@["l3_device"]')
+			[ -z "$peer" ] || [ "$peer" = "$dev" ] || continue
+		fi
+		table=$(ucinet_get "$child" ip6table)
+		[ -n "$table" ] || table=$(ucinet_get "$1" ip6table)
+		args=""; [ -z "$table" ] || args="table $table"
+		route_add_default -6 "$dev" "$2" "$gateway" "$args" && _rd_k6=$RAD_METRIC
+		break
+	done
 }
 _route_tables() {
+	# A dynamic _6 child has no UCI table of its own. A configured
+	# network with that name is ranked separately.
 	if [ "$1" = "-4" ]; then
-		_rt_l="$(uci -q get "network.$2.ip4table" 2>/dev/null)"
+		_rt_l="$(ucinet_get "$2" ip4table)"
 	else
-		_rt_l="$(uci -q get "network.$2.ip6table" 2>/dev/null) $(uci -q get "network.${2}6.ip6table" 2>/dev/null) $(uci -q get "network.${2}_6.ip6table" 2>/dev/null)"
+		_rt_l="$(ucinet_get "$2" ip6table) $(ucinet_get "${2}6" ip6table)"
 	fi
 	_rt_o="main"
 	for _rt_t in $_rt_l; do
@@ -569,19 +586,26 @@ _route_tables() {
 _default_metrics() {
 	for _dm_t in $3; do
 		_dm_a=""; [ "$_dm_t" = "main" ] || _dm_a="table $_dm_t"
-		ip "$1" route show default $_dm_a 2>/dev/null | grep -E "^default" \
-			| grep -v '^default from ' \
-			| grep -E " dev $2( |$)" \
-			| sed -e 's/.* metric \([0-9][0-9]*\).*/\1/' -e t -e 's/.*/0/'
+		ip "$1" route show default $_dm_a 2>/dev/null | awk -v dev="$2" '
+			$1 == "default" && $2 != "from" {
+				d=""; m=0
+				for (i=2; i<NF; i++) {
+					if ($i=="dev") d=$(i+1)
+					if ($i=="metric") m=$(i+1)
+				}
+				if (d==dev) print m
+			}'
 	done
 }
 
 _del_default_family() {
 	for _dd_t in $3; do
 		_dd_a=""; [ "$_dd_t" = "main" ] || _dd_a="table $_dd_t"
-		ip "$1" route show default $_dd_a 2>/dev/null | grep -E "^default" \
-			| grep -v '^default from ' \
-			| grep -E " dev $2( |$)" | while read -r _dd_ln; do
+		# A matching metric in another routing table is not a replacement.
+		_dd_routes=$(ip "$1" route show default $_dd_a 2>/dev/null | awk -v dev="$2" '
+			$1 == "default" && $2 != "from" && index(" " $0 " ", " dev " dev " ")')
+		printf '%s\n' "$_dd_routes" | grep -qE " metric $4( |$)" || continue
+		printf '%s\n' "$_dd_routes" | while read -r _dd_ln; do
 			_dd_m=0
 			case "$_dd_ln" in *" metric "*) _dd_m=${_dd_ln##* metric }; _dd_m=${_dd_m%% *} ;; esac
 			[ "$_dd_m" = "$4" ] && continue
@@ -594,79 +618,51 @@ _del_default_family() {
 	done
 }
 
-_has_metric() {
-	case " $(_default_metrics "$1" "$2" "$3" | tr '\n' ' ')" in *" $4 "*) return 0 ;; esac
-	return 1
-}
-
-_new_metric() {
-	for _nm_m in $(_default_metrics "$1" "$2" "$3"); do
-		case "$4" in *" $_nm_m "*) continue ;; esac
-		echo "$_nm_m"; return 0
-	done
-}
-
-_free_metric() {
-	_fm_r=1
-	for _fm_t in $4; do
-		_fm_a=""; [ "$_fm_t" = "main" ] || _fm_a="table $_fm_t"
-		_fm_all=$(ip "$1" route show default $_fm_a 2>/dev/null | grep -E "^default" \
-			| grep -v '^default from ')
-		_fm_ln=$(printf '%s\n' "$_fm_all" | grep -E " metric $2( |$)" | head -1)
-		[ -n "$_fm_ln" ] || continue
-		_fm_d=${_fm_ln##* dev }; _fm_d=${_fm_d%% *}
-		[ "$_fm_d" = "$3" ] && continue
-		case " $5 " in *" $_fm_d "*) ;; *) continue ;; esac
-		if [ "$(printf '%s\n' "$_fm_all" | grep -c "^default")" -lt 2 ]; then
-			_fm_r=2; continue
-		fi
-		ip "$1" route del default dev "$_fm_d" metric "$2" $_fm_a 2>/dev/null && _fm_r=0
-	done
-	return "$_fm_r"
-}
-
+# Never remove another device's route to obtain its metric. During a swap
+# route_add_default can use a free slot next to the desired one. Retry only
+# those slots once all other uplinks have had a chance to move.
+_NP_RETRY=""
 _rerank_default_route() {
-	_rd_t4=$(_route_tables -4 "$1")
-	_rd_t6=$(_route_tables -6 "$1")
-	_rd_s4=" $(_default_metrics -4 "$3" "$_rd_t4" | tr '\n' ' ')"
-	_rd_s6=" $(_default_metrics -6 "$3" "$_rd_t6" | tr '\n' ' ')"
-	_rd_try=0
-	while [ "$_rd_try" -lt 2 ]; do
-		_rd_try=$((_rd_try + 1))
-		_rd_b4=" $(_default_metrics -4 "$3" "$_rd_t4" | tr '\n' ' ')"
-		_rd_b6=" $(_default_metrics -6 "$3" "$_rd_t6" | tr '\n' ' ')"
-		_rd_f4=1; case "$_rd_b4" in *" $2 "*) ;; *) _free_metric -4 "$2" "$3" "$_rd_t4" "$4"; _rd_f4=$? ;; esac
-		_rd_f6=1; case "$_rd_b6" in *" $2 "*) ;; *) _free_metric -6 "$2" "$3" "$_rd_t6" "$4"; _rd_f6=$? ;; esac
-		case "$_rd_b4" in
-			*" $2 "*) case "$_rd_b6" in " "|*" $2 "*) break ;; esac ;;
-		esac
-		_add_default_route "$1" "$2"
-		_has_metric -4 "$3" "$_rd_t4" "$2" && break
-		_has_metric -6 "$3" "$_rd_t6" "$2" && break
-		[ "$_rd_f4" = "2" ] || [ "$_rd_f6" = "2" ] || break
+	local t4 t6 old4 old6 _rd_k4="" _rd_k6=""
+	t4=$(_route_tables -4 "$1")
+	t6=$(_route_tables -6 "$1")
+	old4=$(_default_metrics -4 "$3" "$t4" | tr '\n' ' ')
+	old6=$(_default_metrics -6 "$3" "$t6" | tr '\n' ' ')
+	case " $old4" in *" $2 "*) _rd_k4=$2 ;; esac
+	case " $old6" in *" $2 "*) _rd_k6=$2 ;; esac
+	if [ -z "$_rd_k4" ] || { [ -n "$old6" ] && [ -z "$_rd_k6" ]; }; then
+		_add_default_route "$1" "$2" "$3"
+	fi
+	if [ -z "$_rd_k4$_rd_k6" ]; then
+		logger -t 5gmodem "netpri: $1 ($3) keeps its old default route - adding one with metric $2 failed"
+		return 1
+	fi
+	# _del_default_family checks the replacement again in each table.
+	[ -z "$_rd_k4" ] || _del_default_family -4 "$3" "$t4" "$_rd_k4"
+	[ -z "$_rd_k6" ] || _del_default_family -6 "$3" "$t6" "$_rd_k6"
+	if [ "${_rd_k4:-$2}" != "$2" ] || [ "${_rd_k6:-$2}" != "$2" ]; then
+		_NP_RETRY="$_NP_RETRY $1:$2:$3"
+	fi
+	return 0
+}
+
+_retry_metrics() {
+	local entry iface metric dev
+	for entry in $_NP_RETRY; do
+		iface=${entry%%:*}; entry=${entry#*:}
+		metric=${entry%%:*}; dev=${entry#*:}
+		[ "$(_policy_dev "$iface")" = "$dev" ] || continue
+		_rerank_default_route "$iface" "$metric" "$dev"
 	done
-	_rd_rc=1
-	_rd_k4="$2"; _has_metric -4 "$3" "$_rd_t4" "$2" || _rd_k4=$(_new_metric -4 "$3" "$_rd_t4" "$_rd_s4")
-	_rd_k6="$2"; _has_metric -6 "$3" "$_rd_t6" "$2" || _rd_k6=$(_new_metric -6 "$3" "$_rd_t6" "$_rd_s6")
-	[ -n "$_rd_k4" ] && { _del_default_family -4 "$3" "$_rd_t4" "$_rd_k4"; _rd_rc=0; }
-	[ -n "$_rd_k6" ] && { _del_default_family -6 "$3" "$_rd_t6" "$_rd_k6"; _rd_rc=0; }
-	[ "$_rd_rc" = "0" ] || logger -t 5gmodem "netpri: $1 ($3) keeps its old default route - adding one with metric $2 failed"
-	return "$_rd_rc"
+	_NP_RETRY=""
 }
 
 _rerank_iface_routes() {
 	for _rr_fam in -4 -6; do
-		if [ "$_rr_fam" = "-4" ]; then
-			_rr_tl="$(uci -q get "network.$3.ip4table" 2>/dev/null)"
-		else
-			_rr_tl="$(uci -q get "network.$3.ip6table" 2>/dev/null) $(uci -q get "network.${3}6.ip6table" 2>/dev/null) $(uci -q get "network.${3}_6.ip6table" 2>/dev/null)"
-		fi
-		_rr_seen=""
-		for _rr_t in "" $_rr_tl; do
-			case " $_rr_seen " in *" ${_rr_t:-main} "*) continue ;; esac
-			_rr_seen="$_rr_seen ${_rr_t:-main}"
-			_rr_a=""; [ -n "$_rr_t" ] && _rr_a="table $_rr_t"
-			ip "$_rr_fam" route show $_rr_a 2>/dev/null | grep -E " dev $1( |$)" | while read -r _rr_ln; do
+		for _rr_t in $(_route_tables "$_rr_fam" "$3"); do
+			_rr_a=""; [ "$_rr_t" = main ] || _rr_a="table $_rr_t"
+			ip "$_rr_fam" route show $_rr_a 2>/dev/null | while read -r _rr_ln; do
+				case "$_rr_ln " in *" dev $1 "*) ;; *) continue ;; esac
 				case "$_rr_ln" in
 					default*) continue ;;
 					*" metric "*) ;;
@@ -678,8 +674,9 @@ _rerank_iface_routes() {
 				_rr_pfx=${_rr_ln%% *}
 				_rr_new=$(printf '%s' "$_rr_ln" | sed "s/metric $_rr_cur/metric $2/")
 				ip "$_rr_fam" route add $_rr_new $_rr_a 2>/dev/null
-				ip "$_rr_fam" route show $_rr_a 2>/dev/null | grep -E "^$_rr_pfx( |$)" \
-					| grep -E " dev $1( |$)" | grep -qE " metric $2( |$)" || continue
+				ip "$_rr_fam" route show $_rr_a 2>/dev/null | awk -v p="$_rr_pfx" -v d="$1" -v m="$2" '
+					$1==p && index($0 " ", " dev " d " ") && index($0 " ", " metric " m " ") {ok=1}
+					END {exit !ok}' || continue
 				ip "$_rr_fam" route del "$_rr_pfx" dev "$1" metric "$_rr_cur" $_rr_a 2>/dev/null
 			done
 		done
@@ -709,17 +706,26 @@ _clash_ping() {
 	# the secret goes to curl through stdin (-K -), not argv
 	_cp_curl() {
 		if [ -n "$_cp_sec" ]; then
-			printf 'header = "Authorization: Bearer %s"\n' "$(curl_kq "$_cp_sec")" | curl -K - "$@"
+			printf 'header = "Authorization: Bearer %s"\n' "$(curl_kq "$_cp_sec")" | curl -q --noproxy '*' -K - "$@"
 		else
-			curl "$@"
+			curl -q --noproxy '*' "$@"
 		fi
 	}
 	# deadline: up to 4 groups x 2 URLs x 4 s made a blocked site cost ~30 s, and the page waits on it
 	_cp_end=$(( $(cut -d. -f1 /proc/uptime) + 8 ))
+	# Only ask actual proxy groups. Preserve spaces and encode UTF-8 bytes
+	# before using a controller-provided name as a URL component.
+	_cp_groups=$(_cp_curl -s -m 3 "http://127.0.0.1:$_cp_ctl/proxies" 2>/dev/null |
+		jsonfilter -e '@.proxies[@.type="URLTest"].name' -e '@.proxies[@.type="Selector"].name' \
+			-e '@.proxies[@.type="Fallback"].name' -e '@.proxies[@.type="LoadBalance"].name' 2>/dev/null)
 	_cp_n=0
-	for _cp_g in $(_cp_curl -s -m 3 "http://127.0.0.1:$_cp_ctl/proxies" 2>/dev/null \
-		| grep -o '"name":"[A-Za-z0-9_.-]*"' | cut -d'"' -f4 | sort -u); do
-		case "$_cp_g" in GLOBAL|DIRECT|REJECT*|PASS*|COMPATIBLE|'') continue ;; esac
+	while IFS= read -r _cp_name; do
+		case "$_cp_name" in GLOBAL|DIRECT|REJECT*|PASS*|COMPATIBLE|''|.|..) continue ;; esac
+		case "$_cp_name" in
+			*[!A-Za-z0-9_.-]*) _cp_g=$(printf '%s' "$_cp_name" | hexdump -v -e '/1 "%02X"' | sed 's/../%&/g') ;;
+			*) _cp_g=$_cp_name ;;
+		esac
+		[ -n "$_cp_g" ] || continue
 		_cp_n=$((_cp_n + 1)); [ "$_cp_n" -gt 4 ] && break
 		for _cp_u in "https%3A%2F%2F$_cp_h%2Fgenerate_204" "https%3A%2F%2F$_cp_h%2F"; do
 			_cp_left=$(( _cp_end - $(cut -d. -f1 /proc/uptime) ))
@@ -730,15 +736,14 @@ _clash_ping() {
 				| sed -n 's/.*"delay":\([0-9]*\).*/\1/p')
 			[ -n "$_cp_d" ] && { printf '{"ok":1,"ms":%s,"via":"proxy"}\n' "$_cp_d"; return 0; }
 		done
-	done
+	done <<EOF
+$_cp_groups
+EOF
 	return 1
 }
 
 live_dev() {
-	ip -4 route show default 2>/dev/null | awk -v field="$1" '
-		{ m=0; d=""; for(i=1;i<NF;i++){ if($i=="dev") d=$(i+1); if($i=="metric") m=$(i+1)+0 }
-		  if (d != "" && (best == "" || m < bm)) { bm = m; best = d } }
-		END { if (field == "metric") print bm; else print best }'
+	uplink_primary "$1"
 }
 
 _iface_by_dev() {
@@ -752,7 +757,7 @@ _iface_by_dev() {
 		_ibd_d="${_ibd_l#*|}"; _ibd_d="${_ibd_d#*|}"; _ibd_d="${_ibd_d%%|*}"
 		[ "$_ibd_d" = "$1" ] || continue
 		case "$_ibd_n" in
-			*_4|*_6) [ -n "$_ibd_kid" ] || _ibd_kid="${_ibd_n%_*}" ;;
+			*_4|*_6) [ -n "$_ibd_kid" ] || _ibd_kid=$(uplink_policy_net "$_ibd_n") ;;
 			*) printf '%s' "$_ibd_n"; return 0 ;;
 		esac
 	done
@@ -766,7 +771,7 @@ manual_uplink_prune() {
 	for iface in $(wan_nets); do
 		[ "$iface" != "$target" ] || continue
 		uplink_manual_blocked "$iface" "$selected" "$manual" && continue
-		[ "$(ifup_state "$iface" '@["l3_device"]')" != "$device" ] || return 0
+		[ "$(_policy_dev "$iface")" != "$device" ] || return 0
 	done
 	uplink_drop_main_defaults "$device"
 }
@@ -801,8 +806,7 @@ netpri_prepare_rank() {
 	local active_dev n m dev hidden_best="" rank
 	active_dev=$(live_dev)
 	for n in $_NP_HIDDEN; do
-		dev=$(ifup_state "$n" '@["l3_device"]')
-		[ -n "$dev" ] || dev=$(ifup_state "${n}_4" '@["l3_device"]')
+		dev=$(_policy_dev "$n")
 		if [ -n "$dev" ]; then
 			_NP_FIXED_DEVS="$_NP_FIXED_DEVS $dev"
 			m=$(_default_metrics -4 "$dev" main | sort -n | head -1)
@@ -838,33 +842,19 @@ netpri_promote_before_commit() {
 	previous=$(live_dev)
 	previous_iface=$(_iface_by_dev "$previous")
 	previous_metric=$(live_dev metric)
-	_rerank_default_route "$1" "$_NP_FORCE_FIRST" "$dev" "$2"
+	_rerank_default_route "$1" "$_NP_FORCE_FIRST" "$dev"
 	[ "$(live_dev)" = "$dev" ] && return 0
 	if [ -n "$previous_iface" ] && [ -n "$previous_metric" ] && ! netpri_fixed_device "$previous"; then
-		_rerank_default_route "$previous_iface" "$previous_metric" "$previous" "$2"
+		_rerank_default_route "$previous_iface" "$previous_metric" "$previous"
 	fi
 	echo '{"error":"cannot switch away from hidden interface"}'
 	return 1
 }
 
-netpri_reorder_devices() {
-	local iface dev devices=""
-	for iface in $(wan_nets); do
-		netpri_hidden "$iface" && continue
-		dev=$(ifup_state "$iface" '@["l3_device"]')
-		[ -n "$dev" ] || continue
-		netpri_fixed_device "$dev" && continue
-		case " $devices " in *" $dev "*) continue ;; esac
-		devices="$devices $dev"
-	done
-	printf '%s\n' "$devices"
-}
-
 netpri_main_route_device() {
 	local dev
 	[ -z "$(ucinet_get "$1" ip4table)" ] || return 1
-	dev=$(ifup_state "$1" '@["l3_device"]')
-	[ -n "$dev" ] || dev=$(ifup_state "${1}_4" '@["l3_device"]')
+	dev=$(_policy_dev "$1")
 	[ -n "$dev" ] && [ -n "$(_default_metrics -4 "$dev" main)" ] || return 1
 	printf '%s\n' "$dev"
 }
@@ -994,13 +984,13 @@ list)
 	_HEALTH_ON=$(uci5g_get health enabled)
 	_HEALTH_FO=$(uci5g_get health failover)
 	_manual=$(uci5g_get health manual)
-	ms_map_build
 	_LIVE_DEV=$(live_dev)
 	wan_nets_cache
 	printf '['
 	first=1
 	NEEDREFRESH=0
 	PRESENT_PATHS=" $(_lm | jsonfilter -e '@[*].path' 2>/dev/null | tr '\n' ' ') "
+	ms_map_build
 	for n in $(wan_nets | tr ' ' '\n' | sort | uniq); do
 		[ -n "$n" ] || continue
 		netpri_hidden "$n" && continue
@@ -1057,7 +1047,8 @@ list)
 			*)  [ -e "/sys/class/net/$_np_dev" ] || [ -n "$ip" ] || continue ;;
 		esac
 		[ "$t" = wan ] && [ -z "$ip" ] && continue
-		[ "$t" = modem ] && [ -z "$(operator_cached "$n")" ] && NEEDREFRESH=1
+		_np_label=$(label_for "$n" "$t")
+		[ "$t" = modem ] && [ "$_np_label" = "$n" ] && NEEDREFRESH=1
 		_np_alias=""
 		case "$t" in
 			modem)
@@ -1069,7 +1060,7 @@ list)
 				[ -n "$sub" ] || sub=$(model_for "$n" "$_np_path")
 				[ -n "$sub" ] || sub="$n" ;;
 			wifi)  sub="$n" ;;
-			*)     sub=$(ifup_state "$n" '@["l3_device"]')
+			*)     sub=$(_policy_dev "$n")
 			       [ -n "$sub" ] || sub=$(ucinet_get "$n" device)
 			       [ -n "$sub" ] || sub="$n" ;;
 		esac
@@ -1079,7 +1070,7 @@ list)
 				| jsonfilter -e '@.ipaddr' 2>/dev/null)
 			[ -n "$_np_wan" ] && ip="$_np_wan"
 		fi
-		m=$(ucinet_get "$n" metric); [ -n "$m" ] || m=0
+		m=$(ucinet_get "$n" metric); case "$m" in ''|*[!0-9]*) m=0 ;; esac
 		_np_h=""
 		if [ "$_HEALTH_ON" = "1" ] && [ -f "/tmp/5gmodem/health/$n" ]; then
 			if read -r _np_hst _np_hf _np_ho _np_hms _np_hs 2>/dev/null < "/tmp/5gmodem/health/$n"; then
@@ -1114,8 +1105,7 @@ list)
 			fi
 		fi
 		if [ -n "$_LIVE_DEV" ]; then
-			_np_ld=$(ifup_state "$n" '@["l3_device"]')
-			[ -n "$_np_ld" ] || _np_ld=$(ifup_state "${n}_4" '@["l3_device"]')
+			_np_ld=$(_policy_dev "$n")
 			[ "$_np_ld" = "$_LIVE_DEV" ] && _np_h="$_np_h,\"live\":1"
 		fi
 		_np_tp=""
@@ -1140,7 +1130,7 @@ list)
 		[ "$first" = 1 ] || printf ','
 		first=0
 		printf '{"iface":"%s","type":"%s","sub":"%s","label":"%s","ip":"%s","metric":%s%s}' \
-			"$n" "$t" "$(json_esc "$sub")" "$(json_esc "$(label_for "$n" "$t")")" "$ip" "$m" "$_np_h"
+			"$n" "$t" "$(json_esc "$sub")" "$(json_esc "$_np_label")" "$ip" "$m" "$_np_h"
 	done
 	if [ "$first" != 1 ] && [ "$_HEALTH_ON" = "1" ]; then
 		_np_ev=""
@@ -1154,7 +1144,7 @@ list)
 	fi
 	_wz=" $(wan_nets | tr '\n' ' ') "
 	for _oi in $(printf '%s' "$_IFDUMP" | jsonfilter -e '@.interface[*].interface' 2>/dev/null); do
-		case "$_oi" in loopback|lan|*_4|*_6) continue ;; esac
+		case "$_oi" in loopback|lan) continue ;; esac
 		netpri_hidden "$_oi" && continue
 		case "$_wz" in *" $_oi "*) continue ;; esac
 		ucinet_has "$_oi" || continue
@@ -1201,6 +1191,7 @@ status)
 	;;
 
 refresh)
+	uci5g_snapshot; ucinet_snapshot; ms_map_build
 	for n in $(wan_nets); do
 		[ -n "$n" ] || continue
 		netpri_hidden "$n" && continue
@@ -1209,6 +1200,7 @@ refresh)
 	;;
 
 op)
+	uci5g_snapshot; ucinet_snapshot; ms_map_build
 	I="${2:-$(uci -q get 5gmodem.@5gmodem[0].network)}"; [ -n "$I" ] || I=modem
 	netpri_hidden "$I" && exit 0
 	if [ "$3" = fresh ]; then
@@ -1232,8 +1224,7 @@ set)
 		*) echo '{"error":"not a wan uplink"}'; exit 1 ;;
 	esac
 	netpri_prepare_rank "$CH" select || exit 1
-	_devs=$(netpri_reorder_devices)
-	netpri_promote_before_commit "$CH" "$_devs" || exit 1
+	netpri_promote_before_commit "$CH" || exit 1
 	manual_uplink_select "$CH" || exit 1
 	note_foreign_uci network "netpri set"
 	CHANGED=0
@@ -1262,7 +1253,7 @@ set)
 	[ "$CHANGED" = 1 ] && uci -q commit network
 	_seen=""
 	_add_once() {
-		_dv=$(ifup_state "$1" '@["l3_device"]'); [ -n "$_dv" ] || return 1
+		_dv=$(_policy_dev "$1"); [ -n "$_dv" ] || return 1
 		netpri_fixed_device "$_dv" && return 1
 		case " $_seen " in *" $_dv "*) return 1 ;; esac
 		if uplink_manual_blocked "$1" "$_manual_selected" "$_manual"; then
@@ -1271,7 +1262,7 @@ set)
 		fi
 		_seen="$_seen $_dv"
 		if [ "$1" != "$CH" ] || [ -z "$_NP_FORCE_FIRST" ]; then
-			_rerank_default_route "$1" "$2" "$_dv" "$_devs"
+			_rerank_default_route "$1" "$2" "$_dv"
 		fi
 		_rerank_iface_routes "$_dv" "$2" "$1"
 		return 0
@@ -1280,6 +1271,7 @@ set)
 	for entry in $_np_plan; do
 		_add_once "${entry%:*}" "${entry##*:}"
 	done
+	_retry_metrics
 	uplink_notify netpri
 	echo '{"result":"ok","active":"'"$CH"'","changed":'"$_np_changed"',"mode":"live-route"}'
 	;;
@@ -1293,24 +1285,17 @@ reapply)
 	_ra_manual=$(uci -q get 5gmodem.health.manual)
 	_ra_selected=$(uci -q get 5gmodem.health.manual_selected)
 	if uplink_manual_blocked "$_ra_n" "$_ra_selected" "$_ra_manual"; then
-		_ra_d=$(ifup_state "$_ra_n" '@["l3_device"]')
+		_ra_d=$(_policy_dev "$_ra_n")
 		[ -z "$_ra_d" ] || manual_uplink_prune "$_ra_n" "$_ra_d" "$_ra_selected" "$_ra_manual"
 		exit 0
 	fi
 	[ "$_ra_en" = "1" ] && exit 0
 	_ra_m=$(uci -q get "network.$_ra_n.metric")
 	case "$_ra_m" in ''|*[!0-9]*) exit 0 ;; esac
-	_ra_d=$(ifup_state "$_ra_n" '@["l3_device"]'); [ -n "$_ra_d" ] || exit 0
+	_ra_d=$(_policy_dev "$_ra_n"); [ -n "$_ra_d" ] || exit 0
 	exec 9>"/tmp/5gmodem/health.lock"
 	flock 9
-	_devs=""
-	for n in $(wan_nets); do
-		[ -n "$n" ] || continue
-		_d=$(ifup_state "$n" '@["l3_device"]'); [ -n "$_d" ] || continue
-		case " $_devs " in *" $_d "*) continue ;; esac
-		_devs="$_devs $_d"
-	done
-	_rerank_default_route "$_ra_n" "$_ra_m" "$_ra_d" "$_devs"
+	_rerank_default_route "$_ra_n" "$_ra_m" "$_ra_d"
 	_rerank_iface_routes "$_ra_d" "$_ra_m" "$_ra_n"
 	uplink_notify netpri
 	;;
@@ -1401,8 +1386,7 @@ order)
 	_action=drag
 	[ "$_select" = 0 ] || _action=select
 	netpri_prepare_rank "$_first_uplink" "$_action" || exit 1
-	_devs=$(netpri_reorder_devices)
-	netpri_promote_before_commit "$_first_uplink" "$_devs" || exit 1
+	netpri_promote_before_commit "$_first_uplink" || exit 1
 	_current_selection=$(uci -q get 5gmodem.health.manual_selected)
 	if [ "$_select" = 0 ] && netpri_hidden "$_current_selection"; then
 		manual_uplink_select "$_current_selection" || exit 1
@@ -1433,7 +1417,7 @@ order)
 	for entry in $_np_plan; do
 		n=${entry%:*}
 		_rank=${entry##*:}
-		_dv=$(ifup_state "$n" '@["l3_device"]'); [ -n "$_dv" ] || continue
+		_dv=$(_policy_dev "$n"); [ -n "$_dv" ] || continue
 		netpri_fixed_device "$_dv" && continue
 		case " $_seen " in *" $_dv "*) continue ;; esac
 		if uplink_manual_blocked "$n" "$_manual_selected" "$_manual"; then
@@ -1442,10 +1426,11 @@ order)
 		fi
 		_seen="$_seen $_dv"
 		if [ "$n" != "$_first_uplink" ] || [ -z "$_NP_FORCE_FIRST" ]; then
-			_rerank_default_route "$n" "$_rank" "$_dv" "$_devs"
+			_rerank_default_route "$n" "$_rank" "$_dv"
 		fi
 		_rerank_iface_routes "$_dv" "$_rank" "$n"
 	done
+	_retry_metrics
 	uplink_notify netpri
 	echo '{"result":"ok","changed":true,"mode":"order"}'
 	;;
@@ -1474,9 +1459,20 @@ ping)
 			[ "$_pg_a" -ge 0 ] && [ "$_pg_a" -lt 15 ] && _pg_fresh=1
 		fi
 		if [ -z "$_pg_fresh" ] && mkdir "$_pg_l" 2>/dev/null; then
-			( NETPRI_PING_FG=1 sh /usr/share/5gmodem/netpri.sh ping "$_pg_h" > "$_pg_f.tmp" 2>/dev/null
-			  [ -s "$_pg_f.tmp" ] && mv -f "$_pg_f.tmp" "$_pg_f" || rm -f "$_pg_f.tmp"
-			  rmdir "$_pg_l" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+			(
+				_pg_link=""
+				[ ! -f /tmp/5gmodem/uplink.primary ] || read -r _pg_link < /tmp/5gmodem/uplink.primary
+				NETPRI_PING_FG=1 sh /usr/share/5gmodem/netpri.sh ping "$_pg_h" > "$_pg_f.tmp" 2>/dev/null
+				# Only serialize the final write, never the network probe.
+				(
+					exec 5>/tmp/5gmodem/uplink.lock || exit 1
+					flock 5 || exit 1
+					_pg_now=""
+					[ ! -f /tmp/5gmodem/uplink.primary ] || read -r _pg_now < /tmp/5gmodem/uplink.primary
+					[ "$_pg_link" = "$_pg_now" ] && [ -s "$_pg_f.tmp" ] && mv -f "$_pg_f.tmp" "$_pg_f"
+				) || rm -f "$_pg_f.tmp"
+				rmdir "$_pg_l" 2>/dev/null
+			) </dev/null >/dev/null 2>&1 &
 		fi
 		_pg_b=""; [ -d "$_pg_l" ] && _pg_b=',"busy":1'
 		if [ -s "$_pg_f" ]; then

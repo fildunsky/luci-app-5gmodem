@@ -109,6 +109,7 @@ ubus() {
     [ "$2" != wpa_supplicant.sta7 ] || [ -z "$FAIL" ]
 }
 ucinet_snapshot() { :; }
+ucinet_has() { case "$1" in client|cellular|fiber|other) return 0 ;; esac; return 1; }
 ucinet_get() { [ "$2" = metric ] || return; case "$1" in client|cellular) echo "$BASE";; other) echo 80;; *) echo 100;; esac; }
 iface_dev() { echo "dev-$1"; }
 uplink_drop_main_defaults() { :; }

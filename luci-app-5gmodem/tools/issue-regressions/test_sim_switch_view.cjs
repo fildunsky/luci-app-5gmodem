@@ -8,7 +8,7 @@ let reply = '{"ok":true}';
 const box = { style: {}, children: [], set innerHTML(value) { this.children = []; }, appendChild(node) { this.children.push(node); } };
 const context = { document: { getElementById: () => box }, _: s => s, simSlotsSeen: false,
   E: (tag, attributes, children) => ({ tag, attributes: Object.fromEntries(Object.entries(attributes || {}).filter(([, value]) => value != null).map(([key, value]) => [key, typeof value === 'function' ? value : String(value)])), children }), sameRender: () => false,
-  pageModemPath: '1-1', fs: { exec: (script, args) => { calls.push({script, args}); return Promise.resolve({ stdout: reply }); } },
+  pageModemPath: '1-1', forPage: fn => fn, fs: { exec: (script, args) => { calls.push({script, args}); return Promise.resolve({ stdout: reply }); } },
   ui: { showModal() {}, hideModal() {}, addNotification() {} },
   _androidSwitchSlot: null, clearModemBusy() { context._androidSwitchSlot = null; },
   setModemBusy: (message, seconds) => { busy.push(message); bars.push(seconds); }, pollSlotUntilSwitched: id => polls.push(id)
@@ -39,6 +39,10 @@ async function main() {
   await context.switchSimSlot('1', 'SIM 1', 'android', event);
   assert.equal(busy.length, 2);
   assert.equal(context._androidSwitchSlot, null);
+  reply = '{"ok":false}';
+  await context.switchSimSlot('1', 'SIM 1', 'usb', event);
+  assert.equal(busy.length, 2);
+  assert.equal(polls.length, 1);
   reply = '{"result":"ok"}';
   await context.switchSimSlot('1', 'SIM 1', 'usb', event);
   assert.match(busy[2], /restarting/);

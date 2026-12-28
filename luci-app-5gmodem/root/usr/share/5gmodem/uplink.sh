@@ -1,6 +1,17 @@
-# uplink_notify only, without lib.sh: sourced by lib.sh and by
+# Uplink selection and notification without lib.sh: sourced by lib.sh and by
 # /etc/hotplug.d/iface/62-5gmodem-uplink, which runs on every ifupdate.
 # Keep it free of lib.sh helpers.
+
+# Shared with netpri and the SSClash handover handler.
+uplink_primary() {
+	ip -4 route show default 2>/dev/null | awk -v field="${1:-}" '
+		$1 == "default" && $2 != "from" && !/(^| )(linkdown|dead)( |$)/ {
+			m = 0; d = ""
+			for (i = 2; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) + 0 }
+			if (d != "" && (b == "" || m < bm)) { bm = m; b = d }
+		}
+		END { if (field == "metric") print bm; else print b }'
+}
 
 # Primary uplink = the IPv4 default route with the lowest metric in the main
 # table. When it differs from the last one seen, fire
@@ -19,13 +30,7 @@ uplink_notify() {
 		   { [ -e /sys/kernel/debug/hnat/hook_toggle ] && grep -q hnat_guard /etc/config/5gmodem; }; then
 			/usr/share/5gmodem/usb-compat.sh sync
 		fi
-		_un_dev=$(ip -4 route show default 2>/dev/null | awk '
-			$1 == "default" && $2 != "from" {
-				m = 0; d = ""
-				for (i = 2; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) + 0 }
-				if (d != "" && (b == "" || m < bm)) { bm = m; b = d }
-			}
-			END { print b }')
+		_un_dev=$(uplink_primary)
 		_un_if=""
 		if [ -n "$_un_dev" ]; then
 			_un_dump=$(ubus call network.interface dump 2>/dev/null)
@@ -41,7 +46,10 @@ uplink_notify() {
 		_un_prev=""; _un_pdev=""
 		[ -f /tmp/5gmodem/uplink.primary ] && read -r _un_prev _un_pdev < /tmp/5gmodem/uplink.primary
 		[ "$_un_if" = "$_un_prev" ] && [ "$_un_dev" = "$_un_pdev" ] && exit 0
-		echo "$_un_if $_un_dev" > /tmp/5gmodem/uplink.primary
+		echo "$_un_if $_un_dev" > /tmp/5gmodem/uplink.primary.tmp &&
+			mv /tmp/5gmodem/uplink.primary.tmp /tmp/5gmodem/uplink.primary || exit 0
+		# Results from the previous route do not describe the new one.
+		[ ! -d /tmp/5gmodem/ping ] || rm -f /tmp/5gmodem/ping/*.json
 		logger -t 5gmodem "uplink: primary ${_un_prev:-none} -> ${_un_if:-none} (${1:-unknown})"
 		(
 			exec 5>&- 6>&- 7>&- 8>&- 9>&-

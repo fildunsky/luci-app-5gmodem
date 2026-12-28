@@ -4,6 +4,16 @@
 
 CFG=5gmodem
 
+SVCS=""
+for _w in $(uci -q show $CFG 2>/dev/null | sed -n "s/^\($CFG\.[^.]*\)\.restart_on_uplink='\{0,1\}1'\{0,1\}\$/\1/p"); do
+	[ "$(uci -q get "$_w")" = svcwidget ] || continue
+	_n=$(uci -q get "$_w.service")
+	case "$_n" in clash|ssclash) [ ! -f /etc/hotplug.d/5gmodem-uplink/70-5gmodem-clash ] || continue ;; ''|*[!A-Za-z0-9_.-]*) continue ;; esac
+	[ -x "/etc/init.d/$_n" ] || continue
+	SVCS="${SVCS:+$SVCS }$_n"
+done
+[ -n "$SVCS" ] || exit 0
+
 . /usr/share/5gmodem/lib.sh 2>/dev/null
 _z=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name='wan'\$/\1/p" | head -1)
 _ups=""
@@ -14,15 +24,6 @@ case " $_ups " in
 	*) exit 0 ;;
 esac
 
-SVCS=""
-for _w in $(uci -q show $CFG 2>/dev/null | sed -n "s/^\($CFG\.[^.]*\)\.restart_on_uplink='\{0,1\}1'\{0,1\}\$/\1/p"); do
-	[ "$(uci -q get "$_w")" = svcwidget ] || continue
-	_n=$(uci -q get "$_w.service")
-	case "$_n" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
-	[ -x "/etc/init.d/$_n" ] || continue
-	SVCS="${SVCS:+$SVCS }$_n"
-done
-[ -n "$SVCS" ] || exit 0
 
 (
 	unset _AT_LOCK_HELD

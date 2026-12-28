@@ -60,7 +60,8 @@ curl() {
 fw_zone_check() { :; }
 _ev() { :; }
 ip() { :; }
-ubus() { :; }
+ubus() { echo '{"interface":[{"interface":"cell"}]}'; }
+jsonfilter() { grep -q '"interface":"cell"' && echo cell; }
 mbim_dns_fix() { :; }
 uplink_drop_main_defaults() { :; }
 uplink_notify() { :; }

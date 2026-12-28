@@ -56,7 +56,7 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
     const next = { parentNode: row };
     const drag = { active: true, row, card, next };
     const end = new Function('_npDrag', '_npTeardown', '_npFixRightStart', 'fs',
-        'var _npJustDragged;\n' + body + '\nreturn _npEnd;')(
+        body + '\nreturn _npEnd;')(
         drag, () => {}, () => {}, { exec() { assert.fail('scroll changed the uplink order'); } });
     end({ type });
     assert.deepEqual(calls, [[card, next]]);
@@ -107,3 +107,39 @@ retry(first);
 assert.equal(timers.size, 1);
 retry(null);
 assert.equal(timers.size, 0);
+
+const choose = new Function(source.slice(source.indexOf('function activeIface('),
+    source.indexOf('function typeIcon(')) + '\nreturn activeIface;')();
+const missing = {iface:'wifi', health:'gone', metric:10};
+assert.equal(choose([missing, {iface:'data', ip:'192.0.2.4', metric:20}]), 'data');
+assert.equal(choose([missing, {iface:'backup', metric:20}]), null);
+assert.equal(choose([missing, {iface:'v6', has_route:true, metric:20}]), 'v6');
+
+// A late reply from the old primary must not replace a fresh result.
+(async () => {
+    const timers = [], probes = [], updates = [];
+    const select = new Function('document', 'window', 'pingExec', 'updatePingCard',
+        'var _pingState={}, _pingTimer={}, _pingAnim={}, _pingBusy={}, _pingRetry={},' +
+        ' _pingGeneration=0, _pingUplink, _pingPolls={"test.invalid":true};' +
+        'function _npCssEsc(v) { return v; }' +
+        source.slice(source.indexOf('function pingOnce('), source.indexOf('var _npExtipSub')) +
+        source.slice(source.indexOf('function resetPings('), source.indexOf('function _npPollsStop(')) +
+        'return {pingUplink, pingOnce, state:()=>_pingState};')(
+        {hidden:false, querySelectorAll:()=>[]},
+        {clearTimeout:id=>timers.push(id)},
+        host=>new Promise(resolve=>probes.push({host,resolve})), host=>updates.push(host));
+    select.pingUplink('wifi');
+    const old = select.pingOnce('manual.invalid');
+    select.pingUplink('mobile');
+    select.pingUplink('mobile');
+    assert.deepEqual(probes.map(p=>p.host), ['manual.invalid','test.invalid']);
+    probes[0].resolve('{"ok":1,"ms":100}');
+    await old;
+    assert.deepEqual(select.state(), {});
+    probes[1].resolve('{"ok":1,"ms":32}');
+    await Promise.resolve();
+    assert.equal(select.state()['test.invalid'].ms, 32);
+    select.pingUplink(null);
+    assert.deepEqual(select.state(), {});
+    assert.equal(probes.length, 2);
+})().catch(err=>{ console.error(err); process.exitCode = 1; });

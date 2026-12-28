@@ -58,6 +58,7 @@ _kill_stuck_uqmi() {
 		[ $((_ku_up - _ku_st / 100)) -ge 15 ] || continue
 		standby_active && return 0
 		_sw_iface_stopped "$2" || return 0
+		[ "$(uci -q get "network.$2.device")" = "$1" ] || return 0
 		_ku_pid="${_ku_p#/proc/}"
 		_log "killing stuck uqmi $_ku_pid on $1 - it is holding the channel of a down interface"
 		kill -9 "$_ku_pid" 2>/dev/null
@@ -84,13 +85,16 @@ _session_address() {
 		if [ "$name" = "$1" ]; then status=$2; else status=$(ifstatus "$name" 2>/dev/null) || continue; fi
 		ip=$(printf '%s' "$status" | jsonfilter -e "@['ipv4-address'][*].address" -e "@['ipv6-address'][*].address" 2>/dev/null |
 			grep -ivE '^(0\.0\.0\.0|::|::1)$|^(fe[89ab]|ff)[0-9a-f]*:|^169\.254\.' | head -1)
-		[ -z "$ip" ] || { printf '%s' "$ip"; return 0; }
+		[ -n "$ip" ] || continue
+		[ "$name" = "$1" ] || ! ucinet_has "$name" || continue
+		printf '%s' "$ip"; return 0
 	done
 	return 1
 }
 
 _sw_still_noip() {
 	local status
+	[ "$(uci -q get "network.$1.auto")" != 0 ] || return 1
 	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
 	[ "$(uci -q get "network.$1.proto")" = "$2" ] || return 1
 	[ "$(uci -q get "network.$1.disabled")" != 1 ] || return 1
@@ -154,7 +158,10 @@ _revive() {
 				return 0
 			fi ;;
 	esac
-	[ "$3" != start ] || _sw_iface_stopped "$1" || return 0
+	case "$3" in
+		start|stopped) _sw_iface_stopped "$1" || return 0 ;;
+		active) _sw_same_session "$1" "$_proto" "$_sw_st" || return 0 ;;
+	esac
 	standby_active && return 0
 	iface_dialing "$1" && return 0
 	printf '%s' "$_rv_now" > "$_rv_f" 2>/dev/null
@@ -166,12 +173,42 @@ _revive() {
 	fi
 }
 
+# An AT query may have waited behind a user action for several seconds.
+# Do not cycle a link stopped or replaced while waiting for the port.
+_sw_same_session() {
+	local status before after
+	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
+	[ "$(uci -q get "network.$1.proto")" = "$2" ] || return 1
+	[ "$(uci -q get "network.$1.auto")" != 0 ] || return 1
+	[ "$(uci -q get "network.$1.disabled")" != 1 ] || return 1
+	status=$(ifstatus "$1" 2>/dev/null) || return 1
+	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)" = "true
+false
+true" ] || return 1
+	before=$(printf '%s' "$3" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' 2>/dev/null)
+	after=$(printf '%s' "$status" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' 2>/dev/null)
+	[ -n "$before" ] && [ "$before" = "$after" ]
+}
+
 _sw_iface_stopped() {
 	local status
 	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
+	[ "$(uci -q get "network.$1.disabled")" != 1 ] || return 1
+	[ "$(uci -q get "network.$1.auto")" != 0 ] || return 1
+	[ -z "$_proto" ] || [ "$(uci -q get "network.$1.proto")" = "$_proto" ] || return 1
 	status=$(ifstatus "$1" 2>/dev/null) || return 1
-	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' 2>/dev/null)" = "false
-false" ]
+	# A user may have stopped the interface while a SIM or WDS query was
+	# in flight. Only retry a stopped autostart link or a protocol error.
+	case "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' -e '@.autostart' -e '@.errors[0].code' 2>/dev/null)" in
+		"false
+false
+true"*) return 0 ;;
+		"false
+false
+false
+$_swerr") [ -n "$_swerr" ] ;;
+		*) return 1 ;;
+	esac
 }
 
 _stray_iface_down() {
@@ -240,7 +277,7 @@ _restart_interface() {
 
 check_one() {
 	standby_active && return 0
-	_path="$1"; _if="$2"; _proto="$3"; _port="$4"
+	local _path="$1" _if="$2" _proto="$3" _port="$4" _swwhy="" _swerr=""
 
 	local _qf="/tmp/5gmodem/sw_qmistuck_$_if" _cid=1
 	if [ -f "/tmp/5gmodem/simwait/$_if" ] || { [ -f "/tmp/5gmodem/simwait/$_if.resume" ] && "$RES/simwait.sh" recovering "$_if"; }; then
@@ -250,17 +287,17 @@ check_one() {
 	[ "$_proto" = qmi ] || [ ! -f "$_qf" ] || rm -f "$_qf"
 	_sw_st=$(ifstatus "$_if" 2>/dev/null)
 	case "$_sw_st" in
-		*'"pending": true'*)
+		*'"pending": true'*|*'"pending":true'*)
 			rm -f "$_qf" "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_noip_$_if"
 			return 0 ;;
 	esac
 	case "$_sw_st" in
-		*'"up": true'*) : ;;
+		*'"up": true'*|*'"up":true'*) : ;;
 		*)
 			rm -f "$_qf" "/tmp/5gmodem/sw_noip_$_if"
 			_swwhy="down while autostart is on"
 			case "$_sw_st" in
-				*'"autostart": true'*) : ;;
+				*'"autostart": true'*|*'"autostart":true'*) : ;;
 				*)
 					_swerr=$(printf '%s' "$_sw_st" \
 						| jsonfilter -e '@.errors[0].code' 2>/dev/null)
@@ -291,6 +328,7 @@ check_one() {
 			standby_active && return 0
 			if [ "$_proto" = modemmanager ] && case "$_sw_st" in *DISCONNECT_FAILED*) true ;; *) false ;; esac; then
 				standby_active && return 0
+				_sw_iface_stopped "$_if" || return 0
 				mm_ghost_bearer "$_if" "$("$RES/modemswitch.sh" mmindex "$_path" 2>/dev/null)"
 				[ $? = 1 ] || return 0
 			fi
@@ -298,7 +336,7 @@ check_one() {
 			if [ -f "$_dflag" ]; then
 				rm -f "$_dflag"
 				_sw_iface_stopped "$_if" || return 0
-				_sw_start=""
+				_sw_start=stopped
 				if proto_in direct "$_proto"; then
 					_sw_start=start
 				fi
@@ -332,6 +370,7 @@ check_one() {
 								| tr -d '"' | tr -d '[:space:]')" = "connected" ]; then
 								standby_active && return 0
 								_sw_iface_stopped "$_if" || return 0
+								[ "$(uci -q get "network.$_if.device")" = "$_swd" ] || return 0
 								_log "$_if: session stuck \"connected\" while the interface is down - stopping it before bring-up"
 								_sw_run 10 uqmi -d "$_swd" --stop-network 0xffffffff --autoconnect >/dev/null 2>&1
 								sleep 2
@@ -425,7 +464,7 @@ check_one() {
 			command -v at_lock >/dev/null 2>&1 && { at_lock "$_port" 10 || return 0; }
 			_gs=$(at_query "$_port" "AT+GTRNDIS?" 8 | tr -d '\r' | sed -n 's/.*+GTRNDIS: *\([0-9]\).*/\1/p' | head -1)
 			command -v at_unlock >/dev/null 2>&1 && at_unlock 2>/dev/null
-			[ "$_gs" = 0 ] && _revive "$_if" "data call went down (GTRNDIS 0)"
+			[ "$_gs" = 0 ] && _revive "$_if" "data call went down (GTRNDIS 0)" active
 			return 0 ;;
 	esac
 
@@ -437,12 +476,13 @@ check_one() {
 	_iip=$(_iface_ip "$_if")
 
 	if [ "$_act" = "0" ]; then
-		_revive "$_if" "data context went down (CGACT=0)"
+		_revive "$_if" "data context went down (CGACT=0)" active
 		return 0
 	fi
 
-	if [ -n "$_mip" ] && [ -n "$_iip" ] && [ "$_mip" != "$_iip" ]; then
-		_revive "$_if" "address changed ($_iip -> $_mip)"
+	# Unassigned IPv4 on a dual-stack context is not a new address.
+	if [ "$_mip" != 0.0.0.0 ] && [ -n "$_mip" ] && [ -n "$_iip" ] && [ "$_mip" != "$_iip" ]; then
+		_revive "$_if" "address changed ($_iip -> $_mip)" active
 		return 0
 	fi
 	return 0

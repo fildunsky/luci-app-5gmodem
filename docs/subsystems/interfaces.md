@@ -438,7 +438,7 @@ from LuCI. It also registers the proto's error codes (`NO_NETDEV`,
   (`health.sh event`), otherwise the verdict waited for the 30 s sessionwatch
   cycle and a modem that came up looked missing for a minute.
 - `hotplug.d/iface/70-5gmodem-svcrestart`: tunnels and bypass tools (passwall2,
-  ssclash, nikki, podkop, zapret, ...) start at `START=99`, check connectivity
+  nikki, podkop, zapret, ...) start at `START=99`, check connectivity
   once and start "into the void" because the modem dials tens of seconds later;
   their own health loops can take 10 min. On `ifup` of any uplink (wan zone plus
   `extra_uplink_nets`, the same set as Internet priority) the services flagged
@@ -451,6 +451,11 @@ from LuCI. It also registers the proto's error codes (`NO_NETDEV`,
   window is measured on `/proc/uptime`, not wall time: routers without RTC jump
   years forward when NTP syncs, which disabled the window, and a clock going
   back blocked restarts forever. The first uplink of a boot is never suppressed.
+- SSClash and SSClash-Go have a dedicated handler in
+  `hotplug.d/5gmodem-uplink/70-5gmodem-clash`. It uses the same optional
+  `restart_on_uplink` flag but tracks the primary route. A standby modem
+  may have been connected for hours before Wi-Fi drops, with no new
+  `ifup`. See [Primary uplink event](internet-priority.md#primary-uplink-event).
 - All hooks run their work in a background subshell with fds detached, so
   hotplug does not wait for dialing, CFUN cycles, fw4 reloads or restarts.
 

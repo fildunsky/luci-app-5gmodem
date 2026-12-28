@@ -94,11 +94,43 @@ class WidgetTests(unittest.TestCase):
             self.assertTrue(self.widgets.check(host)['busy'])
             self.assertTrue(ready.wait(1))
             self.assertTrue(self.widgets.check(host)['pending'])
-            worker = self.widgets.pending[("ping",host)]
+            worker = self.widgets.pending[("ping", host, self.widgets.ping_epoch)]
             done.set()
             worker.join(1)
             self.assertEqual(self.widgets.check(host)['ms'], 5)
             check.assert_called_once_with(host)
+
+    def test_ping_cache_tracks_handover_return_and_replacement(self):
+        host = self.widgets.config['pings'][0]['host']
+        ready, done = Event(), Event()
+
+        def run(_):
+            if not ready.is_set():
+                ready.set()
+                done.wait(3)
+                return {'ok': 1, 'ms': 11}
+            return {'ok': 1, 'ms': 42}
+
+        with patch('web_widgets.ping', side_effect=run) as check, \
+                patch('web_widgets._default_routes', return_value=(('wifi',), ())) as routes:
+            self.assertTrue(self.widgets.check(host)['pending'])
+            self.assertTrue(ready.wait(1))
+            old = self.widgets.pending[('ping', host, self.widgets.ping_epoch)]
+            for device in ('mobile', 'wifi', 'replaced'):
+                if device == 'replaced':
+                    self.widgets.update_modems([{'id': 'new', 'connection': {'interface': 'test0'}}])
+                else:
+                    routes.return_value = ((device,), ())
+                self.assertTrue(self.widgets.check(host)['pending'])
+                with self.widgets.lock:
+                    worker = self.widgets.pending.get(('ping', host, self.widgets.ping_epoch))
+                if worker:
+                    worker.join(1)
+                self.assertEqual(self.widgets.check(host)['ms'], 42)
+            done.set()
+            old.join(1)
+            self.assertEqual(self.widgets.check(host)['ms'], 42)
+            self.assertEqual(check.call_count, 4)
 
     def test_external_ip_cache_tracks_late_ipv6_on_one_interface(self):
         route = '0' * 32 + ' 00 ' + '0' * 32 + ' 00 ' + '0' * 32 + ' 00000384 00000001 00000000 00000001 '

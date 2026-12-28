@@ -32,6 +32,7 @@ class RuntimeAudit(unittest.TestCase):
         source = (SHARE / 'modemswitch.sh').read_text().split('\nautoapn)\n', 1)[1]
         wait_for_ip = source[source.index('\n\t_w=0; _ip=""'):source.index('\n\t_j=""; _op=""')]
         result = shell(function('_autoapn_ip4', 'modemswitch.sh') + r'''
+ucinet_has() { return 1; }
 ubus() { [ "$2" != network.interface.modem_4 ] || echo 192.0.2.10; }
 jsonfilter() { cat; }
 sleep() { echo "unexpected sleep"; }

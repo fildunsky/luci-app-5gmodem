@@ -31,7 +31,9 @@ function profile(lines) {
     assert.equal(reset, '0');
 
     const init = new Function('document','fs','L','forArgs',
-        "var _powerRebootMode; " + detail.slice(detail.indexOf('function initPowerBtn()'), detail.indexOf('function applyTTL(')) +
+        "var _powerRebootMode, pageModemPath = '1-1', metricsEpoch = 0; " +
+        detail.slice(detail.indexOf('function forPage('), detail.indexOf('function loadMmIdx(')) +
+        detail.slice(detail.indexOf('function initPowerBtn()'), detail.indexOf('function applyTTL(')) +
         'initPowerBtn(); return () => _powerRebootMode;');
     for (const [method, mode] of [['usb-enable','usbvbus'], ['xhci-mtk','usbvbus'], ['authorized','usbpower']]) {
         const getMode = init({getElementById: () => ({style:{}})},

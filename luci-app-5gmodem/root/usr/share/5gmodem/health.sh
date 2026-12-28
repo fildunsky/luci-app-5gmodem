@@ -48,7 +48,7 @@ fw_zone_check() {
 wan_nets() {
 	if [ -z "$_WANNETS_DONE" ]; then
 		_WANNETS_DONE=1
-		_WANNETS=$(uplink_nets)
+		_WANNETS=$(uplink_nets "$_HDUMP")
 	fi
 	printf '%s\n' "$_WANNETS"
 }
@@ -61,24 +61,8 @@ _ev() {
 }
 
 sec_for_iface_h() {
-	_sfs_first=""; _sfs_live=""; _sfs_imei=""
-	_sfs_want=$(uci -q get "network.$1.modem_imei")
-	for _sfs in $(uci show "$CFG" 2>/dev/null | sed -n "s/^5gmodem\.\([^.]*\)=modem\$/\1/p"); do
-		[ "$(uci -q get "$CFG.$_sfs.network")" = "$1" ] || continue
-		_sfs_p=$(uci -q get "$CFG.$_sfs.path")
-		[ -n "$_sfs_p" ] || continue
-		[ -n "$_sfs_first" ] || _sfs_first="$_sfs"
-		usb_path_present "$_sfs_p" || continue
-		[ -n "$_sfs_live" ] || _sfs_live="$_sfs"
-		if [ -n "$_sfs_want" ] && [ "$(uci -q get "$CFG.$_sfs.imei")" = "$_sfs_want" ]; then
-			_sfs_imei="$_sfs"
-			break
-		fi
-	done
-	_sfs="${_sfs_imei:-${_sfs_live:-$_sfs_first}}"
-	[ -n "$_sfs" ] || return 1
-	printf '%s\n' "$_sfs"
-	return 0
+	uci5g_snapshot
+	uplink_modem_owner "$1" "$(uplink_modem_map)"
 }
 
 _WLDUMP=""; _WLDUMP_DONE=""
@@ -208,6 +192,7 @@ wifi_recover() {
 iface_dev() {
 	local key dev
 	for key in "$1" "${1}_4" "${1}_6"; do
+		[ "$key" = "$1" ] || ! ucinet_has "$key" || continue
 		dev=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$key\"].l3_device" 2>/dev/null | head -1)
 		[ -z "$dev" ] || { printf '%s' "$dev"; return 0; }
 	done
@@ -267,7 +252,7 @@ probe_restricted() {
 		case "$_pr_t" in *[!0-9.]*) continue ;; esac
 		_pr_n=$((_pr_n + 1))
 		(
-			_pr_c=$(curl -s -m 3 --interface "if!$1" -o /dev/null -w '%{time_connect}' "https://$_pr_t/" 2>/dev/null)
+			_pr_c=$(curl -q -4 -s -m 3 --noproxy '*' --interface "if!$1" -o /dev/null -w '%{time_connect}' "https://$_pr_t/" 2>/dev/null)
 			case "$_pr_c" in ''|0|0.000000) ;; *) printf '%s\n' "$_pr_c" > "$HDIR/.rp.$$.$_pr_n" ;; esac
 		) </dev/null >/dev/null 2>&1 9>&- &
 		_pr_pids="$_pr_pids $!"
@@ -365,8 +350,10 @@ judge() {
 round() {
 	mkdir -p "$HDIR"
 	ucinet_snapshot
+	# A failed netifd snapshot is not evidence that every link disappeared.
+	_HDUMP=$(ubus call network.interface dump 2>/dev/null) || return 1
+	[ -n "$(printf '%s' "$_HDUMP" | jsonfilter -e '@.interface[0].interface' 2>/dev/null)" ] || return 1
 	uptime_s > "$HDIR/.t"
-	_HDUMP=$(ubus call network.interface dump 2>/dev/null)
 	# fill the cache in this shell: $(wan_nets) runs in a subshell and loses it,
 	# so the probe loop and the ghost cleanup below each re-ran the route scan
 	wan_nets >/dev/null
@@ -413,6 +400,7 @@ round() {
 				"$_r_f.nodata" "$_r_f.mmoff" "$_r_f.on2g" "$_r_f.srch" "$_r_f.mmbusy" "$_r_f.noproto" ;;
 		esac
 	done
+	return 0
 }
 
 # Separate from reachability: no result here can mark a link down or start healing.
@@ -540,17 +528,18 @@ _move_defaults() {
 		if [ "$_fam" = "-4" ]; then
 			_mt_l="$(ucinet_get "$3" ip4table)"
 		else
-			_mt_l="$(ucinet_get "$3" ip6table) $(ucinet_get "${3}6" ip6table) $(ucinet_get "${3}_6" ip6table)"
+			_mt_l="$(ucinet_get "$3" ip6table) $(ucinet_get "${3}6" ip6table)"
 		fi
 		_mt_seen=""
 		for _mt in "" $_mt_l; do
 			case " $_mt_seen " in *" ${_mt:-main} "*) continue ;; esac
 			_mt_seen="$_mt_seen ${_mt:-main}"
 			_mt_a=""; [ -n "$_mt" ] && _mt_a="table $_mt"
-			ip "$_fam" route show default $_mt_a 2>/dev/null \
-				| grep -v '^default from ' \
-				| grep -E " dev $1( |$)" | while read -r _ln; do
-				_cm=$(printf '%s' "$_ln" | sed -n 's/.*metric \([0-9]*\).*/\1/p'); _cm="${_cm:-0}"
+			ip "$_fam" route show default $_mt_a 2>/dev/null | while read -r _ln; do
+				case "$_ln" in "default from "*) continue ;; "default "*) ;; *) continue ;; esac
+				case "$_ln " in *" dev $1 "*) ;; *) continue ;; esac
+				_cm=0
+				case "$_ln" in *" metric "*) _cm=${_ln##* metric }; _cm=${_cm%% *} ;; esac
 				[ "$_cm" = "$2" ] && continue
 				_gw=$(printf '%s' "$_ln" | sed -n 's/.*via \([^ ]*\).*/\1/p')
 				route_add_default "$_fam" "$1" "$2" "$_gw" "$_mt_a" || continue
@@ -563,6 +552,7 @@ _move_defaults() {
 
 _nd_gw() {
 	for _ng_n in "$1" "${1}$3"; do
+		[ "$_ng_n" = "$1" ] || ! ucinet_has "$_ng_n" || continue
 		_ng_v=$(printf '%s' "$_HDUMP" | jsonfilter \
 			-e "@.interface[@.interface=\"$_ng_n\"].route[@.target=\"$2\"].nexthop" 2>/dev/null | head -1)
 		[ -n "$_ng_v" ] && { printf '%s' "$_ng_v"; return 0; }
@@ -571,16 +561,14 @@ _nd_gw() {
 }
 
 _rt6_args() {
-	for _r6 in "$(ucinet_get "$1" ip6table)" \
-			"$(ucinet_get "${1}6" ip6table)" \
-			"$(ucinet_get "${1}_6" ip6table)"; do
+	for _r6 in "$(ucinet_get "$1" ip6table)" "$(ucinet_get "${1}6" ip6table)"; do
 		[ -n "$_r6" ] && { printf 'table %s' "$_r6"; return 0; }
 	done
 }
 
 _ensure_defaults() {
 	_ed_a=$(_rt4_args "$3")
-	if ! ip -4 route show default $_ed_a 2>/dev/null | grep -qE " dev $1( |$)" \
+	if ! ip -4 route show default $_ed_a 2>/dev/null | awk -v d="$1" 'index($0 " ", " dev " d " ") {ok=1} END {exit !ok}' \
 	   && ip -4 addr show dev "$1" 2>/dev/null | grep -q ' inet '; then
 		if _ed_gw=$(_nd_gw "$3" "0.0.0.0" _4); then
 			[ "$_ed_gw" = "0.0.0.0" ] && _ed_gw=""
@@ -589,7 +577,7 @@ _ensure_defaults() {
 		fi
 	fi
 	_ed_a6=$(_rt6_args "$3")
-	if ! ip -6 route show default $_ed_a6 2>/dev/null | grep -qE " dev $1( |$)" \
+	if ! ip -6 route show default $_ed_a6 2>/dev/null | awk -v d="$1" 'index($0 " ", " dev " d " ") {ok=1} END {exit !ok}' \
 	   && ip -6 addr show dev "$1" scope global 2>/dev/null | grep -q ' inet6 '; then
 		if _ed_gw6=$(_nd_gw "$3" "::" _6); then
 			[ "$_ed_gw6" = "::" ] && _ed_gw6=""
@@ -604,23 +592,37 @@ _dns_demote() {
 	[ -n "$1" ] || return 0
 	[ -f "$_dd_f" ] || return 0
 	_dd_out="$_dd_f.5gmodem"
-	awk -v dead=" $1 " '
+	# Only netifd-created children share the parent policy. A configured
+	# network named e.g. wan_4 owns its resolvers independently.
+	local owners="$1" owner child removed
+	for owner in $1; do
+		for child in "${owner}_4" "${owner}_6"; do
+			ucinet_has "$child" || owners="$owners $child"
+		done
+	done
+	awk -v dead=" $owners " '
 		/^# Interface / {
 			ifc = $3
-			sub(/_[46]$/, "", ifc)
 			skip = (index(dead, " " ifc " ") > 0)
 			if (skip) next
 		}
 		skip && /^nameserver /  { next }
-		skip && /^# Interface / { }
 		{ print }
 	' "$_dd_f" > "$_dd_out" 2>/dev/null || { rm -f "$_dd_out"; return 0; }
 	if ! grep -q '^nameserver ' "$_dd_out" 2>/dev/null; then
 		rm -f "$_dd_out"; return 0
 	fi
 	if cmp -s "$_dd_out" "$_dd_f"; then rm -f "$_dd_out"; return 0; fi
+	removed=" $(awk -v dead=" $owners " '/^# Interface / && index(dead," " $3 " ") {printf "%s ",$3}' "$_dd_f")"
 	if ! cat "$_dd_out" > "$_dd_f" 2>/dev/null; then rm -f "$_dd_out"; return 1; fi
-	for _dd_name in $1; do : > "$HDIR/.dns_$_dd_name"; done
+	for owner in $1; do
+		for child in "$owner" "${owner}_4" "${owner}_6"; do
+			case "$removed" in *" $child "*) ;; *) continue ;; esac
+			[ "$child" = "$owner" ] || ! ucinet_has "$child" || continue
+			grep -qxF "$child" "$HDIR/.dns_$owner" 2>/dev/null ||
+				printf '%s\n' "$child" >> "$HDIR/.dns_$owner"
+		done
+	done
 	rm -f "$_dd_out"
 	killall -HUP dnsmasq 2>/dev/null
 	_ev "dropped DNS servers of the dead link(s):$1 - the resolver list follows the traffic now"
@@ -629,16 +631,23 @@ _dns_demote() {
 _dns_restore() {
 	_dr_f=/tmp/resolv.conf.d/resolv.conf.auto
 	[ -f "$_dr_f" ] || return 0
-	local name servers changed=""
+	local name servers changed="" waiting="" marker="$HDIR/.dns_$1"
 	[ -n "$_HDUMP" ] || return 0
 	for name in "$1" "${1}_4" "${1}_6"; do
+		[ "$name" = "$1" ] || ! ucinet_has "$name" || continue
+		# Older watchdogs left an empty marker. New markers record each
+		# removed section so late DHCPv6 replies can be retried separately.
+		[ ! -s "$marker" ] || grep -qxF "$name" "$marker" || continue
 		grep -qxF "# Interface $name" "$_dr_f" && continue
 		servers=$(printf '%s' "$_HDUMP" | jsonfilter -e "@.interface[@.interface=\"$name\"]['dns-server'][*]" 2>/dev/null)
-		[ -n "$servers" ] || continue
+		if [ -z "$servers" ]; then
+			[ ! -s "$marker" ] || waiting=1
+			continue
+		fi
 		{ printf '# Interface %s\n' "$name"; printf 'nameserver %s\n' $servers; } >> "$_dr_f" || return 1
 		changed=1
 	done
-	rm -f "$HDIR/.dns_$1"
+	[ -n "$waiting" ] || rm -f "$marker"
 	[ -n "$changed" ] || return 0
 	killall -HUP dnsmasq 2>/dev/null
 	_ev "returned DNS servers of $1"
@@ -708,7 +717,7 @@ enforce() {
 			[ "$PEN" -gt $((highest + 9)) ] || _e_want=$((highest + 10 + _e_base))
 			_e_ta=$(_rt4_args "$_e_if")
 			_e_cur=$(ip -4 route show default $_e_ta 2>/dev/null | awk -v d="$_e_dev" '
-				$0 ~ (" dev " d " ") || $0 ~ (" dev " d "$") {
+				index($0 " ", " dev " d " ") {
 					m = 0
 					for (i = 1; i <= NF; i++) if ($i == "metric") m = $(i + 1)
 					print m; exit
@@ -723,9 +732,9 @@ enforce() {
 		     && [ -f "$_e_f.demoted" ] && [ "$_e_if" != "$selected" ]; then
 			_e_target=$((_e_base + PEN))
 		else
-			if ip -4 route show default $(_rt4_args "$_e_if") 2>/dev/null | grep -E " dev $_e_dev( |$)" | grep -qE "metric $((_e_base + PEN))( |$)"; then
+			if ip -4 route show default $(_rt4_args "$_e_if") 2>/dev/null | awk -v d="$_e_dev" 'index($0 " ", " dev " d " ")' | grep -qE "metric $((_e_base + PEN))( |$)"; then
 				_ev "$_e_if - restoring priority (metric $_e_base)"
-				[ "$_e_st" != up ] || : > "$HDIR/.dns_$_e_if"
+				[ "$_e_st" != up ] || [ -f "$HDIR/.dns_$_e_if" ] || : > "$HDIR/.dns_$_e_if"
 			fi
 			_e_target=$_e_base
 		fi
@@ -1218,7 +1227,7 @@ heal() {
 		esac
 		_h_lip=$(printf '%s' "$_HDUMP" | jsonfilter \
 			-e "@.interface[@.interface=\"$_h_if\"]['ipv4-address'][0].address" 2>/dev/null)
-		[ -n "$_h_lip" ] || _h_lip=$(printf '%s' "$_HDUMP" | jsonfilter \
+		[ -n "$_h_lip" ] || ucinet_has "${_h_if}_4" || _h_lip=$(printf '%s' "$_HDUMP" | jsonfilter \
 			-e "@.interface[@.interface=\"${_h_if}_4\"]['ipv4-address'][0].address" 2>/dev/null)
 		if [ -n "$_h_lip" ]; then
 			_h_l3=$(printf '%s' "$_HDUMP" | jsonfilter \
@@ -1526,7 +1535,7 @@ _off_cleanup() {
 
 _watchdog_round() {
 	standby_active && return 0
-	round
+	round || return 0
 	standby_active && return 0
 	access_round
 	standby_active && return 0

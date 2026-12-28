@@ -220,7 +220,8 @@ _autoapn_ip4() {
 	for iface in "$1" "${1}_4"; do
 		address=$(ubus call "network.interface.$iface" status 2>/dev/null \
 			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
-		[ -n "$address" ] || continue
+		case "$address" in ''|0.0.0.0|169.254.*) continue ;; esac
+		[ "$iface" = "$1" ] || ! ucinet_has "$iface" || continue
 		printf '%s\n' "$address"
 		return 0
 	done

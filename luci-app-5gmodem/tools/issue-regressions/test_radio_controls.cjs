@@ -28,7 +28,7 @@ function page() {
   vm.runInContext("String.prototype.format = function (...values) { return this.replace(/%s/g, () => values.shift()); };", c);
   vm.runInContext(bands.slice(0, bands.indexOf('return baseclass.extend({')), c);
   vm.runInContext(detail.slice(detail.indexOf('function _nbSame('), detail.indexOf('function nbLockNote(')), c);
-  c.ctx = { pagePath: () => c.tab, blockExpanded: () => false, setModemBusy() {}, clearModemBusy() {} };
+  c.ctx = { forPage: fn => fn, pagePath: () => c.tab, blockExpanded: () => false, setModemBusy() {}, clearModemBusy() {} };
   c.tick = async () => { timers.shift()(); await flush(); };
   return c;
 }
@@ -42,6 +42,40 @@ const button = (n, initial, now) => ({
 });
 
 (async () => {
+  // The AT part of a mixed MM/NSA write must not follow the user to a new tab.
+  for (const change of ['stay', 'switch', 'return', 'queued']) {
+    const r = page();
+    r.bandSource = 'mmcli';
+    r.ctx.getMmIdx = () => '3';
+    r.pageModemPath = r.tab;
+    r.metricsEpoch = 0;
+    vm.runInContext(detail.slice(detail.indexOf('function forPage('), detail.indexOf('function loadMmIdx(')), r);
+    r.ctx.forPage = r.forPage;
+    r.document.querySelector = () => ({});
+    r.document.querySelectorAll = () => ['lte', 'nsa'].map((type, i) => ({
+      getAttribute: name => name === 'data-btype' ? type : ['eutran-3', '78'][i]
+    }));
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    if (change === 'queued') r.window.__5gmSwitchP = pending;
+    r.fs.exec = async (_, args) => {
+      r.writes.push(Array.from(args));
+      await pending;
+      return {code: 0};
+    };
+    const action = r.applyBands();
+    await flush();
+    if (change !== 'stay') { r.pageModemPath = r.tab = '1-2'; r.metricsEpoch++; }
+    if (change === 'return') { r.pageModemPath = r.tab = '1-1'; r.metricsEpoch++; }
+    release();
+    await action;
+    const expected = change === 'queued' ? [] : [['mmsetbands', 'eutran-3', '3', 'for=1-1']];
+    if (change === 'stay') expected.push(['setbands5gnsa', '78', 'for=1-1']);
+    assert.deepEqual(r.writes, expected, change);
+    assert.deepEqual(r.notices, []);
+    assert.equal(r.timers.length, change === 'stay' ? 2 : 0);
+  }
+
   const m = page();
   await m.applyNetModeAT(1, '3G');
   assert.deepEqual(m.notices, []);

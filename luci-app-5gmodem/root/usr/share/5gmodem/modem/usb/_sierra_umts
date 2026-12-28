@@ -1,0 +1,34 @@
+# !GSTATUS? in WCDMA mode. C0 is the serving carrier, C1 may be idle.
+# Use the shared channel field for UARFCN, as in the direct QMI reader.
+_sierra_umts() {
+	local values chan freq strength band
+	values=$(printf '%s\n' "$1" | awk '
+		{ sub(/\r$/, "") }
+		/^[ \t]*WCDMA channel:/ { if ($3 ~ /^[0-9]+$/ && $3 > 0 && $3 <= 16383) ch=$3 }
+		/^[ \t]*WCDMA band:/ { if ($3=="WCDMA") freq=$4 }
+		/Rx[MD] RSSI C0:/ {
+			for (i=1; i<=NF-3; i++)
+				if ($i ~ /^Rx[MD]$/ && $(i+1)=="RSSI" && $(i+2)=="C0:") {
+					v=$(i+3)
+					if (v ~ /^-[0-9]+$/ && v+0>=-125 && v+0<0 && (r=="" || v+0>r+0)) r=v
+				}
+		}
+		END { print ch "|" freq "|" r }')
+	IFS='|' read -r chan freq strength <<EOF
+$values
+EOF
+	MODE=WCDMA
+	[ -z "$strength" ] || RSSI=$strength
+	[ -n "$chan" ] || return 0
+	EARFCN=$chan
+	band=$(band3g "$chan")
+	if [ -z "$band" ]; then
+		case "$freq" in
+			1900) band=$(band3g wcdma-pcs-1900) ;;
+			850|900|2100) band=$(band3g "wcdma-$freq") ;;
+		esac
+	fi
+	[ -z "$band" ] || { PBAND=$band; MODE="WCDMA | $band"; }
+}
+_sierra_umts "$_sg_umts_raw"
+unset _sg_umts_raw

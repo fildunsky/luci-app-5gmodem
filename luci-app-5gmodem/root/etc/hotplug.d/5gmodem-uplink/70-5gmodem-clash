@@ -1,0 +1,58 @@
+#!/bin/sh
+# A running proxy may keep outbound sockets on the old uplink even though
+# the standby was already up and netifd will never send another ifup.
+[ "$ACTION" = primary ] && [ -n "$DEVICE" ] && [ "$DEVICE" != "$PREVIOUS_DEVICE" ] || exit 0
+case "$DEVICE" in tun*|tap*|wg*|zt*|vti*|xfrm*|gre*|tailscale*|clash*|lo) exit 0 ;; esac
+[ -x /etc/init.d/clash ] || [ -x /etc/init.d/ssclash ] || exit 0
+
+(
+	exec </dev/null >/dev/null 2>&1
+	. /usr/share/5gmodem/uplink.sh || exit 0
+	dir=/tmp/5gmodem
+	selected() {
+		local section enabled
+		# SSClash-Go may keep its admin service running with the core off.
+		if [ "$1" = ssclash ] && [ -f /opt/clash/.ssclash/enabled ]; then
+			enabled=$(cat /opt/clash/.ssclash/enabled 2>/dev/null)
+			[ "$enabled" = 1 ] || return 1
+		fi
+		for section in $(uci -q show 5gmodem | sed -n 's/^\(5gmodem\.[^.]*\)=svcwidget$/\1/p'); do
+			[ "$(uci -q get "$section.service")" = "$1" ] &&
+				[ "$(uci -q get "$section.restart_on_uplink")" = 1 ] && return 0
+		done
+		return 1
+	}
+	current() {
+		local iface dev
+		[ ! -e "$dir/standby" ] && read -r iface dev < "$dir/uplink.primary" &&
+			[ "$DEVICE" = "$dev" ] && [ "$(uplink_primary)" = "$dev" ]
+	}
+	restart_proxy() (
+		local svc="$1" stamp="$dir/svcup.$1" last=0 prev="" now wait
+		[ -x "/etc/init.d/$svc" ] && selected "$svc" && "/etc/init.d/$svc" running || exit 0
+		# Collapse transient changes. Recheck after a concurrent restart and
+		# never start a service the user stopped in the meantime.
+		sleep 5
+		exec 8>"$stamp.lock"
+		flock 8 || exit 0
+		current || exit 0
+		read -r now _ < /proc/uptime
+		now=${now%%.*}
+		[ ! -f "$stamp" ] || read -r last prev < "$stamp"
+		case "$last" in ''|*[!0-9]*) last=0 ;; esac
+		if [ "$last" -gt 0 ] && [ "$last" -le "$now" ]; then
+			wait=$((last + 20 - now))
+			if [ "$wait" -gt 0 ]; then
+				[ "$prev" != "$DEVICE" ] || exit 0
+				sleep "$wait"
+			fi
+		fi
+		current && selected "$svc" && "/etc/init.d/$svc" running || exit 0
+		read -r now _ < /proc/uptime
+		printf '%s %s\n' "${now%%.*}" "$DEVICE" > "$stamp"
+		logger -t 5gmodem "primary uplink changed to $DEVICE, restarting $svc"
+		"/etc/init.d/$svc" restart 8>&- || logger -t 5gmodem "failed to restart $svc"
+	)
+	for service in clash ssclash; do restart_proxy "$service"; done
+) &
+exit 0

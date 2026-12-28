@@ -287,6 +287,9 @@ _qc_ids_sed() {
 }
 
 _qc_proto() {
+	# 5gmodem.sh resolves the protocol from the selected device after polling.
+	# Do not read the global USB dump for an alias or another identical modem.
+	[ -z "$_POLL_AM" ] || ! command -v usb_data_proto >/dev/null || return 0
 	PV=$(cat /sys/kernel/debug/usb/devices 2>/dev/null)
 	PVCUT=$(echo $PV | awk -F "$1" '{print $2}' | cut -c-$2)
 	if echo "$PVCUT" | grep -q "Driver=qmi_wwan"

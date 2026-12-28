@@ -36,11 +36,11 @@ function loadWidgetFlags() {
 }
 function effectiveSvcs() { return _svcWidgets; }
 
-var _pingState = {};
-try { _pingState = JSON.parse(window.localStorage.getItem('netpri-pingstate') || '{}') || {}; } catch (e) {}
+var _pingState = {}, _pingUplink, _pingGeneration = 0;
 var _svcState = {};
 
 var SPEEDBIN = '/usr/share/5gmodem/speedtest.sh';
+var _stRun = 0;
 
 var _st = { phase: 'idle', service: '', down: null, up: null, ip: '', cc: '', live: 0, liveUp: 0, secs: 15, phaseStart: 0, hasData: false, elapsed: null, elapsedAt: 0 };
 
@@ -124,10 +124,11 @@ function stCardInner() {
 
 function stCard() {
 	return E('button', {
+		'type': 'button',
 		'class': 'btn cbi-button netpri-btn netpri-st',
 		'data-wkey': 'speed',
 		'data-tooltip': _('Measure the real download/upload speed over the modem - a quick way to see whether carrier aggregation is actually working'),
-		'click': function() { if (_npSwallowClick()) { return; } runSpeedtest(); }
+		'click': runSpeedtest
 	}, stCardInner());
 }
 
@@ -185,6 +186,7 @@ function runSpeedtest() {
 		fs.exec(SPEEDBIN, [ 'stop' ]).catch(function() {});
 		return;
 	}
+	_stRun++;
 	_st.phase = 'running'; _st.live = 0; _st.liveUp = 0; _st.upPhase = false;
 	_st.down = null; _st.up = null; _st.ip = ''; _st.ipLocal = false;
 	_st.hasData = false; _st.elapsed = null;
@@ -193,13 +195,18 @@ function runSpeedtest() {
 	refreshStCard();
 	stProgStart();
 	_st.staleFinal = _st.lastStatusRaw || '';
-	fs.exec(SPEEDBIN, [ 'start' ]).catch(function() {});
-	stPoll(true);
+	var start = { pending: true };
+	function settled() { start.pending = false; }
+	fs.exec(SPEEDBIN, [ 'start' ]).then(settled, settled);
+	stPoll(start);
 }
 
-function stPoll(expectStart) {
-	var tries = 0, misses = 0, sawRunning = !expectStart;
+function stPoll(start) {
+	var tries = 0, misses = 0, sawRunning = !start;
 	var poll = function() {
+		// Read status immediately even with slow rpcd. Until start has replied,
+		// a status request can still read the previous run's final result.
+		var beforeStart = start && start.pending;
 		return L.resolveDefault(fs.exec_direct(SPEEDBIN, [ 'status' ]), '').then(function(out) {
 			if (_st.stopping) {
 				_st.stopping = false;
@@ -211,7 +218,7 @@ function stPoll(expectStart) {
 			}
 			if (out) { _st.lastStatusRaw = out; }
 			var j = null; try { j = JSON.parse(out || ''); } catch (e) { j = null; }
-			if (!sawRunning && j && !j.running && out === _st.staleFinal) {
+			if (!sawRunning && j && !j.running && (beforeStart || out === _st.staleFinal)) {
 				if (tries++ < 30) {
 					return new Promise(function(r) { window.setTimeout(function() { poll().then(r); }, 1000); });
 				}
@@ -366,7 +373,7 @@ function sscProfileLine(kind) {
 		'click': function(ev) {
 			if (!selectable()) { return; }
 			ev.preventDefault(); ev.stopPropagation();
-			if (!_npSwallowClick()) { sscChooseProfile(kind); }
+			sscChooseProfile(kind);
 		},
 		'keydown': function(ev) {
 			if (selectable() && (ev.key === 'Enter' || ev.key === ' ')) {
@@ -488,7 +495,7 @@ function ssClashBtn(kind) {
 		'data-ssckind': kind,
 		'data-wkey': 's:' + br.wkey,
 		'data-tooltip': _('Open the %s admin panel in a new tab').format(br.name),
-		'click': function() { if (_npSwallowClick()) { return; } window.open(url, '_blank', 'noopener'); }
+		'click': function() { window.open(url, '_blank', 'noopener'); }
 	}, [
 		svcRankEl(ic),
 		E('span', { 'class': 'netpri-sub' }, [ String(st.version || br.name) ]),
@@ -541,7 +548,7 @@ function pingCard(w) {
 		'class': 'btn cbi-button netpri-btn netpri-status' + (_pingBusy[host] ? ' ping-busy' : ''), 'data-host': host,
 		'data-wkey': 'p:' + host,
 		'data-tooltip': _('Click to measure ping to %s over the active uplink').format(info.name),
-		'click': function(ev) { ev.preventDefault(); if (_npSwallowClick()) { return; } pingOnce(host); }
+		'click': function(ev) { ev.preventDefault(); pingOnce(host); }
 	}, [
 		svcRankEl(pic),
 		E('span', { 'class': 'netpri-sub' }, _('Status')),
@@ -604,16 +611,18 @@ function pingDots(host, on) {
 }
 function pingOnce(host) {
 	host = String(host).trim();
-	if (_pingBusy[host]) { return Promise.resolve(); }
+	if (document.hidden || _pingBusy[host]) { return Promise.resolve(); }
+	var generation = _pingGeneration;
 	_pingBusy[host] = true;
 	var sel = '.netpri-status[data-host="' + _npCssEsc(host) + '"]';
 	return pingExec(host).then(function(out) {
+		if (generation !== _pingGeneration) { return; }
 		var j = {}; try { j = JSON.parse(out || '{}'); } catch (e) {}
 		_pingBusy[host] = false;
 		if (j.busy || j.pending) {
 			if (_pingTimer[host]) { window.clearTimeout(_pingTimer[host]); _pingTimer[host] = null; }
 			// stop when the card is gone (page left, widget removed) or after 40 tries
-			if (document.querySelector(sel) && (_pingRetry[host] = (_pingRetry[host] || 0) + 1) <= 40) {
+			if (!document.hidden && document.querySelector(sel) && (_pingRetry[host] = (_pingRetry[host] || 0) + 1) <= 40) {
 				_pingTimer[host] = window.setTimeout(function() { _pingTimer[host] = null; pingOnce(host); }, 1000);
 			} else {
 				_pingRetry[host] = 0;
@@ -632,8 +641,6 @@ function pingOnce(host) {
 			? _pingState[host].ms : 0;
 		_pingState[host] = { done: true, ok: !!j.ok, ms: (j.ms != null ? j.ms : null),
 		                     why: j.why || null, ip: j.ip || null };
-		try { window.localStorage.setItem('netpri-pingstate', JSON.stringify(_pingState)); } catch (e) {}
-		mutil.lsTouch('netpri-pingstate');
 		document.querySelectorAll(sel).forEach(function(c) { c.classList.remove('ping-busy'); });
 		updatePingCard(host);
 		document.querySelectorAll(sel + ' .netpri-svcdot').forEach(function(d) {
@@ -651,9 +658,27 @@ function _npPollAdd(fn, n) {
 	var tick = function() { return document.hidden ? Promise.resolve() : fn(); };
 	_npPolls.push(tick); poll.add(tick, n);
 }
+function resetPings() {
+	_pingGeneration++;
+	Object.keys(_pingTimer).forEach(function(host) { window.clearTimeout(_pingTimer[host]); });
+	Object.keys(_pingAnim).forEach(function(host) {
+		if (_pingAnim[host]) { window.cancelAnimationFrame(_pingAnim[host]); }
+	});
+	_pingTimer = {}; _pingRetry = {}; _pingBusy = {}; _pingState = {}; _pingAnim = {};
+}
+function pingUplink(active) {
+	if (_pingUplink === active) { return; }
+	var initial = _pingUplink === undefined;
+	_pingUplink = active;
+	if (initial) { return; }
+	resetPings();
+	if (active) { Object.keys(_pingPolls).forEach(pingOnce); }
+}
 function _npPollsStop() {
 	_npPolls.forEach(function(fn) { poll.remove(fn); });
 	_npPolls = [];
+	resetPings();
+	_pingUplink = undefined;
 	_svcAgg.started = false;
 	_pingPolls = {};
 }
@@ -731,13 +756,12 @@ function svcCard(service) {
 	if (panel || (k && k.port)) {
 		attrs['click'] = function(ev) {
 			ev.preventDefault();
-			if (_npSwallowClick()) { return; }
 			var url = panel ? panelUrl(panel, _svcState[service] || {}) :
 				'//' + window.location.hostname + ':' + k.port + '/';
 			window.open(url, '_blank', 'noopener');
 		};
 	} else {
-		attrs['click'] = function(ev) { ev.preventDefault(); _npSwallowClick(); };
+		attrs['click'] = function(ev) { ev.preventDefault(); };
 	}
 	var sic = svcIcon(service);
 	return E('button', attrs, [
@@ -833,7 +857,9 @@ function ssclashStatusInit(kind) {
 }
 
 function stInit() {
+	var run = _stRun;
 	L.resolveDefault(fs.exec_direct(SPEEDBIN, [ 'status' ]), '').then(function(out) {
+		if (run !== _stRun) { return; }
 		if (out) { _st.lastStatusRaw = out; }
 		var j = {}; try { j = JSON.parse(out || '{}'); } catch (e) {}
 		if (j.service) { _st.service = j.service; }
@@ -912,7 +938,7 @@ function activeIface(list) {
 	if (lv) { return lv; }
 	var best = null, bm = Infinity, bip = false;
 	list.forEach(function(o) {
-		if (o.manual) { return; }
+		if (o.manual || o.nozone || o.health === 'gone' || (!o.ip && !o.has_route)) { return; }
 		var m = parseInt(o.metric, 10); if (isNaN(m)) { m = 0; }
 		var hip = !!o.ip;
 		if (m < bm || (m === bm && hip && !bip)) { bm = m; best = o.iface; bip = hip; }
@@ -1017,10 +1043,24 @@ function nameEl(o) {
 
 var _npDrag = null;
 var _npApplying = false;
-var _npJustDragged = false;
-function _npSwallowClick() {
-	if (_npJustDragged) { _npJustDragged = false; return true; }
-	return false;
+
+// Browsers may or may not emit a click after a drop. Only suppress that
+// gesture in this row. A new press or a keyboard click always works.
+function _npGuardDrop(row, pid) {
+	function clear() {
+		row.removeEventListener('pointerdown', clear, true);
+		row.removeEventListener('click', suppress, true);
+		window.clearTimeout(timer);
+	}
+	function suppress(ev) {
+		if (!ev.detail || (ev.pointerId > 0 && ev.pointerId !== pid)) { return; }
+		clear();
+		ev.preventDefault();
+		ev.stopPropagation();
+	}
+	var timer = window.setTimeout(clear, 600);
+	row.addEventListener('pointerdown', clear, true);
+	row.addEventListener('click', suppress, true);
 }
 
 function _npCards(row, attr) {
@@ -1119,10 +1159,11 @@ function _npBeginDrag() {
 }
 
 function _npMove(ev) {
-	var d = _npDrag; if (!d) { return; }
+	var d = _npDrag; if (!d || d.pid !== ev.pointerId) { return; }
 	var dx = ev.clientX - d.startX, dy = ev.clientY - d.startY;
 	if (!d.active) {
-		if (Math.abs(dx) < 5 && Math.abs(dy) < 5) { return; }
+		var threshold = d.attr === 'data-wkey' ? (ev.pointerType === 'touch' ? 12 : 10) : 5;
+		if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) { return; }
 		_npBeginDrag();
 	}
 	ev.preventDefault();
@@ -1144,18 +1185,17 @@ function _npTeardown() {
 		[ 'position','left','top','width','height','margin','zIndex','pointerEvents','transform' ]
 			.forEach(function(k) { card.style[k] = ''; });
 		if (d.slot && d.slot.parentNode) { d.slot.parentNode.insertBefore(card, d.slot); d.slot.parentNode.removeChild(d.slot); }
-		_npDragCards(d.row).forEach(function(c) { c.style.transition = ''; c.style.transform = ''; });
+		_npCards(d.row, d.attr).forEach(function(c) { c.style.transition = ''; c.style.transform = ''; });
 		_npFixRightStart(d.row);
 	}
 	return d;
 }
 
 function _npEnd(ev) {
-	var d = _npDrag; if (!d) { return; }
+	var d = _npDrag; if (!d || (ev && d.pid !== ev.pointerId)) { return; }
 	var active = d.active, row = d.row, commit = d.commit, attr = d.attr || 'data-iface';
 	_npTeardown();
 	if (!active) { return; }
-	_npJustDragged = true;
 	if (ev && (ev.type === 'pointercancel' || ev.type === 'lostpointercapture')) {
 		if (d.card.parentNode === row) {
 			row.insertBefore(d.card, d.next && d.next.parentNode === row ? d.next : null);
@@ -1163,6 +1203,7 @@ function _npEnd(ev) {
 		}
 		return;
 	}
+	_npGuardDrop(row, d.pid);
 	if (attr === 'data-wkey') {
 		var wkeys = _npWidgetCards(row).map(function(c) { return c.getAttribute('data-wkey'); });
 		_widgetOrder = wkeys.slice();
@@ -1189,8 +1230,10 @@ function _npEnd(ev) {
 function _npEnableReorder(row, commit, attr) {
 	var _attr = attr || 'data-iface';
 	_npCards(row, _attr).forEach(function(card) {
+		card.addEventListener('dragstart', function(ev) { ev.preventDefault(); });
 		card.addEventListener('pointerdown', function(ev) {
 			if (ev.button !== 0) { return; }
+			if (_npDrag && !ev.isPrimary && _npDrag.pid !== ev.pointerId) { return; }
 			if (_npDrag) { _npTeardown(); }
 			_npDrag = { card: card, row: row, startX: ev.clientX, startY: ev.clientY, next: card.nextSibling,
 			            active: false, commit: commit, pid: ev.pointerId, lastIndex: -1,
@@ -1303,6 +1346,7 @@ function buildBar(list, redraw) {
 	var active = list._hiddenActive ? null : activeIface(L.env.desktop ? list.filter(function(o) {
 		return o.has_route;
 	}) : list);
+	if (list._ok) { pingUplink(list._hiddenActive || active || null); }
 	var _sorted = (_widgets.netpri ? list.slice() : []).sort(function(a, b) {
 		if (L.env.desktop && a.has_route !== b.has_route) { return a.has_route ? -1 : 1; }
 		var da = (a.health === 'down' || a.health === 'gone') ? 1 : 0;
@@ -1326,7 +1370,7 @@ function buildBar(list, redraw) {
 				? _('This Wi-Fi uplink is not in the wan firewall zone - click to add it and make it usable')
 				: (o.iface + (o.metric != null ? (' · metric ' + o.metric) : '')),
 			'click': function(ev) {
-				if (readOnly || _npSwallowClick()) { return; }
+				if (readOnly) { return; }
 				var ifc = ev.currentTarget.getAttribute('data-iface');
 				if (isOrphan) {
 					_npApplying = true;
@@ -1554,7 +1598,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40241,
+	API: 40242,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
