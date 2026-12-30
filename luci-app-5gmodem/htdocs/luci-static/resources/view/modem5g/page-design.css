@@ -1,0 +1,2909 @@
+/* LuCI and desktop share these tokens and the view toolbar in both layouts. */
+:root {
+  --db-round: var(--proton-radius, var(--db-native-card, 0px));
+  --db-small: var(--proton-radius-sm, var(--db-native-button, 0px));
+  --db-field: var(--proton-radius-sm, var(--db-native-field, var(--db-small)));
+  --db-sheet: var(--proton-card-solid, var(--background-color-high, #fff));
+  --db-text: var(--proton-fg, #192738);
+  --db-muted: var(--proton-fg-secondary, #55687d);
+  --db-line: #dbe3eb;
+  --db-subtle: #f2f5f8;
+  /* Follow LuCI's live accent. Web and themes without Proton keep the mint palette. */
+  --db-active: var(--proton-accent, #067557);
+  --db-fill: var(--proton-accent, #087758);
+  --db-fill-hover: var(--proton-accent-hover, color-mix(in srgb, var(--db-fill) 84%, black));
+  --db-on-fill: #fff;
+  --db-on-hover: #fff;
+  --db-download: #087848;
+  --db-upload: #2562bb;
+  --db-tint: color-mix(in srgb, var(--db-active) 10%, var(--db-sheet));
+  --db-edge: color-mix(in srgb, var(--db-active) 43%, var(--db-sheet));
+  --db-warning: #a7540b;
+  --db-depth: 0 1px 3px #162b4506;
+  --db-gap: 14px;
+  /* Small network controls share the same outer dimensions and text scale. */
+  --db-check-pad: 12px 16px;
+  --db-compact-pad: 9px 14px;
+  --db-check-height: 68px;
+  --db-check-title: 14px;
+  --db-check-caption: 12px;
+  --db-card-pad: 17px 19px;
+  --db-meter-height: 4px;
+}
+:root:is([data-darkmode="true"], [data-theme="dark"], .tg-design-dark:not([data-darkmode="false"])):not([data-theme="light"]) {
+  --db-sheet: var(--proton-card-solid, var(--background-color-high, #202731));
+  --db-text: var(--proton-fg, #ecf1f8);
+  --db-muted: var(--proton-fg-secondary, #aab9ce);
+  --db-line: #384453;
+  --db-subtle: #ffffff0d;
+  --db-active: var(--proton-accent, #66e4ba);
+  --db-download: #64de9c;
+  --db-upload: #85baff;
+  --db-tint: color-mix(in srgb, var(--db-active) 14%, var(--db-sheet));
+  --db-edge: color-mix(in srgb, var(--db-active) 35%, var(--db-sheet));
+  --db-warning: #ffb861;
+}
+@supports (color: contrast-color(red)) {
+  :root {
+    --db-on-fill: contrast-color(var(--db-fill));
+    --db-on-hover: contrast-color(var(--db-fill-hover));
+  }
+}
+/* Switch layouts in one frame without the theme tweening every card. */
+html.tg-design-changing #view,
+html.tg-design-changing #view *,
+html.tg-design-changing #view *::before,
+html.tg-design-changing #view *::after,
+html.tg-design-changing .tg-design button { transition: none !important; }
+/* Keep the theme's hover colours without moving the hit target. The
+   priority sorter positions its dragged item with an inline transform. */
+html:has(.tg-design) :is(#view, #top, .modembar, .tg-privacy-tabs, #modal_overlay, .modal, .tg-design)
+  :is(button,.btn,.cbi-button,a.tg-smsenv):hover, .tg-view-tools button:hover {
+  transform: none;
+}
+html.tg-modern #view :is(button, .cbi-button):focus-visible {
+  outline: 2px solid var(--db-active); outline-offset: 2px;
+}
+.tg-design, .tg-db-switch, .tg-db-options {
+  box-sizing: border-box; display: inline-flex; align-items: center; gap: 3px;
+  max-width: 100%; padding: 3px; border: 1px solid var(--db-line);
+  background: var(--db-subtle); border-radius: var(--db-round);
+}
+.tg-view-header {
+  display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap;
+  container: tg-header / inline-size; color: var(--db-text);
+  margin: 0 0 12px; min-width: 0; max-width: 100%;
+}
+.tg-view-header > .modembar { margin: 0; min-width: 0; flex: 1 1 128px; }
+.tg-view-header .modemtabs-bar { padding-bottom: 0; }
+.tg-view-tools {
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  width: fit-content; max-width: 100%; margin: 0 0 0 auto; white-space: nowrap;
+}
+.tg-view-context {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  color: var(--db-muted); font-variant-numeric: tabular-nums;
+}
+.tg-view-context:not(:has(> :not([hidden]))), html:not(.tg-modern) body.sc-simple .tg-view-context, body.sc-netonly .tg-view-context { display: none; }
+.tg-view-context .tg-updbar { margin: 0 4px 0 0; }
+html.tg-modern .tg-view-context .tg-arr-tools,
+html.tg-modern body.sc-simple .tg-view-context .tg-updbar { display: none !important; }
+.tg-view-context .tg-arr-tools { margin: 0; order: 0; }
+.tg-view-context .tg-db-head { order: 1; }
+.tg-view-context .tg-arr-b.tg-arr-open {
+  width: 32px; height: 32px; padding: 0; border: 0; background: none;
+  border-radius: var(--db-small); color: var(--db-text);
+}
+.tg-view-context .tg-arr-b.tg-arr-open:hover { background: var(--db-tint); color: var(--db-active); }
+.tg-view-context .tg-arr-b.tg-arr-open svg { width: 17px; height: 17px; }
+.tg-view-context:has(.tg-arr-editing) .tg-updbar { display: none; }
+.tg-view-context .tg-db-head .tg-db-action { padding: 5px 6px; }
+@container tg-header (max-width: 680px) {
+  .tg-view-context { gap: 3px; }
+  .tg-view-context .tg-updbar { gap: 4px; margin: 0; }
+  .tg-view-context .tg-upd-cd { display: none; }
+  .tg-view-context .tg-db-head .tg-db-switch .tg-db-action { font-size: 0; gap: 0; width: 30px; padding: 0; }
+  .tg-view-context .tg-db-switch .tg-db-icon { width: 17px; height: 17px; }
+}
+@container tg-header (max-width: 535px) {
+  .tg-view-context .tg-updbar > span:first-child { display: none; }
+  .tg-view-context .tg-updbar { font-size: 11px; }
+  .tg-view-context .tg-arr-b.tg-arr-open { width: 26px; }
+}
+@container tg-header (max-width: 390px) {
+  .tg-view-context { gap: 0; }
+  .tg-view-context .tg-db-head .tg-db-switch .tg-db-action { width: 26px; }
+  .tg-view-context .tg-arr-tools.tg-arr-editing { gap: 2px; }
+  .tg-view-context .tg-arr-tools.tg-arr-editing button { font-size: 11px; padding: 0 4px; }
+}
+@container tg-header (max-width: 335px) {
+  .tg-view-context .tg-updbar { display: none; }
+}
+@container tg-header (max-width: 410px) {
+  .tg-view-tools:has(.tg-arr-editing) .tg-design { display: none; }
+}
+@container tg-header (max-width: 840px) {
+  .tg-view-tools { order: -1; width: 100%; }
+}
+.tg-view-tools > button.tg-privacy { flex: none; width: 34px; height: 34px; margin: 0; }
+.tg-view-tools > button.tg-privacy:is(:hover,:focus-visible,[aria-pressed=true]) {
+  color: var(--db-active); background: var(--db-tint);
+}
+.tg-view-tools .tg-view-simple:not([hidden]) {
+  display: inline-flex; gap: 7px; align-items: center; color: var(--db-text);
+  appearance: none; background: none; border: 0; box-shadow: none; text-shadow: none;
+  margin: 0; padding: 0 2px; min-height: 34px; min-width: 0; width: auto;
+  cursor: pointer; font: 500 13px/1.3 system-ui,sans-serif; white-space: nowrap;
+}
+.tg-view-simple > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.tg-view-simple:focus-visible { outline: 2px solid var(--db-active); outline-offset: 2px; }
+.tg-view-track {
+  display: flex; align-items: center; flex: none; width: 30px; height: 17px;
+  box-sizing: border-box; padding: 2px; border-radius: 12px; background: var(--db-muted);
+}
+.tg-view-track::before { content: ''; width: 13px; height: 13px; border-radius: 50%; background: white; }
+.tg-view-simple[aria-checked=true] .tg-view-track { justify-content: flex-end; background: var(--db-fill); }
+.tg-design { display: flex; flex: none; margin: 0; }
+.tg-design > button, .tg-db-surface .tg-db-action, .tg-db-head .tg-db-action {
+  appearance: none; border: 1px solid transparent; background: transparent;
+  color: var(--db-muted); font: inherit; font-size: 13px; line-height: 1.35;
+  font-weight: 600; padding: 6px 12px; min-height: 32px; border-radius: var(--db-small);
+  width: auto; margin: 0; box-shadow: none; text-shadow: none; cursor: pointer;
+}
+.tg-design > button[aria-pressed=true], :is(.tg-db-head,.tg-db-surface) .tg-db-action[aria-pressed=true] {
+  background: var(--db-sheet); box-shadow: 0 1px 4px #07152113; color: var(--db-text);
+}
+.tg-design button:hover, .tg-db-surface button:enabled:hover { color: var(--db-active); }
+.tg-design button:focus-visible, .tg-db-surface :focus-visible { outline: 2px solid var(--db-active); outline-offset: 2px; }
+@container tg-header (max-width:480px) {
+  .tg-view-tools { gap: 6px; }
+  .tg-view-tools .tg-design > button { padding: 5px 6px; font-size: 12px; }
+  .tg-view-tools .tg-view-simple:not([hidden]) { gap: 4px; padding: 0; font-size: 12px; }
+  .tg-view-tools > button.tg-privacy { width: 30px; }
+}
+@container tg-header (max-width:359px) {
+  .tg-view-tools { gap: 4px; }
+  .tg-view-tools .tg-design > button { padding-inline: 4px; }
+  .tg-view-tools .tg-view-simple:not([hidden]) { font-size: 11px; }
+}
+.tg-db-surface, .tg-db-legend, .tg-db-diff { display: none; }
+html.tg-modern {
+  --tg-accent: var(--db-active);
+  --tg-radius: var(--db-small);
+  --tg-radius-lg: var(--db-round);
+  --tg-muted: var(--db-muted);
+}
+html.tg-modern :is(.modembar, #view, #web-modems) { color: var(--db-text); }
+html.tg-modern .modembar .modemtabs-bar { padding: 0; gap: 8px; }
+html.tg-modern .modembar .modemtabs-bar button.modemtab {
+  min-height: 39px; margin: 0; padding: 7px 12px; border: 1px solid var(--db-line) !important;
+  border-radius: var(--db-round); color: var(--db-text) !important; background: var(--db-sheet) !important;
+  text-shadow: none; box-shadow: var(--db-depth);
+}
+html.tg-modern .modembar .modemtabs-bar button.modemtab.active {
+  background: var(--db-tint) !important; color: var(--db-active) !important; border-color: var(--db-edge) !important;
+}
+html.tg-modern .modembar .modemtab .modemtab-name { font-family: inherit; }
+html.tg-modern .modembar .modemtab .modemtab-ic { --tg-icon-size: 20px; }
+html.tg-modern .modembar .modemtab .modemtab-edit { opacity: .58; }
+html.tg-modern :is(.tg-privacy-tabs, .tg-set-tabs) { gap: 4px; }
+html.tg-modern .tg-privacy-tabs > li:not(.tg-privacy-slot) > a,
+html.tg-modern .tg-set-tabs > li > a { font-weight: 600; border-radius: var(--db-small); }
+html.tg-modern .tg-privacy-tabs > li:is(.active, .cbi-tab) > a,
+html.tg-modern .tg-set-tabs > li:is(.active, .cbi-tab) > a {
+  background: var(--db-tint) !important; color: var(--db-active) !important;
+}
+html.tg-modern #view :is(.tginfo, .tg-hist-card, .tg-btn-card, .tg-modem-pcard, .tg-sms-card),
+html.tg-modern #view :is(.tg-at, .tg-ussd, .tg-gps, .tg-sms, .tg-stats, .tg-btn, .tg-set, .tg-esim, .tg-align, .tg-modem) .cbi-section {
+  box-sizing: border-box; border: 1px solid var(--db-line); border-radius: var(--db-round);
+  color: var(--db-text); background: var(--db-sheet); box-shadow: var(--db-depth);
+  min-width: 0; scroll-margin-top: 85px;
+}
+html.tg-modern #view .tginfo,
+html.tg-modern #view .cbi-section:has(> .tg-pg-title),
+html.tg-modern #view .tg-modem .cbi-section.tg5g,
+html.tg-modern #view :is(.tg-modem,.tg-set) .tg-modem-form > .cbi-map > .cbi-section {
+  padding: var(--db-card-pad) !important;
+}
+html.tg-modern #view .tginfo { margin-bottom: var(--db-gap); }
+html.tg-modern #view .cbi-section > h3.tg-pg-title,
+html.tg-modern #view .tginfo > h3 {
+  background: transparent !important; box-shadow: none;
+  font-size: 16px; font-weight: 650; line-height: 1.35; font-family: inherit !important;
+  letter-spacing: -.015em; color: var(--db-text);
+  margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0;
+}
+html.tg-modern body:not(.sc-simple) #view .tginfo-general { align-items: center; gap: 16px; }
+html.tg-modern #view .tginfo-signal:not(#signal,.tg-sum-signal) { color: var(--db-active); }
+html.tg-modern #view #modem-info-block { margin-bottom: 10px; }
+html.tg-modern #view #modem-info-block :is(#operator, #conndur) { font-weight: 700; font-variant-numeric: tabular-nums; }
+html.tg-modern #view :is(#mode,.tg-sum-mode) .tginfo-band.btn { border-radius: var(--db-small); color: var(--db-active); background: var(--db-tint); }
+html.tg-modern #view :is(#mode,.tg-sum-mode) .tginfo-freq { color: var(--db-muted); }
+html.tg-modern #view :is(.tg-hist-card,.tg-btn-card,.tg-modem-pcard) { border-radius: var(--db-round); }
+html.tg-modern #view :is(.tg-hist-card,.tg-stats-tiles,.tg-align-grid,.tg-gps-grid,.tg-at-grid,.tg-ussd-grid,.tg-sms-grid,.tg-esim-grid,.tg-btn-grid) {
+  font-variant-numeric: tabular-nums;
+}
+html.tg-modern #view :is(.tg-modem-pcard.cur, .tg-sms-item.on) {
+  background: var(--db-tint); color: var(--db-text); border-color: var(--db-edge);
+}
+/* These controls use the accent as a solid background. */
+html.tg-modern #view :is(.tg-stats-seg button.on, .tg-btn-seg button.on,
+  .tg-ussd-seg button.on, .tg-ussd-req, .tg-sms-item.new .tg-sms-cnt,
+  .tg-sms-item.sel .tg-sms-av, .tg-gps-ctl a.on, .tg-arr-b.tg-arr-done) {
+  --tg-accent: var(--db-fill);
+  color: var(--db-on-fill) !important;
+}
+html.tg-modern .web-settings section {
+  background: var(--db-sheet); color: var(--db-text); border-color: var(--db-line);
+  border-radius: var(--db-round); box-shadow: var(--db-depth);
+}
+html.tg-modern #view .tg-sms { --tg-sms-bub-out: var(--db-fill); }
+html.tg-modern #view .tg-sms-item { padding: 10px 12px; border-radius: var(--db-small); }
+html.tg-modern #view .tg-sms-bub { border-radius: var(--db-round); }
+html.tg-modern #view :is(.tg-at-term, .tg-ussd-chat, .tg-gps-map, .tg-gps-rx, .tg-sms-pane) { border-radius: var(--db-round); }
+html.tg-modern #view .tg-at-term { line-height: 1.55; }
+html.tg-modern #view :is(.tg-at-row, .tg-set-apnrow, .tg-quota-row) { border-radius: var(--db-small); }
+html.tg-modern #view :is(.tg-at-row, .tg-set-apnrow):hover { background-color: var(--db-subtle); }
+html.tg-modern #view :is(.tg-at-list, .tg-esim-list, .tg-stats-tiles) { gap: 10px; }
+html.tg-modern #view .tg-gps-grid { gap: var(--db-gap); }
+html.tg-modern #view .tg-gps-rxnote { line-height: 1.5; }
+html.tg-modern #view .tg-set-tabs { gap: 5px; padding: 4px; background: var(--db-subtle); border-radius: var(--db-round); }
+html.tg-modern #view .tg-set-tabs > li { border-radius: var(--db-small); }
+
+/* Retain netpri row wrapping, rank, indicators and click targets. */
+html.tg-modern #view .netpribar .netpribar-title { font-size: 15px; font-weight: 650; color: var(--db-text); opacity: 1; }
+html.tg-modern #view .netpribar .netpri-row { gap: 8px; }
+html.tg-modern #view .netpribar .netpri-btn {
+  box-shadow: var(--db-depth); border: 1px solid var(--db-line); border-radius: var(--db-round);
+  background: var(--db-sheet); color: var(--db-text); text-shadow: none;
+  padding: 9px 13px; gap: 3px; margin-block: 0;
+}
+/* The drop target uses the lifted card's measured size. Offline uplinks
+   also carry netpri-slot, but are real cards and keep their usual layout. */
+html.tg-modern #view .netpribar .netpri-row > .netpri-slot:not(.tg-uplink) {
+  flex: none; min-width: 0; align-items: center !important;
+}
+@media (max-width: 700px) {
+  html.tg-modern body.tg-mv #view .netpribar .netpri-row:has(> .netpri-st.netpri-lift) > .netpri-slot:not(.tg-uplink) {
+    grid-column: span 2;
+  }
+}
+html.tg-modern #view .netpribar .netpri-btn:hover { border-color: var(--db-edge); }
+html.tg-modern #view .netpribar .netpri-btn.active { border-left: 3px solid var(--db-active); background: var(--db-tint); }
+html.tg-modern #view .netpribar .netpri-sub { color: var(--db-muted); }
+html.tg-modern #view .netpribar .netpri-name { font-weight: 650; }
+html.tg-modern #view .netpribar .netpri-btn > .netpri-ip { font-variant-numeric: tabular-nums; }
+html.tg-modern #view .netpribar { margin-bottom: var(--db-gap); }
+
+html.tg-modern #view .tginfo > .tg-block-title { cursor: default !important; user-select: text !important; }
+html.tg-modern #view .tg-block-chevron { display: none !important; }
+/* Keep a serving-cell reading in the table when its tile is absent.
+   Carrier and neighbour rows are independent measurements. */
+html.tg-modern #view .tg-db-grid {
+  &:has(> [data-widget=rssi]) .tg-db-cell #rssin,
+  &:has(> [data-widget=rsrp]) .tg-db-cell #rsrpn,
+  &:has(> [data-widget=sinr]) .tg-db-cell #sinrn,
+  &:has(> [data-widget=rsrq]) .tg-db-cell #rsrqn,
+  &:has(> [data-widget=rscp]) .tg-db-cell #rscpn,
+  &:has(> [data-widget=ecio]) .tg-db-cell #ection { display: none !important; }
+}
+
+/* LuCI skins supply their own rules under titles, form fields and table
+   rows. Limit the reset to the modem view and leave framed controls intact. */
+html:has(.tg-design) :is(#view, #modal_overlay, .modal) {
+  & .cbi-section > :is(h3,legend:first-child),
+  &.modal > h4:first-child,
+  & .cbi-page-actions,
+  & .cbi-dropdown[open] > .dropdown > li,
+  & .cbi-value:not([data-name^="widget_"]) {
+    border-block: 0 !important;
+  }
+  & :where(table,.table) :is(td,th,.td,.th),
+  & :is(.tr[data-title],.cbi-section-table-row[data-title],.cbi-section-table-titles.named,.cbi-section-table-descr.named)::before {
+    border-block: 0 !important;
+  }
+  & :where(table,.table) :is(tr,.tr) { border-block: 0; }
+}
+
+/* The unified grid owns all visible sections. Keep unselected forms at
+   home for polling and Classic. Don't let a saved Classic phone tab hide
+   the board or show a second set of mobile controls. */
+html.tg-modern #view .tg-arr-host.tg-db-modular:not(.tg-arr-edit) {
+  & > :is([data-blk],.tg-mv-tabs,.tg-mv-sig),
+  & .tg-db-cell :is(#nb-comp,#rxdiv-line,#cell-trial,#antports-block),
+  &:not(:has([data-widget=carriers])) .tg-db-cell #ca-comp { display: none !important; }
+}
+@media (max-width: 700px) {
+  html.tg-modern body.tg-mv #view .tg-arr-host.tg-db-modular > .tg-board:not([hidden]) { display: block !important; }
+}
+html.tg-modern body.sc-simple:not(.sc-netonly) .tg-arr-host.tg-db-modular > .tg-board:not([hidden]),
+html.tg-modern body:not(.sc-simple):not(.sc-netonly) .tg-arr-host:not(.tg-arr-edit) > .tg-board:not([hidden]) {
+  display: block; margin: 0 0 var(--db-gap);
+}
+html.tg-modern .tg-db-surface [hidden] { display: none !important; }
+html.tg-modern .tg-db-surface { font-size: 14px; color: var(--db-text); font-variant-numeric: tabular-nums; }
+html.tg-modern .tg-db-toolbar, .tg-db-tools, .tg-db-line, .tg-db-read {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.tg-db-toolbar:not(:empty) { margin-bottom: 12px; }
+.tg-db-toolbar .tg-db-notice { flex: 1 0 100%; grid-column: 1/-1; overflow-wrap: anywhere; }
+.tg-board[aria-busy=true] .tg-db-toolbar { opacity: .65; }
+
+.tg-board .tg-db-toolbar > .tg-db-action, .tg-board .tg-db-tools > button {
+  background: var(--db-sheet); color: var(--db-text); border: 1px solid var(--db-line);
+}
+.tg-board .tg-db-toolbar > .tg-db-primary { color: var(--db-on-fill); background: var(--db-fill); border-color: var(--db-fill); }
+.tg-board .tg-db-toolbar > .tg-db-primary:hover { color: var(--db-on-hover); background: var(--db-fill-hover); border-color: var(--db-fill-hover); }
+.tg-board .tg-db-toolbar select { width: auto; max-width: 100%; margin: 0; }
+.tg-db-surface .tg-db-action:disabled { opacity: .48; cursor: default; }
+.tg-db-grid { display: grid; gap: var(--db-gap); }
+.tg-db-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+/* An aggregate carrier panel spans the row. Its presence must not reserve
+   empty columns alongside the signal metrics above it. */
+.tg-db-grid.tg-db-auto { display: flex; flex-wrap: wrap; }
+.tg-db-auto > .tg-db-card { flex: 1 1 190px; }
+.tg-db-auto > .tg-db-card[data-span="4"] { flex-basis: 100%; }
+.tg-db-card {
+  display: flex; flex-direction: column; min-width: 0; gap: 12px; box-sizing: border-box;
+  background: var(--db-sheet); border: 1px solid var(--db-line);
+  border-radius: var(--db-round); box-shadow: var(--db-depth); padding: var(--db-card-pad);
+}
+.tg-db-card[data-span="1"] { grid-column: span 2; }
+.tg-db-card[data-span="2"] { grid-column: span 4; }
+.tg-db-card[data-span="4"] { grid-column: 1/-1; }
+.tg-db-surface .tg-db-line { justify-content: space-between; gap: 5px; }
+.tg-board .tg-db-value, .tg-db-surface .tg-db-carrier {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 0; margin: 0; text-align: left;
+  border: none; font: inherit; text-transform: none; color: inherit; background: none;
+  box-shadow: none; text-shadow: none; overflow-wrap: anywhere;
+}
+.tg-db-surface button:is(.tg-db-value,.tg-db-carrier):enabled { cursor: pointer; }
+.tg-board .tg-db-value { display: flex; flex-direction: column; justify-content: center; gap: 10px; flex: 1; }
+.tg-board .tg-db-value > * { width: 100%; }
+.tg-db-read { gap: 5px; }
+.tg-db-read svg, .tg-db-chart svg {
+  display: block; fill: none; stroke: var(--db-signal, var(--db-active)); stroke-width: 2;
+  stroke-linejoin: round; stroke-linecap: round; pointer-events: none;
+}
+.tg-db-read svg { width: 0; min-width: 30px; flex: 1 1 30px; height: 36px; margin-left: auto; stroke-width: 1.7; }
+.tg-db-read svg .tg-db-area { opacity: .21; mask-image: linear-gradient(black,transparent); }
+.tg-db-card[data-span="2"] .tg-db-read svg { height: 46px; }
+.tg-db-card[data-span="4"] .tg-db-read svg { height: 62px; }
+:is(.tg-board .tg-db-card,.tg-db-inline) small { font-size: 12px; line-height: 1.4; color: var(--db-muted); }
+.tg-board .tg-db-card strong { color: var(--db-text); font-size: 29px; letter-spacing: -.035em; line-height: 1.25; }
+.tg-board .tg-db-traffic .tg-db-read {
+  display: grid; grid-template-columns: minmax(0,auto) minmax(32px,1fr); align-items: center; gap: 5px 8px;
+}
+.tg-board .tg-db-traffic .tg-db-read :is(strong,small) {
+  font-size: 16px; font-weight: 650; letter-spacing: -.02em; line-height: 1.35;
+}
+.tg-board .tg-db-traffic .tg-db-read svg { height: 24px; width: 100%; max-width: 100%; }
+.tg-board .tg-db-traffic .tg-db-read :is(strong,svg:first-of-type) {
+  --db-signal: var(--db-download); color: var(--db-download);
+}
+.tg-board .tg-db-traffic .tg-db-read :is(small,svg:last-of-type) {
+  --db-signal: var(--db-upload); color: var(--db-upload);
+}
+@media (max-width: 700px) {
+  .tg-board .tg-db-traffic .tg-db-read :is(strong,small) { font-size: 13px; }
+}
+.tg-db-surface [data-level="0"] { --db-signal: #da5458; }
+.tg-db-surface [data-level="1"] { --db-signal: #d97727; }
+.tg-db-surface [data-level="2"] { --db-signal: #82ac48; }
+.tg-db-surface [data-level="3"] { --db-signal: #24ad81; }
+.tg-db-value .tg-db-line small:not(:empty)::before {
+  content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px; background: var(--db-signal);
+  border-radius: 100%; margin-right: 4px;
+}
+/* Size the radio table to its widget, including half-width saved layouts. */
+.tg-db-carriers {
+  container: db-carriers / inline-size; min-width: 0;
+  display: flex; flex-direction: column; flex: 1;
+}
+.tg-db-carriers .tg-db-rows:has(.tg-db-carrier ~ .tg-db-carrier) {
+  display: flex; flex-direction: column; flex: 1;
+  & .tg-db-carrier { flex: 1; align-content: center; }
+}
+.tg-db-rows { margin-top: 12px; }
+.tg-db-surface .tg-db-cc-head { display: none; }
+.tg-db-surface .tg-db-carrier {
+  display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 9px 10px;
+  min-height: 0; padding: 14px 0; align-items: center; white-space: normal; line-height: 1.4;
+  border-radius: 0; font-size: 14px;
+}
+.tg-db-surface .tg-db-carrier:last-child { padding-bottom: 4px; }
+.tg-db-surface .tg-db-carrier .tg-db-code {
+  justify-self: start; white-space: nowrap; grid-column: span 1;
+  background: var(--db-subtle); color: var(--db-text); border-radius: var(--db-small);
+  font-size: 11px; font-weight: 650; padding: 6px 8px;
+}
+.tg-db-surface .tg-db-carrier:is([aria-pressed=true],[data-cc="0"]:not(button)) .tg-db-code {
+  background: var(--db-tint); color: var(--db-active);
+}
+.tg-db-surface button.tg-db-carrier:hover .tg-db-code { color: var(--db-active); background: var(--db-tint); }
+.tg-db-cc-band { grid-column: span 3; padding-left: 12px; }
+.tg-db-cc-band small { color: var(--db-muted); font-size: 12px; white-space: nowrap; }
+.tg-db-bw { grid-column: span 2; justify-self: end; }
+.tg-db-field {
+  min-width: 0; grid-column: span 3; display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 3px 6px;
+}
+.tg-db-field-label { color: var(--db-muted); font-size: 11px; }
+.tg-db-meter {
+  display: block; flex: 1 0 100%; height: var(--db-meter-height); border-radius: 4px; background: var(--db-subtle); overflow: hidden;
+}
+.tg-db-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--db-signal,var(--db-active)); }
+@container db-carriers (max-width: 310px) {
+  .tg-db-surface .tg-db-carrier .tg-db-code { padding: 5px 4px; font-size: 10px; }
+  .tg-db-cc-band { padding-left: 8px; }
+  .tg-db-cc-band small { display: inline-block; }
+}
+@container db-carriers (min-width: 465px) and (max-width: 759px) {
+  .tg-db-surface .tg-db-carrier { grid-template-columns: repeat(12,minmax(0,1fr)); column-gap: 14px; }
+  .tg-db-surface .tg-db-carrier .tg-db-code { grid-column: span 2; }
+  .tg-db-cc-band { padding: 0; }
+  .tg-db-bw { justify-self: start; }
+  .tg-db-field:nth-child(5) { grid-column: span 2; }
+}
+@container db-carriers (min-width: 760px) {
+  .tg-db-surface .tg-db-cc-head, .tg-db-surface .tg-db-carrier {
+    display: grid; align-items: center; gap: clamp(10px,1.65cqi,26px);
+    grid-template-columns: .78fr 1.45fr 1fr 1fr .58fr repeat(var(--db-measures),minmax(0,1fr));
+    padding: 13px 12px;
+  }
+  .tg-db-surface .tg-db-cc-head {
+    padding-block: 12px; color: var(--db-muted); font-size: 12px; font-weight: 500;
+    background: var(--db-subtle); border-radius: var(--db-small); overflow-wrap: anywhere;
+  }
+  .tg-db-cc-band, .tg-db-bw, .tg-db-field { grid-column: auto; padding: 0; justify-self: stretch; }
+  .tg-db-field { gap: 5px; }
+  .tg-db-field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tg-db-surface button.tg-db-carrier:hover { background: color-mix(in srgb, var(--db-subtle) 55%, transparent); }
+}
+.tg-db-chart { display: flex; flex-wrap: wrap; align-items: center; align-content: space-between; gap: 10px; min-width: 0; flex: 1; }
+.tg-db-chart > b { margin-right: auto; }
+.tg-db-chart .tg-db-options, .tg-db-chains .tg-db-options { max-width: 100%; box-sizing: border-box; }
+.tg-db-options { flex-wrap: wrap; gap: 0; padding: 2px; }
+.tg-db-options .tg-db-action { font-size: 12px; padding: 4px 8px; min-height: 27px; }
+.tg-db-chart strong { flex-basis: 100%; }
+.tg-db-chart svg {
+  width: 100%; height: 115px; max-height: 180px;
+  background: repeating-linear-gradient(to top, var(--db-line) 0 1px, transparent 1px 25%);
+}
+.tg-db-chains { container: db-chains / inline-size; min-width: 0; }
+.tg-db-ant {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,max(56px,22%)),1fr));
+  gap: 10px; margin-top: 12px;
+}
+/* The antenna widget owns the live diversity note. Hide the Classic
+   table only while its readings are available in the widget. */
+html.tg-modern body:not(.sc-simple):not(.sc-netonly) #view .tg-arr-host:not(.tg-arr-edit) {
+  & .tg-db-inline:not([hidden]) {
+    display: block; margin-block: var(--db-gap); padding: var(--db-card-pad);
+    border: 1px solid var(--db-line); border-radius: var(--db-round); background: var(--db-sheet);
+  }
+  &:has(> .tg-board:not([hidden]) .tg-db-has-chains) #antports-block,
+  & .tg-db-inline:not([hidden]):has(.tg-db-has-chains) + #antports-block { display: none !important; }
+}
+html.tg-modern #view .tg-db-chains #rxdiv-line {
+  font-size: 12px !important; color: var(--db-muted); line-height: 1.4;
+  overflow-wrap: anywhere; padding-top: 5px !important;
+}
+@container db-chains (max-width: 240px) {
+  html.tg-modern #view .tg-db-chains #rxdiv-line { font-size: 11px !important; }
+}
+.tg-db-ant > div { min-width: 0; display: grid; align-content: start; justify-items: center; text-align: center; gap: 6px; }
+.tg-db-ant small { overflow-wrap: anywhere; }
+.tg-db-ant .tg-db-rxstat span { white-space: nowrap; }
+@container db-chains (max-width: 405px) {
+  .tg-db-ant { gap: 5px; }
+  .tg-db-ant .tg-db-rxstat span { display: block; }
+}
+.tg-db-column { display: flex; align-items: end; width: 80%; max-width: 54px; height: clamp(80px,18cqi,118px); border-radius: var(--db-small); background: var(--db-subtle); }
+.tg-db-column > span { border-radius: inherit; width: 100%; background: var(--db-signal, var(--db-active)); }
+@container db-chains (max-width: 254px) {
+  .tg-db-chains > .tg-db-line > b { font-size: 13px; overflow-wrap: anywhere; }
+  .tg-db-chains .tg-db-ant > div > small { font-size: 10px; }
+  .tg-db-ant > div { gap: 4px; font-size: 12px; }
+  .tg-db-ant > div > div { height: 85px; }
+  .tg-db-ant .tg-db-rxstat span { white-space: normal; }
+}
+@container db-chains (max-width: 238px) {
+  .tg-db-ant:has(> div:nth-child(3)) { grid-auto-flow: row; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 5px; }
+}
+.tg-db-card[data-widget=ant][data-span="0.5"] {
+  & .tg-db-line > b { font-size: 12px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+  & .tg-db-chains { display: flex; flex-direction: column; flex: 1; }
+  & .tg-db-ant { flex: 1; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 3px; margin-top: 7px; }
+  & .tg-db-ant > div { grid-template-rows: auto minmax(46px,1fr) auto; }
+  & .tg-db-ant > div { gap: 1px; font-size: 13px; }
+  & .tg-db-rxstat { display: flex; flex-wrap: wrap; gap: 2px; justify-content: space-between; width: 100%; font-size: 10px; }
+  & .tg-db-rx-details {
+    font-size: 11px;
+    & > summary { cursor: pointer; color: var(--db-active); padding: 8px 0 4px; font-weight: 600; }
+    & > div { padding: 5px 0; }
+  }
+  & .tg-db-delta:not([hidden]) { margin-top: 8px; text-align: center; padding: 6px 2px; }
+}
+.tg-db-card[data-widget=ant][data-span="0.5"] .tg-db-column {
+  width: 84%; max-width: 36px; height: auto; margin-block: 3px;
+}
+.tg-db-edit .tg-db-card { border-style: dashed; cursor: grab; }
+.tg-db-edit [inert] { pointer-events: none; }
+.tg-db-tools { padding-top: 10px; gap: 4px; margin-top: auto; }
+/* The same controls stay above long forms and tables, even when expanded. */
+.tg-db-edit .tg-db-card:has(> :is(.tg-db-block,.tg-db-trial,.tg-db-neighbors,.tg-db-carriers)) > .tg-db-tools {
+  order: -1; margin: 0; padding: 0 0 10px;
+}
+.tg-db-tools button.tg-db-action { width: 30px; padding: 3px; }
+.tg-db-tools .tg-db-options { margin-right: auto; }
+
+/* These elements are the original band buttons. Keep hidden bands, read-only
+   state, capability gates and the edit baseline under control of bandsui. */
+html.tg-modern #view .tginfo .tginfo-modesw .cbi-button[data-band]:not(.tg-band-hidden) {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  border-radius: var(--db-small); min-width: 68px; min-height: 54px !important; height: auto !important; width: auto;
+  font-size: 15px; font-weight: 650; position: relative; margin: 3px 6px 3px 0;
+  background: var(--db-sheet) !important; border: 1px solid var(--db-line) !important;
+  color: var(--db-muted) !important; text-shadow: none; box-shadow: none; vertical-align: middle;
+  padding: 8px 7px 5px !important; line-height: 1.35 !important; text-transform: none;
+}
+html.tg-modern #view .tginfo .tginfo-modesw .cbi-button[data-band].cbi-button-action:not(.tg-band-hidden) {
+  color: var(--db-active) !important; background: var(--db-tint) !important; border-color: var(--db-edge) !important;
+}
+html.tg-modern #view .tginfo-modesw button[data-mhz]::after {
+  content: attr(data-mhz) " MHz"; display: block; position: static; font-size: 10px; font-weight: 500;
+  background: transparent; opacity: .92; width: auto; height: auto; transform: none;
+}
+/* Anchor the count at the left edge and the dot at the right.
+   Keep the button text intact for selection and the pending-change list. */
+html.tg-modern #view .tginfo-modesw button[data-air]::before {
+  content: ""; position: absolute; inset: 3px 5px auto 5px; pointer-events: none;
+  width: auto; height: 12px; margin: 0; padding: 0; text-align: left; transform: none;
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 12px;
+  color: var(--db-active); opacity: 1; white-space: nowrap;
+  background: radial-gradient(closest-side, currentColor 85%, transparent) right center / 8px 8px no-repeat;
+}
+html.tg-modern #view .tginfo-modesw button[data-air]:not([data-air="1"])::before {
+  content: "×" attr(data-air);
+}
+/* Themes with transition: all otherwise start at the browser's 3px
+   outline outside the grid. Fade the colour and keep the ring inside. */
+html.tg-modern #view .tginfo-modesw button[data-band]:enabled {
+  outline: 1px solid transparent; outline-offset: -1px;
+  transition-property: background-color, border-color, color, outline-color;
+  &:hover { outline-color: var(--db-active); }
+  &:focus-visible { outline: 2px solid var(--db-active); outline-offset: -2px; }
+}
+html.tg-modern :is(.tg-db-legend, .tg-db-diff):not([hidden]) {
+  display: block; font-size: 13px; margin-bottom: 11px; color: var(--db-muted);
+  white-space: pre-line; line-height: 1.55; overflow-wrap: anywhere;
+}
+html.tg-modern .tg-db-diff:not([hidden]) { padding: 9px 12px; border-radius: var(--db-small); background: var(--db-subtle); }
+html.tg-modern .tg-db-diff.tg-db-warn:not([hidden]) { color: var(--db-warning); }
+
+@media (max-width: 980px) {
+  .tg-db-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tg-db-auto > .tg-db-card { flex-basis: calc(50% - var(--db-gap)); }
+  html.tg-modern #view .netpribar .netpri-btn { padding: 7px 10px; }
+}
+@media (max-width: 700px) {
+  html.tg-modern { --db-gap: 10px; --db-card-pad: 12px; }
+  html.tg-modern body:not(.sc-simple) #view .tginfo-general { gap: 10px; }
+  html.tg-modern .modembar { gap: 8px; }
+  html.tg-modern .modembar .modemtabs-bar button.modemtab { padding: 6px 8px; }
+
+  html.tg-modern body.tg-mv .tg-arr-host:has(> .tg-board:not([hidden])) > .tg-mv-sig { display: none; }
+  .tg-design button { font-size: 12px; padding: 6px 9px; }
+  .tg-db-card { padding: 12px; }
+  .tg-board .tg-db-card strong { font-size: 21px; }
+  :is(.tg-board .tg-db-card,.tg-db-inline) small { font-size: 11px; }
+  .tg-db-read svg { height: 27px; }
+  .tg-db-card[data-span="0.5"] { grid-column: span 2; }
+  html.tg-modern .tg-board .tg-db-toolbar:not(:empty) {
+    display: grid; grid-template-columns: minmax(0,1.35fr) repeat(2,minmax(0,1fr)); gap: 6px;
+    & select { grid-column: 1/-1; width: 100%; min-width: 0; min-height: 36px; }
+    & button {
+      padding: 6px 3px; white-space: normal; overflow-wrap: anywhere;
+      min-height: 36px; height: auto; line-height: 1.25; min-width: 0; font-size: 12px;
+    }
+  }
+  .tg-db-edit .tg-db-tools button { width: 34px; min-height: 36px; }
+  .tg-db-edit .tg-db-tools .tg-db-options button { flex: 1 1 26px; width: 32px; padding-inline: 1px; }
+  .tg-db-edit .tg-db-card[data-span="1"] > .tg-db-tools {
+    & .tg-db-options { width: 100%; }
+    & > button { flex: 1; }
+  }
+  html.tg-modern #view .tginfo .tginfo-modesw .cbi-button[data-band]:not(.tg-band-hidden) {
+    min-width: 61px; font-size: 14px; margin-right: 4px;
+  }
+}
+
+/* Primary navigation and summary. The underlying LuCI controls stay in place. */
+.tg-db-head, .tg-db-bandnav, .tg-sms-summary { display: none; }
+.tg-db-icon {
+  width: 17px; height: 17px; flex: none; display: inline-block; vertical-align: middle;
+  stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+html.tg-modern body:not(.sc-netonly) .tg-view-context:not(:has(.tg-arr-editing)) > .tg-db-head:not([hidden]) {
+  display: flex; align-items: center; color: var(--db-text);
+}
+.tg-db-head .tg-db-action {
+  display: inline-flex; gap: 7px; align-items: center; justify-content: center;
+}
+.tg-db-head .tg-db-action:enabled:hover { color: var(--db-active); }
+.tg-db-head .tg-db-action:disabled { cursor: default; opacity: .7; }
+.tg-db-head .tg-db-action:focus-visible { outline: 2px solid var(--db-active); }
+.tg-board .tg-db-value .tg-db-line > small { color: var(--db-text); font-weight: 550; }
+.tg-board .tg-db-value .tg-db-line > b { font-size: var(--db-check-title); }
+@media(min-width: 981px) {
+  .tg-board .tg-db-card { padding: 15px 18px; }
+}
+.tg-board .tg-db-caption { display: block; text-align: left; }
+.tg-board .tg-db-read svg, .tg-db-chart svg { color: var(--db-signal,var(--db-active)); }
+.tg-db-carriers > .tg-db-line > b, .tg-db-chains > .tg-db-line > b, .tg-db-chart > b { font-size: var(--db-check-title); }
+.tg-db-surface .tg-db-delta:not([hidden]) {
+  display: block; color: var(--db-text); margin-top: 15px; padding: 10px 12px;
+  border-radius: var(--db-small); background: var(--db-tint);
+}
+/* An unread link belongs to its operator, independently of the SIM selector. */
+html.tg-modern #view #modem-info-block .tg-db-provider {
+  display: flex; align-items: center; gap: 7px; grid-area: op; align-self: end; min-width: 0; min-height: 23px;
+  & #operator { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  & .tg-smsenv {
+    flex: none; box-sizing: border-box; gap: 4px; padding: 3px 6px; min-height: 23px;
+    color: var(--db-active); background: var(--db-tint); border-radius: var(--db-small);
+    font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; text-decoration: none;
+  }
+  & .tg-smsenv svg { width: 15px; height: 15px; }
+  & .tg-smsenv::after { content: attr(data-unread); }
+  & .tg-smsenv:is(:hover,:focus-visible) { outline: 1px solid currentColor; outline-offset: 1px; opacity: 1; }
+}
+/* Classic keeps the receive mode inline. In New it has its own grid cell
+   so a polling update cannot insert a line before the bands. */
+.tg-radio-rank:not(:empty) { cursor: help; }
+html:not(.tg-modern) .tg-radio-rank:not(:empty) { margin-inline-start: .35em; }
+html:not(.tg-modern) body.sc-simple .tg-radio-rank { display: none; }
+.tg-summary-mark { display: none; }
+html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready {
+  position: relative; isolation: isolate;
+  /* The summary isolates its watermark. Lift that context while the sensor
+     list is open so positioned controls on the grid cannot cover it. */
+  &:has(.tginfo-temp.tg-texp:is(:hover,.tg-sensors-open),.tg-ip-stack[open]) { z-index: 5; }
+  & .tginfo-temp.tg-texp:is(:hover,.tg-sensors-open) { z-index: 1; opacity: 1; }
+  & > .tg-summary-mark {
+    position: absolute; inset: 0; z-index: -1; display: block; overflow: hidden;
+    pointer-events: none; user-select: none; border-radius: inherit;
+    mask-image: linear-gradient(to left, #000 0, transparent min(250px,55%));
+  }
+  & > .tg-summary-mark img {
+    /* Crop the SIM's bevel outside the card, independent of the logo size. */
+    position: absolute; right: 0; top: 50%; width: 232px; height: auto; aspect-ratio: 1;
+    transform: translate(32%,-50%); max-width: none; max-height: none;
+    opacity: .19; filter: blur(4px); object-fit: contain; margin: 0; padding: 0;
+    mask-image: linear-gradient(to left, #000 43%, transparent 88%);
+  }
+  @media(max-width:700px) {
+    & > .tg-summary-mark img { width: 186px; opacity: .16; }
+  }
+  container-type: inline-size;
+  & .tginfo-general {
+    display: grid; align-items: center; gap: 0 12px; padding-block: 0;
+    grid-template-columns: auto max-content minmax(72px,1fr) minmax(190px,1.9fr) minmax(240px,2.4fr) minmax(72px,.8fr) minmax(180px,1.8fr);
+    grid-template-areas:
+      'logo op op mode conn heat apn'
+      'logo bars status mode conn rank v4'
+      '. number number mode conn . .'
+      'slots slots slots slots slots slots slots';
+    grid-template-rows: minmax(23px,auto) minmax(19px,auto) minmax(17px,auto) auto;
+  }
+  & :is(.tginfo-status,.tginfo-info,.tginfo-right) { display: contents; }
+  & #modemname-text { line-height: inherit; }
+  & :is(#simv,.tg-sum-simv) { grid-area: logo; justify-self: start; }
+  & :is(#simicon,.tg-sum-simicon) { width: 35px !important; height: auto !important; }
+  & :is(#operator,.tg-sum-operator) {
+    grid-area: op; font-size: 18px; line-height: 1.25; font-weight: 700;
+    text-align: left; align-self: end; overflow-wrap: anywhere; min-width: 0; white-space: normal;
+  }
+  & :is(#signal,.tg-sum-signal) {
+    grid-area: bars; align-self: start; min-width: 0; width: auto; display: flex;
+    flex-direction: row; align-items: center; gap: 5px;
+  }
+  & :is(#signal,.tg-sum-signal) svg { width: 22px; height: 19px; }
+  & :is(#signal,.tg-sum-signal) br { display: none; }
+  & :is(#signal,.tg-sum-signal) medium { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  & :is(#sim,.tg-sum-sim) {
+    grid-area: status; font-size: 12px; text-align: left; align-self: start;
+    white-space: normal; overflow-wrap: anywhere; min-width: 0; line-height: 19px;
+  }
+  & :is(#phone,.tg-sum-phone,#location) {
+    grid-area: number; justify-self: start; align-self: start; min-width: 0; max-width: 100%;
+    font-size: 13px; font-weight: 500; text-align: left; overflow-wrap: anywhere; white-space: normal;
+  }
+  & :is(#phone,.tg-sum-phone) { font-size: 11px; font-weight: 400; line-height: 1.35; }
+  & .tginfo-simslot-row { display: flex; grid-area: slots; justify-content: flex-start; }
+  & #simslotn { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  & #simslotn .cbi-button { margin: 0; border-radius: var(--db-small); max-width: 100%; }
+  @container (min-width: 881px) {
+    & .tginfo-general:has(#simslotn > .cbi-button) {
+      grid-template-areas:
+        'logo op op mode conn heat slots'
+        'logo bars status mode conn rank apn'
+        '. number number mode conn . v4';
+    }
+    & .tginfo-simslot-row, & #simslotn { justify-content: flex-end; }
+  }
+  & .tg-radio-block { display: contents; }
+  & .tg-radio-rank {
+    grid-area: rank; align-self: center; justify-self: start; height: 16px;
+    color: var(--db-muted); font-size: 11px; font-weight: 500; line-height: 16px;
+    opacity: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  /* Two rows of badges fit the existing three-row SIM and traffic grid.
+     Keep that space when CA drops out. Longer vendor lists may wrap further. */
+  & :is(#mode,.tg-sum-mode) {
+    grid-area: mode; display: grid; align-items: center; gap: 1px 5px;
+    grid-template-columns: minmax(0,max-content) 63px 34px 1fr; grid-template-rows: 18px minmax(40px,auto);
+    container: modem-radio / inline-size;
+    min-width: 0; font-weight: 600; font-size: 14px; line-height: 1.4;
+  }
+  & :is(#mode,.tg-sum-mode) .tg-air-line {
+    grid-area: 2 / 1 / 3 / -1; min-width: 0; align-self: stretch;
+    display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 2px 4px;
+    line-height: 18px; white-space: normal; overflow-wrap: anywhere;
+  }
+  & :is(#mode,.tg-sum-mode) .tg-air-pair {
+    display: inline-flex; flex-wrap: wrap; align-items: center; gap: inherit; max-width: 100%;
+  }
+  /* The plus sign belongs to the following band, even across a line break. */
+  & :is(#mode,.tg-sum-mode) .tg-air-carrier {
+    display: inline-flex; flex: none; align-items: center; gap: 3px; white-space: nowrap;
+  }
+  & :is(#mode,.tg-sum-mode) .tg-air-carrier .tginfo-band {
+    margin: 0 !important; padding: 1px 6px !important; font-size: 12px; font-weight: 700;
+    text-box: normal; line-height: 16px;
+    background: var(--db-subtle) !important; color: var(--db-text) !important;
+    border: 0 !important; box-shadow: none; text-shadow: none;
+  }
+  & :is(#mode,.tg-sum-mode) .tg-air-carrier .tginfo-band-nr { color: var(--db-active) !important; background: var(--db-tint) !important; }
+  @container modem-radio (max-width: 260px) {
+    & :is(#mode,.tg-sum-mode) .tg-air-line:has(.tg-air-carrier ~ .tg-air-carrier ~ .tg-air-carrier ~ .tg-air-carrier) {
+      font-size: 12px; column-gap: 2px;
+      & .tg-air-carrier { gap: 1px; }
+      & .tg-air-carrier .tginfo-band { font-size: 11px; padding-inline: 3px !important; }
+    }
+  }
+  & :is(#mode,.tg-sum-mode) .tg-air-line .tginfo-freq { display: none; }
+  & :is(#mode,.tg-sum-mode) .tginfo-freq { opacity: 1; font-size: 11px; white-space: nowrap; }
+  & :is(#mode,.tg-sum-mode) .tginfo-dist { grid-area: 1 / 2; font-size: 11px; }
+  & :is(#mode,.tg-sum-mode) .tginfo-dist::before { content: "·"; margin-right: 6px; }
+  & :is(#mode,.tg-sum-mode) .tg-air-line > .tg-air-sep { margin-inline: 2px; }
+  & :is(#mode,.tg-sum-mode) .tginfo-ca {
+    grid-area: 1 / 3; justify-self: start; display: inline-block; font-size: 11px; margin: 0; border-radius: var(--db-small); border: none;
+    color: var(--db-active); background: var(--db-tint); font-weight: 650;
+  }
+  & :is(#connst,.tg-sum-connst) {
+    grid-area: conn; min-width: 0; font-size: 13px;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  & :is(#connst,.tg-sum-connst):has(> .tg-conn-stat) {
+    display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr);
+    gap: 3px 10px; align-items: baseline; font-size: 12px; line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+  & .tg-conn-label { display: block; color: var(--db-muted); font-weight: 450; text-align: start; }
+  & .tg-conn-clock { padding: 0; border: 0; max-width: 100%; font-weight: 600; white-space: normal; }
+  & .tg-conn-clock svg { display: none; }
+  & :is(.tg-conn-flow,.tg-conn-speed) {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; font-weight: 500;
+  }
+  & .tg-conn-flow .tg-conn-stat { min-width: 0; gap: 2px; white-space: normal; }
+  & .tg-conn-speed > span { white-space: nowrap; }
+  & .tg-conn-rx, & .tg-conn-speed > span:first-child { color: var(--db-download); }
+  & .tg-conn-tx, & .tg-conn-speed > span:last-child { color: var(--db-upload); }
+  & :is(.tg-conn-rx,.tg-conn-tx) path { fill: currentColor; }
+  & .tginfo-envrow { grid-area: heat; margin: 0; gap: 4px; min-width: 0; flex-wrap: wrap; justify-content: start; }
+  & :is(#tempn,.tg-sum-tempn) { margin-left: 0; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 15px; font-weight: 650; }
+  & :is(#mode,.tg-sum-mode)::before, & .tginfo-iplabel {
+    display: block; width: 100%; color: var(--db-muted); font-weight: 450; font-size: 12px;
+    line-height: 1.35; text-align: inherit; margin: 0; white-space: normal;
+  }
+  & :is(#mode,.tg-sum-mode)::before {
+    grid-area: 1 / 1; content: attr(data-db-label); width: auto;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  & :is(#modemipn,.tg-sum-modemipn,.tg-ip-stack) { grid-area: v4; }
+  & .tginfo-info > :is(#modemip6n,.tg-sum-modemip6n) { display: none; }
+  & .tg-ip-stack {
+    position: relative; justify-self: end; min-width: 0; max-width: 100%; margin: 0; padding: 0;
+    & > summary {
+      display: block; cursor: help; list-style: none; font-size: 13px;
+      padding: 0; margin: 0; background: none; border: 0; color: inherit;
+    }
+    & > summary::-webkit-details-marker { display: none; }
+    & > summary::before, & > summary::after { content: none; }
+    & > summary > span, & .tginfo-iplabel { text-decoration: underline dotted; text-underline-offset: 3px; }
+    & > summary .tginfo-extip { pointer-events: none; }
+    & > .tg-tpop {
+      width: max-content; max-width: min(100cqi, 30rem); box-sizing: border-box;
+      text-align: left; white-space: normal; user-select: text;
+    }
+    & > .tg-tpop::before { content: ""; position: absolute; inset: -6px 0 100%; }
+    &[open] { z-index: 2; }
+    &[open] > .tg-tpop { display: block; }
+    & .tg-tpop .tginfo-iplabel { text-decoration: none; }
+    & .tg-tpop .tginfo-ip { margin: 0; text-align: left; }
+  }
+  &:where(.tg-private *) .tg-ip-stack[open] > .tg-tpop { display: none; }
+  & .tginfo-ip {
+    display: grid; grid-template-columns: auto minmax(0,auto); gap: 6px; min-width: 0;
+    align-items: baseline; justify-content: end; text-align: right;
+  }
+  & .tginfo-iplabel { width: auto; margin: 0; }
+  & :is(#modemip,.tg-sum-modemip,#modemip6,.tg-sum-modemip6) {
+    display: inline-block; vertical-align: middle; max-width: 100%; font-size: 13px; line-height: 1.4;
+    letter-spacing: normal; font-weight: 550; white-space: normal; overflow-wrap: anywhere; word-break: normal;
+  }
+  /* Keep the flag with the public address. A distinct local address can
+     wrap as a unit without leaving a separator behind on the first line. */
+  & :is(#modemip,#modemip6).has-ext {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px;
+  }
+  & #modemip6.has-ext {
+    display: grid; grid-template-columns: minmax(0,1fr);
+  }
+  & .tginfo-extsep { display: none; }
+  & .tginfo-extip { order: -1; min-width: 0; white-space: normal; }
+  & .tginfo-extip > span:has(> .tg-country-flag) {
+    display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 4px;
+  }
+  & .has-ext .tginfo-locip { min-width: 0; font-weight: 400; color: var(--db-muted); }
+  @container(min-width:881px) {
+    & #modemip.has-ext { justify-content: end; }
+    &:where(.tg-private *) #modemip.has-ext { justify-content: start; }
+  }
+  & :is(#apnline,.tg-sum-apnline) {
+    grid-area: apn; min-width: 0; justify-self: end; max-width: 100%; margin: 0 !important;
+    text-align: right !important; font-size: 12px !important; line-height: 1.4; overflow-wrap: anywhere;
+  }
+  & :is(#apnline,.tg-sum-apnline) strong { color: var(--db-muted); font-weight: 450; }
+}
+/* Shorten the label, never the measured bandwidth, in a narrow radio column. */
+@container (881px <= width < 1190px) or (width < 255px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready :is(#mode,.tg-sum-mode)[data-db-width]::before {
+    content: attr(data-db-width);
+  }
+}
+@container(max-width: 419px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready .tg-radio-rank { grid-column: 1 / -1; }
+}
+@container(min-width: 881px) and (max-width: 1020px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready .tginfo-general {
+    grid-template-columns: auto max-content minmax(65px,1fr) minmax(174px,1.85fr) minmax(224px,2.4fr) minmax(70px,.8fr) minmax(172px,1.8fr);
+    column-gap: 8px;
+  }
+}
+@container(max-width: 880px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready {
+    & .tginfo-general {
+      grid-template-columns: auto minmax(0,1fr) max-content;
+      grid-template-areas: 'logo op bars' 'logo status bars' '. number number'
+        'slots slots slots' 'mode mode mode' 'conn conn conn' 'heat heat rank'
+        'v4 v4 v4' 'apn apn apn';
+      grid-template-rows: auto auto minmax(17px,auto) auto auto auto minmax(26px,auto) auto auto;
+      gap: 0 8px;
+    }
+    & .tginfo-ip { margin: 4px 0 0; text-align: left; justify-content: start; }
+    & .tg-ip-stack { justify-self: start; }
+    & .tg-ip-stack > .tg-tpop { right: auto; left: 0; }
+    & :is(#apnline,.tg-sum-apnline) { justify-self: start; text-align: left !important; margin: 4px 0 0 !important; }
+    & .tg-mv-badge { display: none; }
+    & :is(#simv,.tg-sum-simv,#signal,.tg-sum-signal) { padding: 0; background: none; align-self: center; }
+    & :is(#simicon,.tg-sum-simicon) { width: 31px !important; }
+    & :is(#operator,.tg-sum-operator) { font-size: 17px; }
+    & :is(#mode,.tg-sum-mode) { padding: 12px 0 0; }
+    & :is(#connst,.tg-sum-connst):has(> .tg-conn-stat) { margin-top: 10px; }
+    & .tginfo-envrow { display: flex; justify-self: start; }
+    & .tg-radio-rank { justify-self: end; margin-top: 6px; }
+    & .tginfo-temp { margin-top: 6px; }
+    & #simslotn { margin-top: 10px; }
+  }
+}
+/* Leave the full first line for the operator and its unread count on
+   small phones. The signal moves down next to the registration state. */
+@container(max-width: 290px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready {
+    & .tg-db-provider { grid-column-end: 4; }
+    & :is(#signal,.tg-sum-signal) { grid-row-start: 2; }
+  }
+}
+@container(min-width: 550px) and (max-width: 880px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready {
+    & .tginfo-general {
+      grid-template-columns: auto max-content minmax(0,1fr) minmax(250px,1.55fr);
+      grid-template-areas:
+        'logo op op mode' 'logo bars status mode' '. number number mode'
+        'slots slots slots slots' 'conn conn conn heat'
+        'conn conn conn rank' 'apn apn apn apn' 'v4 v4 v4 v4';
+      grid-template-rows: auto auto minmax(17px,auto) auto minmax(30px,auto) minmax(24px,auto) auto auto;
+      column-gap: 12px;
+    }
+    & :is(#mode,.tg-sum-mode) { padding-top: 0; }
+    & .tg-radio-rank { justify-self: start; align-self: start; }
+    & :is(#signal,.tg-sum-signal) { align-self: start; }
+    & .tginfo-ip { align-self: start; }
+    @media(min-width:701px) {
+      & .tginfo-simslot-row { grid-column: 4; }
+    }
+  }
+}
+/* On small phones the thermometer starts at the left of the card. */
+@container(max-width: 549px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready .tginfo-temp .tg-tpop {
+    left: 0; right: auto; box-sizing: border-box; max-width: 100cqi; min-width: min(12em,100cqi);
+    & .tg-tpop-name { white-space: normal; overflow-wrap: anywhere; }
+  }
+}
+@container(min-width:420px) and (max-width:549px) {
+  html.tg-modern body #view :is(#modem-info-block,.tg-glance).tg-db-ready {
+    & .tginfo-general {
+      grid-template-columns: auto minmax(0,1fr) minmax(106px,auto);
+      grid-template-areas:
+        'logo op bars' 'logo status bars' '. number number'
+        'slots slots slots' 'mode mode heat' 'mode mode rank' 'conn conn conn'
+        'v4 v4 v4' 'apn apn apn';
+      grid-template-rows: auto auto minmax(17px,auto) auto minmax(34px,auto) minmax(25px,auto) auto auto auto;
+      column-gap: 9px;
+    }
+    & :is(#mode,.tg-sum-mode), & .tginfo-envrow { padding: 12px 0 0; align-self: start; }
+    & .tginfo-envrow { justify-self: end; max-width: 145px; }
+    & .tginfo-temp .tg-tpop { left: auto; right: 0; }
+    & :is(#tempn,.tg-sum-tempn) { margin-top: 0; }
+    & :is(#signal,.tg-sum-signal) { align-self: center; justify-self: end; }
+  }
+}
+/* Classic simple keeps the original title and SIM controls. */
+html:not(.tg-modern) body.sc-simple #sc-line {
+  float: right; align-items: center; gap: .45em; font: normal .78rem/1.4 -apple-system,system-ui,sans-serif;
+  position: relative; top: .35em; margin-left: .8em;
+  max-width: min(100%, 36em); box-sizing: border-box; white-space: normal; text-align: start;
+  & #sc-lamp { flex: none; }
+  & #sc-text { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 700px) {
+  html:not(.tg-modern) body.sc-simple #view #modemname > #sc-line {
+    grid-area: 2 / 1 / 3 / -1; justify-self: start; margin: 0 !important;
+  }
+}
+html:not(.tg-modern) body.sc-simple #smsenv[data-unread]::after {
+  content: attr(data-unread); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+/* Both versions of the heading size the same grid cell, including when
+   the connection status wraps. Keep the detail rows in the grid too. */
+html.tg-modern body #view :is(#modem-info-block,.tg-glance) {
+  & :is(#modemname,.tg-sum-modemname) {
+    display: grid; grid-template-columns: minmax(0,1fr) auto auto fit-content(54%);
+    align-items: center; row-gap: 6px; min-width: 0; padding: 0; margin: 0 0 10px;
+  }
+  & :is(#modemtitle,.tg-sum-modemname > span:first-child) {
+    grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; padding-inline-end: 8px;
+  }
+  & #modemmeta { display: contents; }
+  & #stale-mark { grid-area: 1 / 2; margin-inline-end: 6px; }
+  & #usbflap-warn { grid-area: 1 / 3; margin-inline-end: 6px; }
+  & #stale-mark[hidden] { display: none; }
+  & :is(#modemchips,.tg-sum-modemname > .tginfo-proto,#sc-line,.tg-sum-line) {
+    grid-area: 1 / 4; justify-self: end; min-width: 0; max-width: 100%; margin: 0;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  @media (max-width: 580px) {
+    & :is(#modemname,.tg-sum-modemname):has(.tg-long-state) > :is(#sc-line,.tg-sum-line,.tginfo-proto),
+    & #modemname:has(.tg-long-state) #modemchips {
+      grid-area: 2 / 1 / 3 / -1; justify-self: start;
+    }
+  }
+  & #modemchips { flex-wrap: wrap; justify-content: end; gap: 4px 8px; }
+  & #modemchips .tginfo-proto { min-width: 0; white-space: normal; }
+  & :is(#dbgmode-btn,#webpass-hint) { grid-column: 1 / -1; justify-self: start; }
+  & :is(#sc-line,.tg-sum-line) {
+    display: inline-flex; position: static !important; margin: 0 !important; box-sizing: border-box;
+    align-items: center; gap: 7px;
+    background: var(--db-subtle); border-radius: var(--db-small); padding: 4px 9px;
+    text-align: left; font-size: 12px !important; font-weight: 500 !important; line-height: 1.4;
+  }
+  & :is(#sc-lamp,.tg-sum-lamp) { flex: none; }
+  & :is(#sc-text,.tg-sum-text) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  & #sc-advice { margin: 12px 0 0 !important; font-size: 13px !important; line-height: 1.5; }
+  &:not(.sc-simple *) :is(#sc-line,.tg-sum-line),
+  &:is(.sc-simple *) :is(#modemchips,.tg-sum-modemname > .tginfo-proto,#apnline,.tg-sum-apnline,
+      #modemip.has-ext .tginfo-locip,.tg-radio-rank) {
+    visibility: hidden; pointer-events: none; opacity: 0;
+  }
+}
+@media(max-width:700px) {
+  html.tg-modern body.tg-mv #view #modem-info-block.tg-db-ready #simslotn {
+    width: 100%; gap: 8px;
+    & .cbi-button { flex: 1 1 70px; min-height: 40px !important; box-sizing: border-box; }
+  }
+
+  .tg-db-head .tg-db-switch .tg-db-action { font-size: 12px; padding: 6px 1px; gap: 4px; white-space: normal; }
+  .tg-db-head .tg-db-icon { width: 14px; height: 14px; }
+  .tg-db-value .tg-db-caption { font-size: 11px; }
+}
+/* Keep the driver's table and handlers in place. Network mode is global,
+   band selection and generation-specific controls share a single column. */
+html:not(.tg-modern) #view .tg-db-navrow,
+html.tg-modern #view [data-blk=freq] :is(.tg-db-folded, .tg-db-navrow[hidden]),
+html.tg-modern #view [data-blk=freq] .tg-db-no-mask :is(#bandsactn,#bandwarnn) { display: none !important; }
+html.tg-modern #view .tginfo[data-blk=freq] .tg-collapse-inner > table.table:not(#ca-table):not(#nb-table):not(#antports-table) {
+  display: flex; flex-direction: column; width: 100%; margin: 0 !important;
+  border: 0; background: none; box-shadow: none; gap: 14px; min-width: 0;
+  & > tbody { display: contents; }
+  & tr:not([hidden]) {
+    display: flex; flex-direction: column; align-items: stretch; gap: 9px;
+    min-width: 0; padding: 0; border: 0; background: none;
+  }
+  & tr > td {
+    display: block; min-width: 0; width: 100% !important; box-sizing: border-box;
+    padding: 0 !important; margin: 0; border: 0 !important; background: none;
+    white-space: normal !important; overflow-wrap: anywhere; text-align: left;
+  }
+  & tr > td:first-child:not(:only-child) {
+    font-size: 14px; font-weight: 650; color: var(--db-text); opacity: 1;
+  }
+  & :is(#bandsactn,#bandwarnn,#bandnote) > td:first-child { display: none !important; }
+  &.tg-db-filtered tr:has(> td[id^="bands-"]) > td:first-child { display: none !important; }
+  & #modeswn {
+    padding-bottom: 14px;
+  }
+  & tr > .tginfo-modesw {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  }
+  & .tginfo-modesw > :is(span,div,small) { margin: 0 !important; max-width: 100%; }
+  & .tginfo-modesw > :is(div,small,span[style*="opacity"]) {
+    flex-basis: 100%; font-size: 13px !important; line-height: 1.45; opacity: 1 !important;
+    &:not(.tg-db-warn) { color: var(--db-muted); }
+  }
+  /* Driver notices and the Apply row belong immediately below the band grid. */
+  & :is(#caenn,#qam256n,#ulcan,#mode5gn,#celllockn,#celllock5gn) {
+    order: 1; padding-top: 14px;
+  }
+  & :is(#celllockn,#celllock5gn) .tginfo-modesw > div:has(+ small) { flex-basis: auto; }
+  & .tginfo-modesw:has(> button[data-band]) {
+    display: grid !important; grid-template-columns: repeat(auto-fill,minmax(min(72px,100%),1fr)); gap: 8px;
+    & > .cbi-button[data-band]:not(.tg-band-hidden) {
+      width: 100%; margin: 0; min-width: 0; min-height: 60px !important;
+    }
+    & > .cbi-button.tg-bandmore {
+      grid-column: 1/-1; justify-self: start; padding: 5px 0 !important; margin: 0;
+      font-size: 13px; color: var(--db-active) !important; border: 0 !important;
+      max-width: 100%; white-space: normal; box-shadow: none; text-shadow: none;
+    }
+    & > .cbi-button.tg-bandmore:hover { text-decoration: underline; }
+  }
+  & .cbi-button:not([data-band]):not(.tg-bandmore) {
+    box-sizing: border-box; flex: 0 1 auto; margin: 0 !important; padding: 7px 14px !important;
+    width: auto; min-width: 0; max-width: 100%; height: auto !important; min-height: 35px !important;
+    border-radius: var(--db-small); border: 1px solid var(--db-line) !important;
+    color: var(--db-text) !important; background: var(--db-sheet) !important;
+    font: 600 14px/1.35 system-ui,sans-serif; text-transform: none; text-shadow: none;
+    box-shadow: none; white-space: normal; overflow-wrap: anywhere;
+  }
+  & .cbi-button:not([data-band]):not(.tg-bandmore):enabled:hover {
+    color: var(--db-active) !important; border-color: var(--db-edge) !important; background: var(--db-tint) !important;
+  }
+  & :is(#modesw-btns,#mode5g-cell,#bands-3g) .cbi-button:is(.tg-current,[aria-pressed=true],.combo3g.cbi-button-action) {
+    color: var(--db-active) !important; border-color: var(--db-edge) !important;
+    background: var(--db-tint) !important; font-weight: 700;
+  }
+  & #mode5g-cell .cbi-button[aria-pressed=true]:disabled { opacity: 1; }
+  & #bandsactn .cbi-button.cbi-button-action {
+    color: var(--db-on-fill) !important; background: var(--db-fill) !important; border-color: transparent !important;
+  }
+  & #bandsactn .cbi-button.cbi-button-action:enabled:hover {
+    color: var(--db-on-hover) !important; background: var(--db-fill-hover) !important;
+  }
+  & #bandsactn .tg-db-legend { flex: 1 1 230px; }
+  & #bandsactn .tg-db-diff { order: -1; box-sizing: border-box; }
+  & #bandnote .alert-message { margin: 0; }
+}
+html.tg-modern #view .tg-db-bandnav:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+}
+html.tg-modern #view .tg-db-bandnav button:not([hidden]) {
+  display: inline-flex; gap: 7px; align-items: center; background: transparent;
+  cursor: pointer; border: 1px solid transparent; color: var(--db-muted); font: inherit;
+  font-weight: 650; border-radius: var(--db-small); padding: 6px 10px;
+}
+html.tg-modern #view .tg-db-bandnav button:last-child { margin-left: auto; }
+html.tg-modern #view .tg-db-bandnav button[aria-pressed=true] {
+  background: var(--db-tint); color: var(--db-active); border-color: var(--db-edge);
+}
+html.tg-modern #view .tg-db-bandnav button small { font-size: 11px; font-weight: 500; }
+html.tg-modern #view .tg-db-bandnav button.tg-db-dirty::after { content: '•'; color: var(--db-warning); }
+@media (max-width: 700px) {
+  html.tg-modern #view .tginfo[data-blk=freq] .tg-collapse-inner > table.table:not(#ca-table):not(#nb-table):not(#antports-table) {
+    & .tginfo-modesw:has(> button[data-band]) {
+      grid-template-columns: repeat(auto-fill,minmax(min(63px,100%),1fr)); gap: 6px;
+    }
+    & #modesw-btns .cbi-button, & #mode5g-cell .cbi-button[aria-pressed] { flex: 1 1 max(76px,calc(33.333% - 6px)); padding-inline: 8px !important; }
+    & #bandsactn { background: var(--db-sheet); padding-block: 9px; }
+    & #bandsactn .tg-db-legend { flex-basis: 100%; }
+    & #bandsactn .cbi-button { flex: 1 1 auto; }
+  }
+}
+/* Convert only the serving-cell field list to a responsive definition grid.
+   CA, neighbours, comparison and antenna controls have their own tables. */
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child {
+  display: grid !important; grid-template-columns: repeat(4,minmax(0,1fr));
+  border: none !important; box-shadow: none !important; background: none !important;
+  gap: 10px; margin: 4px 0 18px !important; width: 100%; overflow: visible;
+}
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child > tbody { display: contents; }
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child tr:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
+  display: flex !important; flex-direction: column; justify-content: space-between;
+  align-items: stretch; gap: 10px; min-width: 0; border-radius: var(--db-small);
+  background: var(--db-subtle) !important; padding: 12px 14px !important; border: 1px solid var(--db-line);
+  box-sizing: border-box; margin: 0;
+}
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child td {
+  display: block; min-width: 0; width: 100% !important; flex: none; box-sizing: border-box;
+  background: transparent !important; border: none !important; text-align: left !important;
+  white-space: normal; font-size: 16px; font-weight: 650; overflow-wrap: anywhere;
+  padding: 0 !important; line-height: 1.35;
+}
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child td:first-child {
+  font-size: 13px; font-weight: 550; color: var(--db-muted);
+}
+html.tg-modern #view [data-blk=cell] .tg-sublabel {
+  line-height: 1.25; font-size: 11px; font-weight: 400; margin: 3px 0 0;
+}
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child .tg-mbar {
+  display: flex; flex-flow: column-reverse nowrap; gap: 4px; align-items: stretch;
+}
+/* Classic uses a 120px horizontal flex basis. In a column that would become
+   the track height. Keep the same thin track in both cell and table layouts. */
+html.tg-modern #view [data-blk=cell] :is(.tg-mbar-t,.metric-bar) {
+  flex: none; width: 100%; min-width: 0; height: var(--db-meter-height);
+  background: var(--db-line); border-radius: var(--db-small);
+}
+html.tg-modern #view [data-blk=cell] .metric-bar { margin-top: 4px; }
+html.tg-modern #view [data-blk=cell] :is(.tg-mbar-t,.metric-bar) > div { border-radius: inherit; }
+html.tg-modern #view [data-blk=cell] .tg-mbar-v { min-width: 0; white-space: normal; text-align: left; }
+html.tg-modern #view [data-blk=cell] .tg-mbar-v small { font-size: 11px; }
+html.tg-modern #view [data-blk=cell] h4 { font-size: 16px; font-weight: 650; padding: 9px 0; }
+html.tg-modern #view [data-blk=cell] :is(#ca-table,#nb-table,#antports-table) .th {
+  background: var(--db-subtle); letter-spacing: 0; font-size: 12px; font-weight: 550;
+}
+/* Only Proton renders these readings with LuCI's native progress bar.
+   Keep the theme's fill and height. Privacy mode may strip the title. */
+html.tg-modern #view [data-blk=cell] .cbi-progressbar[data-tg-reading] {
+  min-width: 0 !important; max-width: 100% !important; width: 100% !important;
+  position: relative; height: 24px; box-sizing: border-box; overflow: hidden;
+}
+html.tg-modern #view [data-blk=cell] :is(#ca-table,#nb-table,#antports-table) .cbi-progressbar[data-tg-reading] {
+  height: 20px;
+}
+html.tg-modern #view [data-blk=cell] .cbi-progressbar[data-tg-reading] > div { height: 100%; }
+html.tg-modern #view [data-blk=cell] .cbi-progressbar[data-tg-reading]::after {
+  content: attr(data-tg-reading) !important; white-space: nowrap;
+}
+html.tg-modern:has(link[href*="proton2025"]) .tg-db-field:has(> .tg-db-meter) {
+  & > span:not(.tg-db-meter) { display: none; }
+  & > .tg-db-meter {
+    height: 20px; border-radius: 12px; position: relative; background: var(--db-line);
+    & > i { border-radius: 12px 0 0 12px; }
+    &::after {
+      content: attr(data-tg-reading); position: absolute; inset: 0; display: grid; place-items: center;
+      font-size: 13px; font-weight: 600; color: var(--db-text);
+    }
+  }
+}
+@media(max-width:700px) {
+  html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child {
+    grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px;
+  }
+  html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child tr:has(#pband) { grid-column: 1/-1; }
+  html.tg-modern #view .tginfo .tginfo-modesw .cbi-button[data-band]:not(.tg-band-hidden) { min-width: 59px; }
+  html.tg-modern #view .tg-db-bandnav button:not([hidden]) { gap: 3px; padding: 5px; }
+}
+/* SMS inbox counts, storage and action strip. All operations still belong to sms.js. */
+html.tg-modern #view .tg-sms {
+  --tg-sms-line: var(--db-line); --tg-sms-hover: var(--db-subtle); --tg-sms-bub-in: var(--db-subtle);
+}
+html.tg-modern #view .tg-sms .tg-sms-head {
+  box-shadow: none; background: none !important; padding: 0 !important; border: 0;
+  display: flex; flex-flow: row wrap; align-items: center; gap: 8px var(--db-gap); margin: 0 0 var(--db-gap);
+  container: sms-head / inline-size;
+  /* Share the desktop actions at every width. Classic keeps its phone header. */
+  & :is(.tginfo-general,.tginfo-right) { display: contents; }
+  & :is(.tg-sms-headm,.tginfo-signal,.tginfo-status,.tg-sms-pill) { display: none; }
+  & .tg-sms-title { width: auto; min-width: 0; max-width: 100%; }
+  & .tg-sms-pager { min-width: 0; max-width: 100%; }
+  & .tg-sms-pager .modem-display-text { overflow-wrap: anywhere; }
+  & .tg-sms-actions { margin-left: auto; max-width: 100%; gap: 6px; }
+  & .tg-sms-actions :is(.tg-sms-seg,.cbi-button) { box-sizing: border-box; min-height: 38px; }
+  & .tg-sms-seg:not(.tg-sms-viewseg) { order: -1; margin: 0 4px 0 0; }
+}
+html.tg-modern #view .tg-sms {
+  & :is(.tg-sms-newbtn, .tg-sms-fab, #smsEmpty .cbi-button-action) { display: none !important; }
+  & .tg-sms-actions .tg-sms-compose {
+    flex: none; margin: 0; min-height: 38px; max-width: 100%; padding: 8px 14px;
+    font: 600 14px/1.35 system-ui,sans-serif; white-space: nowrap; text-transform: none;
+    color: var(--db-on-fill); background: var(--db-fill); border: 1px solid transparent; border-radius: var(--db-small);
+    text-shadow: none; box-shadow: none;
+  }
+  & .tg-sms-actions .tg-sms-compose:hover { color: var(--db-on-hover); background: var(--db-fill-hover); }
+  & .tg-sms-tool { gap: 8px; padding: 12px !important; }
+  & .tg-sms-ico { height: 36px; min-width: 36px; border-radius: var(--db-small); }
+  & .tg-sms-search input { height: 36px !important; border-radius: var(--db-field) !important; }
+  & .tg-inbox-heading {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 14px 14px 0; font-size: 16px; color: var(--db-text);
+  }
+  & .tg-sms-grid { gap: var(--db-gap); }
+  & .tg-sms-item.new .tg-sms-av { background: var(--db-tint); }
+  & .tg-sms-item.new .tg-sms-cnt { background: var(--db-fill); color: var(--db-on-fill); }
+  & .tg-sms-pane { box-shadow: var(--db-depth); }
+}
+@media(min-width:701px) {
+  /* Keep the same two panes before and after the first click. The mobile
+     list/thread switch and the feed layout are owned by page-sms.css. */
+  html.tg-modern #view .tg-sms[data-view="dlg"] .tg-sms-grid {
+    grid-template-columns: minmax(290px,32%) minmax(0,1fr);
+  }
+  html.tg-modern #view .tg-sms-thsec { container: sms-thread / inline-size; }
+  @container sms-thread (max-width: 470px) {
+    html.tg-modern #view .tg-sms-thact {
+      flex-wrap: nowrap; gap: 6px;
+      & .lbl { display: none; }
+      & .cbi-button { width: 36px; height: 36px; padding-inline: 8px !important; }
+    }
+  }
+}
+/* The new-message pane only has an optional number-format note, not
+   conversation history. Keep recipient, text and send controls together. */
+html.tg-modern #view .tg-sms .tg-sms-newsec {
+  & .tg-sms-body { flex: none; order: 1; min-height: 0; padding: 0 12px 12px; }
+  & .tg-sms-body:not(:has(.tg-sms-alert)) { display: none; }
+  & .tg-sms-comp { position: static; border: 0; padding: 12px; gap: 10px; }
+  & .tg-sms-comp textarea { min-height: 112px; padding: 10px 12px 28px !important; }
+  & .tg-sms-comp .tg-sms-cnt2 { top: auto; bottom: 8px; }
+  & :is(.tg-sms-to input,textarea,.cbi-button,.tg-sms-alert) { border-radius: var(--db-small); }
+  & .tg-sms-to input { min-height: 36px; }
+  & .tg-sms-alert { line-height: 1.5; align-items: flex-start; }
+  @media(min-width:701px) {
+    overflow-y: auto;
+    & .tg-sms-comp textarea { min-height: clamp(120px,20vh,210px); }
+  }
+}
+html.tg-modern #view .tg-sms-summary {
+  grid-column: 1/-1; order: -1;
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--db-gap);
+}
+html.tg-modern #view .tg-sms-kpi {
+  border-radius: var(--db-round); background: var(--db-sheet); border: 1px solid var(--db-line);
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
+  padding: 10px 14px; font-variant-numeric: tabular-nums; min-width: 0;
+  align-content: start; box-shadow: var(--db-depth); overflow-wrap: anywhere;
+}
+html.tg-modern #view .tg-sms-kpi > span { width: 100%; color: var(--db-muted); font-size: 13px; line-height: 1.3; }
+html.tg-modern #view .tg-sms-kpi strong { font-size: 20px; font-weight: 700; line-height: 1.25; }
+html.tg-modern #view .tg-sms-kpi.memory { justify-content: space-between; }
+html.tg-modern #view .tg-sms-kpi small { color: var(--db-muted); font-size: 12px; line-height: 1.3; }
+html.tg-modern #view .tg-sms-kpi small:empty { display: none; }
+html.tg-modern #view .tg-sms-kpi.unread.has strong { color: var(--db-active); }
+html.tg-modern #view .tg-sms-kpi progress:not([hidden]) {
+  appearance: none; border: none; border-radius: var(--db-small); margin: 2px 0 0;
+  height: 6px; width: 100%; accent-color: var(--sms-fill); background: var(--db-line); overflow: hidden;
+}
+.tg-sms-kpi progress::-webkit-progress-bar { background: var(--db-line); }
+.tg-sms-kpi progress::-webkit-progress-value { background: var(--sms-fill); }
+.tg-sms-kpi progress::-moz-progress-bar { background: var(--sms-fill); }
+html.tg-modern #view .tg-sms .tg-sms-seg {
+  border-radius: var(--db-small); background: var(--db-subtle); padding: 3px; gap: 3px;
+  border: 1px solid var(--db-line);
+}
+html.tg-modern #view .tg-sms .tg-sms-seg button { border: 0; border-radius: var(--db-small); padding: 6px 10px; }
+html.tg-modern #view .tg-sms .tg-sms-seg button.on { color: var(--db-text); background: var(--db-sheet); box-shadow: var(--db-depth); }
+html.tg-modern #view .tg-sms .tg-sms-pane { border-radius: var(--db-round); }
+html.tg-modern #view .tg-sms .tg-sms-items { padding: 6px; }
+html.tg-modern #view .tg-sms .tg-sms-item { gap: 12px; padding: 13px; border: 1px solid transparent; border-radius: var(--db-small); }
+html.tg-modern #view .tg-sms .tg-sms-item.on { background: var(--db-tint); border-color: var(--db-edge); }
+html.tg-modern #view .tg-sms .tg-sms-av { background: var(--db-subtle); color: var(--db-active); }
+html.tg-modern #view .tg-sms .tg-sms-item.sel .tg-sms-av { background: var(--db-fill); }
+html.tg-modern #view .tg-sms .tg-sms-bub { font-size: 14px; line-height: 1.5; padding: 10px 14px; border-radius: var(--db-round); }
+html.tg-modern #view .tg-sms .tg-sms-bub.out { color: var(--db-on-fill); background: var(--tg-sms-bub-out); }
+html.tg-modern #view .tg-sms .tg-sms-body { padding: 16px; gap: 10px; }
+html.tg-modern #view .tg-sms .tg-sms-prog { background: var(--db-tint); padding: 12px; color: var(--db-text); }
+@media(max-width:700px) {
+  html.tg-modern #view .tg-sms:is([data-screen="thread"],[data-screen="new"]) .tg-sms-head { display: none !important; }
+  html.tg-modern #view .tg-sms:not([data-screen=list]) .tg-sms-summary { display: none; }
+  html.tg-modern #view .tg-sms-summary { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  html.tg-modern #view .tg-sms-kpi {
+    padding: 8px 10px; column-gap: 6px; justify-content: space-between; align-items: center; align-content: center;
+    & > span { width: auto; }
+    & strong { font-size: 16px; }
+    & small { font-size: 11px; }
+  }
+  html.tg-modern #view .tg-sms .tg-inbox-heading { padding: 10px 10px 0; }
+  html.tg-modern #view .tg-sms[data-screen=list] .tg-sms-item.on:not(.sel) { background: none; border-color: transparent; }
+  html.tg-modern #view .tg-sms .tg-sms-tool { padding: 9px !important; }
+}
+@container sms-head (max-width: 760px) {
+  html.tg-modern #view .tg-sms .tg-sms-head {
+    & .tg-sms-actions { justify-content: flex-start; }
+    & .tg-sms-actions > .tg-sms-seg:not(.tg-sms-viewseg) {
+      order: 1; margin: 0; flex: 1 0 100%; box-sizing: border-box;
+      & > button { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+    }
+    & .tg-sms-compose { padding: 8px 10px; font-size: 13px; }
+  }
+}
+@container sms-head (max-width: 540px) {
+  html.tg-modern #view .tg-sms .tg-sms-head {
+    & .tg-sms-actions { flex: 1 0 100%; flex-wrap: wrap; gap: 4px; }
+    & .tg-sms-viewseg { flex: 1 1 0; min-width: 0; }
+    & .tg-sms-viewseg > button { flex: 1 1 auto; min-width: 0; padding: 6px 4px; white-space: normal; overflow-wrap: anywhere; }
+  }
+}
+@container sms-head (max-width: 359px) {
+  html.tg-modern #view .tg-sms .tg-sms-head {
+    & .tg-sms-compose .lbl { display: none; }
+    & .tg-sms-actions .cbi-button { box-sizing: border-box; width: 36px; min-width: 36px; height: 38px; padding: 0 !important; }
+  }
+}
+
+html.tg-modern #view .tg-db-bandnav [hidden], html.tg-modern #view .tg-sms-kpi progress[hidden] { display: none !important; }
+.tg-db-below { margin-top: var(--db-gap); }
+html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child tr:has(.tg-mbar, .cbi-progressbar) {
+  order: 1;
+}
+@media(min-width:701px) and (max-width:980px) {
+  html.tg-modern #view [data-blk=cell] .tg-collapse-inner > table:first-child { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:700px) {
+  html.tg-modern body.tg-mv:not(.sc-simple) #view [data-blk=cell] .tg-collapse-inner > table:first-child tr:not([hidden]) {
+    padding: 9px !important;
+  }
+}
+/* Below the signal tiles, keep the radio and the existing LuCI controls
+   in one grid. The real form nodes stay in place for editing and Classic. */
+@media(min-width:981px) {
+  html.tg-modern body:not(.sc-simple):not(.sc-netonly) #view .tg-arr-host.tg-db-default-order:not(.tg-arr-edit):has(> .tg-board:not([hidden])) {
+    display: grid; align-items: start; column-gap: var(--db-gap);
+    grid-template-columns: repeat(8,minmax(0,1fr)); --db-mid: 5;
+    & > * { grid-column: 1/-1; min-width: 0; }
+    & > .tg-board:has(> .tg-db-auto) {
+      display: contents;
+      & > .tg-db-toolbar:empty { display: none; }
+      & > .tg-db-auto, & > .tg-db-below {
+        grid-column: 1/-1; min-width: 0; margin: 0 0 var(--db-gap);
+      }
+    }
+    & .tg-db-below, & > :is([data-blk=ttl],[data-blk=reboot],[data-blk=cell],[data-blk=hist]) { order: 1; }
+  }
+}
+/* Keep priorities beside the modem even when band controls are collapsed
+   or unavailable. Custom block orders and mobile tabs use normal flow. */
+@media(min-width:1150px) {
+  html.tg-modern body:not(.sc-simple):not(.sc-netonly) #view .tg-arr-host.tg-db-default-order:not(.tg-arr-edit):has(> .tg-board:not([hidden])):has(> .netpri-mount:not(.tg-arr-off) .netpri-btn) {
+    /* Four widget tracks share the same 7/12 edge as the automatic layout.
+       Account for their gaps before dividing to keep priorities stationary. */
+    --db-tile: calc((100% + var(--db-gap)) * 7 / 48 - var(--db-gap));
+    grid-template-columns: repeat(4,minmax(0,var(--db-tile))) repeat(4,minmax(0,1fr));
+    /* Only automatic layouts can use twelve columns. The modem and priorities
+       split 7:5 above two equal halves. User layouts keep eight widget tracks. */
+    &:has(> .tg-board > .tg-db-auto) {
+      --db-mid: 7;
+      grid-template-columns: repeat(12,minmax(0,1fr));
+      & > #modem-info-block, & > .tg-board > .tg-db-auto { grid-column: 1/8; }
+      & > .netpri-mount { grid-column: 8/-1; }
+    }
+    & > #modem-info-block { grid-column: 1/5; grid-row: 1; margin-bottom: var(--db-gap); }
+    & > .netpri-mount { grid-column: 5/-1; grid-row: 1/3; }
+    & > .tg-board { display: contents; }
+    & .tg-db-toolbar:empty { display: none; }
+    & .tg-db-toolbar:not(:empty) { grid-column: 1/-1; order: -4; min-width: 0; }
+    & > .tg-board[data-view=edit] > .tg-db-toolbar { grid-column: 1/5; grid-row: 2; }
+    & > .tg-board > .tg-db-auto {
+      grid-column: 1/5; grid-row: 2; min-width: 0; margin: 0 0 var(--db-gap);
+    }
+    & .tg-db-auto > .tg-db-card { flex-basis: calc(50% - var(--db-gap)); }
+    /* Share the same columns across display and edit modes. Reserve one
+       more row for the editor controls without moving the priority panel. */
+    &:has(> .tg-board > .tg-db-grid:not(.tg-db-auto)) {
+      grid-auto-flow: row dense;
+      & > .netpri-mount { grid-row-end: 4; }
+      &:has(> .tg-board[data-view=edit]) > .netpri-mount { grid-row-end: 5; }
+      & > .tg-board > .tg-db-grid { display: contents; }
+      & .tg-db-grid > .tg-db-card {
+        order: -3; margin: 0 0 var(--db-gap);
+        &:not([data-span="0.5"]) { align-self: stretch; }
+      }
+    }
+    & > [data-blk=freq] { order: -2; }
+    & .tg-db-below, & > :is([data-blk=ttl],[data-blk=reboot]) { order: -1; }
+    & .netpribar {
+      background: var(--db-sheet); padding: 18px; border: 1px solid var(--db-line);
+      border-radius: var(--db-round); margin: 0 0 var(--db-gap); box-shadow: var(--db-depth);
+    }
+    & .netpribar .netpri-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    & .netpribar .netpri-btn { min-width: 0; width: 100%; margin: 0; box-sizing: border-box; }
+    & .netpribar .netpri-row:has(> .tg-uplink.netpri-lift) > .netpri-slot:not(.tg-uplink),
+    & .netpribar .tg-uplink { grid-column: 1/-1; }
+    & .netpribar .tg-uplink {
+      display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+      gap: 2px 8px; justify-items: start; align-items: center;
+      padding: 11px 12px; box-shadow: none;
+    }
+    & .netpribar .tg-uplink:has(> .netpri-rank) { padding-right: 52px; }
+    & .netpribar .tg-uplink:not(.active):is(:hover,:focus-visible) { background: var(--db-subtle); }
+    & .netpribar .tg-uplink .netpri-name { grid-row: 1; grid-column: 1; }
+    & .netpribar .tg-uplink .netpri-sub { grid-row: 2; grid-column: 1; }
+    & .netpribar .tg-uplink .netpri-ip { grid-row: 1/3; grid-column: 2; justify-self: end; }
+    & .netpribar .netpri-st { grid-column: auto; }
+  }
+}
+
+@media(min-width:981px) {
+  /* Dense packing can fill a gap beside a saved widget. Always size these
+     cards to their actual grid tracks, including during customization. */
+  html.tg-modern body:not(.sc-simple):not(.sc-netonly) #view .tg-arr-host.tg-db-default-order:not(.tg-arr-edit):has(> .tg-board:not([hidden])) {
+    & > .tg-board > .tg-db-below[data-widget=ant], & > :is([data-blk=ttl],[data-blk=reboot]) {
+      box-sizing: border-box; min-width: 0; width: auto; max-width: 100%; margin: 0 0 var(--db-gap);
+      grid-column: 1/-1; justify-self: stretch; align-self: stretch;
+    }
+    & > .tg-board > .tg-db-below[data-widget=ant] { grid-column-end: var(--db-mid); grid-row: span 2; }
+    &:has(> .tg-board > .tg-db-below[data-widget=ant]) > :is([data-blk=ttl],[data-blk=reboot]) {
+      grid-column: var(--db-mid)/-1; grid-row: span 2;
+    }
+    &:not(#app *):has(> [data-blk=ttl]:not(.tg-arr-off,[hidden],[style*="display: none"])):has(> [data-blk=reboot]:not(.tg-arr-off,[hidden],[style*="display: none"])) {
+      & > :is([data-blk=ttl],[data-blk=reboot]) { grid-row: auto; }
+      &:not(:has(> .tg-board > .tg-db-below[data-widget=ant])) > [data-blk=ttl] { grid-column: 1/var(--db-mid); }
+      & > [data-blk=reboot] { grid-column: var(--db-mid)/-1; }
+    }
+  }
+}
+html.tg-modern #view [data-blk=ttl] .tg-collapse-inner > div {
+  display: grid !important; grid-template-columns: minmax(0,1fr) auto;
+  gap: 9px 14px !important; align-items: center;
+  & > span { grid-column: 1; min-width: 0; }
+  & > span > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  & input { min-width: 0; box-sizing: border-box; flex: none; }
+  & > button { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+  &:not(:has(#ttl6in)) > button { grid-row: 1; }
+}
+html.tg-modern #view [data-blk=ttl] { container: db-ttl / inline-size; }
+@container db-ttl (max-width: 440px) {
+  html.tg-modern #view [data-blk=ttl] .tg-collapse-inner > div {
+    grid-template-columns: minmax(0,1fr);
+    & > button, &:not(:has(#ttl6in)) > button { grid-column: 1; grid-row: auto; justify-self: start; }
+  }
+}
+html.tg-modern #view #modem-reboot-block {
+  & #rebootn > .tg-rb-pad { display: none !important; }
+  & #rebootn > .tginfo-modesw {
+    display: flex !important; flex-flow: row wrap; gap: 8px; padding: 0; align-items: center;
+  }
+  & #rebootn .cbi-button {
+    margin: 0; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+  }
+}
+/* These are the original forms, so the widget supplies their only frame. */
+html.tg-modern #view .tg-db-card > :is(.tg-db-block,.tg-db-trial) {
+  min-width: 0; flex: 1; display: flex; flex-direction: column;
+  & > .tginfo {
+    border: 0 !important; background: none !important; box-shadow: none !important;
+    padding: 0 !important; margin: 0 !important; width: 100%; max-width: 100%;
+  }
+  & > .tginfo > h3 {
+    font-size: var(--db-check-title); margin-top: 0; padding-block: 0; line-height: 1.4;
+  }
+}
+.tg-db-block { container: db-block / inline-size; }
+@container db-block (max-width: 720px) {
+  html.tg-modern #view .tg-db-block [data-blk=cell] .tg-collapse-inner > table:first-child {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  html.tg-modern #view .tg-db-block .tg-hist-grid { margin-inline: 0; }
+}
+html.tg-modern #view .tg-db-reboot #modem-reboot-block {
+  & .table, & tbody, & #rebootn {
+    display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 0; border: 0;
+  }
+  & #rebootn .tginfo-modesw { width: 100%; box-sizing: border-box; border: 0; margin: 0; }
+  & #rebootn .cbi-button { flex: 1 1 135px; min-height: 34px; height: auto; line-height: 1.35; }
+}
+.tg-db-trial { container: db-trial / inline-size; min-width: 0; }
+html.tg-modern #view .tg-db-trial #cell-trial {
+  & h4 { padding: 0; margin: 0 0 8px; font-size: var(--db-check-title); color: var(--db-text); font-weight: 650; }
+  & .cell-trial-form, & .cell-trial-form > :last-child { min-width: 0; max-width: 100%; }
+  & .table, & .table > tbody { display: block; width: 100%; border: 0; margin: 0; }
+  & .tr {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr);
+    gap: 8px 14px; align-items: center; padding: 9px 0; margin: 0; background: none; border: 0;
+  }
+  & .tr > .td {
+    display: block; width: auto !important; min-width: 0; padding: 0; border: 0;
+    background: none; white-space: normal; overflow-wrap: anywhere; font-size: 13px;
+  }
+  & .tr > .td:first-child { color: var(--db-muted); }
+  & .trial-cost { font-size: 12px; color: var(--db-muted); }
+  & .trial-buttons, & .tginfo-modesw:has(> .cbi-button) {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  }
+  & .tginfo-modesw .cbi-button { margin: 0 !important; border-radius: var(--db-small); min-height: 30px; }
+  & .cbi-dropdown { box-sizing: border-box; width: 100%; }
+  & progress { display: block; width: 100%; margin-top: 8px; }
+}
+@container db-trial (max-width: 540px) {
+  html.tg-modern #view .tg-db-trial #cell-trial {
+    & .tr { grid-template-columns: minmax(0,1fr); gap: 6px; }
+    & .tr.trial-flag { grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
+    & .tr > .td:empty { display: none; }
+    & .trial-cost { display: block; margin-inline-start: 0; }
+  }
+}
+html.tg-modern #view .tg-board .tg-db-options button { min-width: 0; }
+html.tg-modern #view .tg-db-surface .tg-db-action:enabled:hover { color: var(--db-active); }
+html.tg-modern #view .tg-board .tg-db-primary:enabled:hover { color: var(--db-on-hover); }
+
+.tg-db-head .tg-db-switch { border: 0; background: none; padding: 0; gap: 5px; }
+.tg-db-head .tg-db-switch .tg-db-action { color: var(--db-text); }
+/* Only replace the classic table when the complete radio widget is ready. */
+html.tg-modern body:not(.sc-simple):not(.sc-netonly) #view .tg-arr-host:not(.tg-arr-edit) {
+  &:has(> .tg-board:not([hidden]) .tg-db-cc-complete) #ca-comp,
+  & .tg-db-inline:not([hidden]):has(.tg-db-cc-complete) + #ca-comp { display: none !important; }
+}
+.tg-db-cc-detail {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px;
+  padding-bottom: 12px; font-size: 12px; overflow-wrap: anywhere;
+  & b { font-weight: 550; }
+  & > span { min-width: 0; }
+}
+.tg-db-cc-detail:not(:has(> :not(:empty))) { display: none; }
+.tg-db-cc-lock { margin-inline-start: auto; }
+.tg-db-cc-note { margin-top: 6px; }
+.tg-db-carriers .tg-db-rows > .tg-db-carrier:has(+ .tg-db-cc-detail:not(:empty)) { padding-bottom: 8px; }
+.tg-db-neighbors { container: db-neighbors / inline-size; min-width: 0; }
+html.tg-modern #view .tg-db-neighbors #nb-comp {
+  margin: 0 !important;
+  & h4 { margin: 0 0 12px !important; font-size: var(--db-check-title); color: var(--db-text); font-weight: 650; }
+}
+html.tg-modern #view .tg-db-neighbors #nb-table {
+  display: block; width: 100%; margin: 0; border: 0; background: none;
+  & tbody { display: contents; }
+  & .metric-bar { margin-top: 4px; height: var(--db-meter-height); border-radius: var(--db-small); }
+  & .tr {
+    display: grid; align-items: center; gap: 8px 14px; padding: 12px 0; margin: 0;
+    grid-template-columns: repeat(6,minmax(0,1fr)); box-sizing: border-box;
+    background: none !important; border: 0; border-radius: 0;
+  }
+  & .nb-head { display: none; }
+  & .tr > :is(.td,.th) {
+    display: block; width: auto !important; min-width: 0; margin: 0; padding: 0;
+    border: 0; background: none; text-align: start; white-space: normal;
+    text-overflow: clip; overflow: visible; overflow-wrap: anywhere; font-size: 14px;
+  }
+  & .nb-row > .td:first-child {
+    width: fit-content !important; grid-column: span 4;
+    color: var(--db-text); background: var(--db-subtle); border-radius: var(--db-small);
+    font-size: 12px; font-weight: 600; padding: 5px 8px; opacity: 1;
+  }
+  & .nb-serving > .td:first-child { color: var(--db-active); background: var(--db-tint); }
+  & .nb-row > .td:nth-child(2) { grid-column: span 2; font-weight: 650; text-align: end; }
+  & .nb-row > .td:is(:nth-child(3),:nth-child(4)) { grid-column: span 3; }
+  & .nb-row > .td[data-m] { grid-column: span 2; }
+  & .nb-row > .td[data-l]:nth-child(n+3)::before {
+    content: attr(data-l); display: block; font-size: 11px; font-weight: 400;
+    color: var(--db-muted); margin-bottom: 3px; opacity: 1;
+  }
+  & .nb-row > .td:nth-child(2)::before { content: none; }
+  & .nb-row > .nb-lock { grid-column: 1 / -1; text-align: end; }
+  & .nb-row > .nb-lock:empty { display: none; }
+  & .cbi-progressbar[data-tg-reading] { width: 100%; max-width: 100%; position: relative; }
+  & .cbi-progressbar[data-tg-reading] > div { height: 100%; }
+  & .cbi-progressbar[data-tg-reading]::after { content: attr(data-tg-reading) !important; white-space: nowrap; }
+}
+html.tg-modern #view :is(.tg-db-neighbors .nb-lock,.tg-db-cc-lock) .btn {
+  max-width: 100%; height: auto; min-height: 28px; font-size: 12px;
+  white-space: normal !important; line-height: 1.3;
+  border-radius: var(--db-small); border: 1px solid var(--db-line); box-shadow: none;
+  &.cbi-button-action { background: var(--db-tint); color: var(--db-active); }
+}
+@container db-carriers (min-width: 760px) {
+  .tg-db-cc-detail { padding-inline: 12px; }
+}
+@container db-neighbors (min-width: 760px) {
+  html.tg-modern #view .tg-db-neighbors #nb-table {
+    & .tr { grid-template-columns: 1.5fr .65fr .55fr 1.25fr repeat(3,1fr) 1.6fr; }
+    & .tr { padding-inline: 12px; }
+    & .nb-head { display: grid; background: var(--db-subtle) !important; border-radius: var(--db-small); }
+    & .nb-head > .th { color: var(--db-muted); font-weight: 500; font-size: 12px; }
+    & .nb-head > .th:last-child { text-align: end; }
+    & .nb-row > .td:nth-child(n) { grid-column: auto; }
+    & .nb-row > .td:nth-child(2) { text-align: start; }
+    & .nb-row > .td[data-l]:nth-child(n+3)::before { content: none; }
+    &:not(:has(.nb-lock button)) {
+      & .tr { grid-template-columns: 1.5fr .65fr .55fr 1.25fr repeat(3,1fr); }
+      & .nb-head > .th:last-child { display: none; }
+    }
+  }
+}
+@media(min-width:801px) {
+  html.tg-modern #view #ca-table .ca-row .td {
+    border: 0; background: transparent; padding-block: 11px;
+  }
+  html.tg-modern #view #ca-table .ca-cc { font-weight: 650; color: var(--db-muted); }
+  html.tg-modern #view #ca-table [data-cc=PCC] .ca-cc { color: var(--db-active); }
+}
+/* Downlink and uplink values share a cell. Allow the break between the two
+   readings, keeping each arrow with its own value. Never unhide a lock. */
+html.tg-modern #view #ca-comp { max-width: 100%; overflow-x: auto; }
+#view #ca-table { table-layout: auto; font-variant-numeric: tabular-nums; }
+#view #ca-table .tr :is(.td,.th):not(.ca-action) {
+  width: auto; text-overflow: clip; white-space: normal; overflow: visible;
+  overflow-wrap: normal; word-break: normal;
+}
+#view #ca-table .ca-row .td:is(:nth-child(3),:nth-child(10),:nth-child(11)) {
+  white-space: pre-line; line-height: 1.45;
+}
+@media(min-width:801px) {
+  #view #ca-table .tr :is(.td,.th) { padding-inline: 5px; }
+  #view #ca-table .tr :is(.td,.th):first-child { padding-left: 0; }
+  #view #ca-table .tr :is(.td,.th):nth-child(12) { overflow-wrap: anywhere; min-width: 5em; }
+  #view #ca-table .tr .td:is(:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9)) { min-width: 4.2em; }
+}
+@media(max-width:800px) {
+  #view #ca-table .ca-row { box-sizing: border-box; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 12px; }
+  #view #ca-table .ca-row .td[data-l]:not(.ca-action) { min-width: 0; overflow-wrap: anywhere; }
+  #view #ca-table .ca-row .td[data-l]:not(.ca-action)::before { flex: 0 1 100%; }
+  html.tg-modern #view :is(#ca-table .ca-row,#nb-table .nb-row,#antports-table .ant-row) {
+    border-color: var(--db-line); border-radius: var(--db-round); background: var(--db-subtle) !important;
+  }
+}
+
+
+/* Secondary views use the same compact identity strip and real controls.
+   Keep the page-specific display rules for unavailable actions and pills. */
+.tg-template-search, .tg-btn-count, .tg-set-tabs .tg-db-icon { display: none; }
+html.tg-modern #view :is(.tg-modem,.tg-at,.tg-ussd,.tg-btn,.tg-gps,.tg-stats,.tg-set) {
+  min-width: 0; --tg-radius: var(--db-small); --tg-radius-lg: var(--db-round);
+  --tg-muted: var(--db-muted); font-variant-numeric: tabular-nums;
+}
+/* A page title, then one status surface, just like the network toolbar.
+   Keep the title outside the panel even when translated badges wrap. */
+html.tg-modern #view .cbi-section.tg-pg-head > h3.tg-pg-title {
+  margin: 0 !important; padding: 0 !important; border: 0 !important;
+  background: none; box-shadow: none; font-family: inherit; color: var(--db-text);
+  font-size: 24px; font-weight: 700; line-height: 1.35; letter-spacing: -.025em;
+  gap: 7px 10px; justify-content: flex-start; text-transform: none;
+  & > :first-child { margin-right: 0; }
+  & > :not(:first-child) { letter-spacing: normal; }
+  & > .tg-proto-badge {
+    border-radius: var(--db-small); font-size: 12px; font-weight: 550; line-height: 1.4;
+    white-space: normal; overflow-wrap: anywhere; min-width: 0;
+  }
+  & > [class*="pill"] { font-size: 12px; }
+}
+html.tg-modern #view .cbi-section.tg-pg-head:not(.tg-sms-head) {
+  padding: 0 !important; margin-bottom: var(--db-gap) !important;
+  box-shadow: none; background: none !important; border: 0; overflow: visible;
+  & > .tginfo-general {
+    display: flex; align-items: center; gap: var(--db-gap);
+    box-sizing: border-box; margin: var(--db-gap) 0 0; padding: var(--db-card-pad);
+    background: var(--db-sheet); border: 1px solid var(--db-line);
+    border-radius: var(--db-round); box-shadow: var(--db-depth);
+  }
+  & .tginfo-signal { flex: 0 0 40px; align-self: center; }
+  & .tginfo-signal svg { width: 30px; height: 30px; }
+  & :is(.tginfo-status,.tginfo-right) { min-width: 0; }
+  & .tginfo-status .tginfo-reg, & .tginfo-status .tginfo-loc {
+    opacity: 1; font-size: 12.5px; line-height: 1.5; color: var(--db-muted);
+  }
+  & .tginfo-status .tginfo-op { font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.38; }
+}
+html.tg-modern #view :is(.tg-at,.tg-ussd,.tg-gps,.tg-modem,.tg-stats,.tg-btn,.tg-esim,.tg-align) .cbi-section:not(.tg-pg-head) > h3 {
+  line-height: 1.35; font-size: 16px; font-weight: 650;
+  letter-spacing: -.01em; color: var(--db-text); border-color: var(--db-line);
+  box-shadow: none; background: none; overflow-wrap: anywhere;
+}
+html.tg-modern #view :is(.tg-ussd,.tg-modem,.tg-at,.tg-btn,.tg-gps,.tg-stats,.tg-set) :is(.cbi-button,.cbi-input-text,.cbi-input-select) {
+  border-radius: var(--db-small); max-width: 100%; box-sizing: border-box;
+  &:is(.cbi-input-text,.cbi-input-select) { border-radius: var(--db-field); }
+}
+html.tg-modern #view :is(.tg-at,.tg-ussd,.tg-btn,.tg-modem,.tg-gps,.tg-stats,.tg-set) button.cbi-button {
+  white-space: normal; height: auto; line-height: 1.4; overflow-wrap: anywhere; text-overflow: clip; min-height: 32px;
+}
+@media(min-width:861px) {
+  html.tg-modern #view .tg-pg-head:not(.tg-sms-head) .tginfo-right { max-width: 38%; }
+}
+@media(max-width:860px) {
+  html.tg-modern #view .cbi-section.tg-pg-head > h3.tg-pg-title { font-size: 20px; gap: 6px; }
+  html.tg-modern #view .cbi-section.tg-pg-head:not(.tg-sms-head) {
+    & .tginfo-status .tginfo-op { font-size: 16px; }
+    & .tginfo-signal { flex-basis: 30px; }
+    & .tginfo-signal svg { width: 26px; height: 26px; }
+  }
+}
+
+/* Modem. A single saved profile uses the full line, multiple profiles tile. */
+/* Bootstrap provides no section spacing. Keep the outer card gutter on
+   the card itself, including asynchronously inserted desktop sections.
+   Nested LuCI containers and an empty LED/antenna row take no extra space. */
+html.tg-modern #view :is(.tg-modem,.tg-set) .tg-modem-form > .cbi-map,
+html.tg-modern #view .tg-set > .cbi-map,
+html.tg-modern #view .tg-set .tg-set-sec.cbi-section { margin: 0 !important; }
+/* Let translated labels set the row height. Bootstrap otherwise fixes
+   each tab at 25px and caps it at 48% even inside a grid column. */
+html.tg-modern #view :is(.tg-modem .tg-modem-form .cbi-tabmenu, .tg-set .tg-set-tabs) {
+  & > li {
+    display: flex; align-items: stretch; height: auto; min-width: 0; max-width: 100%; float: none;
+    padding: 0; margin: 0; border: 0; background: none; box-shadow: none;
+  }
+  & > li > a {
+    display: flex; align-items: center; width: 100%; height: auto; min-height: 36px; box-sizing: border-box;
+    margin: 0; border: 0; border-radius: var(--db-small); background: transparent; box-shadow: none;
+    color: var(--db-text); font-weight: 550; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+    text-decoration: none;
+  }
+  & > li.cbi-tab > a { background: var(--db-tint); color: var(--db-active); }
+}
+html.tg-modern #view .tg-modem {
+  & .cbi-section.tg5g, & .tg-modem-form > .cbi-map > .cbi-section, & > .tg-modem-alert {
+    margin: 0 0 var(--db-gap) !important;
+  }
+  & .tg-modem-pair {
+    margin: 0; gap: var(--db-gap);
+    grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr));
+  }
+  & .cbi-section:not(.tg-pg-head) > h3 {
+    margin: 0 0 var(--db-gap) !important; padding: 0 !important; border: 0; width: auto;
+  }
+  & h3.tg-modem-coll:not(.open) { margin-bottom: 0 !important; }
+  & .tg-modem-head:not(.none) .tginfo-info {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr));
+    gap: 5px 16px; align-items: center; min-width: 0; padding: 8px 12px;
+    background: var(--db-subtle); border-radius: var(--db-small);
+  }
+  & .tg-modem-head .tginfo-info > * { white-space: normal; overflow-wrap: anywhere; overflow: visible; text-align: left; }
+  & .tg-modem-head .tginfo-status { min-width: 0; flex: 1 1 32%; }
+  & .tg-modem-prof { grid-template-columns: repeat(auto-fit,minmax(min(310px,100%),1fr)); gap: var(--db-gap); }
+  & .tg-modem-pcard { padding: 14px; gap: 9px; }
+  & .tg-modem-pcard.cur { background: var(--db-subtle); border-left: 3px solid var(--db-active); color: var(--db-text); }
+  & .tg-modem-pname { font: 650 15px/1.35 system-ui,sans-serif; }
+  & .tg-modem-phead, & .tg-modem-pline, & .tg-modem-pfoot { min-width: 0; }
+  & .tg-modem-phead { gap: 6px; flex-wrap: wrap; }
+  & .tg-modem-pline { font-size: 13px; }
+  & .tg-modem-mm { margin-top: var(--db-gap); line-height: 1.4; }
+  & .tg-modem-tools { gap: var(--db-gap); grid-template-columns: repeat(auto-fit,minmax(min(250px,100%),1fr)); }
+  & .tg-modem-tools .tg-hist-card, & .tg-modem-report { background: var(--db-subtle); padding: 14px; box-shadow: none; }
+  & .tg-modem-report { border-radius: var(--db-round); }
+  & .tg-modem-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+  & .tg-modem-form .cbi-tabmenu {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin: 0 0 var(--db-gap);
+    background: var(--db-subtle); border: 0; border-radius: var(--db-round); box-sizing: border-box;
+    &::before, &::after { display: none; }
+    & > li > a { padding: 8px 12px; }
+    & > li:not(.cbi-tab) > a:hover { background: var(--db-sheet); }
+  }
+  & .tg-modem-formact { margin-top: var(--db-gap); padding-top: var(--db-gap); }
+}
+@media(max-width:600px) {
+  html.tg-modern #view .tg-modem .tg-modem-form .cbi-tabmenu {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+    & > li > a { padding: 8px 6px; justify-content: center; text-align: center; }
+  }
+}
+@media(min-width:961px) {
+  html.tg-modern #view .tg-modem-prof > .tg-modem-pcard:only-child {
+    display: grid; align-items: center;
+    grid-template-columns: 1.2fr 1fr 1fr minmax(205px,1fr); column-gap: 20px;
+    & .tg-modem-phead { display: grid; grid-column: 1; grid-row: 1; padding: 0; border: 0; justify-items: start; }
+    & .tg-modem-pst { align-items: start; }
+    & .tg-modem-pline { flex-direction: column; align-items: start; }
+    & .tg-modem-pline > :last-child { margin-left: 0; text-align: left; }
+    & .tg-modem-pfoot { grid-column: 4; grid-row: 1; margin: 0; padding: 0; align-items: center; }
+    & > :not(.tg-modem-phead,.tg-modem-pline,.tg-modem-pfoot) { grid-column: 1/-1; }
+  }
+}
+@media(max-width:700px) {
+  html.tg-modern #view .tg-modem h3.tg-modem-coll { display: grid !important; row-gap: 3px; }
+  html.tg-modern #view .tg-modem .tg-modem-head .tginfo-general { display: flex; flex-wrap: wrap; }
+  html.tg-modern #view .tg-modem .tg-modem-head .tginfo-info { flex: 1 0 100%; box-sizing: border-box; }
+}
+
+/* Shared section headings and status indicators, including optional views. */
+html.tg-modern #view .tg-pg-head :is(.tg-modem-pill,.tg-set-pill,.tg-gps-pill,.tg-at-pill,.tg-ussd-pill,.tg-stats-pill,.tg-align-pill,.tg-esim-pill) {
+  border: 0; padding: 5px 10px; line-height: 1.4; max-width: 100%; box-sizing: border-box;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  white-space: normal; overflow-wrap: anywhere;
+  & > i { flex: none; }
+}
+html.tg-modern #view :is(.tg-align,.tg-esim) {
+  --tg-esim-line: var(--db-line);
+  & .cbi-section:not(.tg-pg-head) { padding: var(--db-card-pad) !important; }
+  & :is(.tg-align-big,.tg-align-grid,.tg-esim-grid) { column-gap: var(--db-gap); }
+  & .tg-esim-prof { border-radius: var(--db-small); padding: 12px; }
+  & .tg-esim-prof.on { background: var(--db-tint); }
+  & .tg-esim-add { flex-wrap: wrap; }
+  & .tg-align-step b { color: var(--db-active); background: var(--db-tint); }
+}
+
+/* Command workspaces. Both template libraries are searched locally. */
+html.tg-modern #view :is(.tg-at-grid,.tg-ussd-grid) { gap: var(--db-gap); align-items: stretch; }
+html.tg-modern #view :is(.tg-at-side,.tg-ussd-side) > .cbi-section {
+  min-width: 0; flex: 1; padding: var(--db-card-pad) !important;
+  & > h3 { margin: 0 0 12px !important; padding: 0 !important; border: 0; }
+}
+html.tg-modern #view :is(.tg-at-side,.tg-ussd-side) { gap: var(--db-gap); }
+html.tg-modern #view .tg-at-bar > * { min-width: 0; overflow-wrap: anywhere; }
+html.tg-modern #view :is(.tg-at-term,.tg-ussd-body) { flex: 1 1 auto; padding: 18px; }
+html.tg-modern #view .tg-at-bar { flex-wrap: wrap; gap: 5px 12px; font: 600 12px/1.5 system-ui,sans-serif; color: #b6cadd; padding: 12px 16px; }
+html.tg-modern #view .tg-at-hint { font-weight: 400; }
+html.tg-modern #view .tg-at-console { --tg-term-bg: #101923; --tg-term-fg: #e4f0ff; }
+html.tg-modern #view .tg-at-term :is(.t,.tg-at-empty,.tg-at-expl-h) { color: #9aaec3; }
+html.tg-modern #view .tg-ussd-chat { --tg-ussd-in: var(--db-sheet); }
+html.tg-modern #view .tg-ussd-body { background: var(--db-subtle); gap: 12px; }
+html.tg-modern #view :is(.tg-ussd-ans,.tg-ussd-req) { padding: 11px 14px; border-radius: var(--db-round); }
+html.tg-modern #view .tg-ussd-ans { border: 1px solid var(--db-line); }
+html.tg-modern #view :is(.tg-ussd-in,.tg-at-in) { padding: 14px; gap: 8px; }
+html.tg-modern #view :is(.tg-ussd-in,.tg-at-in) .cbi-input-text { height: 38px; min-width: 0; font-size: 14px; }
+html.tg-modern #view :is(.tg-ussd-in,.tg-at-in) .cbi-button { min-height: 38px; }
+html.tg-modern #view .tg-ussd-opts { padding: 0 14px 14px; }
+html.tg-modern #view .tg-template-search { display: grid; gap: 6px; margin: 10px 0; }
+html.tg-modern #view .tg-template-search input { width: 100%; min-height: 35px; margin: 0; }
+html.tg-modern #view :is(.tg-at-side,.tg-ussd-side) [hidden],
+html.tg-private #view .tg-template-search { display: none !important; }
+html.tg-modern #view :is(.tg-at-list,.tg-ussd-codes) { margin: 0; gap: 4px; align-content: start; }
+html.tg-modern #view .tg-at-group .tg-at-grp { font-size: 13px; border-radius: var(--db-small); padding: 10px; background: var(--db-subtle); }
+html.tg-modern #view .tg-at-grp[disabled]::after { display: none; }
+html.tg-modern #view :is(.tg-at-row,.tg-ussd-code) {
+  grid-template-columns: minmax(0,1fr); gap: 3px; padding: 8px 10px; line-height: 1.35; border-radius: var(--db-small);
+}
+html.tg-modern #view :is(.tg-at-row,.tg-ussd-code) code {
+  max-width: 100%; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; color: var(--db-active);
+}
+html.tg-modern #view :is(.tg-at-actions,.tg-ussd-actions) { gap: 8px; flex-wrap: wrap; padding-top: 12px; margin-top: 12px; }
+@media(min-width:861px) {
+  html.tg-modern #view :is(.tg-at-grid,.tg-ussd-grid) {
+    grid-template-columns: minmax(0,1fr) minmax(280px,32%);
+  }
+  html.tg-modern #view :is(.tg-at-list,.tg-ussd-codes) { max-height: clamp(180px,calc(100dvh - 590px),480px); }
+  html.tg-modern #view .tg-ussd .cbi-section.tg-ussd-chat { min-height: 330px; }
+  html.tg-modern #view :is(.tg-at-term,.tg-ussd-body) {
+    min-height: 225px; max-height: clamp(260px,calc(100dvh - 485px),580px);
+  }
+}
+@media(max-width:860px) {
+  html.tg-modern #view :is(.tg-at-grid,.tg-ussd-grid) { grid-template-columns: minmax(0,1fr); }
+  html.tg-modern #view :is(.tg-ussd-in,.tg-at-in) { flex-wrap: wrap; padding: 10px; }
+  html.tg-modern #view :is(.tg-ussd-in,.tg-at-in) .cbi-input-text { flex: 1 0 120px; }
+  html.tg-modern #view :is(.tg-at-term,.tg-ussd-body) { min-height: 185px; padding: 12px; }
+}
+
+
+/* Readings stay in the same live nodes when switching designs. */
+html.tg-modern #view :is(.tg-gps-tilegrid,.tg-stats-tiles,.tg-stats-tr,.tg-stats-charts) {
+  gap: var(--db-gap);
+}
+html.tg-modern #view :is(.tg-gps-tilegrid,.tg-stats-tiles,.tg-stats-tr,.tg-align-big) .tg-hist-card {
+  padding: 14px; gap: 7px; align-content: start; min-width: 0;
+  & .tg-hist-name b { font-size: 13px; font-weight: 600; color: var(--db-muted); }
+  & .tg-hist-now { font-size: 24px; font-weight: 650; letter-spacing: -.025em; line-height: 1.2; overflow-wrap: anywhere; }
+  & .tg-hist-now small { font-size: 13px; letter-spacing: normal; color: var(--db-muted); font-weight: 500; }
+  & .tg-hist-f { font-size: 12px; color: var(--db-muted); line-height: 1.4; opacity: 1; }
+  & .tg-mbar-t { height: 5px; background: var(--db-line); }
+}
+html.tg-modern #view .tg-gps {
+  & .tg-gps-grid { grid-template-columns: minmax(0,1fr) minmax(286px,30%); align-items: start; }
+  & .tg-gps-side { display: contents; }
+  & .tg-gps-read { grid-column: 1/-1; grid-row: 1; padding: 0 !important; border: 0; background: transparent; box-shadow: none; }
+  & .tg-gps-read > h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  & .tg-gps-tilegrid { grid-template-columns: repeat(6,minmax(0,1fr)); }
+  & .tg-gps-tile .tg-hist-now { font-size: 20px; }
+  & .tg-gps-mapsec { align-self: stretch; grid-column: 1; min-width: 0; }
+  & .tg-gps-map { min-height: clamp(350px,51vh,580px); }
+  & .tg-gps-mapfoot { flex-wrap: wrap; padding: 12px; gap: 8px; }
+  & .tg-gps-side > .cbi-section:not(.tg-gps-read) { padding: var(--db-card-pad) !important; min-width: 0; }
+  & .tg-gps-side > .cbi-section > h3 { margin-top: 0 !important; border: 0; padding: 0 !important; }
+  & .tg-gps-headm .tg-gps-pw { min-height: 38px; margin: 0; }
+  & .tg-gps-rx { gap: var(--db-gap); }
+  & .tg-gps-rx :is(.tg-gps-seg,.tg-gps-rxact) { gap: 8px; flex-wrap: wrap; }
+  & .tg-gps-rx select { min-width: 0; width: 100%; }
+  & .tg-gps-rx > div:first-child { padding: 10px 12px; background: var(--db-subtle); border-radius: var(--db-small); }
+  & .tg-gps-rx > div { overflow-wrap: anywhere; }
+  & .tg-gps-coord { flex-wrap: wrap; }
+}
+html.tg-modern #view .tg-stats {
+  & .tg-stats-head .tg-stats-main { font-size: 24px; line-height: 1.25; }
+  & .tg-stats-ctl {
+    gap: 10px; line-height: 1.5; flex-wrap: wrap;
+  }
+  & .tg-stats-ctl > * { min-width: 0; max-width: 100%; }
+  & .tg-stats-seg { flex-wrap: wrap; border-radius: var(--db-small); border-color: var(--db-line); }
+  & .tg-stats-lbl { color: var(--db-muted); }
+  & .tg-stats-head .tginfo-status { flex-basis: 12em; }
+  /* Web omits latency. The modem may also omit RSRP or temperature.
+     Redistribute the available space whenever one of those cards disappears. */
+  & .tg-stats-tiles {
+    display: flex; flex-wrap: wrap;
+    & > .tg-hist-card { flex: 1 1 0; }
+  }
+  & .tg-stats-charts > .cbi-section { padding: 15px 17px !important; }
+  & .tg-stats-leg { flex-wrap: wrap; min-width: 0; }
+  & .tg-stats-tr .tg-hist-card { background: var(--db-subtle); box-shadow: none; }
+  & .tg-stats-quota { border-radius: var(--db-round); }
+}
+@media(max-width:1100px) {
+  html.tg-modern #view .tg-gps .tg-gps-tilegrid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:860px) {
+  html.tg-modern #view .tg-gps .tg-gps-grid,
+  html.tg-modern #view .tg-stats .tg-stats-charts { grid-template-columns: minmax(0,1fr); }
+  html.tg-modern #view .tg-gps .tg-gps-map { min-height: 290px; }
+  html.tg-modern #view .tg-stats .tg-stats-tiles > .tg-hist-card { flex-basis: calc(50% - var(--db-gap)); }
+  html.tg-modern #view .tg-stats :is(.tg-stats-store,.tg-stats-poll,.tg-stats-ctl) { flex-wrap: wrap; gap: 8px; }
+  html.tg-modern #view .tg-stats .tg-stats-ctl > .tg-stats-reset { margin-left: 0 !important; }
+}
+@media(max-width:600px) {
+  html.tg-modern #view .tg-gps .tg-gps-tilegrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  html.tg-modern #view :is(.tg-gps-tilegrid,.tg-stats-tiles,.tg-stats-tr) .tg-hist-card {
+    padding: 10px; gap: 6px;
+    & .tg-hist-now { font-size: 19px; }
+    & .tg-hist-name { white-space: normal; overflow-wrap: anywhere; }
+    & .tg-hist-f { display: flex; flex-wrap: wrap; }
+  }
+}
+
+/* Hardware assignments. The per-state panels still belong to buttons.js. */
+html.tg-modern #view .tg-btn {
+  & .tg-btn-count:not([hidden]) {
+    appearance: none; display: block; width: min(230px,100%); height: 5px; margin: 8px 0;
+    border-radius: var(--db-small); background: var(--db-line); color: var(--db-active); border: 0;
+  }
+  & .tg-btn-count::-webkit-progress-bar { background: var(--db-line); }
+  & .tg-btn-count::-webkit-progress-value { background: var(--db-active); }
+  & .tg-btn-count::-moz-progress-bar { background: var(--db-active); }
+  & .tg-btn-add { gap: 8px; }
+  & .tg-btn-add button { padding: 9px 14px; display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+  & .tg-btn-card { gap: var(--db-gap); grid-template-columns: minmax(0,1fr); padding: var(--db-card-pad) !important; }
+  & .tg-btn-grid { gap: var(--db-gap); }
+  & .tg-btn-head .tg-btn-add button { min-height: 38px; }
+  & .tg-btn-head .tginfo-status > .tginfo-reg { text-wrap: pretty; }
+  & .tg-btn-top { padding-bottom: 12px; }
+  & .tg-btn-top h3 { border: 0; margin: 0; padding: 0; }
+  & .tg-btn-col { padding: 14px; background: var(--db-subtle); border-radius: var(--db-round); }
+  & .tg-btn-col .tg-btn-lbl { color: var(--db-muted); font-size: 13px; margin-bottom: 8px; }
+  & .tg-btn-seg { flex-wrap: wrap; border-radius: var(--db-small); }
+  & .tg-btn-led { min-height: 34px; border-radius: var(--db-small); padding: 7px 10px; overflow-wrap: anywhere; max-width: 100%; }
+  & .tg-btn-foot { flex-wrap: wrap; gap: 8px; }
+}
+@media(max-width:700px) {
+  html.tg-modern #view .tg-btn-head .tginfo-general { display: flex; flex-wrap: wrap; }
+  html.tg-modern #view .tg-btn-head .tginfo-right { flex: 1 1 100%; }
+  html.tg-modern #view .tg-btn-head .tg-btn-add { justify-content: start; }
+  html.tg-modern #view .tg-btn .tg-btn-top h3 { flex-basis: 100%; }
+  html.tg-modern #view .tg-btn .tg-btn-grid { grid-template-columns: minmax(0,1fr); }
+}
+
+/* Keep the controls attached to their status, without an extra nested box. */
+html.tg-modern:not([data-mode="stick"]) #view .cbi-section.tg-pg-head:is(.tg-set-head,.tg-stats-head) {
+  & > .tginfo-general { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
+  & > :is(.tg-stats-ctl,.tg-set-foot) {
+    box-sizing: border-box; margin: 0; padding: var(--db-card-pad); padding-block: 11px;
+    border: 1px solid var(--db-line); border-top: 0; box-shadow: var(--db-depth);
+    border-radius: 0 0 var(--db-round) var(--db-round); background: var(--db-sheet);
+  }
+}
+html.tg-modern.tg-private #view .tg-set-inline:has(#upd-dev) {
+  & > #upd-dev { display: none !important; }
+  & > label[for="upd-dev"]::after {
+    content: ""; display: inline-block; vertical-align: middle; margin-left: 10px;
+    width: 7em; height: .82em; border-radius: .5em; background: currentColor; opacity: .22;
+  }
+}
+
+/* Settings navigation stays outside LuCI's dynamically generated sections. */
+html.tg-modern #view .tg-set {
+  & .tg-set-head .tginfo-status > :is(.tginfo-reg,.tg-set-main,.tg-set-sub),
+  & .tg-set-sub > .tg-set-subt { white-space: normal; height: auto; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  & .tg-set-act { margin-top: 8px; }
+  & .tg-set-foot { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  & .tg-set-inline > select { min-width: min(14em,100%); min-height: 34px; }
+  & .tg-set-inline > .tg-set-lbl { color: var(--db-muted); white-space: normal; }
+  & .tg-set-head .tg-set-notes { padding: 12px; background: var(--db-sheet); }
+  & .tg-set-head .tg-set-notes, & .tg-set-head .tg-set-detail { overflow-wrap: anywhere; }
+  @media(min-width:861px) {
+    & .tg-set-head .tginfo-status {
+      display: grid; grid-template-columns: minmax(0,1fr) fit-content(40%); column-gap: 16px;
+      & > * { grid-column: 1; }
+      & > .tg-set-act { grid-column: 2; grid-row: 1/4; margin: 0; align-self: center; }
+    }
+  }
+  & .tg-set-form { min-width: 0; }
+  & .tg-set-sec[data-tgset="look"] > .cbi-section-node {
+    grid-template-columns: repeat(auto-fit,minmax(min(255px,100%),1fr)); gap: var(--db-gap);
+    & > .cbi-value[data-name^="widget_"] {
+      min-width: 0; padding: 12px !important; border: 1px solid var(--db-line) !important;
+      background: var(--db-sheet); border-radius: var(--db-round); box-shadow: var(--db-depth);
+      & > .cbi-value-title { color: var(--db-text); line-height: 1.4; font-size: 14px; }
+    }
+    & .tg-wprev { background: var(--db-subtle); border-radius: var(--db-small); min-width: 0; }
+    @media(min-width:360px) and (max-width:600px) {
+      grid-template-columns: repeat(2,minmax(0,1fr));
+      & > .cbi-value[data-name^="widget_"] { padding: 8px !important; gap: 6px; }
+      & > .cbi-value[data-name^="widget_"] > .cbi-value-title { font-size: 13px; overflow-wrap: anywhere; }
+      & .tg-wprev .netpri-btn ~ .netpri-btn { display: none; }
+      & .tg-wprev .netpri-btn { flex: 1 1 auto; }
+    }
+  }
+  & .tg-set-tabs {
+    display: grid; gap: 4px; background: var(--db-sheet); border: 1px solid var(--db-line);
+    border-radius: var(--db-round); padding: 6px; margin: 0; max-width: 100%; box-sizing: border-box;
+    overflow: visible; grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  & .tg-set-tabs::before, & .tg-set-tabs::after { display: none; }
+  & .tg-set-tabs li > a { gap: 10px; font-size: 14px; padding: 11px 12px; }
+  & .tg-set-tabs li:not(.cbi-tab) > a:hover { background: var(--db-subtle); }
+  & .tg-set-tabs .tg-db-icon { display: block; }
+  & .tg-set-sec > .cbi-section-descr { padding-bottom: var(--db-gap); margin-bottom: var(--db-gap); line-height: 1.5; }
+  & .tg-set-sec .cbi-value-description { line-height: 1.5; overflow-wrap: anywhere; }
+  & .tg-set-sec .cbi-value-title { white-space: normal; overflow-wrap: anywhere; }
+}
+@media(min-width:961px) {
+  html.tg-modern #view .tg-set {
+    display: grid; grid-template-columns: minmax(215px,22%) minmax(0,1fr);
+    gap: var(--db-gap); align-items: start;
+    & > * { grid-column: 1/-1; min-width: 0; }
+    & > .tg-set-tabs { grid-column: 1; grid-template-columns: minmax(0,1fr); }
+    & > .tg-set-form { grid-column: 2; }
+    & .cbi-section.tg-pg-head.tg-set-head { margin: 0 !important; }
+  }
+}
+@media(max-width:960px) {
+  html.tg-modern #view .tg-set .tg-set-tabs { margin-bottom: var(--db-gap); }
+}
+@media(max-width:600px) {
+  html.tg-modern #view .tg-set .tg-set-tabs li > a { padding: 9px 6px; font-size: 12px; gap: 6px; }
+  html.tg-modern #view .tg-set .tg-set-tabs li > a svg { width: 15px; }
+}
+
+
+/* LuCI themes can give a field or dropdown a minimum width of its own.
+   Stack the label and field inside narrow sections (including sidebars). */
+html.tg-modern #view :is(.tg-set,.tg-modem,.tg-ussd,.tg-gps) .cbi-value :is(.cbi-value-field,.cbi-value-title) { min-width: 0; }
+html.tg-modern #view .tg-set .tg-wl-chk { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+html.tg-modern #view :is(.tg-set,.tg-modem,.tg-ussd,.tg-gps) .cbi-dropdown:not([multiple]) {
+  max-width: 100%; height: auto; min-height: 32px;
+  & > ul > li { height: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; text-overflow: clip; }
+}
+html.tg-modern #view .hw-form .cbi-dropdown[id^=hw-heal-] { width: 100%; }
+html.tg-modern #view .tg-set .tg-set-tabs > li { width: 100%; }
+html.tg-modern #view .tg-at-grp { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; height: auto; }
+html.tg-modern #view .tg-at-list { grid-template-columns: minmax(0,1fr); }
+html.tg-modern #view .tg-stats {
+  --tg-stats-rx: var(--db-download);
+  --tg-stats-tx: var(--db-upload);
+  & .tg-stats-split + .tg-hist-f > span:first-child { color: var(--db-download); }
+  & .tg-stats-split + .tg-hist-f > span:last-child { color: var(--db-upload); }
+  & .tg-stats-store { flex: 1 1 170px; min-width: 0; }
+  & .tg-stats-store .tg-stats-path { flex: 1 1 8em; min-width: 0; width: auto !important; border-radius: var(--db-field) !important; }
+  & .tg-stats-sw { border-radius: var(--db-small) !important; }
+  & .tg-hist-f > span, & .tg-stats-ctl .tg-stats-sw > span, & .tg-stats-seg button {
+    overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
+  }
+}
+@media(max-width:1100px) {
+  html.tg-modern #view .tg-stats .tg-stats-ctl {
+    display: grid; grid-template-columns: minmax(90px,auto) minmax(0,1fr); align-items: stretch;
+    & .tg-stats-sw { white-space: normal; height: auto !important; min-height: 35px; justify-content: center; }
+    & .tg-stats-poll { display: grid; grid-column: 1/-1; gap: 5px; grid-template-columns: auto minmax(0,1fr); }
+    & .tg-stats-seg { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+    & .tg-stats-seg button { height: auto !important; min-height: 34px; padding: 5px !important; }
+    & .tg-stats-store { display: flex; flex-wrap: wrap; grid-column: 1/-1; }
+    & .tg-stats-reset { grid-column: 1/-1; justify-self: end; }
+    @media(max-width:600px) {
+      & .tg-stats-poll { grid-template-columns: minmax(0,1fr); }
+      & .tg-stats-store .tg-stats-path { flex-basis: 7em; }
+    }
+  }
+}
+@media(max-width:800px) {
+  html.tg-modern #view :is(.tg-set .hw-form,.tg-ussd,.tg-gps,.tg-modem-form) .cbi-value:not(.hidden):not([data-name^="widget_"]) {
+    flex-direction: column; align-items: stretch; min-width: 0; gap: 6px;
+    & > :is(.cbi-value-title,.cbi-value-field) {
+      float: none; flex: 0 1 auto; min-width: 0; width: 100% !important;
+      max-width: 100%; margin-inline: 0; padding-inline: 0; box-sizing: border-box;
+      text-align: left; white-space: normal; overflow-wrap: anywhere;
+    }
+    &:is(.tg-flag,[data-widget="CBI.FlagValue"]) > .cbi-value-field { display: flex; flex-wrap: wrap; }
+    & .cbi-value-field > *, & .cbi-dropdown { min-width: 0; max-width: 100% !important; box-sizing: border-box; }
+    & .cbi-dropdown:not([open]) > ul { min-width: 0; max-width: 100%; }
+  }
+}
+
+
+/* LuCI's split Apply button reserves extra space for its dropdown arrow. */
+html.tg-modern #view > .cbi-page-actions .cbi-dropdown.cbi-button-apply:not([open]) {
+  width: auto !important; min-width: min(17rem,100%); max-width: 100%; box-sizing: border-box;
+  & > ul > li { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+}
+@media(max-width:370px) {
+  html.tg-modern .tg-board .tg-db-card { padding: 9px; }
+  html.tg-modern .tg-board .tg-db-value .tg-db-line { flex-direction: column; align-items: flex-start; }
+  html.tg-modern .tg-board .tg-db-value .tg-db-read { gap: 5px; }
+  html.tg-modern .tg-board .tg-db-value .tg-db-read svg { max-width: 100%; flex-basis: 100%; }
+}
+/* Let a metric respond to its own width in both the editor and saved layouts. */
+.tg-board .tg-db-card:has(> .tg-db-value, > .tg-db-chart) { container: reading / inline-size; }
+.tg-board .tg-db-line > small:empty, .tg-db-duration { display: none; }
+.tg-board .tg-db-card:not([data-span="0.5"]) .tg-db-value { justify-content: flex-start; }
+.tg-board .tg-db-card:not([data-span="0.5"]) .tg-db-value > .tg-db-read { margin-block: auto; }
+.tg-board .tg-db-stats {
+  display: flex; width: 100%; flex-wrap: wrap; gap: 5px 12px;
+  justify-content: space-between; font-variant-numeric: tabular-nums;
+  & > small { font-size: var(--db-check-caption); color: var(--db-muted); }
+  & > small > b { color: var(--db-text); font-weight: 600; white-space: nowrap; }
+}
+.tg-board .tg-db-chart svg:not(:has(.tg-db-curve[d]:not([d=""]))),
+.tg-board .tg-db-read svg:not(:has(.tg-db-curve[d]:not([d=""]))) { display: none; }
+.tg-board [data-widget=time] .tg-db-read strong { font-variant-numeric: tabular-nums; }
+.tg-board .tg-db-card[data-widget=traffic]:not([data-span="0.5"]) {
+  & .tg-db-read strong { grid-column: 1; grid-row: 1; }
+  & .tg-db-read small { grid-column: 1; grid-row: 2; }
+  & .tg-db-read svg:first-of-type { grid-column: 2; grid-row: 1; }
+  & .tg-db-read svg:last-of-type { grid-column: 2; grid-row: 2; }
+}
+@container reading (min-width: 300px) {
+  .tg-board .tg-db-value:has(.tg-db-duration:not([hidden])) {
+    & .tg-db-read strong { display: none; }
+    & .tg-db-duration {
+      display: grid; width: 100%; grid-template-columns: repeat(4,minmax(0,1fr));
+      & > span { display: grid; gap: 3px; text-align: center; }
+      & > span + span { border-inline-start: 1px solid var(--db-line); }
+      & b { font-size: 24px; font-weight: 650; color: var(--db-text); line-height: 1.15; }
+    }
+  }
+  .tg-board .tg-db-card[data-widget=traffic]:not([data-span="0.5"]) .tg-db-read {
+    grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 18px;
+    & strong, & small { font-size: clamp(15px,4cqi,19px); }
+    & strong::before, & small::before {
+      content: attr(data-caption); display: block; font-size: var(--db-check-caption);
+      color: var(--db-muted); font-weight: 400; margin-bottom: 3px;
+    }
+    & small { grid-column: 2; grid-row: 1; }
+    & svg:first-of-type { grid-column: 1; grid-row: 2; }
+    & svg { height: 36px; }
+  }
+}
+@container reading (max-width: 190px) {
+  .tg-board .tg-db-value .tg-db-line { gap: 3px 6px; }
+  .tg-board .tg-db-value .tg-db-line > small { font-size: 11px; }
+  .tg-board .tg-db-value .tg-db-read { gap: 4px; }
+  .tg-board .tg-db-value .tg-db-read strong { font-size: clamp(17px,15cqi,24px); }
+  .tg-board .tg-db-card[data-widget=time] .tg-db-read strong { font-size: clamp(13px,11cqi,20px); }
+  .tg-board .tg-db-traffic .tg-db-read :is(strong,small) { font-size: 13px; }
+}
+@container reading (max-width: 335px) {
+  .tg-board .tg-db-value .tg-db-stats {
+    display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px;
+    & small { display: grid; gap: 2px; font-size: 11px; }
+  }
+  .tg-board .tg-db-chart .tg-db-stats {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 8px;
+    & > small { display: flex; flex-wrap: wrap; gap: 2px 6px; justify-content: space-between; }
+  }
+  .tg-board .tg-db-chart .tg-db-options { width: 100%; }
+  .tg-board .tg-db-chart .tg-db-options button { flex: 1 1 auto; }
+}
+@container reading (min-width: 680px) {
+  .tg-board .tg-db-chart svg { height: 150px; }
+  .tg-board .tg-db-value .tg-db-stats { justify-content: start; gap: 20px; }
+}
+/* Compact readings keep the value and unit without the full chart. */
+.tg-board .tg-db-card[data-span="0.5"] {
+  padding: 10px; container-type: inline-size; align-self: start; position: relative; gap: 0;
+  min-height: 82px;
+  & .tg-db-value { gap: 6px; }
+  & .tg-db-value > .tg-db-column {
+    flex: 1 0 56px; width: 62%; max-width: 54px; height: auto; min-height: 56px; margin: 2px auto 0;
+  }
+  & .tg-db-value:has(> .tg-db-column) .tg-db-read { justify-content: center; }
+  &:not(:has(> .tg-db-mini-tools)) .tg-db-value:has(> .tg-db-column) .tg-db-line { justify-content: center; }
+  & .tg-db-value .tg-db-line > b { font-size: var(--db-check-caption); }
+  & .tg-db-value .tg-db-line { gap: 4px; overflow-wrap: anywhere; }
+  & .tg-db-value .tg-db-line > small, & .tg-db-caption { display: none; }
+  & .tg-db-read { gap: 4px; align-items: baseline; }
+  & .tg-db-read strong { font-size: clamp(16px, 19cqi, 23px); overflow-wrap: anywhere; min-width: 0; }
+  & .tg-db-read small { font-size: 11px; }
+  & .tg-db-traffic .tg-db-read { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  & .tg-db-traffic .tg-db-read :is(strong,small) { font-size: 13px; }
+  &:has(> .tg-db-mini-tools) .tg-db-line { padding-right: 29px; box-sizing: border-box; }
+}
+.tg-db-mini-tools {
+  margin: 0; padding: 0; background: none; border: 0;
+  & > summary {
+    position: absolute; right: 4px; top: 4px; display: flex; justify-content: center;
+    align-items: center; gap: 4px; width: 32px; height: 28px; padding: 0;
+    font: 600 13px/1 system-ui,sans-serif; list-style: none; cursor: pointer;
+    background: var(--db-subtle); color: var(--db-active); border-radius: var(--db-small);
+  }
+  & > summary::-webkit-details-marker { display: none; }
+  & > summary::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
+  &[open] > summary::after { transform: rotate(180deg); }
+  & .tg-db-tools { margin-top: 8px; padding-top: 8px; }
+}
+:is(.tg-db-mini-tools, .tg-db-card[data-widget=ant][data-span="1"]) .tg-db-tools {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px;
+  & .tg-db-options { display: flex; flex-wrap: wrap; grid-column: 1/-1; gap: 3px; margin: 0; }
+  & .tg-db-options button.tg-db-action { flex: 1 0 27px; }
+  & button.tg-db-action { width: 100%; min-width: 0; padding: 0; }
+}
+.tg-db-card[data-span="4"] .tg-db-traffic .tg-db-read svg { height: 38px; }
+
+
+/* The controller stays mounted during a layout switch. Only its single set of
+   action nodes is rendered in the grid, with exactly one row per group. */
+html.tg-modern #view .tg-net-docked { display: none !important; }
+html.tg-modern #view .tg-db-modular {
+  & .tg-db-grid, & .tg-db-strip {
+    display: grid; grid-auto-flow: row; align-items: stretch;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  & .tg-db-card { overflow-wrap: anywhere; min-width: 0; }
+  & .tg-db-stack {
+    display: grid; min-width: 0; grid-template-rows: repeat(2,1fr); gap: 8px;
+    /* A single short check needs no empty second row of its own. */
+    &:has(> :only-child) { grid-template-rows: minmax(min-content,calc(50% - 4px)); align-content: start; }
+    &:has(details[open]) { grid-template-rows: auto auto; }
+  }
+  & .tg-db-card[data-span="0.5"] { align-self: stretch; }
+  & .tg-db-card:has(> .tg-db-net) { container: net-card / inline-size; }
+  & .tg-db-card:not([data-span="0.5"]) .tg-db-value:not(.tg-db-traffic) .tg-db-read svg {
+    width: 100%; flex: 1 0 100%; margin-top: 6px;
+  }
+  & .tg-db-value:not(.tg-db-traffic) .tg-db-read { align-items: baseline; }
+  & .tg-db-card > .tg-db-net { flex: 1; }
+  & .tg-db-card:has(> .tg-db-net) > .tg-db-tools { margin-top: auto; }
+  & .tg-db-card:is([data-tile],[data-widget=speed]) {
+    padding: 0; gap: 0; min-height: 0; align-self: stretch;
+    & .netpri-row { flex: 1; }
+    & > .tg-db-tools { padding: 6px 9px 9px; }
+  }
+  & .tg-db-card[data-tile] {
+    background: transparent; border: 0; box-shadow: none;
+    & .netpri-btn { border-radius: var(--db-round); }
+  }
+  & .tg-db-edit .tg-db-card[data-tile] {
+    background: var(--db-sheet); outline: 1px solid var(--db-line);
+    & .netpri-btn { border-color: transparent; }
+  }
+}
+/* The modem always spans the page. All widgets use the same four
+   columns, subdivided into half tracks for compact readings. */
+@media(min-width:981px) {
+  html.tg-modern #view .tg-db-modular :is(.tg-db-grid,.tg-db-strip) {
+    & > .tg-db-tall { grid-row: span 2; }
+    & > :is(.tg-db-card,.tg-db-stack) { grid-column: span var(--desktop-span); }
+  }
+}
+/* Only a contiguous run of network controls goes above the modem.
+   Align both sections to the same edges, including during customization. */
+html.tg-modern body:not(.sc-netonly) #view .tg-arr-host.tg-db-modular:not(.tg-arr-edit):has(> .tg-board:not([hidden])) {
+  display: grid; align-items: start; column-gap: var(--db-gap);
+  grid-template-columns: repeat(8,minmax(0,1fr)); --db-mid: 5;
+  & > *, & > .tg-board > * { grid-column: 1/-1; min-width: 0; }
+  & > .tg-board { display: contents !important; }
+  & > .tg-board > :empty { display: none; }
+  & > .tg-board > .tg-db-toolbar { order: -2; }
+  & > .tg-board > .tg-db-strip { order: -1; column-gap: var(--strip-gap, var(--db-gap)); row-gap: 8px; }
+  & > .tg-board > :is(.tg-db-strip,.tg-db-grid), & > #modem-info-block { margin-bottom: var(--db-gap); }
+}
+html.tg-modern #view .tg-db-net {
+  display: flex; flex-direction: column; min-width: 0; gap: 12px;
+  & .tg-db-line, & .netpribar-title {
+    display: flex; align-items: center; text-align: left; gap: 7px; justify-content: start;
+    color: var(--db-text); font-size: 15px; line-height: 1.35; font-weight: 650;
+  }
+  & .tg-db-icon, & .netpri-gear { color: var(--db-active); opacity: 1; margin: 0; flex: none; }
+  & .netpri-gear { font-size: 18px; }
+  & .netpribar-title { margin: 0 0 11px; }
+  & .tg-db-port, & .netpribar { flex: 1; display: flex; flex-direction: column; margin: 0; min-width: 0; }
+  & .netpribar .netpri-row {
+    display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; align-items: stretch;
+    margin: 0; min-width: 0;
+  }
+  & .netpribar .netpri-row > .netpri-btn {
+    width: 100%; min-width: 0; max-width: 100%; height: auto; text-align: start;
+    box-sizing: border-box; padding: 8px 10px; grid-column: auto; gap: 3px 8px;
+    margin: 0 !important; white-space: normal; font-size: 13px; align-items: center;
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto);
+    line-height: 1.3; border-radius: var(--db-small);
+  }
+  & .netpribar .netpri-row > .netpri-slot:not(.tg-uplink) { display: flex; justify-content: center; }
+  & .netpribar .netpri-row:has(> .tg-uplink) { gap: 8px; }
+  & .netpribar .netpri-row > .tg-uplink {
+    padding: 11px 12px; border-radius: var(--db-round); gap: 2px 8px;
+    grid-template-columns: minmax(0,1fr) minmax(0,auto); justify-items: start;
+    &:has(> .netpri-rank) { padding-right: 52px; }
+  }
+  & .netpribar .netpri-name { grid-column: 1; grid-row: 1; font-size: 13px; }
+  & .netpribar .netpri-sub { grid-column: 1; grid-row: 2; font-size: 12px; opacity: 1; }
+  & .netpribar .netpri-ip {
+    grid-column: 2; grid-row: 1/3; display: flex; gap: 3px; align-items: center;
+    justify-self: end; font-size: 12px; line-height: 1.3; margin: 0; padding: 0; min-width: 0;
+  }
+  /* Clip the background at the card edge, never at the dot. The text
+     inside the label keeps its own wrapping and truncation rules. */
+  & .netpribar .netpri-btn > :is(.netpri-name,.netpri-ip):has(> .netpri-svcdot) {
+    overflow: visible;
+  }
+  & .netpribar .tg-uplink .netpri-ip { max-width: 172px; }
+  & .netpribar .netpri-address { overflow-wrap: anywhere; white-space: normal; min-width: 0; }
+  & .tg-uplink .netpri-address > span:has(> .tg-country-flag) {
+    display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; column-gap: 4px;
+  }
+  & .netpribar .netpri-btn:not(.netpri-st) :is(.netpri-name,.netpri-name > span:last-child,.netpri-sub) {
+    white-space: normal; overflow-wrap: anywhere; line-height: 1.3; min-width: 0;
+  }
+  & .netpribar .netpri-row > .tg-uplink:not(.active):not(.netpri-slot) {
+    background: var(--db-sheet); color: var(--db-text); border: 1px solid var(--db-line);
+  }
+  & .netpribar .netpri-row > .tg-uplink:enabled:hover { border-color: var(--db-edge); }
+  & .netpribar .netpri-row > .netpri-btn:is([data-host],[data-svc],.netpri-ssclash) {
+    padding: var(--db-check-pad); border: 1px solid var(--db-line); border-radius: var(--db-round);
+    box-shadow: var(--db-depth); background: var(--db-sheet); color: var(--db-text);
+    min-height: var(--db-check-height); row-gap: 3px; align-content: center;
+    & .netpri-name { font-size: var(--db-check-title); }
+    & .netpri-ip, & .netpri-sub { font-size: var(--db-check-caption); line-height: 1.25; color: var(--db-muted); }
+    & .netpri-ip { white-space: normal; overflow-wrap: anywhere; }
+    &:is(:hover,:focus-visible) { background: var(--db-subtle); border-color: var(--db-edge); }
+  }
+  & .netpribar .netpri-row > .netpri-btn[data-host] {
+    & .netpri-sub { display: none; }
+    & .netpri-name { grid-row: 1/3; }
+    & .netpri-ip { color: var(--db-text); opacity: 1; font-size: var(--db-check-title); font-weight: 600; }
+  }
+  & .netpribar .netpri-btn:is([data-svc],.netpri-ssclash) .netpri-sub:not(.tg-svc-duplicate) {
+    display: block; text-align: start; max-width: 100%;
+  }
+  & .netpribar .netpri-btn[data-svc] .tg-svc-duplicate { display: none; }
+  & .netpribar .netpri-btn[data-svc]:has(.tg-svc-duplicate) .netpri-name { grid-row: 1/3; }
+  & .netpribar .netpri-btn:is([data-svc],.netpri-ssclash) .netpri-ip {
+    max-width: 100%; text-align: start; overflow-wrap: anywhere;
+  }
+  & .netpribar .netpri-btn:is([data-host],[data-svc],.netpri-ssclash) .netpri-name {
+    max-width: 100%;
+  }
+  & .netpribar .netpri-btn[data-host] .tg-db-stats {
+    display: none; grid-column: 1/-1; grid-row: 3; margin-top: 5px;
+  }
+  & .netpribar .tg-net-trace {
+    display: block; min-width: 0; width: 100%; height: 30px; pointer-events: none;
+    color: var(--db-download); stroke: currentColor; fill: none; stroke-width: 1.65;
+    stroke-linejoin: round; stroke-linecap: round;
+  }
+  & .tg-net-trace.tg-trace-up { color: var(--db-upload); }
+  & .netpribar .netpri-btn[data-host]:has(.tg-net-trace) {
+    grid-template-columns: minmax(0,1.2fr) minmax(0,1fr) minmax(0,auto);
+    & .tg-net-trace { grid-column: 2; grid-row: 1/3; color: var(--db-active); }
+    & .netpri-ip { grid-column: 3; }
+  }
+  & .netpribar .netpri-btn[data-host]:hover .netpri-name { color: var(--db-active); }
+  & .netpribar .netpri-row > .netpri-btn.netpri-st {
+    display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+    align-content: center; justify-items: start; gap: 5px 8px; padding: var(--db-check-pad);
+    border: 0; border-radius: var(--db-round); min-height: calc(var(--db-check-height) - 2px);
+    background: transparent; color: var(--db-text); touch-action: manipulation;
+    box-shadow: none; text-shadow: none; cursor: pointer; animation: none;
+    &::before { content: none; }
+    &:is(:hover,:focus-visible) { background: var(--db-subtle); }
+    & .tg-speed-top {
+      grid-column: 1/-1; grid-row: 1; display: flex; gap: 7px; align-items: center; min-width: 0; max-width: 100%;
+    }
+    & .tg-speed-icon { display: flex; width: 18px; height: 18px; flex: none; color: var(--db-active); }
+    & .tg-speed-icon svg { width: 100%; height: 100%; }
+    /* The longest translated title sets the row height for every phase. */
+    & .tg-speed-title {
+      display: grid; grid-template-columns: minmax(0,1fr); align-items: center; min-width: 0;
+      color: var(--db-text); font-size: var(--db-check-title); line-height: 1.35; font-weight: 650;
+      & > span {
+        display: block; grid-area: 1/1; margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: normal;
+        color: inherit; font: inherit; opacity: 1;
+      }
+      & > span:not(.tg-speed-current) { visibility: hidden; }
+    }
+    & .tg-speed-icon.running, & .tg-speed-title > :is(.tg-speed-stop,.tg-speed-error) { color: var(--db-warning); }
+    & .netpri-ip {
+      grid-row: 3; grid-column: 1/-1; justify-self: start;
+      color: var(--db-muted); font-weight: 400; gap: 5px; font-size: var(--db-check-caption); opacity: 1;
+      width: 100%; height: 1.4em; white-space: normal; overflow-wrap: anywhere;
+    }
+    & .netpri-ip.empty { visibility: hidden; }
+    & .netpri-st-speed { grid-column: 1/-1; grid-row: 2; max-width: 100%; }
+    & .tg-speed-meter {
+      position: absolute; inset: auto 0 0; height: var(--db-meter-height); background: var(--db-line);
+      overflow: hidden; pointer-events: none; display: none;
+    }
+    &.st-dl .tg-speed-meter, &.st-ul .tg-speed-meter { display: block; }
+    & .tg-speed-meter::after {
+      content: ""; display: block; height: 100%; width: var(--st-p,0%); background: var(--db-download);
+      transition: width .25s linear;
+    }
+    &.st-ul .tg-speed-meter::after { margin-left: auto; background: var(--db-upload); }
+    &.st-wait .tg-speed-meter::after { width: 100%; opacity: .4; }
+    @media(prefers-reduced-motion:reduce) { & .tg-speed-meter::after { transition: none; } }
+  }
+  & .netpribar .netpri-st .netpri-st-speed {
+    display: flex; align-items: baseline; flex-direction: row; flex-wrap: wrap; gap: 2px 9px;
+    font-weight: 650; font-size: 15px; color: var(--db-text); white-space: normal;
+  }
+  & .netpri-st-speed > span[style] { display: none; }
+  & .netpri-st-pair { display: flex; flex-direction: row-reverse; gap: 4px; align-items: center; min-width: 0; }
+  & .netpri-st-num { width: 5.6ch; flex: none; text-align: start; white-space: nowrap; }
+  & .netpri-st-pair:first-child { color: var(--db-download); }
+  & .netpri-st-pair:has(.st-arrow-ul) { color: var(--db-upload); }
+  & .netpribar .netpri-st .netpri-st-unit { margin: 0; font-size: 12px; }
+}
+@container net-card (min-width: 490px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row:has(> .tg-uplink) {
+    grid-template-columns: repeat(auto-fit,minmax(230px,1fr));
+    & > .tg-uplink {
+      display: flex; flex-flow: row wrap; align-content: center; align-items: baseline;
+      justify-content: flex-start; gap: 4px 8px; min-height: var(--db-check-height);
+      & .netpri-name { order: -1; max-width: 100%; }
+      & .netpri-ip { flex: 0 0 100%; justify-self: start; max-width: 100%; }
+      & .netpri-health { flex: none; }
+    }
+  }
+  html.tg-modern #view .tg-db-net .netpribar .netpri-btn[data-host]:has(.tg-net-trace) {
+    grid-template-columns: minmax(0,min(30%,230px)) minmax(0,1fr) auto;
+    & .tg-db-stats { display: flex; justify-content: start; gap: 6px 16px; font-weight: 400; }
+  }
+}
+@container net-card (max-width: 245px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn:is([data-svc],.netpri-ssclash) {
+    grid-template-columns: minmax(0,1fr);
+    & .netpri-ip { grid-row: 3; grid-column: 1; justify-self: start; }
+    & .netpri-ip:empty { display: none; }
+  }
+}
+@media(max-width:700px) {
+  html.tg-modern body.tg-mv #view .tg-db-net .netpribar .netpri-row > .netpri-btn {
+    align-items: center !important;
+  }
+}
+@container net-card (max-width: 350px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-btn[data-host]:has(.tg-net-trace) {
+    grid-template-columns: minmax(0,1fr) minmax(0,auto);
+    & .tg-net-trace { display: none; }
+    & .netpri-ip { grid-column: 2; }
+  }
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .tg-uplink {
+    & .netpri-sub { font-size: 11px; }
+  }
+}
+@container net-card (max-width: 355px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .tg-uplink {
+    display: flex; flex-flow: row wrap; align-content: center; align-items: baseline;
+    justify-content: flex-start;
+    & .netpri-ip {
+      flex: 0 0 100%; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+      font-size: 12px; line-height: 1.3;
+    }
+    & .netpri-health { flex: none; margin-right: 2px; }
+    & .netpri-name { order: -1; max-width: 100%; }
+    & .netpri-sub { max-width: 100%; }
+  }
+}
+@container net-card (max-width: 210px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .tg-uplink:has(> .netpri-rank) {
+    padding-right: 8px;
+    & .netpri-ip { font-size: 11px; }
+  }
+}
+@container net-card (max-width: 182px) {
+  html.tg-modern #view .tg-db-net {
+    gap: 6px;
+    & .tg-db-line, & .netpribar-title { font-size: 13px; }
+    & .netpribar .netpri-row > .netpri-btn { column-gap: 4px; padding: 8px; }
+    & .netpribar .netpri-st .netpri-st-speed { font-size: 14px; }
+    & .netpribar .netpri-row > .netpri-btn.netpri-st .tg-speed-top { gap: 4px; }
+    & .netpribar .netpri-row > .netpri-btn:is([data-svc],.netpri-ssclash) {
+      & .netpri-ip { grid-row: 3; grid-column: 1/-1; justify-self: start; }
+      & .netpri-sub, & .netpri-name { grid-column: 1/-1; }
+    }
+  }
+}
+@container net-card (max-width: 156px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn[data-host] {
+    & .netpri-name { grid-row: 1; grid-column: 1/-1; }
+    & .netpri-ip { grid-row: 2; grid-column: 1/-1; justify-self: start; }
+  }
+}
+@container net-card (max-width: 118px) {
+  html.tg-modern #view .tg-db-net {
+    & .tg-db-icon { display: none; }
+    & .netpri-row > .netpri-btn[data-host] .netpri-name { font-size: 11px; }
+    & .netpribar .netpri-row > .netpri-btn.netpri-st { padding: 8px; }
+    & .netpribar .netpri-st .netpri-st-speed { font-size: 12px; }
+  }
+}
+@container net-card (max-width: 195px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    padding: 8px; gap: 5px 0;
+    & .tg-speed-title { font-size: 12px; }
+    & .netpri-st-speed { gap: 3px 6px; font-size: 13px; }
+  }
+}
+@container net-card (max-width: 144px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    & .tg-speed-icon { display: none; }
+    & .netpri-st-speed:has(.netpri-st-pair) {
+      display: grid; grid-template-columns: auto auto; font-size: 12px; gap: 2px 4px;
+    }
+    & .netpri-st-pair { grid-column: 1; justify-self: start; gap: 2px; }
+    & .netpri-st-unit { grid-column: 2; grid-row: 1/3; align-self: center; }
+    & .netpri-ip, & .netpri-st-unit { font-size: 11px; }
+  }
+}
+@container net-card (max-width: 111px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    & .tg-speed-title, & .netpri-st-speed:has(.netpri-st-pair) { font-size: 11px; }
+    & .netpri-st-unit { font-size: 10px; }
+  }
+}
+/* Traces arrive after the second sample. Reserve their track before the
+   first frame so starting, stopping or completing the test never moves a rate. */
+html.tg-modern #view .tg-db-card[data-widget=speed]:is([data-span="2"],[data-span="3"],[data-span="4"]) .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+  @container net-card (width < 405px) {
+    grid-template-rows: auto auto auto 18px;
+    & .tg-net-trace { grid-column: 1/-1; grid-row: 4; height: 18px; }
+  }
+  @container net-card (405px <= width < 510px) {
+    grid-template-rows: auto auto 20px;
+    & .tg-net-trace { grid-column: 1/-1; grid-row: 3; height: 20px; }
+  }
+}
+@container net-card (min-width: 405px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    grid-template-columns: minmax(0,1fr) auto; gap: 3px 14px;
+    & .tg-speed-top { grid-column: 1; }
+    & .netpri-ip { grid-row: 2; grid-column: 1; padding-inline-start: 25px; box-sizing: border-box; }
+    & .netpri-st-speed { grid-column: 2; grid-row: 1/3; justify-self: end; }
+  }
+}
+@container net-card (min-width: 510px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    grid-template-columns: minmax(150px,1fr) minmax(0,1.3fr) auto;
+    & .netpri-st-speed { grid-column: 3; }
+    & .tg-net-trace { grid-column: 2; grid-row: 1/3; height: 32px; }
+  }
+}
+/* The GitHub mark can also be embedded as a data URI. */
+html.tg-modern #view .tg-db-card[data-tile] .netpribar:not(.netpri-dark) .netpri-rank-bg > .netpri-pingbadge img { filter: brightness(0); }
+/* The dot and inline logo form a single gutter. Align every stacked
+   reading with the first letter, including service versions and profiles. */
+html.tg-modern #view .tg-db-card[data-tile] .netpribar .netpri-row > .netpri-btn {
+  --check-icon: 16px;
+  --check-space: 4px;
+  & > .netpri-rank-bg > .netpri-pingbadge:not(.custom) { color: var(--db-text); }
+  --check-indent: calc(6px + var(--check-icon) + 2 * var(--check-space));
+  & .netpri-name {
+    margin: 0; padding: 0; gap: var(--check-space);
+    & .netpri-svcdot { margin: 0; flex: none; }
+    & > :is(img,.netpri-pingico,.netpri-ssclash-ic,.netpri-pingbadge) {
+      width: var(--check-icon); height: var(--check-icon);
+    }
+  }
+  & .netpri-sub { margin-inline-start: var(--check-indent); }
+  @container net-card (max-width: 245px) {
+    &:is([data-svc],.netpri-ssclash) .netpri-ip { margin-inline-start: var(--check-indent); }
+  }
+  @container net-card (max-width: 156px) {
+    &[data-host] .netpri-ip { margin-inline-start: var(--check-indent); }
+  }
+  @container net-card (max-width: 134px) {
+    --check-icon: 14px; --check-space: 3px;
+    & .netpri-name > .netpri-pingbadge { font-size: 12px; }
+  }
+}
+html.tg-modern #view .tg-db-card[data-tile][data-span="0.5"] .netpribar .netpri-row > .netpri-btn {
+  grid-template-columns: minmax(0,1fr); min-height: 112px; padding: 10px; gap: 4px;
+  /* Retain Classic's left-edge crop and blur. Limit the visible portion
+     when a neighbouring widget stretches the row vertically. */
+  & .netpri-rank-bg {
+    top: 50%; height: min(145%,120cqi); aspect-ratio: 1;
+    transform: translate(min(-33%,60cqi - 100%),-50%);
+    container-type: size;
+    & > * { font-size: 80cqmin; }
+  }
+  & .netpri-name, & .netpri-sub, & .netpri-ip {
+    grid-column: 1; padding: 0; justify-self: start;
+  }
+  & .netpri-name { grid-row: 1; font-size: 13px; }
+  & .netpri-sub { grid-row: 2; }
+  & .netpri-ip { grid-row: 3; margin-inline-start: var(--check-indent); }
+  &:is([data-host],:has(.tg-svc-duplicate)) .netpri-ip { grid-row: 2; }
+  &[data-host] .netpri-ip { font-size: 15px; }
+}
+html.tg-modern #view .tg-db-stack .tg-db-card[data-tile][data-span="0.5"] .netpribar .netpri-row > .netpri-btn {
+  min-height: 56px; padding: 8px 11px; gap: 1px;
+  & .netpri-name, & .netpri-ip { font-size: 12px; }
+  & .netpri-sub { font-size: 11px; }
+  & .netpri-ip:empty { display: none; }
+}
+@container net-card (max-width: 134px) {
+  html.tg-modern #view .tg-db-modular .tg-db-card[data-tile][data-span="0.5"] .netpribar .netpri-row > .netpri-btn {
+    padding-inline: 10px 8px;
+    & .netpri-name { font-size: clamp(11px,10cqi,12px); }
+  }
+}
+/* Compact speed cards use the same inset and vertical rhythm as readings.
+   The button fills its row even when another widget sets the row height. */
+html.tg-modern #view .tg-db-card[data-widget=speed]:is([data-span="0.5"],[data-span="1"]) .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch; padding: var(--db-card-pad); gap: 7px;
+  & .tg-speed-top { grid-row: 1; grid-column: 1/-1; width: 100%; }
+  & .tg-speed-title { font-size: var(--db-check-title); line-height: 1.35; }
+  & .tg-speed-icon { order: 1; margin-left: auto; }
+  & .netpri-ip, & .netpri-st-speed { grid-column: 1/-1; }
+  & .netpri-ip { grid-row: 3; padding: 0; font-size: var(--db-check-caption); }
+  & .netpri-st-speed {
+    grid-row: 2; justify-self: stretch; align-self: stretch; align-content: space-evenly;
+    width: 100%; min-width: 0; gap: 5px 12px; font-size: clamp(17px,8cqi,24px);
+  }
+  & .netpri-st-speed:has(.netpri-st-pair) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  & .netpri-st-pair {
+    display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center;
+    justify-self: stretch; grid-column: auto; gap: 3px; letter-spacing: -.025em;
+    &::before {
+      content: attr(data-rate) " · " attr(data-unit); grid-column: 1/-1; color: var(--db-muted); font-weight: 500;
+      letter-spacing: normal; font-size: var(--db-check-caption); line-height: 1.3;
+    }
+  }
+  & .netpri-st-num { min-width: 0; }
+  & .netpri-st-arrow { grid-area: 2/1; width: .75em; height: .75em; }
+  & .netpri-st-unit { display: none; }
+  @media (max-width:980px) {
+    padding: 9px 12px; row-gap: 4px;
+    & .netpri-st-speed { font-size: 19px; }
+  }
+  @container net-card (max-width: 259px) {
+    padding: 10px; gap: 6px 0;
+    & .tg-speed-title { font-size: 13px; }
+    & .netpri-st-speed:has(.netpri-st-pair) {
+      grid-template-columns: minmax(0,1fr); font-size: clamp(15px,13cqi,22px); gap: 4px;
+    }
+    & .netpri-st-pair {
+      display: flex; justify-content: flex-end; gap: 4px;
+      &::before { content: none; }
+      &::after {
+        content: attr(data-unit); color: var(--db-muted); order: -1;
+        font: 400 11px/1.3 system-ui,sans-serif; letter-spacing: normal;
+      }
+    }
+  }
+  @container net-card (max-width: 155px) {
+    & .tg-speed-icon { display: none; }
+    & .tg-speed-title { font-size: 12px; }
+    & .netpri-ip { font-size: 11px; height: 2.6em; }
+    & .netpri-st-pair {
+      display: grid; grid-template-columns: auto auto; justify-content: center; gap: 1px 4px;
+      &::after { order: 0; grid-column: 1/-1; grid-row: 2; text-align: center; }
+    }
+    & .netpri-st-arrow { grid-area: 1/1; }
+    & .netpri-st-speed:has(.netpri-st-pair) { font-size: clamp(16px,15cqi,20px); }
+    & .tg-speed-top, & .netpri-ip { justify-content: center; justify-self: center; text-align: center; }
+  }
+  @container net-card (max-width: 111px) {
+    padding: 7px;
+    & .tg-speed-title, & .netpri-ip { font-size: 11px; }
+    & .netpri-st-speed:has(.netpri-st-pair) { font-size: 14px; }
+  }
+}
+/* The widest sizes give each direction a labelled reading and, when live
+   samples are available, its own trace. A half card keeps the compact pair. */
+@container net-card (min-width: 650px) {
+  html.tg-modern #view .tg-db-card:is([data-span="3"],[data-span="4"]) .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st:has(.netpri-st-pair) {
+    grid-template-columns: minmax(155px,1.3fr) auto minmax(0,1fr) auto minmax(0,1fr);
+    padding-inline: 16px;
+    & .netpri-st-speed { display: contents; }
+    & .netpri-st-pair {
+      grid-row: 1/3; grid-column: 2; display: grid; align-items: center;
+      grid-template-columns: auto auto auto; gap: 3px 5px;
+    }
+    & .netpri-st-arrow { grid-area: 2/1; }
+    & .netpri-st-pair:has(.st-arrow-ul) { grid-column: 4; }
+    & .netpri-st-pair::before {
+      content: attr(data-rate); grid-column: 1/-1; text-align: left;
+      font: 500 12px/1.3 system-ui,sans-serif; color: var(--db-muted);
+    }
+    & .netpri-st-pair::after {
+      content: attr(data-unit); color: var(--db-muted); font-weight: 400; font-size: 12px;
+    }
+    & .netpri-st-unit { display: none; }
+    & .tg-net-trace { grid-column: 3; }
+    & .tg-trace-up { grid-column: 5; }
+  }
+}
+@media(max-width:980px) {
+  html.tg-modern #view .tg-db-modular :is(.tg-db-grid,.tg-db-strip) {
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    & > :is(.tg-db-card,.tg-db-stack) { grid-column: span var(--tablet-span); }
+    @media(max-width:700px) {
+      & > :is(.tg-db-card,.tg-db-stack) { grid-column: span var(--phone-span); }
+    }
+  }
+}
+/* Compact network controls above the modem. Keep one card per uplink
+   and let the drag target use the very same space as a real link. */
+html.tg-modern #view .tg-db-strip {
+  & > .tg-db-strip-title {
+    grid-column: 1/-1; margin: 0; gap: 4px;
+    & .netpribar-title { margin: 0; padding: 0; font-size: 13px; opacity: 1; }
+  }
+  & > .tg-db-card[data-widget=route] {
+    background: transparent; padding: 0; gap: 0; border: 0; box-shadow: none;
+    /* A paired router without a default route displays a status instead of an IP. */
+    --route-extra: 80px;
+    & .netpri-no-route { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    & .netpribar .netpri-row {
+      display: flex; flex-wrap: wrap; flex: 1; gap: 8px;
+      & > .netpri-btn {
+        flex: 1 1 112px; width: auto; border-radius: var(--db-round);
+        &:has(.netpri-no-route) { flex-basis: calc(112px + var(--route-extra)); }
+      }
+    }
+  }
+  /* Match the three lines in Classic, including versioned services and
+     SSClash. Leave the half-height stacks and expanded charts independent. */
+  & > .tg-db-card:is([data-widget=route],[data-tile][data-span="0.5"],[data-tile][data-span="1"],[data-widget=speed][data-span="1"]) .tg-db-net .netpribar .netpri-row > .netpri-btn {
+    min-height: var(--db-check-height); padding: var(--db-compact-pad); gap: 1px; align-content: center;
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: minmax(14px,auto) minmax(18px,1fr) minmax(14px,auto);
+    & > :is(.netpri-sub,.netpri-name,.netpri-ip,.tg-speed-top) {
+      grid-column: 1; margin: 0; max-width: 100%; justify-self: start;
+    }
+    & > .netpri-sub, & .tg-speed-title, & > .netpri-ip {
+      font-size: 10.5px; line-height: 1.3; color: var(--db-muted); font-weight: 400; opacity: 1;
+    }
+    & > .netpri-sub { display: block; grid-row: 1; }
+    & > .netpri-name { grid-row: 2; font-size: 13px; }
+    & > .netpri-ip { grid-row: 3; }
+    &.tg-uplink {
+      display: grid; align-items: center;
+      container: uplink / inline-size;
+      padding-inline: 7px;
+      /* Base the remaining inset on this card, since a local-only neighbour
+         can take a larger share of the same row. */
+      & > :is(.netpri-sub,.netpri-name,.netpri-ip) {
+        box-sizing: border-box; padding-inline: clamp(0px, 50cqi - 49px, 7px);
+      }
+      & .netpri-health { flex: none; margin: 0 2px; }
+      /* Fit the flag, indicator and a full IPv4 address based on the
+         individual card, including a narrow card in a wide row. */
+      @container uplink (max-width: 134px) {
+        & > :is(.netpri-ip,.netpri-sub) { font-size: 10px; gap: 2px; }
+        & .netpri-address > span:has(> .tg-country-flag) { column-gap: 2px; }
+        & .netpri-health { margin-inline-end: 0; }
+      }
+      @container uplink (max-width: 125px) {
+        & .netpri-address { font-family: Arial, "Liberation Sans", sans-serif; letter-spacing: -.025em; }
+      }
+    }
+    &:is([data-host],[data-svc],.netpri-ssclash) {
+      padding-inline: clamp(10px, 30cqi - 25px, 14px);
+      & .netpri-name { font-size: clamp(12px,10cqi,13px); }
+      @media(max-width:980px) {
+        & > :is(.netpri-sub,.netpri-ip) { margin-inline-start: var(--check-indent); }
+      }
+    }
+    @media(min-width:981px) {
+      &:not(.tg-uplink) > :is(.netpri-sub,.netpri-name,.netpri-ip,.tg-speed-top) {
+        justify-self: end; justify-content: end; text-align: end;
+      }
+    }
+  }
+  & > .tg-db-card[data-widget=speed][data-span="1"] .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
+    padding: var(--db-compact-pad); min-height: var(--db-check-height);
+    & .tg-speed-icon { display: none; }
+    & .netpri-ip { height: 1.3em; }
+    @container net-card (min-width: 140px) {
+      padding-inline: clamp(9px, 25cqi - 28px, 14px);
+      & .netpri-st-speed:has(.netpri-st-pair) {
+        grid-template-columns: repeat(2,minmax(0,1fr)) auto; gap: 2px; font-size: clamp(11px,7.4cqi,13px);
+      }
+      & .netpri-st-pair {
+        display: flex; flex-direction: row; gap: 2px; justify-content: end;
+        & .netpri-st-num { text-align: end; }
+        & .netpri-st-arrow { order: 1; }
+        &::before, &::after { content: none; }
+      }
+      & .netpri-st-unit { display: block; grid-column: 3; grid-row: 1; font-size: 11px; }
+      @media(max-width:980px) {
+        & .tg-speed-top, & .netpri-ip { justify-content: start; text-align: start; }
+      }
+    }
+    @container net-card (min-width: 164px) {
+      & .netpri-st-speed:has(.netpri-st-pair) { gap: 5px; }
+    }
+    @container net-card (min-width: 240px) {
+      & .netpri-st-speed:has(.netpri-st-pair) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      & .netpri-st-pair { justify-content: start; }
+      & .netpri-st-pair::after { content: attr(data-unit); color: var(--db-muted); font: 400 11px/1.3 system-ui,sans-serif; order: 2; }
+      & .netpri-st-unit { display: none; }
+    }
+  }
+}
+/* As in Classic, leave spare desktop space between the uplinks and the
+   checks. Keep wrap order and the full grid sizes for large widgets. */
+@media(min-width:981px) {
+  html.tg-modern body:not(.sc-netonly) #view .tg-arr-host.tg-db-modular > .tg-board > .tg-db-strip {
+    --strip-gap: 6px;
+    display: flex; flex-wrap: wrap;
+    &:has(> .tg-db-pinned) { justify-content: flex-end; }
+    & > .tg-db-strip-title { flex-basis: 100%; }
+    & > :is(.tg-db-card,.tg-db-stack) {
+      flex: 0 0 calc((100% + var(--db-gap)) * var(--desktop-span) / 8 - var(--db-gap));
+    }
+    & > .tg-db-card[data-widget=route] {
+      margin-inline-end: auto;
+      &[data-span="1"] {
+        flex-basis: min(100%, calc(var(--uplinks, 1) * clamp(132px,12.4%,150px) + var(--no-routes, 0) * var(--route-extra) - var(--strip-gap)));
+      }
+    }
+    & > .tg-db-pinned + :is(.tg-db-card,.tg-db-stack):not([data-span="4"]) { margin-inline-start: 20px; }
+    & > .tg-db-stack, & > .tg-db-card[data-tile][data-span="0.5"] {
+      flex-basis: clamp(100px, 9.6%, 118px);
+      &:has([data-svc],.netpri-ssclash) { flex-basis: clamp(120px, 11.6%, 134px); }
+    }
+    & > .tg-db-card[data-tile][data-span="1"] { flex-basis: 178px; }
+    & > .tg-db-card[data-widget=speed][data-span="1"] { flex-basis: clamp(160px, 14%, 174px); }
+  }
+}
+/* The width selector stays outside the hit area in a narrow preview. */
+html.tg-modern #view .tg-db-edit .tg-db-card:has(> .tg-db-mini-tools):has(> .tg-db-net) {
+  padding-top: 32px;
+  & .tg-db-mini-tools .tg-db-tools { padding: 6px; }
+}
+@media(max-width:700px) {
+  html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn { min-height: 44px; }
+}
+/* Read-only companion to the full Network card. No IDs shared with forms. */
+.tg-glance, .tg-inbox-heading, .tg-appearance-actions { display: none; }
+html.tg-modern #view .tg-appearance-actions {
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; grid-column: 1/-1;
+  & > .cbi-button {
+    flex: 1 1 190px; text-align: center; display: flex; align-items: center; justify-content: center;
+    white-space: normal; min-width: 0; min-height: 40px; height: auto; margin: 0; line-height: 1.35;
+    padding: 9px 10px; border: 1px solid var(--db-line); border-radius: var(--db-small);
+    color: var(--db-text); background: var(--db-sheet); text-decoration: none; box-shadow: none;
+  }
+  & > .cbi-button:hover { color: var(--db-active); background: var(--db-tint); }
+}
+/* Keep the direction of failover separate from the active link highlight. */
+html.tg-modern #view .tg-db-modular .tg-board .tg-db-card[data-widget=route] .netpribar .netpri-row.tg-route-flow {
+  position: relative; gap: 22px;
+  @container net-card (max-width: 379px) {
+    gap: 18px;
+    & > .netpri-btn:not(:has(.netpri-no-route)) { flex-basis: 110px; }
+  }
+  & > .tg-route-arrow {
+    position: absolute; width: 14px; height: 14px; background: var(--db-muted);
+    pointer-events: none; user-select: none;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 7h10M7.5 2.5 12 7l-4.5 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+  }
+  & > .tg-route-arrow:not([style]), &:has(> .netpri-lift) > .tg-route-arrow { visibility: hidden; }
+}
+html.tg-modern #view .tg-glance {
+  display: block; min-width: 0; font-variant-numeric: tabular-nums;
+  & .tg-sum-simv { display: flex; align-items: center; }
+  & .tg-sum-simicon { aspect-ratio: 1; object-fit: contain; }
+  & .tg-sum-apnline .tg-private-field { display: inline-block; max-width: 100%; }
+  & .tg-sum-signal, & .tg-sum-signal medium { color: inherit; }
+  & .tg-sum-tempn { display: flex; }
+}

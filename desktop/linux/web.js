@@ -457,9 +457,10 @@
         rows();
         add(checks, 'small', 'Если ICMP недоступен, проверяем HTTPS. Периодические проверки работают на странице «Сеть».');
         const speed = groups.speedtest;
+        field(speed, 'speedtest_mode', 'Режим теста скорости');
+        add(speed, 'small', 'Полный — по 15 секунд на приём и передачу. Расход трафика может быть большим. Быстрый — до 25 МБ на приём и 4 МБ на передачу, до 12 секунд в каждую сторону.');
         field(speed, 'speedtest_url', '↓ Источник загрузки');
         field(speed, 'speedtest_up_url', '↑ Сервер отдачи');
-        add(speed, 'small', 'Запускается вручную. До 25 МБ на загрузку и 4 МБ на отдачу за тест.');
         const external = add(layout, 'section');
         const title = add(external, 'label', '', 'web-toggle');
         const enabled = add(title, 'input');

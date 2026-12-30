@@ -10,7 +10,8 @@ from time import monotonic
 
 from service_cards import DEFAULT_CARD_BACKGROUND, SERVICES, presets, service_status
 from web_net import ipv4
-from web_probes import CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, external, ipv6_routes, ping, probes, transfer
+from web_probes import (CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, LIMIT, UPLOAD,
+                        TRANSFER_SECONDS, FULL_SECONDS, external, ipv6_routes, ping, probes, transfer)
 
 CHOICES = {**PROBE_CHOICES, 'netpri_rank': {'0': 'Нет', '1': 'Номер приоритета', 'icon': 'Значки'}}
 
@@ -68,6 +69,7 @@ class Widgets:
         self.cache = {}
         self.stop = Event()
         self.result = {'running': 0, 'ok': 0}
+        self.speed_run = 0
         self.busy = False
         self.generation = 0
         self.ip_revision = 0
@@ -77,7 +79,7 @@ class Widgets:
         self.ping_epoch = 0
         self.order = ''
         defaults = {'align_enabled': '0', 'services': [], 'widget_services': '0',
-                    'netpri_rank': DEFAULT_CARD_BACKGROUND}
+                    'netpri_rank': DEFAULT_CARD_BACKGROUND, 'speedtest_mode': 'full'}
         self.config = {**{k: '1' for k in FLAGS}, **{k: next(iter(v)) for k, v in CHOICES.items()}, **defaults,
                        'extip_ttl': '300', 'extip_url': YANDEX if stick else COUNTRY,
                        'pings': [{'host': h, 'mode': 'click'} for h in ('github.com', 'google.com', 'yandex.ru')]}
@@ -91,6 +93,9 @@ class Widgets:
     def settings(self, change=None):
         with self.lock:
             if change is not None:
+                # A settings tab opened before an upgrade can still submit the old schema.
+                if isinstance(change, dict) and 'speedtest_mode' not in change:
+                    change = dict(change, speedtest_mode=self.config['speedtest_mode'])
                 config = validate(change)
                 self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
                 with NamedTemporaryFile('w', dir=self.path.parent, delete=False) as tmp:
@@ -256,13 +261,18 @@ class Widgets:
             if not self.busy:
                 self.busy = True
                 self.stop.clear()
-                self.result = dict(running=1, phase='down', secs=12)
-                Thread(target=self.measure, args=(self.config,), daemon=True).start()
+                self.speed_run += 1
+                cfg = self.config.copy()
+                seconds = TRANSFER_SECONDS if cfg['speedtest_mode'] == 'quick' else FULL_SECONDS
+                self.result = dict(running=1, phase='down', secs=seconds)
+                Thread(target=self.measure, args=(cfg,), daemon=True).start()
             return ''
 
     def measure(self, cfg):
+        full = cfg.get('speedtest_mode') != 'quick'
+        seconds = FULL_SECONDS if full else TRANSFER_SECONDS
         urls = [cfg['speedtest_url'], cfg['speedtest_up_url']]
-        label = CHOICES['speedtest_url'][urls[0]]
+        label = 'Internetometer' if urls[0] == 'internetometer' else CHOICES['speedtest_url'][urls[0]]
         values = {}
         try:
             self.location()
@@ -276,21 +286,28 @@ class Widgets:
                 if self.stop.is_set():
                     break
                 with self.lock:
-                    self.result = dict(running=1, phase=phase, service=label, secs=12, **values)
+                    self.result = dict(running=1, phase=phase, service=label, secs=seconds, **values)
+                limit = UPLOAD if phase == 'up' else LIMIT
                 def update(size, elapsed):
                     if elapsed > 0:
                         with self.lock:
                             self.result['live_' + phase] = round(size*8/elapsed/1e6, 1)
                             self.result['elapsed'] = round(elapsed, 2)
+                            if not full:
+                                self.result['byte_percent'] = round(100 * size / limit, 1)
                 try:
-                    value = transfer(url, phase == 'up', self.stop, update)
+                    value = transfer(url, phase == 'up', self.stop, update, full=full)
                 except ERRORS:
                     value = None
                 values[phase + '_mbps'] = value
+                if phase == 'up' and value is None:
+                    values['up_error'] = 'unavailable'
         finally:
             ext = self.location()
             with self.lock:
-                self.result = dict(running=0, ok=int(any(v is not None for v in values.values())),
+                # A fast run can finish between two polls, even with identical rates.
+                measured = any(values.get(k) is not None for k in ('down_mbps', 'up_mbps'))
+                self.result = dict(running=0, ok=int(measured), run=self.speed_run,
                                    service=label, pub_ip=ext.get('ip', ''), cc=ext.get('cc', ''), **values)
                 if self.stop.is_set():
                     self.result = {'running': 0, 'cancelled': 1}

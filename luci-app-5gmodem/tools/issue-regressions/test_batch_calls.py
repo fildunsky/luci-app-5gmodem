@@ -144,6 +144,10 @@ class ButtonsSave(unittest.TestCase):
         source = (SHARE / 'buttons.sh').read_text().replace(
             '. /usr/share/5gmodem/lib.sh 2>/dev/null',
             'note_foreign_uci() { :; }\nsvc_running() { return 1; }')
+        source = source.replace('/etc/init.d/5gmodem-leds', '5gmodem-leds').replace('/etc/init.d/led ', ': ')
+        service = b / '5gmodem-leds'
+        service.write_text('#!/bin/sh\necho "$1" >> "$UCI_ST/led-calls"\n[ "$DISABLED" != 1 ]\n')
+        service.chmod(0o755)
         script = temp / 'buttons.sh'
         script.write_text(source)
         env = dict(os.environ, PATH=str(b) + ':' + os.environ['PATH'], UCI_ST=str(st),
@@ -169,8 +173,10 @@ class ButtonsSave(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout), {'ok': 1}, r.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual((st1 / 'commits').read_text().split().count('5gmodem'), 1)
+            self.assertEqual((st1 / 'led-calls').read_text().split(), ['enabled', 'reload'])
 
             s2, st2, env2 = self.env(t2)
+            env2['DISABLED'] = '1'
             fields2, _ = self.fields(t1)
             for kv in fields2:
                 k, _, v = kv.partition('=')
@@ -178,6 +184,7 @@ class ButtonsSave(unittest.TestCase):
                     run([s2, 'setleds', 'BTN_0', k[5:], v], env=env2)
                 else:
                     run([s2, 'set', 'BTN_0', k, v], env=env2)
+            self.assertNotIn('reload', (st2 / 'led-calls').read_text())
             self.assertEqual((st1 / '5gmodem').read_text(), (st2 / '5gmodem').read_text())
             self.assertEqual((st1 / 'system').read_text(), (st2 / 'system').read_text())
             cfg = (st1 / '5gmodem').read_text()

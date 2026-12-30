@@ -906,7 +906,59 @@ netpri_rank_slot() {
 	done
 }
 
+# Both the priority list and the small modem card read the same verdict.
+# Do not query the modem, run probes or start operator discovery here.
+_netpri_health() {
+	_np_h=""
+	if [ "$_HEALTH_ON" = "1" ] && [ -f "/tmp/5gmodem/health/$n" ]; then
+		if read -r _np_hst _np_hf _np_ho _np_hms _np_hs 2>/dev/null < "/tmp/5gmodem/health/$n"; then
+			# netifd temporarily removes ccmni during a redial. The built-in
+			# modem is still present, so retain its card without stale IPs.
+			if [ "$_np_hst" = gone ] && [ "$n" = wan ] && [ "$t" = modem ] && fg360_telstra; then
+				_np_hst=down
+				ip=""
+			fi
+			_np_gr=120
+			[ -f "/tmp/5gmodem/health/$n.heal" ] && _np_gr=600
+			if [ "$_np_hst" = "gone" ] && [ "$t" != modem ] && [ $(( _NOW_S - ${_np_hs:-0} )) -gt "$_np_gr" ]; then
+				return 1
+			fi
+			_np_h=",\"health\":\"$_np_hst\",\"hms\":${_np_hms:-0}"
+			if [ "$_np_hst" = up ] && [ "$_HEALTH_FO" = 1 ] &&
+			   [ -f "/tmp/5gmodem/health/.access_$n" ] &&
+			   read -r _np_access _ < "/tmp/5gmodem/health/.access_$n" &&
+			   [ "$_np_access" = limited ]; then
+				_np_h="$_np_h,\"limited\":true"
+			fi
+			if [ -f "/tmp/5gmodem/health/$n.heal" ] \
+			   && read -r _np_hstep _np_hlast _np_hn 2>/dev/null < "/tmp/5gmodem/health/$n.heal"; then
+				_np_hk=modem
+				case "$(_np_wlsnap)" in *".network='$n'"*) _np_hk=wifi ;; esac
+				if [ "$_np_hk" = modem ] && [ "$(printf '%s\n' "$_M5MAP" \
+						| awk -F'|' -v i="$n" '$2==i {print $5; exit}')" = hilink ]; then
+					_np_hk=hilink
+				fi
+				_np_h="$_np_h,\"healstep\":${_np_hstep:-0},\"healn\":${_np_hn:-0},\"healmax\":6,\"healfor\":$(( _NOW_S - ${_np_hlast:-0} )),\"healkind\":\"$_np_hk\""
+			fi
+		fi
+	fi
+	return 0
+}
+
 case "$1" in
+verdict)
+	n="$2"
+	case "$n" in ''|*[!A-Za-z0-9_-]*) echo '[]'; exit 0 ;; esac
+	if netpri_hidden "$n" || [ ! -f "/tmp/5gmodem/health/$n" ]; then echo '[]'; exit 0; fi
+	uci5g_sec_snapshot health
+	_HEALTH_ON=$(uci5g_sec_get enabled)
+	_HEALTH_FO=$(uci5g_sec_get failover)
+	_NOW_S=$(uptime_s)
+	t=modem
+	_netpri_health
+	uplink_manual_blocked "$n" "$(uci5g_sec_get manual_selected)" "$(uci5g_sec_get manual)" && _np_h="$_np_h,\"manual\":1"
+	printf '[{"iface":"%s"%s}]\n' "$n" "$_np_h"
+	;;
 visibility)
 	ucinet_snapshot
 	wan_nets_cache
@@ -1071,39 +1123,7 @@ list)
 			[ -n "$_np_wan" ] && ip="$_np_wan"
 		fi
 		m=$(ucinet_get "$n" metric); case "$m" in ''|*[!0-9]*) m=0 ;; esac
-		_np_h=""
-		if [ "$_HEALTH_ON" = "1" ] && [ -f "/tmp/5gmodem/health/$n" ]; then
-			if read -r _np_hst _np_hf _np_ho _np_hms _np_hs 2>/dev/null < "/tmp/5gmodem/health/$n"; then
-				# netifd temporarily removes ccmni during a redial. The built-in
-				# modem is still present, so retain its card without stale IPs.
-				if [ "$_np_hst" = gone ] && [ "$n" = wan ] && [ "$t" = modem ] && fg360_telstra; then
-					_np_hst=down
-					ip=""
-				fi
-				_np_gr=120
-				[ -f "/tmp/5gmodem/health/$n.heal" ] && _np_gr=600
-				if [ "$_np_hst" = "gone" ] && [ "$t" != modem ] && [ $(( _NOW_S - ${_np_hs:-0} )) -gt "$_np_gr" ]; then
-					continue
-				fi
-				_np_h=",\"health\":\"$_np_hst\",\"hms\":${_np_hms:-0}"
-				if [ "$_np_hst" = up ] && [ "$_HEALTH_FO" = 1 ] &&
-				   [ -f "/tmp/5gmodem/health/.access_$n" ] &&
-				   read -r _np_access _ < "/tmp/5gmodem/health/.access_$n" &&
-				   [ "$_np_access" = limited ]; then
-					_np_h="$_np_h,\"limited\":true"
-				fi
-				if [ -f "/tmp/5gmodem/health/$n.heal" ] \
-				   && read -r _np_hstep _np_hlast _np_hn 2>/dev/null < "/tmp/5gmodem/health/$n.heal"; then
-					_np_hk=modem
-					case "$(_np_wlsnap)" in *".network='$n'"*) _np_hk=wifi ;; esac
-					if [ "$_np_hk" = modem ] && [ "$(printf '%s\n' "$_M5MAP" \
-							| awk -F'|' -v i="$n" '$2==i {print $5; exit}')" = hilink ]; then
-						_np_hk=hilink
-					fi
-					_np_h="$_np_h,\"healstep\":${_np_hstep:-0},\"healn\":${_np_hn:-0},\"healmax\":6,\"healfor\":$(( _NOW_S - ${_np_hlast:-0} )),\"healkind\":\"$_np_hk\""
-				fi
-			fi
-		fi
+		_netpri_health || continue
 		if [ -n "$_LIVE_DEV" ]; then
 			_np_ld=$(_policy_dev "$n")
 			[ "$_np_ld" = "$_LIVE_DEV" ] && _np_h="$_np_h,\"live\":1"

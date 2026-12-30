@@ -697,7 +697,10 @@ function sms_transport() {
 	var p = smsPath() || '';
 	var sec = 'm_' + String(p).replace(/[^A-Za-z0-9]/g, '_');
 	var kind = uci.get('5gmodem', sec, 'kind');
-	if (uci.get('5gmodem', sec, 'usb_paired') === '1') { return '5gmodem USB'; }
+	// Desktop's LAN port is an internal path containing the router address.
+	// Use the transport label even before the first SMS poll completes.
+	if (/^web_lan_/.test(p)) { return '5gmodem LAN'; }
+	if (uci.get('5gmodem', sec, 'usb_paired') === '1' || uci.get('5gmodem', sec, 'backend') === 'router') { return '5gmodem USB'; }
 	if (mutil.isOpenStick(uci, sec)) { return 'AI OpenStick'; }
 	if (isFg360SmsModem() && !smsPort('readport')) { return 'FG360'; }
 	if (kind === 'tether' && uci.get('5gmodem', sec, 'tether') === 'android') { return 'Android'; }
@@ -708,6 +711,7 @@ function sms_transport() {
 		if (proto === 'mbim' || proto === 'qmi') { return proto.toUpperCase(); }
 	}
 	var port = smsPort('readport') || '';
+	if (port.indexOf('/dev/5gmodem/web_lan_') === 0) { return '5gmodem LAN'; }
 	return 'sms_tool' + (port ? ' · ' + port : '');
 }
 
@@ -839,7 +843,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -952,8 +956,10 @@ return view.extend({
 		var S = {
 			msgs: [], u: null, t: null, loading: true, error: false,
 			view: 'dlg',
-			screen: isPhone() ? 'list' : 'thread',
-			open: null, autoOpen: true, selMode: false, sel: new Set(), filter: '',
+			// The desktop shows both panes. Keep the narrow-screen state valid
+			// even before the first poll, so resizing cannot strand the user.
+			screen: 'list',
+			open: null, autoOpen: true, selMode: false, sel: new Set(), filter: '', unreadOnly: false,
 			threadSelMode: false, threadSel: new Set(), msgSource: null,
 			sent: {}, deleting: false, pushed: false, listY: null
 		};
@@ -976,7 +982,7 @@ return view.extend({
 		hd.icoN = E('medium', {}, '0');
 		hd.ico.appendChild(hd.icoN);
 		hd.reg = E('div', { 'class': 'tginfo-reg tg-sms-inbox' }, [
-			_('Inbox') + (curModem ? ' · ' : ''),
+			E('span', { 'class': 'tg-sms-inbox-label' }, _('Inbox') + (curModem ? ' · ' : '')),
 			curModem ? E('span', { 'class': 'modem-display-text' }, [ modemtabs.serialLabel(curModem) ]) : ''
 		]);
 		hd.main = E('div', { 'class': 'tginfo-op tg-sms-main' }, [ _('Loading messages…') ]);
@@ -1039,6 +1045,7 @@ return view.extend({
 		var mkWrite = function(cls, label) {
 			var b = ibtn('pen', label, 'cbi-button-action ' + (cls || ''), { 'title': _('New SMS'), 'aria-label': _('New SMS'),
 				'click': function() { openNew(); } });
+			b.hidden = smsReadOnly;
 			writeBtns.push(b);
 			return b;
 		};
@@ -1057,14 +1064,53 @@ return view.extend({
 			]);
 		}
 
+		// Header counts are scoped to this inbox. The modem status describes
+		// one store only. Never infer SIM occupancy from the archive or list.
+		var summary = E('div', { 'class': 'tg-sms-summary' });
+		function summaryCard(label, kind) {
+			var value = E('strong', {}, '—'), caption = E('span', {}, label);
+			var card = E('div', { 'class': 'tg-sms-kpi ' + kind }, [ caption, value ]);
+			summary.appendChild(card);
+			return { value: value, caption: caption, card: card };
+		}
+		var unreadCount = summaryCard(_('Unread'), 'unread');
+		var dialogCount = summaryCard(_('Conversations'), 'dialogs');
+		var loadedCount = summaryCard(_('Loaded messages'), 'loaded');
+		var storageCount = summaryCard(_('Message storage'), 'memory');
+		var freeSlots = E('small');
+		var meter = E('progress', { 'max': '100', 'aria-label': _('Message storage') });
+		storageCount.card.appendChild(freeSlots);
+		storageCount.card.appendChild(meter);
+		meter.hidden = true;
+		function storageSummary(v, m) {
+			var used = v == null ? null : Number(v), total = Number(m);
+			var phone = smsReadOnly && !smsDirect && usbUnread == null;
+			var known = !phone && used != null && used >= 0 && total > 0 && total >= used;
+			storageCount.caption.textContent = phone ? _('Phone') :
+				!smsWeb && (uci.get('5gmodem', 'sms', 'archive') == '1' || smsViaMM()) ? _('Router archive') :
+				smsStoreSeen === 'MT' ? _('Message storage') :
+				(smsStoreSeen || sms_storage()) === 'SM' ? _('SIM card') : _('Modem memory');
+			storageCount.value.textContent = used == null ? '—' : known ? used + ' / ' + total : String(used);
+			freeSlots.textContent = known ? _('Free slots') + ' ' + (total - used) : '';
+			meter.hidden = !known;
+			if (known) {
+				meter.value = 100 * used / total;
+				meter.style.setProperty('--sms-fill', meter.value >= 90 ? 'var(--tg-sms-bad)' :
+					meter.value >= 70 ? 'var(--tg-sms-warn)' : 'var(--tg-sms-ok)');
+			}
+		}
 		var head = E('div', { 'class': 'cbi-section tg-pg-head tg-sms-head tg-sms-hidem' }, [
-			E('h3', { 'class': 'tg-pg-title tg-sms-title' }, [ E('span', {}, [ 'SMS' ]), hd.badge, hd.pillM ]),
+			E('h3', { 'class': 'tg-pg-title tg-sms-title' }, [
+				E('span', {}, [ 'SMS' ]), hd.badge, hd.pillM
+			]),
 			E('div', { 'class': 'tginfo-general' }, [
 				hd.ico,
 				E('div', { 'class': 'tginfo-status' }, [ hd.reg, hd.main, hd.mem ]),
 				E('div', { 'class': 'tginfo-right' }, [
 					pager,
-					E('div', { 'class': 'tg-sms-actions' }, [ viewSeg(), storeSeg(), mkMark(), mkRefresh() ])
+					E('div', { 'class': 'tg-sms-actions' }, [
+						viewSeg(), storeSeg(), mkMark(), mkRefresh(), mkWrite('tg-sms-compose', _('New SMS'))
+					])
 				])
 			]),
 			E('div', { 'class': 'tg-sms-headm' }, [ viewSeg(), storeSeg(), E('span', { 'class': 'grow' }), pager ? pager.cloneNode(true) : '', mkMark(), mkRefresh() ])
@@ -1075,6 +1121,7 @@ return view.extend({
 		});
 
 		function paintMem(v, m) {
+			storageSummary(v, m);
 			if (v == null) { hd.mem.style.display = 'none'; return; }
 			hd.mem.style.display = '';
 			if (smsReadOnly && !smsDirect && usbUnread == null) {
@@ -1103,6 +1150,24 @@ return view.extend({
 
 		/* ---------- list pane ---------- */
 		var lp = {};
+		function setUnread(on) {
+			S.unreadOnly = on;
+			Array.prototype.forEach.call(lp.filter.children, function(b, i) {
+				b.classList.toggle('on', !!i === on);
+				b.setAttribute('aria-pressed', String(!!i === on));
+			});
+			lp.items.scrollTop = 0;
+			setSelMode(false);
+			if (S.threadSelMode) { setThreadSelMode(false); }
+		}
+		lp.filter = E('div', { 'class': 'tg-sms-seg', 'role': 'group', 'aria-label': _('Inbox') },
+			[ _('All'), _('Unread only') ].map(function(label, i) {
+				return E('button', { 'type': 'button', 'class': i ? '' : 'on', 'aria-pressed': String(!i),
+					'click': function() { setUnread(!!i); } }, label);
+			}));
+		window.addEventListener('tg-design-change', function() {
+			if (S.unreadOnly && !document.documentElement.classList.contains('tg-modern')) { setUnread(false); }
+		});
 		lp.search = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'autocomplete': 'off', 'spellcheck': 'false', 'placeholder': _('Search by sender and text'),
 			'aria-label': _('Search'),
 			'input': function() {
@@ -1121,7 +1186,7 @@ return view.extend({
 			'click': function() { if (!lp.bDel.disabled) { self.handleDelete(selectedMsgs()); } } });
 		function canDeleteAll() {
 			return !smsReadOnly && !smsStoragePending && !S.loading && !S.error && !S.deleting &&
-				!S.filter && !S.selMode && !S.sel.size && !S.threadSelMode &&
+				!S.filter && !S.unreadOnly && !S.selMode && !S.sel.size && !S.threadSelMode &&
 				S.msgs.length > 0 && S.msgSource === sms_cache_key();
 		}
 		lp.bDelAll = ibtn('trash', _('Delete all SMS'), 'cbi-button-negative tg-sms-delete-all', {
@@ -1153,11 +1218,12 @@ return view.extend({
 		}
 		lp.prog = deleteProgress('deleteinfo');
 		lp.items = E('div', { 'class': 'tg-sms-items', 'id': 'smsList' });
-		// new message: a compact pen next to search (on a phone the round button at the bottom does it)
+		// Classic keeps the pen beside search and the floating button on phones.
 		lp.newBtn = ibtn('pen', '', 'tg-sms-ico tg-sms-newbtn', { 'title': _('New SMS'), 'aria-label': _('New SMS'),
 			'click': function() { openNew(); } });
 		writeBtns.push(lp.newBtn);
 		var listSec = E('div', { 'class': 'cbi-section tg-sms-pane tg-sms-listsec' }, [
+			E('div', { 'class': 'tg-inbox-heading' }, [ E('strong', {}, _('Inbox')), lp.filter ]),
 			E('div', { 'class': 'tg-sms-tool' }, [
 				E('div', { 'class': 'tg-sms-search' }, [ icon('search', 15, 'x'), lp.search ]),
 				lp.selBtn, lp.newBtn
@@ -1366,12 +1432,13 @@ return view.extend({
 		var fab = mkWrite('tg-sms-fab', '');
 
 		/* ---------- root ---------- */
-		var grid = E('div', { 'class': 'tg-sms-grid' }, [ listSec, threadSec, newSec ]);
+		var grid = E('div', { 'class': 'tg-sms-grid' }, [ listSec, summary, threadSec, newSec ]);
 		var root = E('div', { 'class': 'tg-sms', 'data-view': S.view, 'data-screen': S.screen }, [ head, errAlert, roAlert, grid, fab ]);
 		self._root = root;
 
 		/* ---------- state helpers ---------- */
 		function setScreen(s) {
+			if (s === 'thread' && (S.view === 'feed' || !openDlg())) { s = 'list'; }
 			S.screen = s;
 			if (s !== 'thread') { S.threadSelMode = false; S.threadSel.clear(); }
 			root.setAttribute('data-screen', s);
@@ -1397,7 +1464,8 @@ return view.extend({
 		}
 		function goBack() {
 			if (S.pushed) { S.pushed = false; try { window.history.back(); return; } catch (e) {} }
-			setScreen(isPhone() ? 'list' : 'thread');
+			setScreen(isPhone() || (document.documentElement.classList.contains('tg-modern') &&
+				(S.screen === 'thread' || !S.returnToThread)) ? 'list' : 'thread');
 		}
 		window.addEventListener('popstate', function() {
 			S.pushed = false;
@@ -1405,6 +1473,7 @@ return view.extend({
 			else if (S.screen === 'new') { setScreen('thread'); }
 		});
 		function openNew() {
+			S.returnToThread = S.screen === 'thread';
 			goScreen('new');
 			paintChips();
 			window.setTimeout(function() { (nw.num.value ? nw.comp.ta : nw.num).focus(); }, 0);
@@ -1412,6 +1481,7 @@ return view.extend({
 		self._openNew = openNew;
 		function setView(v) {
 			S.view = v;
+			if (v === 'feed' && S.screen === 'thread') { setScreen('list'); }
 			if (lp.items) { lp.items.scrollTop = 0; }
 			root.setAttribute('data-view', v);
 			viewSegs.forEach(function(seg) {
@@ -1467,16 +1537,19 @@ return view.extend({
 		}
 		function matches(text) { return !S.filter || String(text || '').toLowerCase().indexOf(S.filter) >= 0; }
 		function dlgMatches(d) {
+			if (S.unreadOnly && !d.newCount) { return false; }
 			if (!S.filter) { return true; }
 			return matches(d.shown) || matches(d.name) || matches(sms_fmt_sender(d.shown)) ||
 				d.msgs.some(function(m) { return matches(m.text); }) || d.out.some(function(m) { return matches(m.text); });
 		}
 
 		function selectedMsgs() {
-			if (S.view === 'feed') { return S.msgs.filter(function(m) { return S.sel.has(m.index); }); }
+			if (S.view === 'feed') {
+				return S.msgs.filter(function(m) { return S.sel.has(m.index) && (!S.unreadOnly || m.isNew); });
+			}
 			var out = [];
 			buildDialogs().forEach(function(d) { if (S.sel.has(d.key)) { out = out.concat(d.msgs); } });
-			return out;
+			return S.unreadOnly ? out.filter(function(m) { return m.isNew; }) : out;
 		}
 
 		function markRead(msgs) {
@@ -1528,9 +1601,10 @@ return view.extend({
 			if (S.view === 'feed') {
 				lp.items.className = 'tg-sms-items tg-sms-feed';
 				var alive = new Set();
-				S.msgs.forEach(function(m) { alive.add(m.index); });
+				S.msgs.forEach(function(m) { if (!S.unreadOnly || m.isNew) { alive.add(m.index); } });
 				S.sel.forEach(function(k) { if (!alive.has(k)) { S.sel.delete(k); } });
-				S.msgs.filter(function(m) { return matches(m.text) || matches(m.shown) || matches(sms_fmt_sender(m.shown)); }).forEach(function(m) {
+				S.msgs.filter(function(m) { return alive.has(m.index) &&
+					(matches(m.text) || matches(m.shown) || matches(sms_fmt_sender(m.shown))); }).forEach(function(m) {
 					var sel = S.sel.has(m.index);
 					var card = E('button', { 'type': 'button', 'class': 'cbi-button tg-sms-card' + (m.isNew ? ' new' : '') + (sel ? ' sel' : ''),
 						'aria-pressed': sel ? 'true' : 'false', 'data-index': m.index }, [
@@ -1540,7 +1614,10 @@ return view.extend({
 					card.addEventListener('click', function(ev) {
 						var codeEl = ev.target.closest ? ev.target.closest('.tg-sms-code') : null;
 						if (codeEl) { sms_copy_code(codeEl); }
-						if (m.isNew) { markRead([ m ]); }
+						if (m.isNew && !(S.unreadOnly && S.selMode)) {
+							markRead([ m ]);
+							if (S.unreadOnly) { return; }
+						}
 						if (codeEl) { return; }
 						if (S.sel.has(m.index)) { S.sel.delete(m.index); } else { S.sel.add(m.index); }
 						S.selMode = S.sel.size > 0;
@@ -1553,7 +1630,7 @@ return view.extend({
 			} else {
 				lp.items.className = 'tg-sms-items';
 				var dl = buildDialogs();
-				var keys = new Set(dl.map(function(d) { return d.key; }));
+				var keys = new Set(dl.filter(function(d) { return !S.unreadOnly || d.newCount; }).map(function(d) { return d.key; }));
 				S.sel.forEach(function(k) { if (!keys.has(k)) { S.sel.delete(k); } });
 				dl.filter(dlgMatches).forEach(function(d) {
 					var sel = S.sel.has(d.key);
@@ -1654,7 +1731,10 @@ return view.extend({
 				S.threadSel.clear();
 				th.selbar.style.display = 'none';
 				paintDeleteAll();
-				if (isPhone() && S.screen === 'thread') { goBack(); }
+				if (S.screen === 'thread') {
+					if (isPhone()) { goBack(); }
+					else { setScreen('list'); }
+				}
 				return;
 			}
 			var av = avatar(d);
@@ -1751,6 +1831,11 @@ return view.extend({
 			var n = S.msgs.filter(function(m) { return m.isNew; }).length;
 			if (usbUnread != null) { n = usbUnread; }
 			var dn = buildDialogs().length;
+			var pending = (S.loading || S.error) && !S.msgs.length;
+			unreadCount.value.textContent = pending && usbUnread == null ? '—' : String(n);
+			unreadCount.card.classList.toggle('has', n > 0);
+			dialogCount.value.textContent = pending ? '—' : String(dn);
+			loadedCount.value.textContent = pending ? '—' : String(S.msgs.length);
 			hd.icoN.textContent = String(n);
 			hd.ico.classList.toggle('off', !n);
 			hd.pillM.classList.toggle('has', !!n);
@@ -1761,7 +1846,7 @@ return view.extend({
 			hd.badge.textContent = sms_transport();
 			// stays in place (disabled without new messages), so the buttons next to it do not jump
 			markBtns.forEach(function(b) { b.style.display = smsReadOnly && !smsDirect ? 'none' : ''; b.disabled = !n; });
-			writeBtns.forEach(function(b) { b.style.display = smsReadOnly ? 'none' : ''; });
+			writeBtns.forEach(function(b) { b.hidden = smsReadOnly; });
 			errAlert.style.display = (S.error && S.msgs.length) ? '' : 'none';
 			if (L.env && L.env.usbInbox) {
 				roAlert.querySelector('div').textContent = readOnlyText();
@@ -2115,7 +2200,7 @@ return view.extend({
 			try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
 			window.setTimeout(openNew, 0);
 		}
-		modemtabs.attach();
+		modemtabs.attach({ path: smsPath() });
 		// the list needs the read marks to tell new messages apart; the placeholders show meanwhile
 		S.loading = true; renderAll();
 		Promise.all([ self._seenP, self._smsStorageP ]).then(function() { doRefresh(true, true); });

@@ -267,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -288,7 +288,6 @@ return view.extend({
 			L.resolveDefault(uci.load('5gmodem')),
 			L.resolveDefault(uci.load('network')),
 			L.resolveDefault(fs.list('/www/luci-static/resources/protocol'), []),
-			L.resolveDefault(fs.list('/sys/class/leds'), []),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'wdmdrv' ]), ''),
 			L.resolveDefault(uci.load('5gmodem')).then(function() {
 				var path = String(uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '');
@@ -693,9 +692,29 @@ return view.extend({
 		return root;
 	},
 
-	renderLeds: function(ledsAvail) {
-		if (!ledsAvail) { return ''; }
+	// Use the service's board and ownership checks, outside the page load path.
+	fillLeds: function(anchor) {
+		var self = this;
+		if (L.env.desktop) { return; }
+		return L.resolveDefault(fs.exec('/usr/share/5gmodem/signal-leds.sh', [ 'detect' ]), null).then(function(res) {
+			if (!res || res.code || !anchor.parentNode) { return; }
+			var info;
+			try { info = JSON.parse(res.stdout); } catch (e) { return; }
+			if (!info || (!info.busy && !info.available)) { return; }
+			var block = self.renderLeds(info);
+			if (block) { anchor.parentNode.insertBefore(block, anchor); }
+		});
+	},
 
+	renderLeds: function(info) {
+		if (info.busy) {
+			return E('div', { 'class': 'cbi-section tg5g' }, [
+				E('h3', {}, _('Signal level indicator')),
+				E('div', { 'class': 'cbi-value-description' },
+					_('The signal LEDs are already in use. Check the system LED settings and button assignments.'))
+			]);
+		}
+		if ([ 'bars', 'level', 'rgb' ].indexOf(info.style) < 0) { return ''; }
 		var cur = uci.get('5gmodem', '@5gmodem[0]', 'signal_leds');
 		var metric = uci.get('5gmodem', '@5gmodem[0]', 'signal_leds_metric') || 'rsrp';
 		var metrics = [
@@ -713,7 +732,14 @@ return view.extend({
 			L.resolveDefault(fs.exec('/usr/share/5gmodem/signal-leds.sh', [ 'metric', selW.getValue() ]), {});
 		});
 
-		var rgb = ledsAvail === 'rgb';
+		var rgb = info.style === 'rgb';
+		var hint = _('More lit LEDs mean a stronger signal. All turn off when the modem loses registration.');
+		if (info.style === 'level') {
+			var channels = String(info.leds || '').split(' ');
+			hint = channels.length === 2 ? _('Weak to strong signal — red, green.')
+				: channels[1] === 'yellow:mobile' ? _('Weak to strong signal — red, yellow, white.')
+				: _('Weak to strong signal — red, blue, green.');
+		}
 
 		return E('div', { 'class': 'cbi-section tg5g' }, [
 			E('h3', {}, rgb ? _('Modem status LED') : _('Signal level indicator')),
@@ -738,8 +764,7 @@ return view.extend({
 				E('label', { 'class': 'cbi-value-title' }, _('LED metric')),
 				E('div', { 'class': 'cbi-value-field' }, [
 					sel,
-					E('div', { 'class': 'cbi-value-description' },
-						_('Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing'))
+					E('div', { 'class': 'cbi-value-description' }, hint)
 				])
 			])
 		]);
@@ -1293,29 +1318,23 @@ return view.extend({
 		try { json = JSON.parse(res[0] || '{}'); } catch (e) {}
 		if (!json || typeof json != 'object') json = {};
 		var devs = res[1] || [];
-		var ledsAvail = (function() {
-			var names = (res[6] || []).map(function(e) { return e.name; });
-			var has = function(l) { return l.every(function(n) { return names.indexOf(n) >= 0; }); };
-			if (has([ 'white:signal1', 'white:signal2', 'white:signal3' ])) { return 'bars'; }
-			if (has([ 'red', 'green', 'blue' ])) { return 'rgb'; }
-			return false;
-		})();
 
 		function portLabel(name) {
 			return '/dev/' + name;
 		}
 
 		var protoAvail = {};
+		var uiProfile = String(res[7] || '');
 		(res[5] || []).forEach(function(f) {
 			var m = (f.name || '').match(/^([a-z0-9]+)\.js$/);
 			if (m) { protoAvail[m[1]] = true; }
 		});
-		var usbDial = /^usb_dial=(mbim|qmi)$/m.exec(String(res[8] || ''));
+		var usbDial = /^usb_dial=(mbim|qmi)$/m.exec(uiProfile);
 		if (usbDial) {
 			var incompatible = usbDial[1] === 'mbim' ? [ 'qmi', 'qmiraw' ] : [ 'mbim', 'mbimp' ];
 			incompatible.forEach(function(p) { protoAvail[p] = false; });
 		}
-		var wdmDriver = String(res[7] || '').trim();
+		var wdmDriver = String(res[6] || '').trim();
 		if (wdmDriver !== 'cdc_mbim' && uci.get('5gmodem', '@5gmodem[0]', 'iface_proto') !== 'mbimp') {
 			protoAvail['mbimp'] = false;
 		}
@@ -1434,7 +1453,7 @@ return view.extend({
 		var mIfName = uci.get('5gmodem', '@5gmodem[0]', 'network') || 'modem';
 		var mIfExists = !!uci.get('network', mIfName);
 		var nativeTelstra = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'telstra';
-		var telstraProfile = nativeTelstra && /^telstra_profile=1$/m.test(String(res[8] || ''));
+		var telstraProfile = nativeTelstra && /^telstra_profile=1$/m.test(uiProfile);
 		var nativeMipc = activeKind === 'fg360' && uci.get('network', mIfName, 'proto') === 'mipc';
 
 		var mSec = (function() {
@@ -1783,7 +1802,7 @@ return view.extend({
 			};
 		}
 
-		var atDebugHl = activeKind === 'hilink' && (!activeVp || /^web_debug=(enable|ready)$/m.test(String(res[8] || '')));
+		var atDebugHl = activeKind === 'hilink' && (!activeVp || /^web_debug=(enable|ready)$/m.test(uiProfile));
 		var webPassHl = (function() {
 			var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
 			if (!p) { return false; }
@@ -1801,8 +1820,8 @@ return view.extend({
 		if (webPassHl) {
 			var webPassSection = 'm_' + activePath.replace(/[^A-Za-z0-9]/g, '_');
 			var openstickWeb = mutil.isOpenStick(uci, webPassSection);
-			var webRejected = /^web_rejected=1$/m.test(String(res[8] || ''));
-			var individualPass = /^web_login=manual$/m.test(String(res[8] || ''));
+			var webRejected = /^web_rejected=1$/m.test(uiProfile);
+			var individualPass = /^web_login=manual$/m.test(uiProfile);
 			var manualPass = webRejected || individualPass;
 			var webPass = uci.get('5gmodem', webPassSection, 'web_pass_empty') === '1'
 				? '' : (uci.get('5gmodem', webPassSection, 'web_pass') || undefined);
@@ -2027,7 +2046,7 @@ return view.extend({
 		})();
 		// Unisoc-based Fibocom modules: the module routes by itself, so the address watcher does not
 		// apply; instead they can hand the operator address straight to the router (bridge)
-		var uniMod = /^fibocom=unisoc$/m.test(String(res[8] || ''));
+		var uniMod = /^fibocom=unisoc$/m.test(uiProfile);
 		if (ipwIf && roamProto === 'fibocom' && uniMod) {
 		o = s.taboption('net', form.Flag, '_ippass', _('Bridge mode (IP pass-through)'),
 			_('The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes.'));
@@ -2117,7 +2136,7 @@ return view.extend({
 		}
 
 		function usbOption(key, title, description) {
-			if (!activePath || !activeVp || !new RegExp('^' + key + '=1$', 'm').test(String(res[8] || ''))) { return; }
+			if (!activePath || !activeVp || !new RegExp('^' + key + '=1$', 'm').test(uiProfile)) { return; }
 			var flag = s.taboption('expert', form.Flag, '_' + key, title, description);
 			flag.default = '0';
 			flag.rmempty = false;
@@ -2422,7 +2441,6 @@ return view.extend({
 			};
 		});
 
-		var ledsBlock = this.renderLeds(ledsAvail);
 		var antennaBlock = E('div', { 'id': 'antenna-slot' });
 		var self = this;
 
@@ -2449,13 +2467,14 @@ return view.extend({
 			].concat(alerts).concat([
 				self.renderProfiles(),
 				E('div', { 'class': 'tg-modem-form' }, [ formNode ]),
-				E('div', { 'class': 'tg-modem-pair' }, [ ledsBlock, antennaBlock ]),
+				E('div', { 'class': 'tg-modem-pair' }, [ antennaBlock ]),
 				diagBlk.node
 			]));
 		}).then(function(node) {
 			window.setTimeout(function() {
 				self.fillPortLabels();
 				self.fillAntenna();
+				self.fillLeds(antennaBlock);
 			}, 0);
 			return node;
 		});

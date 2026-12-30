@@ -1,0 +1,1280 @@
+// Real network controller, common header and dashboard with synthetic RPC replies.
+'use strict';
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const os = require('node:os');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const root = path.resolve(__dirname, '../../htdocs/luci-static/resources/view/modem5g');
+const src = f => fs.readFileSync(path.join(root,f),'utf8');
+// Exercise placement even on CI builders without a browser.
+const boardSource=src('dashboard.js');
+const bands=src('bandsui.js');
+const trialSource=bands.slice(bands.indexOf('var trialPage ='),bands.indexOf('function hwTick('));
+const columns=new Function(boardSource.slice(boardSource.indexOf('function tileColumns('),
+    boardSource.indexOf('function stripSpans('))+'\nreturn tileColumns;')();
+const short=(k)=>[k,.5,'half'];
+const checks=[short('ping-a'),short('services-b'),short('ping-c'),['speed',.5],short('services-d')];
+assert.deepEqual(columns(checks),[[checks[0],checks[1]],[checks[2]],[checks[3]],[checks[4]]]);
+const valid=new Function('catalog',boardSource.slice(boardSource.indexOf('function tileKind('),
+    boardSource.indexOf('function el('))+'\nreturn valid;')({speed:[],rsrp:[]});
+assert.ok(valid(JSON.parse(JSON.stringify(checks))));
+assert.ok(!valid([short('speed')])&&!valid([short('rsrp')])&&!valid([['ping-a',1,'half']]));
+const fitted=new Function(boardSource.slice(boardSource.indexOf('function fittedSpans('),
+    boardSource.indexOf('function netRows()'))+'\nreturn fittedSpans;')();
+const split=[['route',1],['ping',1],['speed',1],['carriers',2],['chart',4]];
+const originalWidths=JSON.stringify(split);
+assert.deepEqual(fitted(split,8,false),[4,2,2,8,8]);
+assert.deepEqual(fitted(split,4,false),[4,2,2,4,4]);
+assert.equal(JSON.stringify(split),originalWidths);
+assert.deepEqual(fitted([['route',1],['ping',2],['speed',2]],8,false),[4,4,8]);
+assert.deepEqual(fitted([['route',1],['chart',4]],8,false),[8,8]);
+assert.deepEqual(fitted([['rsrp',.5],['rsrq',.5],['temp',1]],8,false),[1,1,6]);
+assert.deepEqual(fitted([['rsrp',.5],['rsrq',.5],['temp',1]],4,true),[2,2,4]);
+assert.deepEqual(fitted([['ttl',2],['freq',4],['reboot',2]],8,false),[8,8,8]);
+assert.deepEqual(fitted([['temp',1],['route',1],['traffic',1]],4,true),[4,4,4]);
+const anchorRows=[['freq',2],['rsrp',1],['sinr',1],['temp',1],['traffic',1],['hist',4]];
+const tall=new Set();
+assert.deepEqual(fitted(anchorRows,8,false,tall),[4,2,2,2,2,8]);
+assert.deepEqual([...tall],[0]);
+assert.deepEqual(fitted(anchorRows.slice(0,4),8,false,new Set()),[4,2,2,4]);
+assert.deepEqual(fitted(anchorRows,4,true),[4,2,2,2,2,4]);
+assert.deepEqual(anchorRows[3],['temp',1]);
+const strip=new Function(boardSource.slice(boardSource.indexOf('function stripSpans('),
+    boardSource.indexOf('function netRows()'))+'\nreturn stripSpans;')();
+const actions=[['route',1],['ping-a',.5],['ping-b',.5],['services-c',.5],['speed',1]];
+assert.deepEqual(strip(actions,8,false),[2,1,1,1,2]);
+assert.deepEqual(strip(actions,4,true),[4,2,2,2,2]);
+const busy=actions.slice(0,-1).concat([['services-d',.5],['speed',1]]);
+assert.deepEqual(strip(busy,8,false),[2,1,1,1,1,2]);
+assert.deepEqual(strip([['route',4],['ping-a',.5],['speed',1]],8,false),[8,1,2]);
+assert.deepEqual(strip([],8,false),[]);
+assert.deepEqual(actions[0],['route',1]);
+const chrome = ['google-chrome','chromium','chromium-browser'].find(n => spawnSync('which',[n]).status===0);
+if (!chrome) { console.log('Modular view needs Chrome for browser checks'); process.exit(0); }
+const js = ['networkcard','workbench','mutil','privacy','modemtabs','netpri','netarrange','dashboard','mobileview']
+    .map(n=>'const '+n+'=(function(){\n'+src(n+'.js').replace('var _stRun = 0;',
+        'var _stRun = 0; window.loadWidgetFlags=loadWidgetFlags; window.drawSpeed = function(state,previous){ Object.assign(_st,state); _liveDisplay=previous; refreshStCard(); };')+'\n})();').join('\n');
+const detail = src('5gdetail.js');
+const sections = detail.slice(detail.indexOf('var onBlockExpand ='),detail.indexOf('var HIST_SPAN ='));
+const simpleUI = detail.slice(detail.indexOf('function buildSimpleUI('),detail.indexOf('var _upd = null;'));
+const settings = src('5gsettings.js');
+const appearance = settings.slice(settings.indexOf('function appearanceActions('),settings.indexOf('if (L.env && L.env.standalone && typeof L.env.renderWebSettings'));
+const flags = fs.readFileSync(path.join(root,'TwemojiCountryFlags.woff2')).toString('base64');
+const css = ['modem','page-sms','page-design'].map(n=>src(n+'.css')).join('\n')
+    .replace("url('./TwemojiCountryFlags.woff2')", "url('data:font/woff2;base64,"+flags+"')");
+function setup(desktop) {
+    const sample={path:'1-1',age:2,modem:'Fixture',operator_name:'Beeline',mode:'LTE-A | B7',
+        signal:'81',registration:'1',iface_apn:'example.test',iface_pdptype:'ipv4v6',ipaddr6:'2001:db8:0:1:2345:6789:abcd:ef12',phone:'+000000000000',pband:'B7 @ 20 MHz',s1band:'B3 @ 15 MHz',mtemp:'41',conn_time_sec:420,
+        rsrp:-87,sinr:21,rssi:-65,rsrq:-9,s1rsrp:-92,s1rsrq:-11,s1sinr:17,s1rssi:-73,
+        antports:'0:-86: 1:-87: 2:-90: 3:-92:',ipaddr:'192.0.2.3',rx:'120 MB',tx:'5 MB'};
+    const links=['Mobile','Wi-Fi','WAN'].map((label,i)=>({label,iface:'net'+i,type:['modem','wifi','wan'][i],
+        metric:100+i,sub:['Fibocom FG360','STA','Ethernet'][i],ip:'192.0.2.'+(i+1),has_route:true,
+        route_editable:!desktop||i!==2,health:i===2?'down':'up',live:!i}));
+    const calls=[],ticks=[],writes=[];
+    const combos={320:[1,3],390:[2,1],480:[3,3],780:[3,2],1000:[1,2],1050:[3,1],
+        1100:[2,3],1160:[3,3],1210:[2,1],1280:[1,1],1360:[2,2],1440:[2,0]};
+    const [np,ns]=combos[innerWidth]||[2,1];
+    if(innerWidth===1360 || innerWidth===780) links.pop();
+    if(innerWidth===1050 || innerWidth===1280) delete sample.rssi;
+    if(innerWidth===1280) delete sample.rsrq;
+    const hostLayouts=window.hostLayouts={pro:'0:auto',simple:'0:auto'};
+    window.layoutRPC=[];
+    const netEnv={
+        L:{env:{desktop,standalone:desktop},url:(...args)=>'/'+args.join('/'),resolveDefault:(p,d)=>Promise.resolve(p).catch(()=>d),resource:()=> 'data:text/css,'},
+        baseclass:{extend:o=>o},icons:{url:()=> 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'},
+        _:s=>({'Local network only':'Только локальная сеть',
+            'This computer does not use this interface to access the Internet.':'Компьютер не использует этот интерфейс для выхода в интернет.'}[s]||s),
+        extip:{init:async()=>({}),flags:()=>({inNetpri:true}),
+            state:k=>({ip:k==='net2'?'2001:db8:abcd:aaaa:bbbb:cccc:dddd:ffff':
+                k==='net0'?'192.168.100.254':'198.51.100.123'}),
+            withFlag:s=>E('span',{},[E('span',{class:'tg-country-flag'},'🇨🇦'),' '+s])},
+        poll:{add(fn){ticks.push(fn)},remove(){}},
+        uci:{load:async()=>{},get:(a,b,k)=>k==='netpri_rank'?(window.iconBackdrops?'icon':'1'):k==='widget_services'&&!ns?'0':undefined,
+             sections:(a,k)=>k==='pingwidget'?[{host:'github.com'},{host:'example.org'},{host:'google.com'}].slice(0,np):
+                 ['ssclash','zapret','sample'].slice(0,ns).map(service=>({service}))},
+        fs:{exec_direct:async(f,args)=>{
+            calls.push([f,...args]);
+            return JSON.stringify({peek:sample,list:links,verdict:links.filter(r=>r.iface===args[1]),status:{ok:1,down_mbps:62,up_mbps:8,pub_ip:'192.0.2.1',service:'Internetometer'},ping:{ok:true,ms:35}}[args[0]]||{});
+        },exec:async(f,args)=>{
+            if(f.endsWith('/setopt.sh') && args[0]==='widgets'){
+                layoutRPC.push(args);
+                const [,mode,rev,code]=args;
+                if(mode){
+                    if(window.failLayout)return {code:1};
+                    if(!hostLayouts[mode].startsWith(rev+':'))return {code:0,stdout:'{"conflict":true}'};
+                    hostLayouts[mode]=(+rev+1)+':'+code;
+                }
+                return {code:0,stdout:JSON.stringify(hostLayouts)};
+            }
+            writes.push(args);return {code:0};
+        }}
+    };
+    String.prototype.format=function(...args){return this.replace(/%[sd]/g,()=>args.shift())};
+    Object.assign(window,netEnv,{sample,links,calls,ticks,writes,np,ns});
+    if (desktop) document.documentElement.dataset.mode='linux';
+    if (innerWidth<=700) document.body.classList.add('tg-mv');
+}
+function E(tag,props,value){
+    const n=document.createElement(tag);
+    for(const [k,v] of Object.entries(props||{})){
+        if(typeof v==='function') n.addEventListener(k,v);
+        else if(v!=null)n.setAttribute(k,v);
+    }
+    const add=v=>{if(Array.isArray(v))v.forEach(add);else if(v!=null)n.append(v)};
+    add(value);return n;
+}
+async function run(){
+    const get=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+    const check=(v,msg)=>{if(!v)throw Error(msg)};
+    const flush=()=>new Promise(r=>setTimeout(r,20));
+    const toolbar=()=>{
+        const view=get('.tg-view-tools'), simple=get('.tg-view-simple'), eye=get('button.tg-privacy');
+        check(all('.tg-view-tools').length===1 && all('button.tg-privacy').length===1,'one toolbar and eye');
+        check(view.firstElementChild===get('.tg-view-context')&&get('.tg-design').nextElementSibling===simple&&simple.nextElementSibling===eye,'stable toolbar order');
+        const r=view.getBoundingClientRect();
+        check(r.left>=-1&&r.right<=innerWidth+1 && view.scrollWidth<=view.clientWidth+1,'toolbar fits');
+        for(const n of view.children){
+            const box=n.getBoundingClientRect();
+            check(Math.abs(box.top+box.height/2-r.top-r.height/2)<1,'toolbar in one line');
+        }
+        return r;
+    };
+    check(!document.documentElement.classList.contains('tg-modern'),'fresh page defaults to Classic');
+    get('.tg-design button:first-child').click();
+    check(localStorage.getItem('5gmodem.design.v1')==='new','remember explicit New layout');
+    await flush();
+    check(get('.tg-view-simple').getAttribute('aria-checked')==='true','Pro defaults on');
+    const indicator=networkcard.updateIndicator(E,_,'tg-updbar');
+    get('.tg-view-context').append(indicator.box);
+    networkcard.paintUpdate(indicator,Date.now(),5);
+    let received;
+    const host=get('.tg-arr-host'), mount=netpri.mount((rows,at)=>{received=rows;check(!!at,'timestamped link states');});
+    host.prepend(mount);
+    const modem=get('#modem-info-block');
+    modem.className='cbi-section tginfo';
+    const mode=E('span',{id:'mode',class:'tginfo-tech'});
+    mode.innerHTML=networkcard.carrierLine(_,mutil.formatModeDisplay(sample.mode,sample),[]);
+    const conn=E('div',{id:'connst',class:'tginfo-conn'});
+    networkcard.paintConnection(E,conn,sample.conn_time_sec,sample.rx,sample.tx,false,_);
+    const name=E('span',{id:'modemtitle'},E('span',{id:'modemname-text'},sample.modem));
+    modem.append(E('h3',{id:'modemname',style:'font-family:ui-monospace,monospace'},name),networkcard.summary(E,{
+        sim:E('span',{id:'simv'},E('span',{id:'simicon'},'SIM')),
+        status:[E('div',{id:'operator'},sample.operator_name),E('div',{id:'sim'},'Registered'),E('div',{id:'phone'},sample.phone)],
+        connection:[networkcard.radioBlock(E,mode),conn,...['','6'].map(v=>E('div',{id:'modemip'+v+'n',class:'tginfo-ip'},[
+            E('span',{class:'tginfo-iplabel'},'IPv'+(v||'4')+':'),E('span',{id:'modemip'+v},sample['ipaddr'+v])
+        ]))],
+        actions:E('div',{class:'tginfo-right'},[E('div',{class:'tginfo-envrow'},E('div',{id:'tempn',class:'tginfo-temp'},'41 °C')),
+            E('div',{id:'apnline'},'APN: example.test')])
+    }));
+    networkcard.paintSignal(E,get('#signal'),81);
+    const tick=()=>mobileview.tick(sample);
+    const edit=()=>get('.tg-db-switch button').click();
+    const card=k=>get('[data-widget="'+k+'"]');
+    const tool=name=>all('.tg-db-toolbar button').find(b=>b.textContent===name).click();
+    const size=(k,s)=>[...card(k).querySelectorAll('.tg-db-options button')].find(b=>b.textContent===s).click();
+    const geometry=()=>{
+        for(const grid of all('.tg-db-modular .tg-db-grid, .tg-db-modular .tg-db-strip')){
+            const rect=grid.getBoundingClientRect(), gap=parseFloat(getComputedStyle(grid).columnGap);
+            const cells=[...grid.children].map(c=>c.getBoundingClientRect());
+            for(const top of new Set(cells.map(r=>r.top))){
+                const row=cells.filter(r=>r.top<=top && r.bottom>top).sort((a,b)=>a.left-b.left);
+                if(grid.classList.contains('tg-db-strip') && innerWidth>=981){
+                    check(row[0].left>=rect.left-1 && row.at(-1).right<=rect.right+1,'strip stays within grid');
+                    for(let z=1;z<row.length;z++)check(row[z].left-row[z-1].right>=gap-1,'gap between controls');
+                    continue;
+                }
+                check(Math.abs(row[0].left-rect.left)<1 && Math.abs(row.at(-1).right-rect.right)<1,
+                    'row spans full grid at '+top+' '+row.at(-1).right+' vs '+rect.right);
+                for(let z=1;z<row.length;z++)check(Math.abs(row[z].left-row[z-1].right-gap)<1,'no empty grid track');
+            }
+        }
+        const tiles=all('.tg-board .tg-db-card,.tg-arr-host > [data-blk],#modem-info-block')
+            .filter(n=>n.getClientRects().length);
+        for (const n of tiles) {
+            const name=n.dataset.widget||n.dataset.blk;
+            const r=n.getBoundingClientRect();
+            check(r.left>=-1 && r.right<=innerWidth+1 && r.width>0,'bounds '+name);
+            for (const m of tiles) {
+                if(n===m)continue;
+                const z=m.getBoundingClientRect();
+                check(r.left>=z.right||r.right<=z.left||r.top>=z.bottom||r.bottom<=z.top,'overlap '+name+' '+m.dataset.widget);
+            }
+            for(const box of n.querySelectorAll('.tg-db-net,.netpri-row,.tg-db-tools,.tg-db-port,.netpri-st,.tg-db-value,.tg-db-reboot,.tg-db-ttl,.tg-db-trial,.tg-collapse-inner,.cell-trial-form')){
+                check(box.scrollWidth<=box.clientWidth+2,name+' overflow '+box.className+' '+box.scrollWidth+'/'+box.clientWidth);
+            }
+        }
+    };
+    if(innerWidth>=1100)location.hash='widgets';
+    const oldLayout=JSON.stringify([['route',2],['ping',1],['speed',1],['services',1],['rsrp',1],['ant',2]]);
+    if(innerWidth===1210)localStorage.setItem('5gmodem.widgets.v2',oldLayout);
+    if(innerWidth===1000)localStorage.setItem('5gmodem.widgets.v3',JSON.stringify({
+        rows:[['route',1],['speed',3],['rsrp',4],['ant',2]],known:['freq','cell','hist']}));
+    const savedRows=()=>hostLayouts.pro.split(':')[1].split(',').map(s=>s.split('=')).filter(p=>+p[1])
+        .map(([k,n])=>n==='1'?[k,.5,'half']:[k,+n/4]);
+    const nb=E('div',{id:'nb-comp',style:'display:none'},E('h4',{},'Neighbour cells'));
+    localStorage.setItem('5gm-blk-freq','0');
+    localStorage.setItem('5gm-blk-hist','0');
+    let bandLoads=0,historyOpens=0;
+    window.bandsui={loadBands:()=>bandLoads++};
+    onBlockExpand.hist=()=>historyOpens++;
+    const controlBlock=collapsibleSection;
+    const ttlGroup=n=>E('span',{style:'display:inline-flex;align-items:center;gap:.35em'},[
+        E('span',{},n===4?'TTL IPv4 (вход / выход)':'Hop Limit IPv6 (вход / выход)'),
+        E('input',{id:'ttl'+n+'in',value:'64',style:'width:3.5em'}),' / ',
+        E('input',{id:'ttl'+n+'out',value:'64',style:'width:3.5em'})
+    ]);
+    const ttl=controlBlock('ttl','Фиксация TTL',E('div',{style:'display:flex;flex-wrap:wrap;gap:.35em .9em'},[
+        ttlGroup(4),ttlGroup(6),E('button',{class:'btn cbi-button'},'Применить')
+    ]));
+    const reboot=controlBlock('reboot','Перезагрузка модема',E('table',{class:'table'},E('tr',{class:'tr',id:'rebootn'},[
+        E('td',{class:'td left tg-rb-pad',width:'33%'}),
+        E('td',{class:'td left tginfo-modesw'},['Перезапуск радио','Полная перезагрузка','Перезапуск питания'].map(t=>
+            E('button',{class:'btn cbi-button cbi-button-remove'},t)))
+    ])));
+    reboot.id='modem-reboot-block';
+    // Some mobile themes turn every table into a flex column.
+    if(innerWidth===780)document.head.append(E('style',{},'#modem-reboot-block table{flex-direction:column}'));
+    const comparison=E('div',{id:'cell-trial'});
+    const diversity=E('div',{id:'rxdiv-line'},'Receive diversity: on (2RX) · External antennas');
+    const cell=controlBlock('cell','Cell / Signal Information',[
+        E('table',{class:'table'},['csqn','rssin','rsrpn','sinrn','rsrqn','rscpn','ection'].map(id=>
+            E('tr',{class:'tr',id},[E('td',{},id),E('td',{},'—')]))),nb,comparison,diversity]);
+    const cellBody=cell.querySelector('.tg-collapse-inner');
+    const freq=controlBlock('freq','Frequency management',E('table',{class:'table'},
+        E('tr',{class:'tr'},[E('td',{},'4G'),E('td',{class:'tginfo-modesw'},E('button',{class:'cbi-button'},'B3'))])));
+    const history=controlBlock('hist','History',E('div',{class:'tg-hist-grid'},'RSRP'));
+    host.append(freq,ttl,reboot,cell,history);
+    // Mount the real simple-mode controls.
+    window.applySimpleVis=window.buildUpdBar=()=>{};
+    buildSimpleUI();
+    check(!get('#doctorn,#doctor-log'),'no repair action in Pro');
+    if(L.env.desktop)ttl.style.display='none';
+
+    netarrange.prepare(host);
+    localStorage.setItem('5gm-mvtab','freq');
+    mobileview.prepare(host,()=>false);
+    netarrange.attach();
+    // A previous Classic phone tab must not suppress the unified board.
+    tick();await flush();tick();
+    check(localStorage.getItem('5gm-mvtab')==='freq' && !get('.tg-mv-tabs').offsetHeight &&
+        get('.tg-db-grid').offsetHeight,'saved phone tab does not hide the grid');
+    if(location.hash==='#widgets'){
+        check(get('.tg-db-edit'),'customize from appearance when the heading uses display contents');
+        tool('Cancel');
+    }
+    check(card('route')&&card('ping')&&card('speed')&&!!card('services')===!!ns,'router widget switches');
+    const checkOpen=()=>{
+        for(const section of [freq,cell,history,reboot,ttl]){
+            section.querySelector('h3').click();
+            check(section.querySelector('.tg-collapse.open') && !section.querySelector('.tg-block-chevron').offsetWidth,
+                'fixed widget heading '+section.dataset.blk);
+        }
+        check(blockExpanded('freq') && localStorage.getItem('5gm-blk-freq')==='0','New loads bands despite Classic choice');
+    };
+    checkOpen();
+    const checkSensors=()=>{
+        const temp=get('#tempn'), chips=E('div',{class:'tginfo-temps'});
+        temp.parentNode.append(chips);
+        networkcard.paintTemperatures(E,_,chips,temp,
+            'md_3g=40 md_4g=40 md_5g=40 md_rf=41 ltepa_ntc=43 nrpa_ntc=42 rf_ntc=43 soc_max=40 dramc=37 soc_dram_ntc=39 pmic_vcore=43 pmic_vproc=40',true);
+        temp.classList.add('tg-sensors-open');
+        const pop=temp.querySelector('.tg-tpop'), bounds=pop.getBoundingClientRect();
+        check(bounds.width>0 && bounds.left>=0 && bounds.right<=innerWidth,'sensors fit screen '+bounds.left+'..'+bounds.right);
+        const bottom=Math.min(innerHeight,bounds.bottom);
+        let covered=0;
+        for(let y=bounds.top+8;y<bottom-5;y+=12)for(let x=bounds.left+8;x<bounds.right-8;x+=16){
+            const stack=document.elementsFromPoint(x,y);
+            if(stack.some(node=>node.closest('.tg-db-card'))){
+                covered++;
+                check(pop.contains(stack[0]),'sensor popup behind '+stack[0].className);
+            }
+        }
+        check(covered>0,'sensors overlap the widget grid');
+        temp.classList.remove('tg-sensors-open');
+        check(!pop.offsetHeight,'closing restores interaction');
+        networkcard.paintTemperatures(E,_,chips,temp,'',true);
+        chips.remove();
+    };
+    checkSensors();
+    const checkReadings=()=>{
+        check(get('#csqn').offsetHeight,'CSQ stays in the cell details');
+        for(const k of ['rsrp','rsrq','rssi','sinr','rscp','ecio']){
+            const row=get(k==='ecio'?'#ection':'#'+k+'n');
+            check(!!row.offsetHeight===!card(k),'show exactly one serving cell reading for '+k);
+        }
+    };
+    checkReadings();
+    if(innerWidth===1360 || innerWidth===1160){
+        edit();card('rsrp').querySelector('[title="Remove widget"]').click();
+        checkReadings();tool('Cancel');checkReadings();
+        const previous={...sample};
+        Object.assign(sample,{path:'1-2',rscp:-83,ecio:-9});
+        delete sample.rssi;delete sample.sinr;tick();checkReadings();
+        delete sample.rscp;delete sample.ecio;Object.assign(sample,previous);tick();checkReadings();
+    }
+    const historyLast=()=>card('hist')===get('.tg-db-grid').lastElementChild;
+    check(historyLast(),'history ends the initial grid');
+    sample.neighbors=[{age:1,pci:12,earfcn:3000}];
+    nb.style.display='';
+    tick();
+    check(card('neighbors') && card('neighbors').contains(nb) && all('#nb-comp').length===1,'new and migrated layouts get one live neighbour table');
+    check(historyLast(),'new neighbours go before history');
+    edit();size('neighbors','x8');geometry();size('neighbors','x16');geometry();tool('Cancel');
+    sample.neighbors=[];
+    nb.style.display='none';
+    tick();
+    check(!card('neighbors') && host.contains(nb),'restore neighbour table on a modem without measurements');
+    {
+        const radio=card('ant');
+        check(radio.contains(diversity) && all('#rxdiv-line').length===1, 'diversity note stays with antennas');
+        check(card('reboot').contains(reboot) && !!card('ttl')===!L.env.desktop,'native controls share the grid');
+        const rb=card('reboot').getBoundingClientRect();
+        if(innerWidth>=981 && !L.env.desktop && innerWidth!==1210){
+            const tb=card('ttl').getBoundingClientRect();
+            check(Math.abs(rb.top-tb.top)<1 && Math.abs(rb.bottom-tb.bottom)<1 && Math.abs(rb.width-tb.width)<1,'TTL and restart match');
+        }
+        if(L.env.desktop)check(Math.abs(rb.width-host.clientWidth)<2,'lone restart fills available width');
+        const requests=[];
+        class Check {
+            render(){return E('input',{type:'checkbox',class:'cbi-checkbox'});}
+            isChecked(){return false;}
+        }
+        class Mode {
+            render(){return E('select',{class:'cbi-dropdown'},E('option',{},'Prefer with fallback'));}
+            getValue(){return 'scan';}
+        }
+        const trial=new Function('ui','ctx','execW','L','E','_',
+            'var _supportsBoth=true,_earfcnOnly=false,_trialMask=true,_trialWritable=true;'+trialSource+';return trialTick;')(
+            {Checkbox:Check,Dropdown:Mode},{pagePath:()=>sample.path},async (bin,args)=>{
+                requests.push(args.join(' '));return {code:0,stdout:'idle'};
+            },L,E,t=>t);
+        check(!card('trial'),'no tile for unsupported comparison');
+        edit();size('reboot','x16');
+        trial({...sample,earfcn:1900,pci:0});await flush();
+        check(card('trial') && card('reboot').dataset.span==='4','late trial respects ongoing size edits');
+        check(historyLast(),'late comparison stays above history while editing');
+        card('trial').querySelector('[title="Remove widget"]').click();
+        tick();
+        check(!card('trial'),'a removed comparison stays removed during editing');
+        tool('Cancel');
+        check([freq,cell,history].every(n=>card(n.dataset.blk)?.contains(n)), 'large controls are part of the default grid');
+        check(historyLast(),'comparison goes before history in the default grid');
+        const choice=comparison.querySelector('.trial-buttons button');
+        choice.click();
+        check(card('trial').contains(choice) && choice.getAttribute('aria-pressed')==='true','native trial choice');
+        edit();
+        for(const node of [cell,freq,history]){
+            const k=node.dataset.blk;
+            check(!get('.tg-db-toolbar select option[value="'+k+'"]'),'already on board '+k);
+            card(k).querySelector('[title="Remove widget"]').click();
+            check(!card(k) && !node.offsetHeight,'hidden section has no second copy '+k);
+            const picker=get('.tg-db-toolbar select');
+            picker.value=k;picker.dispatchEvent(new Event('change'));
+            check(card(k).contains(node) && card('trial').contains(choice) && card('ant').contains(diversity),'move live section '+k);
+            size(k,'x8');geometry();size(k,'x16');geometry();
+        }
+        size('trial','x8');geometry();size('trial','x16');geometry();
+        size('reboot','x16');geometry();size('reboot','x8');
+        if(!L.env.desktop){size('ttl','x16');geometry();size('ttl','x8');}
+        tool('Cancel');
+        check([freq,cell,history].every(n=>card(n.dataset.blk)?.contains(n)),'cancel restores unified grid');
+        check(choice.isConnected && choice.getAttribute('aria-pressed')==='true' && card('trial').contains(choice) &&
+            all('#cell-trial').length===1 && requests.join()==='celltrial status','resizing preserves trial without side effects');
+        comparison.replaceChildren();await flush();
+        check(!card('trial') && host.contains(comparison),'remove unavailable comparison');
+        reboot.style.display='none';await flush();
+        check(!card('reboot') && host.contains(reboot),'no blank restart widget on unsupported modems');
+        reboot.style.display='';await flush();
+        check(card('reboot').contains(reboot),'native restart returns');
+    }
+    const toolsRect=toolbar();
+    check(get('.tg-view-context #tg-updbar')&&get('.tg-view-context .tg-arr-open')&&
+        get('.tg-view-context .tg-db-switch button'),'grouped Network actions');
+    check(!get('.tg-simple-toggle'),'no duplicate control row in Network');
+    check(!get('.tg-arr-open').offsetHeight && get('.tg-db-head').offsetHeight,'one visible editor in New');
+    edit();
+    if(innerWidth>=981&&!L.env.desktop&&innerWidth!==1210){
+        card('freq').querySelector('[title="Move earlier"]').click();
+        check(card('freq').getBoundingClientRect().bottom<=card('reboot').getBoundingClientRect().top,
+            'wide widget stays ahead of narrower card after move');
+        card('freq').querySelector('[title="Move later"]').click();
+    }
+    if(innerWidth<=700){
+        const actions=all('.tg-db-toolbar > button');
+        check(actions.length===3 && actions.every(b=>b.offsetTop===actions[0].offsetTop && b.offsetHeight>=36),
+            'mobile editor actions share one row');
+        check(get('.tg-db-toolbar select').offsetWidth<=host.clientWidth,'picker fits mobile');
+    }
+    const previous=card('hist').previousElementSibling;
+    card('hist').querySelector('[title="Move earlier"]').click();
+    check(card('hist').nextElementSibling?.dataset.widget===previous.dataset.widget,'move history');
+    card('route').querySelector('[title="Move later"]').click();
+    check(!card('route').classList.contains('tg-db-pinned') && card('route').previousElementSibling,'explicit priority move');
+    geometry();
+    tool('Cancel');
+    if (innerWidth===1050 || innerWidth===1280) {
+        const signal=all('[data-widget=rsrp],[data-widget=rsrq],[data-widget=sinr]');
+        check(signal.reduce((width,n)=>width+Number(n.dataset.span),0)===4,'partial signal row spans grid');
+    }
+    check(all('.netpri-st').length===1 && all('[data-host]').length===np && all('[data-svc],.netpri-ssclash').length===ns && all('.tg-uplink').length===links.length,'exactly one copy of actions');
+    for (const tile of all('[data-svc],[data-host],.netpri-ssclash')) {
+        const style=getComputedStyle(tile);
+        check(style.borderTopWidth==='1px'&&style.borderRightWidth==='1px'&&style.borderBottomWidth==='1px'&&style.borderLeftWidth==='1px','individual borders');
+        check(tile.offsetHeight<=(innerWidth>=981 ? 165 : 110),'compact tiles '+tile.offsetHeight+' '+tile.className);
+        check(Math.abs(tile.offsetHeight-tile.closest('.tg-db-card').offsetHeight)<2,'button fills its widget');
+    }
+    check(get('.netpri-st .netpri-sub').offsetHeight>0,'visible speed service name');
+    const pinned=()=>{
+        const route=card('route').getBoundingClientRect(), modem=get('#modem-info-block').getBoundingClientRect();
+        const header=get('.tg-db-head').getBoundingClientRect(), first=card('ping').getBoundingClientRect();
+        const gridRect=get('.tg-db-grid').getBoundingClientRect();
+        check(Math.abs(gridRect.left-modem.left)<1 && Math.abs(gridRect.width-modem.width)<1,'full width modem');
+        const bar=get('.tg-db-strip').getBoundingClientRect(), title=get('.tg-db-strip-title').getBoundingClientRect();
+        check(header.bottom<=bar.top+1 && bar.bottom<=modem.top+1 && modem.bottom<=gridRect.top+1,
+            'network actions above modem and readings below');
+        check(Math.abs(route.left-gridRect.left)<1 && route.top>=title.bottom-1 && first.top>=route.top-1,
+            'priorities start the strip below its heading');
+        if(innerWidth>=981) {
+            const grid=get('.tg-db-grid'),gap=parseFloat(getComputedStyle(grid).columnGap);
+            const column=(grid.getBoundingClientRect().width+gap)/8;
+            if(first.top<route.bottom-1)check(first.left-route.right>=26,'separate uplink and check groups');
+            for(const tile of all('.tg-db-grid > .tg-db-card')){
+                const r=tile.getBoundingClientRect();
+                const tracks=(r.width+gap)/column;
+                check(Math.abs(tracks-Math.round(tracks))<0.02 && tracks>=Number(tile.dataset.span)*2-.02,
+                    'size follows grid and respects requested minimum '+tile.dataset.widget);
+                const x=(r.left-modem.left)/column;
+                check(Math.abs(x-Math.round(x))<0.02,'aligned start '+tile.dataset.widget);
+            }
+        } else check(Math.abs(route.width-modem.width)<1 && first.top>=route.bottom-1,'stack on narrow screens');
+    };
+    pinned();
+    const checkArrows=()=>{
+        const cards=all('.tg-uplink').map(n=>n.getBoundingClientRect());
+        const arrows=all('.tg-route-arrow');
+        check(arrows.length===cards.length-1,'one arrow per gap');
+        arrows.forEach((arrow,i)=>{
+            const a=arrow.getBoundingClientRect(), left=cards[i], right=cards[i+1];
+            check(arrow.getAttribute('aria-hidden')==='true' && getComputedStyle(arrow).pointerEvents==='none',
+                'arrows have no actions');
+            const space=right.top>=left.bottom ? [a.top-left.bottom,right.top-a.bottom] :
+                [a.left-left.right,right.left-a.right];
+            check(a.width>=14 && getComputedStyle(arrow).visibility==='visible' &&
+                Math.min(...space)>=1 && Math.abs(space[0]-space[1])<=2,
+                'arrow sits in the gap '+innerWidth+' '+arrow.outerHTML+' '+JSON.stringify([left,a,right]));
+        });
+    };
+    check(!!received && received.some(row=>row.iface==='net0'),'modem receives current priority snapshot');
+    await flush();checkArrows();
+    if(innerWidth>=981 && innerWidth!==1210) {
+        const uplinks=all('.tg-uplink').map(e=>e.getBoundingClientRect());
+        check(uplinks.every(r=>Math.abs(r.top-uplinks[0].top)<1),'horizontal priorities');
+        check(card('ping').offsetHeight<100 && card('route').offsetHeight<100,'compact like Classic');
+        for (const tile of all('.tg-db-strip > [data-tile]')) {
+            check(tile.offsetWidth <= (tile.dataset.widget==='ping'?118:134),'short desktop checks');
+            const caption=tile.querySelector('.netpri-sub');
+            if(tile.dataset.widget==='ping')check(caption.offsetHeight && caption.textContent==='Status',
+                'same status caption as Classic');
+        }
+        if(innerWidth===1360){
+            // Two uplinks, two hosts, two services and the speed test in one row.
+            // The file fixture has no hostname for the SSClash profile line.
+            const profile=get('.tg-db-strip [data-sscprofile]');
+            if(profile && !profile.textContent)profile.textContent='example.yaml';
+            const rows=btn=>['.netpri-sub, .tg-speed-top','.netpri-name','.netpri-ip'].map(sel=>{
+                const box=btn.querySelector(sel).getBoundingClientRect();
+                return box.top+box.height/2;
+            });
+            const baseline=rows(get('.tg-uplink'));
+            for(const btn of all('.tg-db-strip .netpri-btn')){
+                const centers=rows(btn);
+                check(centers.every((y,k)=>Math.abs(y-baseline[k])<1.5),
+                    'compact rows match Classic '+btn.className+' '+centers+' vs '+baseline);
+                const sub=btn.querySelector('.netpri-sub'), reading=btn.querySelector('.netpri-ip');
+                check(getComputedStyle(sub).fontSize===getComputedStyle(reading).fontSize &&
+                    getComputedStyle(sub).fontWeight===getComputedStyle(reading).fontWeight,
+                    'matching caption and reading '+btn.className);
+            }
+        }
+        if(innerWidth===1360 || innerWidth===1440 || innerWidth===1280){
+            const r=card('route').getBoundingClientRect(), end=card('speed').getBoundingClientRect();
+            check(Math.abs(end.top-r.top)<1 && Math.abs(end.right-modem.getBoundingClientRect().right)<1,
+                'compact actions finish at the opposite edge');
+        }
+    }
+    for(const btn of all('.tg-db-strip > .tg-db-card .netpri-btn')){
+        const css=getComputedStyle(btn);
+        check(parseFloat(css.paddingTop)>=8 && parseFloat(css.paddingBottom)>=8 &&
+            parseFloat(css.paddingLeft)>=7 && parseFloat(css.paddingRight)>=7,
+            'room inside compact cards '+innerWidth+' '+btn.className+' '+css.padding);
+    }
+    // A wide theme font plus the bundled flag used to wrap the final octet.
+    await document.fonts.ready;
+    for (const addr of all('.tg-uplink .netpri-address')) {
+        const ip=addr.parentElement;
+        check(addr.scrollWidth<=addr.clientWidth+1&&ip.scrollWidth<=ip.clientWidth+1,'full priority address');
+        if(!addr.textContent.includes(':')) {
+            check(addr.querySelector('.tg-country-flag')?.offsetWidth,'country flag displayed');
+            const address=document.createRange();
+            address.selectNodeContents(addr.firstChild.lastChild);
+            check(address.getClientRects().length===1 &&
+                address.getBoundingClientRect().right<=ip.closest('.tg-uplink').getBoundingClientRect().right-1,
+                'all IPv4 digits inside the card at '+innerWidth);
+            const line=parseFloat(getComputedStyle(ip).lineHeight);
+            check(addr.offsetHeight<line*1.6,'IPv4 and flag on one line '+addr.offsetHeight+'/'+line);
+        }
+    }
+    // Shadows extend outside the six-pixel dots. Clipping the label at
+    // the dot's left edge cuts the light in half on small screens.
+    const checkGlow=dot=>{
+        const box=dot.getBoundingClientRect(), button=dot.closest('.netpri-btn');
+        for(let node=dot.parentElement;node!==button;node=node.parentElement){
+            const r=node.getBoundingClientRect();
+            check(getComputedStyle(node).overflowX==='visible'||box.left-r.left>=7,
+                'status glow clipped by '+node.className);
+        }
+        check(box.left-button.getBoundingClientRect().left>=8,'room for status glow at card edge');
+    };
+    const dots=all('.tg-db-strip .netpri-svcdot');
+    check(dots.length===np+ns+links.length,'uplink, ping and service indicators');
+    dots.forEach(checkGlow);
+    const gear=get('.tg-db-strip-title .netpri-gear');
+    check(gear && gear.offsetWidth && all('.netpri-gear').length===1,'one visible settings control');
+    if(innerWidth===1160){
+        const original=links.slice(), checkPanel=card('ping');
+        const adjust=async count=>{
+            links.splice(0,links.length,...original.slice(0,count));
+            await window.desktopRefreshRoutes();
+            check(card('ping')===checkPanel && all('.tg-uplink').length===count,'update route count in place');
+            check(card('ping').offsetWidth===checkWidth,'uplink changes keep checks compact');
+            geometry();pinned();
+            return card('route').offsetWidth;
+        };
+        const checkWidth=card('ping').offsetWidth;
+        const before=card('route').offsetWidth;
+        check(await adjust(1)<before && await adjust(3)===before,'reclaim and restore space for uplinks');
+    }
+    if(L.env.desktop){
+        const original=links[2], width=card('route').offsetWidth;
+        links[2]={...original,type:'modem',ip:'',has_route:false,sub:'Operator',label:'Example Ultra LAN'};
+        await window.desktopRefreshRoutes();await flush();
+        const status=get('.netpri-no-route'), offline=status.closest('.tg-uplink');
+        check(offline.getAttribute('aria-disabled')==='true' && !offline.querySelector('.netpri-address,.empty'),
+            'show a read-only route status instead of a faded address');
+        check(status.textContent==='Только локальная сеть','full localized local-only label');
+        check(status.closest('[data-tooltip]')?.dataset.tooltip==='Компьютер не использует этот интерфейс для выхода в интернет.'
+            && !offline.querySelector('.netpri-health[title]'),'one explanation for the card and dot');
+        for(const text of [offline.querySelector('.netpri-name > span:last-child'),status]){
+            const range=document.createRange(), box=offline.getBoundingClientRect();
+            range.selectNodeContents(text);
+            const r=range.getBoundingClientRect();
+            check(range.getClientRects().length===1 && r.left>=box.left && r.right<=box.right && r.bottom<=box.bottom,
+                'paired name and status each fit on one line '+innerWidth+' '+text.textContent);
+        }
+        // At a narrow desktop width the local-only card gets extra space.
+        // Its neighbour still needs to fit the flag and a 15-character IPv4 address.
+        if(innerWidth>=981){
+            const other=links.splice(1,1)[0];
+            card('route').style.flexBasis='330px';
+            await window.desktopRefreshRoutes();await flush();
+            check(get('.tg-uplink').offsetWidth<120,'exercise a narrow IP card beside a wider local-only card');
+            links.splice(1,0,other);
+        }
+        for(const addr of all('.tg-uplink .netpri-address')){
+            check(addr.offsetHeight<1.6*parseFloat(getComputedStyle(addr).lineHeight) &&
+                addr.scrollWidth<=addr.clientWidth+1,'IP beside local-only router stays on one line');
+        }
+        checkArrows();geometry();
+        card('route').style.removeProperty('flex-basis');
+        links[2]=original;
+        await window.desktopRefreshRoutes();await flush();
+        check(!get('.netpri-no-route') && card('route').offsetWidth===width,'reclaim space when route returns');
+    }
+    if(innerWidth===1280 || innerWidth===390) {
+        const first=get('.tg-uplink[data-iface]'), rect=first.getBoundingClientRect();
+        const point=(target,type,x)=>target.dispatchEvent(new PointerEvent(type,{
+            bubbles:true,pointerId:10,isPrimary:true,clientX:x,clientY:rect.top+rect.height/2,button:0
+        }));
+        point(first,'pointerdown',rect.left+10);
+        point(document,'pointermove',rect.left+32);
+        check(all('.tg-route-arrow').every(n=>getComputedStyle(n).visibility==='hidden'),'hide arrows during drag');
+        const slot=get('.tg-db-strip .netpri-slot:not(.tg-uplink)')?.getBoundingClientRect();
+        check(slot && Math.abs(slot.width-rect.width)<1 && Math.abs(slot.height-rect.height)<1,'drag preserves uplink space');
+        const lifted=first.getBoundingClientRect();
+        check(Math.abs(lifted.left+lifted.width/2-rect.left-rect.width/2-22)<1,'uplink follows the pointer');
+        point(document,'pointercancel',rect.left+32);
+        check(!get('.netpri-lift') && !get('.netpri-slot:not(.tg-uplink)'),'cancel priority drag');
+    }
+    const preferred=innerWidth===1210?'2':'1';
+    check(card('route').dataset.span===preferred,'quarter priorities by default and preserved saved width');
+    const watermark=()=>{
+        const mark=get('.tg-summary-mark');
+        check(all('.tg-summary-mark').length===1 && mark.dataset.brand==='op-beeline' && mark.getAttribute('aria-hidden')==='true','same operator watermark');
+        check(getComputedStyle(mark).pointerEvents==='none'&&getComputedStyle(mark.firstElementChild).filter.includes('blur'),'decoration does not intercept actions');
+        const logo=mark.firstElementChild.getBoundingClientRect();
+        check(logo.right-mark.getBoundingClientRect().right>logo.width*.3,'SIM bevel clipped');
+        return logo.width;
+    };
+    watermark();
+    sample.operator_name='Unknown network';tick();
+    check(!get('.tg-summary-mark'),'no generic or stale logo for unknown network');
+    sample.operator_name='Beeline';tick();const smallLogo=watermark();
+    const headingFont=selector=>{
+        const style=getComputedStyle(get(selector));
+        return [style.fontFamily,style.fontSize,style.fontWeight,style.lineHeight,style.letterSpacing].join('|');
+    };
+    function initialSpeed(box) {
+        const rate=box.querySelector('.tg-conn-speed');
+        check(rate.offsetHeight && rate.children[0].textContent==='↓ 0' &&
+            rate.children[1].textContent==='↑ 0' && rate.lastChild.textContent==='Mbps',
+            'speed starts with both arrows, zeroes and units');
+        check(getComputedStyle(rate.children[0]).color!==getComputedStyle(rate.children[1]).color,
+            'distinct download and upload colors');
+    }
+    function sessionRows(box) {
+        initialSpeed(box);
+        const labels=[...box.querySelectorAll('.tg-conn-label')];
+        check(labels.map(x=>x.textContent).join('|')==='Connection time|Traffic|Speed','three labeled session rows');
+        const rects=labels.map(x=>x.getBoundingClientRect());
+        const values=labels.map(x=>x.nextElementSibling.getBoundingClientRect());
+        rects.forEach((rect,k)=>{
+            check(rect.height && rect.left===rects[0].left && (!k || rect.top>=rects[k-1].bottom-1),
+                'session labels aligned '+k);
+            check(values[k].left===values[0].left && values[k].left>=rect.right-1 &&
+                values[k].right<=box.getBoundingClientRect().right+1,'aligned session values '+k);
+        });
+    }
+    const proFont=headingFont('#modemname-text');
+    sessionRows(conn);
+    check(getComputedStyle(get('#phone')).fontSize==='11px' && getComputedStyle(get('#tempn'),'::before').content==='none',
+        'compact phone and unlabeled temperature');
+    check(getComputedStyle(get('#modemname-text')).fontFamily===getComputedStyle(modem).fontFamily,'use the theme heading font');
+    check(!get('.tg-db-more') && get('#phone').offsetHeight && !get('#modemip6n').offsetHeight,
+        'Network keeps the phone inline and IPv6 in a popup');
+    check(!get('.tg-air-carrier .tginfo-freq')?.offsetWidth,'Network hides MHz after the band');
+    pinned();
+    check(modem.scrollWidth<=modem.clientWidth+1,'Network summary fits '+innerWidth);
+    const speedSize=card('speed').dataset.span,otherPing=all('[data-widget=ping]')[1]?.dataset.span;
+    if(innerWidth>=981)check(card('speed').offsetHeight<165,'compact speed '+card('speed').offsetHeight);
+    check(all('[data-tile]').length===np+ns&&!get('[data-tile] .tg-db-line'),'one standalone tile per destination without group headers');
+    check(all('[data-tile]').every(n=>n.querySelectorAll('.netpri-btn').length===1),'no stacked destinations');
+    if(innerWidth===1210){
+        check(!card('sinr')&&card('rsrp')&&card('ant')&&all('[data-tile]').length===3,'expand saved groups in place');
+        check(!localStorage.getItem('5gmodem.widgets.v3')&&localStorage.getItem('5gmodem.widgets.v2')===oldLayout,'read-only migration');
+    }
+    check(!get('.tg-speed-verb') && !get('.netpri-st').textContent.includes('Start') && get('.tg-speed-icon svg') && get('.netpri-st').textContent.includes('62'),'initial speed');
+    check(!L.env.desktop || !get('[aria-disabled=true].tg-uplink').hasAttribute('data-iface'),'read-only uplink');
+    geometry();
+    const count=ticks.length;
+    get('[data-host]').click();await flush();
+    check(calls.filter(r=>r[1]==='ping').length===1 && get('[data-host] .netpri-ip').textContent.includes('35'),'ping once');
+    const original=all('[data-tile]').map(n=>n.dataset.tile);
+    edit();
+    const drag=new DataTransfer(),before=all('[data-tile]');
+    for (const [type,target] of [['dragstart',before[0]],['dragover',before[1]],['drop',before[1]]])
+        target.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:drag}));
+    check(all('[data-tile]')[1].dataset.tile===original[0],'move single destination');
+    tool('Cancel');
+    check(all('[data-tile]').every((n,i)=>n.dataset.tile===original[i]),'cancel individual order');
+    // Exercise every supported span using the live editor and realistic long values.
+    const backup={...sample};
+    Object.assign(sample,{rsrp:-112.5,sinr:-12.5,rssi:-104,rsrq:-18.5,rscp:-101,ecio:-10.5,
+        earfcn:66000,pci:312,s1earfcn:1625,s1pci:417,s1band:'B3 @ 20 MHz',conn_time_sec:194577,
+        antports:'0:-108:-10:-86 1:-116:-12:-89 2:-110:-11:-84 3:-106:-10:-79',rx:'123.45 GiB',tx:'10.3 GiB'});
+    tick(); edit();
+    const mini=['x2','x4','x8','x16'];
+    const labels=k=>[...card(k).querySelectorAll('.tg-db-options button')].map(b=>b.textContent).join();
+    check(labels('ping')==='x1,x2,x4,x8,x16'&&(!ns||labels('services')===labels('ping')),'small checks first');
+    check(labels('speed')==='x2,x4,x8,x12,x16'&&labels('rsrp')===mini.join(),'same size scale for all cards');
+    const metrics=['rsrp','sinr','rsrq','rssi','rscp','ecio','time','temp','traffic','ant'];
+    const matrix={route:['x4','x8','x16'],ping:mini,chart:['x8','x16'],carriers:['x8','x16']};
+    if(ns)matrix.services=mini;
+    for (const k of metrics)matrix[k]=mini;
+    for (const key of Object.keys(matrix)) {
+        if(card(key))continue;
+        const picker=get('.tg-db-toolbar select');
+        picker.value=key; picker.dispatchEvent(new Event('change'));
+        check(card(key),'added '+key);
+    }
+    const record={0:{rsrp:{values:[-116,-110,-112.5]}},device:[
+        [15,0,0,0,0,0,0,0,0,[34,'122 GiB','9 GiB',194562]],
+        [10,0,0,0,0,0,0,0,0,[38,'123 GiB','10 GiB',194567]]]};
+    dashboard.setHistory(record);
+    for(const [key,spans] of Object.entries(matrix)){
+        for(const span of spans){
+            size(key,span);
+            const widget=card(key),box=widget.getBoundingClientRect();
+            const label=key+' '+span+' at '+innerWidth+'px';
+            if(key==='services' && widget.querySelector('.netpri-ssclash')) {
+                check(widget.querySelector('.tg-svc-state').offsetHeight,'service status on mobile '+label);
+            }
+            check(widget.dataset.span===({'x2':'0.5','x4':'1','x8':'2','x16':'4'})[span],'preview width '+label);
+            check(widget.firstElementChild.inert,'live actions inert '+label);
+            if(span==='x2'){
+                check(!widget.querySelector('.tg-db-curve'),'no mini graphs '+label);
+                for (const track of widget.querySelectorAll('.tg-db-column')) {
+                    check(track.offsetHeight > track.offsetWidth && track.firstChild.offsetHeight <= track.offsetHeight,
+                        'vertical bar fits '+label);
+                }
+                const bar=widget.querySelector('.tg-db-value > .tg-db-column');
+                if(bar) {
+                    const initial=bar.offsetHeight;
+                    widget.style.minHeight=(widget.offsetHeight+92)+'px';
+                    check(bar.offsetHeight>=initial+90 && bar.getBoundingClientRect().top-
+                        widget.querySelector('.tg-db-read').getBoundingClientRect().bottom<=10,'meter fills spare height '+key);
+                    widget.style.minHeight='';
+                }
+                widget.querySelector('details.tg-db-mini-tools').open=true;
+                if(key==='ant'){
+                    check(widget.querySelectorAll('.tg-db-column').length===4, 'four compact antenna bars '+label);
+                    const details=widget.querySelector('.tg-db-rx-details');
+                    check(!details.open && !details.hidden && details.querySelectorAll('.tg-db-rxstat').length===8,'optional RX detail '+label);
+                    details.open=true;
+                }
+            }
+            for(const item of [widget,...widget.querySelectorAll('.tg-db-line,.tg-db-read,.tg-db-value,.tg-db-options,.tg-db-duration,.tg-db-stats,.tg-db-tools,.tg-db-ant,.tg-db-ant>div,.tg-db-carrier,.tg-db-field,.tg-db-rx-details,.netpri-btn,.netpri-ip,.netpri-name,.netpri-address')]){
+                if(!item.offsetWidth)continue;
+                const r=item.getBoundingClientRect();
+                check(r.left>=box.left-1&&r.right<=box.right+1&&item.scrollWidth<=item.clientWidth+2,
+                    'field overflows '+label+' '+item.className+' '+item.scrollWidth+'/'+item.clientWidth);
+            }
+            if(key==='time' && span==='x16' && innerWidth>=480) {
+                check([...widget.querySelectorAll('.tg-db-duration b')].map(n=>n.textContent).join()==='2,6,2,57','duration units '+label);
+            }
+            if(key==='temp'&&span==='x16')check(widget.querySelectorAll('.tg-db-stats b').length===3,'temperature history');
+            if(key==='chart')check(widget.querySelectorAll('.tg-db-stats b').length===4,'chart sample count '+label);
+            if(key==='rsrp'&&span==='x16')check([...widget.querySelectorAll('.tg-db-stats b')].map(n=>n.textContent).join()==='−116,−112.8,−110','real extrema '+label);
+            if(key==='route'&&span==='x16'&&innerWidth>=980){
+                const r=all('.tg-uplink').map(n=>n.getBoundingClientRect());
+                check(r.every(a=>a.top===r[0].top),'wide priorities side by side '+label);
+            }
+        }
+    }
+    geometry();tool('Cancel');
+    Object.keys(sample).forEach(k=>{if(!(k in backup))delete sample[k]});
+    Object.assign(sample,backup);tick();
+    check(writes.length===0 && calls.filter(r=>r[1]==='ping').length===1,'sizing is local only');
+    edit();
+    window.iconBackdrops=true;await window.loadWidgetFlags();
+    const halfChecks=()=>{
+        for(const key of all('[data-tile]').map(n=>n.dataset.tile)){
+            const tile=get('[data-tile="'+key+'"]');
+            tile.querySelector('.tg-db-half-option').click();
+        }
+    };
+    const checkTile=(tile,label)=>{
+        checkGlow(tile.querySelector('.netpri-svcdot'));
+        const btn=tile.querySelector('.netpri-btn').getBoundingClientRect();
+        const mark=tile.querySelector('.netpri-rank-bg').getBoundingClientRect();
+        check(mark.left<btn.left && mark.right>btn.left+12 && mark.right<=btn.left+btn.width*.62 &&
+            mark.height>=Math.min(btn.width,btn.height)-3,'partly cropped background '+label+' '+mark.width+'/'+btn.width);
+        const title=tile.querySelector('.netpri-name > span:last-child').getBoundingClientRect();
+        for(const n of tile.querySelectorAll('.netpri-ip,.netpri-sub')){
+            if(!n.offsetHeight)continue;
+            const r=n.getBoundingClientRect();
+            const edge=label==='x2' && innerWidth>=981?'right':'left';
+            check(Math.abs(r[edge]-title[edge])<1 && r.left>=btn.left-1 && r.right<=btn.right+1 && n.scrollWidth<=n.clientWidth+1,
+                'status under name '+label+' '+n.className+' '+r[edge]+' vs '+title[edge]);
+        }
+        check(tile.querySelector('summary').textContent===label,'compact size in preview');
+    };
+    for(const key of ns?['ping','services']:['ping']){
+        size(key,'x2');
+        checkTile(card(key),'x2');
+    }
+    // Compare both heights in the same tall row, including a lone check.
+    size('ping','x1');
+    const single=card('ping').parentElement;
+    single.style.height='224px';
+    check(single.children.length===1 && Math.abs(card('ping').offsetHeight-108)<=1,'lone check uses half a row');
+    single.style.height='';
+    halfChecks();geometry();pinned();
+    check(!get('[data-widget=speed] .tg-db-half-option'),'height only for checks');
+    const order=all('[data-tile]').map(n=>n.dataset.tile);
+    check(get('.tg-db-stack') && all('.tg-db-stack > [data-tile]').length===np+ns,'all compact checks present');
+    for(const stack of all('.tg-db-stack')){
+        check(stack.children.length<=2,'at most two checks');
+        for(const child of stack.children){
+            check(child.querySelector('.tg-db-half-option').getAttribute('aria-pressed')==='true','half height selected');
+            checkTile(child,'x1');
+            check(child.querySelector('.netpri-name').offsetHeight && child.querySelector('.netpri-svcdot').offsetWidth,'label and state remain visible');
+        }
+        if(stack.children.length===2){
+            const [a,b]=[...stack.children].map(c=>c.getBoundingClientRect());
+            check(a.left===b.left && a.right===b.right && a.bottom<b.top && Math.abs(a.height-b.height)<1,'two equal checks stacked');
+        }
+    }
+    get('.tg-db-stack details').open=true;geometry();
+    const arrows=all('.tg-db-stack .tg-db-tools > button');
+    if(!arrows[1].disabled){
+        arrows[1].click();geometry();
+        const moved=all('[data-tile]').map(n=>n.dataset.tile);
+        check(moved[1]===order[0]&&moved[0]===order[1],'move one check within a stack');
+        all('.tg-db-stack .tg-db-tools > button')[3].click();geometry();
+    }
+    size('ping','x2');geometry();
+    check(!card('ping').closest('.tg-db-stack') && order.join()===all('[data-tile]').map(n=>n.dataset.tile).join(),'restore single height in order');
+    tool('Cancel');check(!get('.tg-db-stack'),'cancel restores full height');
+    edit();
+    for(const sizeKey of ['x8','x16','x2','x4']){size('ping',sizeKey);pinned();geometry();}
+    for (const w of ['x2','x4','x8','x12','x16']) {
+        size('speed',w);pinned();geometry();
+        const speed=get('.netpri-st');
+        // A live rate grows by several digits. IP resolution and the first
+        // samples can land on different polls, independent of phase changes.
+        const boxes=()=>[speed,...speed.querySelectorAll('.tg-speed-top,.netpri-st-pair,.netpri-st-arrow,.netpri-st-num,.netpri-ip')].map(n=>{
+            const {left,top,width,height}=n.getBoundingClientRect();
+            return [left,top,width,height];
+        });
+        const initial=boxes();
+        const step=(phase,state)=>{
+            window.drawSpeed(state,1234.5);
+            const live=speed.querySelector('.netpri-st-live');
+            if(phase==='upload')check(live.textContent==='0.0','no download in first upload frame '+w);
+            if(live)live.textContent='1234.5';
+            for(const n of speed.querySelectorAll('.netpri-st-num,.netpri-ip,.netpri-st-pair')){
+                check(n.scrollWidth<=n.clientWidth+1,'speed overflow '+w+' '+phase+' '+n.className+' '+n.scrollWidth+'/'+n.clientWidth);
+            }
+            const current=boxes();
+            check(initial.length===current.length,'same speed fields '+w+' '+phase);
+            current.forEach((rect,k)=>check(rect.every((n,j)=>Math.abs(n-initial[k][j])<0.1),
+                'speed jump '+w+' '+phase+' field '+k+' '+initial[k]+' to '+rect));
+        };
+        step('idle',{phase:'idle',ip:'',down:null,up:null,dlTrace:[],ulTrace:[]});
+        step('start',{phase:'running',hasData:false});
+        check(getComputedStyle(speed.querySelector('.tg-speed-stop')).visibility==='visible','stop shown '+w);
+        step('download',{ip:'198.51.100.123',hasData:true});
+        step('first trace',{dlTrace:[45,132,260]});
+        check(!!speed.querySelector('.tg-trace-down')===!['x2','x4'].includes(w),'speed trace at '+w);
+        step('upload',{upPhase:true,down:1234.5});
+        step('second trace',{ulTrace:[4,7,90]});
+        step('result',{phase:'done',upPhase:false,up:101.2});
+        step('error',{phase:'fail',ip:''});
+        check(getComputedStyle(speed.querySelector('.tg-speed-error')).visibility==='visible','error shown '+w);
+        step('cancel',{phase:'idle',down:null,up:null});
+        step('reset',{phase:'done',ip:'192.0.2.1',down:62,up:8,dlTrace:[],ulTrace:[]});
+        check(!speed.textContent.includes('Start')&&speed.querySelectorAll('.netpri-st-pair').length===2,'one speed target with both directions');
+        check(speed.querySelector('.tg-speed-icon') && speed.scrollWidth<=speed.clientWidth+1,'speed fits '+w);
+        if(w==='x2'||w==='x4'){
+            speed.style.minHeight='214px';
+            const area=speed.getBoundingClientRect(), title=speed.querySelector('.tg-speed-top').getBoundingClientRect();
+            const footer=speed.querySelector('.netpri-ip').getBoundingClientRect();
+            check(title.top-area.top<=20 && area.bottom-footer.bottom<=20 &&
+                speed.querySelector('.netpri-st-speed').offsetHeight>=115,'compact speed uses row height '+w);
+            speed.style.minHeight='';
+        }
+        for(const n of speed.querySelectorAll('.netpri-st-pair,.netpri-ip,.netpri-sub')){
+            const r=n.getBoundingClientRect(), parent=speed.getBoundingClientRect();
+            check(r.left>=parent.left-1&&r.right<=parent.right+1&&n.scrollWidth<=n.clientWidth+1,'speed field '+n.className+' '+w);
+        }
+    }
+    size('route','x4');size('ping','x2');size('speed','x8');size('rsrp','x8');
+    check(get('.tg-db-net').inert && card('ping').dataset.span==='0.5','inert size preview');
+    geometry();pinned();tool('Cancel');
+    check(card('route').dataset.span===preferred&&card('speed').dataset.span===speedSize,'cancel');
+    edit();size('route','x16');geometry();pinned();size('route','x8');size('speed','x2');size('ping','x8');size('ant','x2');
+    geometry();tool('Save');await flush();tick();geometry();pinned();
+    check(!card('ping').querySelector('.tg-net-trace'),'no invented ping samples');
+    get('[data-host]').click();await flush();
+    const pingTrace=card('ping').querySelector('.tg-net-trace');
+    check(pingTrace.querySelector('.tg-db-curve')?.getAttribute('d'),'wide ping uses real samples');
+    check(pingTrace.childElementCount===2 && getComputedStyle(pingTrace.firstChild).strokeLinecap==='butt',
+        'ping keeps a uniform line width through the last sample');
+    check(card('ping').querySelectorAll('.tg-db-stats b').length===3 &&
+        calls.filter(r=>r[1]==='ping').length===2,'latency statistics reuse completed checks');
+    check(!card('speed').querySelector('svg.tg-net-trace'),'mini speed has no chart');
+    geometry();
+    const saved={rows:savedRows()};
+    check(saved.rows.some(r=>r[0]==='speed'&&r[1]===0.5),'saved width');
+    check(!JSON.stringify(saved).includes('example.org'),'private host not in layout');
+    if(np>1)check(all('[data-widget=ping]')[1].dataset.span===otherPing,'resizing first ping preserves second');
+    check(!card('ant').querySelector('.tg-db-bar') && !card('speed').querySelector('button').inert,'mini action');
+    check(!writes.length && count===ticks.length,'layout never changes networking or doubles polling');
+    const pro=hostLayouts.pro;
+    hostLayouts.pro='48:hist=16,cell=16';
+    document.dispatchEvent(new Event('visibilitychange'));await flush();
+    check(card('hist').nextElementSibling===card('cell'),'saved history position wins');
+    edit();tool('Reset order');
+    check(historyLast(),'reset puts history last');
+    tool('Cancel');
+    check(card('hist').nextElementSibling===card('cell'),'cancel restores saved history position');
+    hostLayouts.pro='49:freq=8,rsrp=4,sinr=4,time=4,temp=4,traffic=4,cell=16'+
+        all('[data-tile]').map(n=>','+n.dataset.tile+'=0').join('');
+    document.dispatchEvent(new Event('visibilitychange'));await flush();geometry();
+    const box=k=>card(k).getBoundingClientRect();
+    if(innerWidth>=981){
+        check(card('freq').classList.contains('tg-db-tall') &&
+            Math.abs(box('freq').top-box('rsrp').top)<1 && Math.abs(box('freq').bottom-box('temp').bottom)<1 &&
+            box('rsrp').bottom<box('time').top && box('traffic').top>box('freq').bottom,'adjacent readings stack beside wide table');
+    }else{
+        check(box('rsrp').top>=box('freq').bottom,'narrow view unfolds stack under table');
+    }
+    hostLayouts.pro=pro;
+    document.dispatchEvent(new Event('visibilitychange'));await flush();
+    check(!pro.includes('example.org') && !pro.includes(sample.modem) && !pro.includes(sample.phone),'server saves only widget keys');
+    const requestsBeforeTick=layoutRPC.length;
+    tick();tick();check(layoutRPC.length===requestsBeforeTick,'no extra reads on poll');
+    edit();size('speed','x4');window.failLayout=true;tool('Save');await flush();
+    check(get('.tg-db-edit') && get('.tg-db-notice') && hostLayouts.pro===pro,'write failure keeps preview');
+    window.failLayout=false;tool('Cancel');
+    edit();size('speed','x4');hostLayouts.pro='50:traffic=8';
+    tool('Save');await flush();
+    check(get('.tg-db-edit') && get('.tg-db-notice') && hostLayouts.pro==='50:traffic=8','other session wins');
+    tool('Cancel');await flush();
+    check(card('traffic') && !card('speed'),'cancel reloads latest layout');
+    hostLayouts.pro=pro;
+    document.dispatchEvent(new Event('visibilitychange'));await flush();
+    edit();card('freq').querySelector('[title="Remove widget"]').click();
+    card('reboot').querySelector('[title="Remove widget"]').click();
+    card('route').querySelector('[title="Move later"]').click();
+    tool('Save');await flush();tick();
+    check(!card('freq') && !freq.offsetHeight && !card('reboot') && !reboot.offsetHeight,'hidden widgets stay hidden');
+    document.body.classList.add('sc-simple');await flush();tick();
+    document.body.classList.remove('sc-simple');await flush();tick();
+    check(!card('freq') && !card('reboot') && !card('route').classList.contains('tg-db-pinned'),'unified order and visibility survive reload');
+    hostLayouts.pro=pro;
+    document.dispatchEvent(new Event('visibilitychange'));await flush();
+    // The independently saved widget rows above the card may have different heights.
+    const cardLayout=()=>{
+        const {height,width,left,top}=modem.getBoundingClientRect();
+        return [height,width,left,top-get('.tg-db-strip').getBoundingClientRect().bottom];
+    };
+    const proCard=cardLayout();
+    document.body.classList.add('sc-simple');await flush();tick();
+    const simpleCard=cardLayout();
+    check(proCard.every((v,n)=>Math.abs(v-simpleCard[n])<0.5),
+        'stable Network card '+innerWidth+' '+JSON.stringify([proCard,simpleCard]));
+    check(get('.tg-db-head').offsetHeight && card('speed') && card('route') && !card('reboot') &&
+        !get('.tg-db-grid').offsetHeight && !get('.tg-arr-open').offsetHeight,'simple has the same editor');
+    check(!card('ttl')&&!card('freq')&&!card('hist')&&!card('trial')&&!card('rsrp')&&!card('cell')&&!card('ant'),
+        'simple keeps only everyday controls');
+    const noRestart=()=>check(!card('reboot') && !reboot.offsetHeight && !get('#doctorn,#doctor-log'),
+        'no restarts or automatic repair in simple mode');
+    noRestart();
+    hostLayouts.simple='1:route=4,reboot=8,speed=4,temp=8';
+    document.dispatchEvent(new Event('visibilitychange'));await flush();tick();
+    noRestart();
+    check(card('route') && card('speed') && card('temp'),'ignore only the obsolete simple restart widget');
+    checkSensors();
+    edit();tool('Reset order');noRestart();
+    for(const k of ['traffic','temp','time','ant','chart']){
+        const picker=get('.tg-db-toolbar select');
+        check(!picker.querySelector('[value="freq"],[value="ttl"],[value="trial"],[value="reboot"]'),'no advanced settings');
+        picker.value=k;picker.dispatchEvent(new Event('change'));
+        check(card(k),'optional simple widget '+k);
+    }
+    size('speed','x16');size('traffic','x8');geometry();tool('Save');await flush();
+    const basic=hostLayouts.simple;
+    check(basic!=='0:auto' && hostLayouts.pro===pro && !localStorage.getItem('5gmodem.widgets.simple.v1'),'separate saved layouts');
+    document.body.classList.remove('sc-simple');await flush();tick();
+    check(card('speed').dataset.span==='0.5' && card('cell')?.contains(cell) && card('freq')?.contains(freq),'restore Pro');
+    edit();size('speed','x4');
+    document.body.classList.add('sc-simple');tick();await flush();
+    check(!get('.tg-db-edit') && card('speed').dataset.span==='4' && card('traffic').dataset.span==='2','simple reload discards Pro preview');
+    edit();tool('Reset order');noRestart();check(!card('traffic') && !card('cell'),'reset only simple');tool('Cancel');
+    document.body.classList.remove('sc-simple');tick();await flush();
+    check(card('speed').dataset.span==='0.5' && all('.netpri-st').length===1 && !writes.length && count===ticks.length,
+        'switching layouts preserves actions without polling');
+    get('.tg-design button:last-child').click();
+    check(!get('.tg-route-arrow'),'no arrows in Classic');
+    const classicDots=all('.tg-uplink .netpri-health');
+    check(classicDots.length===links.length,'Classic has one status marker per uplink');
+    for(const dot of classicDots){
+        checkGlow(dot);
+        check(getComputedStyle(dot.parentElement).overflowY==='visible','Classic glow above and below the IP');
+        const d=dot.getBoundingClientRect(), a=dot.nextElementSibling.getBoundingClientRect();
+        check(Math.abs((d.top+d.bottom-a.top-a.bottom)/2)<=1,'Classic marker centered beside address');
+    }
+    check(!blockExpanded('freq') && !freq.querySelector('.open') && !history.querySelector('.open'),
+        'restored collapsed Classic sections');
+    check(getComputedStyle(get('#rsrpn')).display!=='none','Classic keeps signal rows');
+    reboot.querySelector('h3').click();
+    check(!reboot.querySelector('.tg-collapse.open') && localStorage.getItem('5gm-blk-reboot')==='0',
+        'Classic title still collapses a section');
+    check(Math.abs(toolbar().right-toolsRect.right)<1,'eye stays in place in Classic');
+    check(mount.querySelector('.netpri-st')&&!get('.tg-speed-verb'),'classic');
+    if(innerWidth<=700) check(get('.tg-mv-tabs').offsetHeight && freq.offsetHeight &&
+        document.body.dataset.mvtab==='freq','restore selected Classic mobile tab');
+    check(!get('.tg-db-head').offsetHeight && !!get('.tg-arr-open').offsetHeight===(innerWidth>700),'Classic keeps desktop block editor');
+    if(innerWidth>700){
+        get('.tg-arr-open').click();
+        check(host.classList.contains('tg-arr-edit') && get('.tg-arr-done').offsetHeight,'Classic arrangement');
+        get('.tg-design button:first-child').click();tick();await flush();
+        check(!host.classList.contains('tg-arr-edit') && get('.tg-db-head').offsetHeight && card('freq'),'leaving Classic closes its editor');
+        get('.tg-design button:last-child').click();
+    }
+    document.body.classList.add('sc-simple');tick();
+    check(!modem.classList.contains('tg-db-ready') && !get('.tg-summary-mark,.tg-ip-stack') && get('#modemip6n').offsetHeight && get('#phone').offsetHeight &&
+        !get('.tg-db-more') && !get('.tg-board').offsetHeight,'Classic simple keeps its own Network card');
+    noRestart();
+    check(!conn.querySelector('.tg-conn-label').offsetHeight && !conn.querySelector('.tg-conn-speed').offsetHeight,
+        'keep Classic session layout');
+    get('.tg-design button:first-child').click();tick();await flush();
+    noRestart();
+    check(modem.classList.contains('tg-db-ready') && card('route'),'New simple restores the summary and widgets');
+    check(headingFont('#modemname-text')===proFont,'same modem title in simple and Pro on Network');
+    get('.tg-design button:last-child').click();tick();await flush();
+    check(!modem.classList.contains('tg-db-ready') && !get('.tg-summary-mark') && !get('.tg-board').offsetHeight,
+        'switching in simple mode restores Classic');
+    document.body.classList.remove('sc-simple');tick();
+    check(!modem.classList.contains('tg-db-ready') && reboot.offsetHeight,'classic Pro restores original card and restart');
+    get('.tg-design button:first-child').click();tick();
+    checkOpen();
+    check(bandLoads===historyOpens && bandLoads>0,'band and history loaders notified on opening');
+    check(card('speed').dataset.span==='0.5','width survives classic');
+    edit();halfChecks();tool('Save');await flush();tick();pinned();geometry();
+    const storedChecks=savedRows().filter(r=>r[2]==='half');
+    check(storedChecks.length===np+ns&&storedChecks.every(r=>r[1]===.5),'saved half heights');
+    check(writes.length===0 && count===ticks.length && all('[data-host]').length===np,'independent actions with no extra polling');
+    for (const tile of all('.tg-db-stack > [data-tile]')){
+        const checkBtn=tile.querySelector('.netpri-btn');
+        check(Math.abs(checkBtn.offsetHeight-tile.offsetHeight)<2 && checkBtn.offsetHeight>=44,'full hit target on half check');
+    }
+    get('.netpri-st').click();
+    check(writes.length===1 && writes[0][0]==='start','one click starts one test');
+    check(get('.tg-speed-icon.running') && get('.tg-speed-stop').textContent==='Stop','active stop indication');
+    const meter=get('.tg-speed-meter');
+    check(getComputedStyle(get('.netpri-st'),'::before').content==='none','no full-button progress');
+    check(meter.offsetHeight===4 && meter.getBoundingClientRect().top>=get('.tg-speed-icon').getBoundingClientRect().bottom,'meter below control');
+    edit();
+    for (const w of ['x2','x4','x8','x12','x16']) {
+        size('speed',w);
+        const speed=get('.netpri-st'), label=speed.querySelector('.tg-speed-stop');
+        check(label && speed.closest('.tg-db-net').inert,'preview preserves running state '+w);
+        label.textContent='Остановить';
+        speed.querySelector('.netpri-sub').textContent='Интернетометр';
+        speed.querySelector('.netpri-st-unit').textContent='Мбит/с';
+        for(const pair of speed.querySelectorAll('.netpri-st-pair')) pair.dataset.unit='Мбит/с';
+        for(const n of speed.querySelectorAll('.netpri-st-num')) n.textContent='1234.5';
+        geometry();
+        const bounds=speed.getBoundingClientRect(), fields=[];
+        for(const n of speed.querySelectorAll('.netpri-sub,.tg-speed-icon,.tg-speed-stop,.netpri-st-pair,.netpri-st-unit')){
+            if(!n.offsetHeight||getComputedStyle(n).visibility==='hidden')continue;
+            const r=n.getBoundingClientRect();
+            check(r.left>=bounds.left-1 && r.right<=bounds.right+1 && n.scrollWidth<=n.clientWidth+1,
+                'active speed fits '+w+' '+n.className+' '+n.scrollWidth+'/'+n.clientWidth);
+            for(const other of fields) check(r.left>=other.right || r.right<=other.left ||
+                r.top>=other.bottom || r.bottom<=other.top,'active speed overlap '+w+' '+n.className);
+            fields.push(r);
+        }
+    }
+    tool('Cancel');tick();
+    check(writes.length===1 && card('speed').dataset.span==='0.5','preview never restarts the speed test');
+    get('.netpri-st').click();
+    check(writes.length===2 && writes[1][0]==='stop','one click stops');
+    get('[data-iface=net1]').click();await flush();
+    check(writes[2].join(' ')===(L.env.desktop||links.length===2?'order --select net1 net0':'order --select net1 net0 net2'),'real order action');
+    sample.registration='SIM not inserted';tick();
+    check(!get('.tg-summary-mark'),'no stale watermark after SIM removal');
+    sample.registration='1';tick();watermark();
+    // The main editor still works if all network modules are turned off.
+    const extraWrites=writes.length;
+    mount.tgModules.keys.length=0;
+    mount.dispatchEvent(new Event('tg-net-ready'));
+    check(!card('route') && !card('speed') && card('freq') && card('reboot'),'grid without network modules');
+    edit();size('freq','x8');tool('Cancel');
+    check(extraWrites===writes.length,'control-only grid does not change networking');
+    dashboard.reset();
+    check([ttl,reboot,freq,cell,history].every(n=>n.parentNode===host) &&
+        [diversity,nb,comparison].every(n=>n.parentNode===cellBody),'restore original controls and notes');
+    check(mount.querySelector('.netpri-st')&&all('.netpri-st').length===1,'missing modem does not hide routes');
+    host.remove();
+    document.documentElement.classList.add('tg-private');
+    sample.iface='net0';
+    links[0].limited=true;links[0].live=false;links[1].live=true;
+    modemtabs.attachGlance('1-1');
+    const pollHeader=ticks.at(-1);
+    await pollHeader();await flush();
+    const glance=get('.tg-glance');
+    check(get('.tg-sum-lamp.limited') && get('.tg-sum-text').textContent==='Access limited' &&
+        get('.tg-sum-line').title==='An allowlist may be active',
+        'secondary card follows selected modem even with active Wi-Fi');
+    sessionRows(get('.tg-sum-connst'));
+    if(innerWidth<=580) check(get('.tg-sum-line').getBoundingClientRect().top<
+        get('.tg-sum-modemname > span').getBoundingClientRect().bottom,'compact verdict next to title on mobile');
+    check(watermark()===smallLogo,'same compact companion artwork');
+    check(Math.abs(toolbar().right-toolsRect.right)<1,'same toolbar on companion pages');
+    check(!/RSRP|RSRQ|SINR|RSSI/.test(glance.textContent),'no duplicate radio metrics on secondary pages');
+    check(!glance.querySelector('.tg-db-more') && all('.tg-glance .tg-air-carrier').length===2,'shared compact carriers');
+    check(!glance.querySelector('.tg-air-carrier .tginfo-freq')?.offsetWidth,'companion hides frequencies');
+    check(!glance.querySelector('[id]')&&getComputedStyle(glance.querySelector('.tginfo-general')).display==='grid','shared card, no form ID collisions');
+    check(all('.tg-glance .tg-private-field').length===4&&get('.tg-sum-modemip').textContent===sample.ipaddr,'private IPv4, IPv6, APN and phone');
+    for (const field of all('.tg-glance .tg-private-field')) {
+        check(getComputedStyle(field).visibility==='hidden' && getComputedStyle(field,'::after').visibility==='visible','masked on first draw');
+    }
+    check(getComputedStyle(get('.tg-sum-operator')).visibility==='visible','public operator remains visible');
+    const ipTrigger=glance.querySelector('.tg-ip-stack summary');
+    ipTrigger.click();
+    check(!get('.tg-sum-modemip6').offsetHeight,'private mode never displays IPv6 popup');
+    ipTrigger.click();
+    document.documentElement.classList.remove('tg-private');
+    check(!get('.tg-sum-modemip6').offsetHeight&&get('.tg-sum-phone').offsetHeight&&get('.tg-sum-apnline').offsetHeight,'secondary summary fields');
+    ipTrigger.click();
+    check(get('.tg-sum-modemip6').offsetHeight && get('.tg-sum-modemip6').textContent===sample.ipaddr6,'IPv6 popup on secondary pages');
+    ipTrigger.blur();
+    check(!get('.tg-sum-modemip6').offsetHeight,'focus loss closes popup');
+    check(glance.scrollWidth<=glance.clientWidth+1,'summary card fits '+innerWidth+' '+glance.scrollWidth+'/'+glance.clientWidth);
+    const full=glance.offsetHeight;
+    const bandTop=()=>glance.querySelector('.tg-air-line').getBoundingClientRect().top-glance.getBoundingClientRect().top;
+    const radioTop=bandTop();
+    const initialMode=sample.mode;
+    sample.mode='5G NSA | B7 + B3 + B3 + B20 + n78 + n78';
+    await pollHeader();
+    const bands=glance.querySelector('.tg-air-line');
+    const nr=[...bands.querySelectorAll('.tginfo-band-nr')];
+    check(nr.length===2 && Math.abs(nr[0].getBoundingClientRect().top-nr[1].getBoundingClientRect().top)<1,
+        'both NR carriers stay on the same line in the companion card '+innerWidth);
+    check(bands.querySelectorAll('.tginfo-band').length===6 && bands.scrollWidth<=bands.clientWidth+1 &&
+        bands.scrollHeight<=bands.clientHeight+1 && glance.offsetHeight===full && Math.abs(bandTop()-radioTop)<.5,
+        'all NSA carriers fit the same companion card '+innerWidth);
+    sample.mode=initialMode;
+    for(const streams of [2,4,null]){
+        sample.pmimo=streams;sample.bs_distance=streams?1170:null;
+        await pollHeader();
+        const rank=glance.querySelector('.tg-radio-rank');
+        check(streams?rank.textContent==='MIMO '+streams+'×'+streams:!rank.textContent.includes('MIMO'),
+            'companion refreshes the receive mode');
+        check(glance.offsetHeight===full && Math.abs(bandTop()-radioTop)<.5,'no jump on companion radio updates '+innerWidth);
+    }
+    const section=E('section',{},E('div',{class:'cbi-section-node'}));
+    get('#view').append(section);
+    appearanceActions(section);
+    check(!get('.tg-look-details') && get('.tg-look-privacy'), 'no obsolete summary switch in settings');
+    sample.rx_bytes='1000000';sample.tx_bytes='2000000';sample.age=12;
+    await pollHeader();
+    for(const age of [10,8]) {
+        sample.age=age;sample.conn_time_sec+=2;
+        sample.rx_bytes=String(Number(sample.rx_bytes)+2000000);
+        await pollHeader();
+    }
+    const speedRow=()=>glance.querySelector('.tg-conn-speed');
+    check(parseFloat(speedRow().children[0].textContent.slice(2))>0 && speedRow().children[1].textContent==='↑ 0',
+        'fast updates can accumulate enough time for a rate');
+    sample.rx_bytes='11000000';sample.tx_bytes='7000000';sample.age=2;sample.conn_time_sec+=6;
+    await pollHeader();
+    if(innerWidth>=1100) check(glance.offsetHeight===full,'traffic updates keep summary height');
+    check([...speedRow().children].every(n=>parseFloat(n.textContent.slice(2))>0) &&
+        speedRow().textContent.includes('Mbps'),'measured speed replaces zeroes');
+    sample.age=0;sample.conn_time_sec=1;
+    await pollHeader();
+    initialSpeed(glance);
+    check(get('.tg-sum-connst').textContent.includes('120'),'no rate across sessions, totals preserved');
+    sample.registration='SIM not inserted';await pollHeader();
+    check(!get('.tg-summary-mark,.tg-glance .tg-private-field,.tg-glance .tg-conn-speed'),'secondary page drops SIM details immediately');
+    sample.registration='1';await pollHeader();watermark();
+    check(get('.tg-appearance-actions a').hash==='#widgets','editor link');
+    const pane = kind => E('div',{class:'cbi-section tg-sms-pane tg-sms-'+kind},kind);
+    const list=pane('listsec'),thread=pane('thsec'),compose=pane('newsec');
+    const back=E('button',{class:'tg-sms-back'},'Back');
+    const actions=E('div',{class:'tg-sms-thact'},['To e-mail','Delete'].map(title=>
+        E('button',{class:'cbi-button',title},['↗',E('span',{class:'lbl'},title)])));
+    thread.replaceChildren(E('div',{class:'tg-sms-th'},[back,E('div',{class:'tg-sms-who'},'Sender'),actions]),
+        E('div',{class:'tg-sms-body'},E('div',{class:'tg-sms-bub'},'Test message')),
+        E('div',{class:'tg-sms-comp'},E('textarea')));
+    const kpi=(kind,title,value)=>E('div',{class:'tg-sms-kpi '+kind},[E('span',{},title),E('strong',{},value)]);
+    const memory=kpi('memory','Архив роутера','150 / 1000');
+    memory.append(E('small',{},'Свободно 850'),E('progress',{value:15,max:100}));
+    const summary=E('div',{class:'tg-sms-summary'},[
+        kpi('unread','Непрочитанные','3'),kpi('dialogs','Диалоги','6'),kpi('loaded','Загружено сообщений','150'),memory
+    ]);
+    const inbox=E('div',{class:'tg-sms','data-screen':'list','data-view':'dlg'},
+        E('div',{class:'tg-sms-grid'},[list,summary,thread,compose]));
+    get('#view').append(inbox);
+    const visible=n=>!!n.getClientRects().length;
+    const twoPanes=innerWidth>700;
+    check(visible(summary)&&visible(list)&&visible(thread)===twoPanes&&!visible(compose),'initial conversation layout');
+    const beforeClick=list.getBoundingClientRect(), glanceHeight=glance.offsetHeight;
+    const simple=get('.tg-view-simple'), start=writes.length;
+    let changes=0;
+    window.addEventListener('tg-simple-change',()=>changes++);
+    for (const value of ['1','0']) {
+        simple.click(); await flush();
+        check(modemtabs.simpleView()===(value==='1') && simple.getAttribute('aria-checked')===String(value==='0')&&document.body.classList.contains('sc-simple')===(value==='1'),'toggle from another page');
+        check(glance.offsetHeight===glanceHeight,'stable secondary card height '+value+' '+glanceHeight+' vs '+glance.offsetHeight);
+        check(headingFont('.tg-sum-modemname > span')===proFont,'same modem title on secondary pages '+value);
+        if (value==='1') {
+            const line=glance.querySelector('.tg-sum-line');
+            check(line.offsetHeight && !glance.querySelector('.tg-db-more') &&
+                getComputedStyle(glance.querySelector('.tg-sum-apnline')).visibility==='hidden','simple modem card with connection status');
+        }
+        // A peek started in New must not bring the card back in Classic.
+        const pendingHeader=pollHeader();
+        get('.tg-design button:last-child').click();
+        await pendingHeader;await flush();
+        check(!visible(summary)&&visible(list)&&visible(thread)===twoPanes,'Classic inbox unchanged');
+        const peeks=()=>calls.filter(call=>call[1]==='peek').length;
+        const beforePoll=peeks();
+        document.dispatchEvent(new Event('visibilitychange'));
+        await pollHeader();await flush();
+        check(!get('.tg-glance') && peeks()===beforePoll,'no secondary card or poll in Classic '+value);
+        get('.tg-design button:first-child').click();await flush();
+        check(all('.tg-glance').length===1 && visible(glance),'one secondary card restored in New '+value);
+        if(L.env.standalone) check(localStorage.getItem('5gmodem.simple.v1')===value && writes.length===start,'Web preference without modem RPC');
+        else check(writes.at(-1).join(' ')==='simpleview '+value,'router preference');
+    }
+    check(changes===2,'simple view notified once per switch');
+    if (!L.env.standalone) {
+        let form;
+        simple.saveInForm=value=>form=value;
+        simple.click();await flush();
+        check(form==='1'&&writes.length===start+2,'settings queue owns form edits');
+        simple.syncFromForm(false);
+        check(simple.getAttribute('aria-checked')==='true','settings change updates toolbar');
+    }
+    const mem=summary.getBoundingClientRect(), left=list.getBoundingClientRect();
+    check(mem.bottom<=left.top && visible(memory.querySelector('progress')),'storage above inbox');
+    check(memory.offsetWidth<=mem.width/(twoPanes?4:2)+1 && memory.offsetHeight<=104,'compact archive '+memory.offsetHeight);
+    for(const n of [summary,...summary.children])check(n.scrollWidth<=n.clientWidth+1,'counter fits '+n.className);
+    if(twoPanes){
+        const right=thread.getBoundingClientRect();
+        check(right.left>left.right && right.top===left.top && right.bottom===left.bottom,'inbox and reply side by side');
+        check(visible(thread.querySelector('textarea'))&&!visible(back),'desktop reply immediately available');
+    }
+    for (const screen of ['new','thread']){
+        inbox.dataset.screen=screen;
+        check(visible(thread)===(screen==='thread') && visible(compose)===(screen==='new'),'right SMS pane');
+        check(visible(list)===twoPanes && visible(summary)===twoPanes,'mobile hides inbox and memory');
+        if(twoPanes)check(list.offsetWidth===Math.round(beforeClick.width)&&list.getBoundingClientRect().top===beforeClick.top,'stable conversation list');
+        if(screen==='thread'){
+            check(visible(back)===!twoPanes,'back only on phone');
+            check(visible(actions.firstChild)&&visible(actions.querySelector('.lbl'))===(twoPanes&&thread.clientWidth>470),'compact thread actions');
+        }
+    }
+    inbox.dataset.screen='list';inbox.dataset.view='feed';
+    check(visible(list)&&visible(summary)&&!visible(thread)&&!visible(compose),'feed has no thread pane');
+    check(list.offsetWidth===summary.offsetWidth,'full width feed');
+    inbox.dataset.view='dlg';thread.classList.add('none');
+    check(!visible(thread.querySelector('textarea'))&&visible(list),'empty inbox has no reply field');
+    sample.path='1-2';await pollHeader();
+    check(!get('.tg-glance'),'never show a different device');
+    sample.path='1-1';sample.age=45;await pollHeader();
+    check(!get('.tg-glance'),'discard stale cache');
+    check(calls.filter(x=>x[0].endsWith('5gmodem.sh')).every(x=>x[1]==='peek'&&x[2]==='1-1'),'cache only');
+}
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'modular-'));
+try{
+    for (const width of [320,390,480,780,1000,1050,1100,1160,1210,1280,1360,1440]) {
+        const fixture=path.join(dir,'sample.html');
+        const web=width===390||width===1160;
+        const script=['const trialSource='+JSON.stringify(trialSource)+';',E.toString(),'if(innerWidth!=='+width+')throw Error("unexpected viewport "+innerWidth);','('+setup+')('+web+');',js,appearance,sections,simpleUI,'('+run+')().then(()=>document.title="PASS",e=>document.title=e.message+" "+e.stack);'].join('\n');
+        const content='<!doctype html><meta charset="utf-8"><title>Pending</title><style>body{font:14px Arial;margin:8px}.tg-uplink .netpri-ip{font-family:system-ui,sans-serif}#modem-info-block{min-height:120px}'+css+
+            '</style><div id="view"><div class="tg-arr-host tg-db-default-order"><div id="modem-info-block"></div>'+
+            '</div></div>'+
+            '<script>window.onerror=m=>document.title=m</script><script>'+script.replace(/<\/script/gi,'<\\/script')+'</script>';
+        // Some headless browsers clamp the window to 500 px. Use a frame
+        // for smaller phones so matchMedia and container queries use the requested width.
+        const mobile=width<500;
+        const frame=()=>'<title>Pending</title><iframe width="'+width+'" height="1100" srcdoc="'+
+            content.replaceAll('document.title=', 'parent.document.title=').replaceAll('&','&amp;').replaceAll('"','&quot;')+'"></iframe>';
+        fs.writeFileSync(fixture,mobile?frame():content);
+        const result=spawnSync(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run',
+            '--no-default-browser-check','--hide-scrollbars','--user-data-dir='+path.join(dir,'p'+width),
+            '--window-size='+width+',1100','--virtual-time-budget=1200','--dump-dom',pathToFileURL(fixture).href],
+            {encoding:'utf8',timeout:20000,maxBuffer:4*1024*1024});
+        assert.equal(result.status,0,result.stderr.slice(-300));
+        assert.equal(result.stdout.match(/<title>([^<]*)<\/title>/)?.[1], 'PASS','width '+width);
+    }
+    console.log('PASS: native priority, ping and speed widgets, mobile sizes, cache isolation, Classic and Web');
+}finally{fs.rmSync(dir,{recursive:true,force:true});}

@@ -90,7 +90,7 @@
 .tg-modem-pcard { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; }
 .tg-modem-pcard.cur { border-left: 3px solid var(--tg-accent); }
 .tg-modem-pcard.gone { opacity: .65; }
-.tg-modem-phead { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid rgba(128,128,128,.25); }
+.tg-modem-phead { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding-bottom: 6px; margin-bottom: 2px; }
 .tg-modem-pid { display: flex; flex-direction: column; min-width: 0; }
 .tg-modem-pcard .tg-modem-pname { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
 .tg-modem-pvid { font-size: 11px; color: var(--tg-muted); }
@@ -123,7 +123,7 @@
 .tg-modem-dot.on { background: var(--tg-modem-ok); box-shadow: 0 0 4px var(--tg-modem-ok); }
 
 /* connection form: native section tabs, action row under them */
-.tg-modem-formact { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; padding-top: 12px; border-top: 1px solid rgba(128,128,128,.2); margin-top: 6px; }
+.tg-modem-formact { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; padding-top: 12px; margin-top: 6px; }
 .tg-modem-formact .cbi-button { margin: 0 !important; flex: none; }
 .tg-modem-formact .cbi-section-descr { flex: 1 1 260px; margin: 0; padding: 0; font-size: 12.5px; color: var(--tg-muted); }
 

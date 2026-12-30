@@ -28,6 +28,7 @@ class RouterSession:
         if not cert or not isinstance(password, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', password):
             raise ValueError('Missing USB pairing')
         self.native, self.panel = native, panel
+        self.paired = bool(record)
         self.path = panel.key
         self.port = '/dev/5gmodem/' + self.path
         api = Panel(panel.address, panel.interface, certificate=cert, **({"lan": True} if getattr(panel, "driver", "") == "lan" else {}))
@@ -155,6 +156,22 @@ class RouterSession:
                     raise ValueError('Unsupported GPS command')
                 return self.remote.panel.request('native-gps', {'action': verb})
             if command == BIN + '5gmodem.sh':
+                if verb == 'hist' and self.paired:
+                    try:
+                        result = self.remote.panel.request('history')
+                        if isinstance(result, dict) and isinstance(result.get('rows'), list):
+                            rows = result['rows']
+                            if getattr(self.panel, 'driver', '') != 'lan':
+                                # USB totals belong to the host interface. Never
+                                # compute a delta against the peer's WAN counters.
+                                for sample in rows:
+                                    if (isinstance(sample, list) and len(sample) > 9 and
+                                            isinstance(sample[9], list) and len(sample[9]) == 4):
+                                        sample[9][1:3] = ['-', '-']
+                            return rows
+                    except (ValueError, OSError):
+                        # Older peers can still have local public telemetry samples.
+                        pass
                 row = self.native.exec(command, args, overrides)
                 if isinstance(row, dict) and row.get('path') == self.path:
                     snapshot = self.remote.snapshot()

@@ -15,7 +15,7 @@ var reveal = _('Show private data');
 var mask = [
 	'.tg-personal-only', '.modemtab-ghost span', '.tg-sms-card', '.modemtab-input', '#phone', '#location', '#modemip', '#modemip6', '#apnline', '#cid', '#lac', '#tac', '#enbid',
 	'#ca-table td[data-l="PCI"]', '#ca-table td:nth-child(4)', '#nb-table td[data-l="PCI"]', '#nb-locknote', '#celllock-cell', '#cell-trial',
-	'#doctor-log', '#preout', '#pre', '.tg-private-field', '.tg-private-match',
+	'#preout', '#pre', '.tg-private-field', '.tg-private-match',
 	'.netpri-st .netpri-ip', '.netpri-ssclash .netpri-ip', '.tg-uplink .netpri-address',
 	'.netpri-private-name',
 	'.tg-modem-papn', '.tg-modem-pst a', '.tg-modem-zapn-cur',
@@ -61,6 +61,9 @@ css.textContent = [
 	':where(html.tg-private) :where(' + mask + '){position:relative}',
 	field + ',' + field + ' *,' + field + '::before,html.tg-private .modemtab-edit{visibility:hidden!important;pointer-events:none!important;user-select:none!important;transition:none!important}',
 	field + '::after,' + inputBox + '::before{' + bar + '}',
+	// A fixed Proton toast has no layout slot. Keep it masked without
+	// projecting a placeholder over unrelated controls as the page scrolls.
+	field + '.proton-alert-floating::after{display:none!important}',
 	field + ' :is(' + mask + ')::after,' + field + ' .cbi-value-field::before{visibility:hidden!important}',
 	// Text-sized fields follow their full box. Keep the cap for panels and form rows.
 	'html.tg-private #view :is(#apnline,#phone,#location,#modemip,#modemip6,.tg-modem-papn,.tg-modem-zapn-cur,.netpri-st .netpri-ip,.netpri-ssclash .netpri-ip,.netpri-address,.netpri-private-name,span.tg-private-field,span.tg-personal-only)::after{width:100%!important}',
@@ -118,7 +121,10 @@ function mount() {
 	if (!view || !view.parentNode) return;
 	var web = document.querySelector('#top .web-bar');
 	var tabs = document.getElementById('tabmenu') || document.querySelector('#maincontent ul.cbi-tabmenu');
-	if (web) {
+	var tools = document.querySelector('.tg-view-tools');
+	if (tools) {
+		if (tools.lastElementChild !== eye) tools.appendChild(eye);
+	} else if (web) {
 		var anchor = web.querySelector('#menu-style');
 		if (eye.parentNode !== web || eye.nextElementSibling !== anchor) web.insertBefore(eye, anchor);
 	} else if (tabs) {
@@ -132,8 +138,8 @@ function mount() {
 		view.parentNode.insertBefore(eye, view);
 	}
 	if (eye.parentNode !== row && row.parentNode) row.remove();
-	if (eye.classList.contains('tg-privacy-fallback') !== !(web || tabs))
-		eye.classList.toggle('tg-privacy-fallback', !(web || tabs));
+	if (eye.classList.contains('tg-privacy-fallback') !== !(tools || web || tabs))
+		eye.classList.toggle('tg-privacy-fallback', !(tools || web || tabs));
 	var dialog = document.querySelector('#modal_overlay .modal');
 	if (active && dialog && !dialog.classList.contains('tg-sim-dialog') && !dialog.querySelector('.tg-privacy-close')) {
 		var close = document.createElement('button');

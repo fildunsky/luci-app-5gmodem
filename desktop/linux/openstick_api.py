@@ -225,6 +225,8 @@ class OpenStickAPI:
             if endpoint == "network-mode" and not self.netmode:
                 return 404, {}, None
             allowed = WRITE if write else READ | ({"network-mode"} if self.netmode else set())
+            if self.pairing and not write:
+                allowed = allowed | {"history"}
             if not (self.pairing and write and endpoint == "native-bands") and endpoint not in allowed:
                 return 404, {}, None
             self.host.activity = session["last"] = now
@@ -253,6 +255,8 @@ class OpenStickAPI:
                 if endpoint != "status":
                     return 401, {}, None
             session["device"] = key
+            if endpoint == "history":
+                return 200, {"rows": adapter.signal_history.read(modem)}, None
             if endpoint in ("bands", "radio", "network-mode", "sim/refresh") and adapter.trial_active(modem):
                 return 409, {}, None
             if endpoint == "native-bands" and data.get("action") == "celltrial":

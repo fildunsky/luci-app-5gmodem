@@ -12,6 +12,12 @@
 - "Current" marker: a left bar (`tg-current`, `.modemtab.active`, `.netpri-btn.active`, `.sms-new`), not the theme's fill. `!important` because argon's dark scheme sets `border: 1px !important` on buttons. Band buttons (multi-select) keep a fill on purpose.
 - `prefers-reduced-motion` disables the collapse and fade transitions and the speedtest pulse.
 
+## Corner radii
+
+The New layout samples the theme’s section, button and text field independently in `modemtabs.js`. An unframed section with no corner radius can be just a layout wrapper. In that case the native network card (`.ifacebox`) supplies the card radius. This matches Bootstrap’s 4px cards and 3px inputs while preserving square framed sections. Explicit Proton theme variables take precedence, including zero.
+
+Standalone 5gmodem Web loads `desktop/linux/web.css` before the shared view styles. Its New layout overrides the shared radius variables on `html.tg-modern`. Cards use 15px (13px up to 610px), controls 8px, band tiles 10px and small badges 6px. Keep the dark header icon’s outline aligned with the plate inside the SVG’s transparent margin.
+
 ## Broken checkbox mask
 
 One theme draws the checked checkbox tick as a mask on `::after` with `background: var(--fg-color)`. CSS minification turns that variable into an invalid `calc` (the space before `+` is lost), so the fill becomes transparent and every checked box looks unchecked (2026-09-03). Applying `background: currentColor` to all themes repainted proton2025's own healthy tick (2026-09-04). The rule is now scoped to `html.tg-fixcheck`, which `align.js: probeCheckmark` sets only when the browser reports a masked `::after` with content and a transparent fill.
@@ -45,7 +51,7 @@ The second cause of the "page slowly creeps up" bug was native scroll anchoring.
 
 - Metric bars use a width transition of 0.4 s ease-out. Colour and label change instantly.
 - Band buttons have a fixed `min-width` plus their own padding, so `B1` and `B71` share a baseline size without crushing the text. 3G combo buttons are exempt.
-- Table bars have a fixed height, so rows do not breathe between polls. Cells without a bar are vertically aligned with them.
+- In the New layout, serving cell, carrier, neighbour and antenna tables share `--db-meter-height`. Clear the Classic horizontal flex basis when moving the reading above its track. Otherwise a 120px width becomes the height of the bar.
 - The CA table is fixed-layout with fixed column proportions, so it is always 100% wide and has no scrollbar. Values stay on one line, because band strings change length on reselection.
 - The signal icon has explicit dimensions, because it is recreated every poll.
 - Mobile (<700px): two-column "label | value" rows become a stacked label/value pair separated by lines. Action button cells stretch evenly, band button cells do not. The specificity has to match the `.td` rule. CA, neighbour and antenna tables have their own card layout using `data-l` labels through `::before`. Card cells are flex pairs with `nowrap` parts, so a value wraps as a whole.

@@ -83,12 +83,12 @@ class DesktopBackend:
         class BrowserAdapter(LuCIAdapter):
             def exec(self, command, args, overrides=None):
                 out = super().exec(command, args, overrides)
-                if command == "/usr/share/5gmodem/5gmodem.sh" and not out:
+                if command == "/usr/share/5gmodem/5gmodem.sh" and not out and not (args and args[0] == "hist"):
                     return {"error": "no_modem", "onbus": "0", "panel_available": bool(panel)}
                 return out
 
         self.adapter = BrowserAdapter(self.features)
-        self.adapter.config["main"].update(show_history="0", show_ttl="0")
+        self.adapter.config["main"]["show_ttl"] = "0"
         self.stop = Event()
         self.thread = Thread(target=self.poll, daemon=True)
         self.thread.start()
@@ -100,10 +100,10 @@ class DesktopBackend:
                 with self.adapter.device_lock:
                     sample = self.provider.read(configure_signal=True)
                 self.widgets.update_modems(sample["modems"])
-                self.adapter.update(sample)
+                panels = self.provider.web.modems
+                self.adapter.update(sample, panels=panels)
                 if self.features.settings["collect"]:
                     self.adapter.links.sample(sample["modems"], self.adapter.config["main"].get("desktop_hidden", []))
-                panels = self.provider.web.modems
                 panel = next((m for m in sample["modems"] if m["id"] in panels), None)
                 publish_panel(panel, panels[panel["id"]].stamp if panel else 0)
                 try:
@@ -157,6 +157,7 @@ class Website:
         self.widgets = (desktop.widgets if isinstance(desktop, DesktopBackend) else
                         Widgets(directory / "widgets.json", not desktop))
         self.favorites_path = directory / "at-favorites.json"
+        self.layout_path = directory / "widget-layouts.json"
         self.telemetry = WebTelemetry(directory)
         self.widgets.telemetry = self.telemetry
         self.catalog = {k: v for k, v in russian_catalog().items() if isinstance(k, str) and k}
@@ -213,6 +214,7 @@ class Website:
     def create(self, adapter, *, resume=False):
         session = Session(adapter)
         session.favorites_path = self.favorites_path
+        session.layout_path = self.layout_path
         session.usb_resume = resume
         self.sessions[session.token] = session
         self.attempts.clear()
@@ -289,6 +291,18 @@ class Website:
         if session.usb_resume and self.controllers.home.is_dir():
             self.resume_usb(session)
         return session
+
+    def tray_router(self, item):
+        """Use only a live dashboard pairing for the selected device incarnation."""
+        device = self.desktop.provider.web.modems.get(item['id'])
+        if not device:
+            return None
+        with self.lock:
+            self.expire()
+            peers = (s.adapter.inner for s in self.sessions.values() if isinstance(s.adapter, Dashboard))
+            return max((peer for peer in peers if isinstance(peer, RouterSession) and peer.paired
+                        and peer.path == item['id'] and peer.panel == device.panel),
+                       key=lambda peer: peer.remote.status_at or 0, default=None)
 
     def resume_usb(self, session):
         # A USB modem may finish booting well after the dashboard. Never wait

@@ -21,6 +21,7 @@ CLOUD = "https://speed.cloudflare.com/__down?bytes=1000000000"
 DATABASE = next((base for base in (Path(__file__).parent, Path("/usr/share/tor"))
                  if (base / 'geoip').is_file()), None)
 CHOICES = {
+    "speedtest_mode": {"full": "Полный", "quick": "Быстрый"},
     "speedtest_url": {
         "internetometer": "Интернетометр · Яндекс CDN",
         "https://speedtest.selectel.ru/1GB": "Selectel",
@@ -49,6 +50,8 @@ if DATABASE:
     CHOICES["extip_cc_url"] = {"local": "Локальная база IPFire", **CHOICES["extip_cc_url"]}
 LIMIT = 25_000_000
 UPLOAD = 4_000_000
+TRANSFER_SECONDS = 12
+FULL_SECONDS = 15
 
 
 @lru_cache(maxsize=1)
@@ -73,7 +76,7 @@ def resolve(host, port, family=socket.AF_INET):
     raise OSError("No public address")
 
 
-def connection(url, family=socket.AF_INET, target=None, bind=None):
+def connection(url, family=socket.AF_INET, target=None, bind=None, *, deadline=None):
     """Connect to the verified address, keeping the hostname for SNI. Never follow redirects."""
     parts = urlsplit(url)
     secure = parts.scheme == 'https'
@@ -85,11 +88,13 @@ def connection(url, family=socket.AF_INET, target=None, bind=None):
     sock = socket.socket(af, socket.SOCK_STREAM)
     client = HTTPSConnection(host, context=tls(), timeout=4) if secure else HTTPConnection(host, timeout=4)
     try:
-        sock.settimeout(4)
+        sock.settimeout(_timeout(deadline) if deadline is not None else 4)
         if bind:
             from uplink_health import bind_device
             bind_device(sock, bind)
         sock.connect((address, port))
+        if secure and deadline is not None:
+            sock.settimeout(_timeout(deadline))
         client.sock = tls().wrap_socket(sock, server_hostname=host) if secure else sock
         client.auto_open = False
         return client, (parts.path or '/') + ('?' + parts.query if parts.query else '')
@@ -293,44 +298,91 @@ def probes():
     return down, up
 
 
-def transfer(url, upload, stop, update):
+def _timeout(deadline):
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return min(4, remaining)
+
+
+def transfer(url, upload, stop, update, *, full=False):
+    """Measure one direction. Only a successful POST commits its bytes."""
     if not url or stop.is_set():
         return None
-    limit = UPLOAD if upload else LIMIT
+    limit = (262144 if full else UPLOAD) if upload else (1_000_000_000 if full else LIMIT)
     if url == CLOUD:
         url = url.split('?')[0] + '?bytes=' + str(limit)
-    client, path = connection(url)
-    sent = 0
     start = monotonic()
-    try:
-        if upload:
-            client.putrequest('POST', path)
-            client.putheader('Content-Length', str(limit))
-            client.putheader('Content-Type', 'application/octet-stream')
-            client.endheaders()
-            chunk = bytes(65536)
-            while sent < limit:
-                if stop.is_set() or monotonic() - start > 12:
-                    return None
-                data = chunk[:limit-sent]
-                client.send(data)
-                sent += len(data)
-                update(sent, monotonic()-start)
-        else:
-            client.request('GET', path)
-        with client.getresponse() as reply:
-            if not 200 <= reply.status < 300:
-                return None
-            if not upload:
-                while sent < limit and monotonic() - start < 12:
-                    if stop.is_set():
-                        return None
-                    chunk = reply.read1(min(65536, limit-sent))
-                    if not chunk:
-                        break
-                    sent += len(chunk)
-                    update(sent, monotonic()-start)
+    deadline = start + (FULL_SECONDS if full else TRANSFER_SECONDS)
+    total = elapsed = reported = 0
+    block = bytes(65536)
+    while not stop.is_set() and monotonic() < deadline:
+        sent = 0
+        client = None
+        try:
+            client, path = connection(url, deadline=deadline)
+            sock = client.sock
+            sock.settimeout(_timeout(deadline))
+            if stop.is_set():
+                break
+            if upload:
+                client.putrequest('POST', path)
+                client.putheader('Content-Length', str(limit))
+                client.putheader('Content-Type', 'application/octet-stream')
+                client.endheaders()
+            else:
+                client.request('GET', path)
+            t0 = monotonic()
+            if upload:
+                while sent < limit and not stop.is_set():
+                    if deadline - monotonic() < 4:
+                        sock.settimeout(_timeout(deadline))
+                    data = block[:limit-sent]
+                    client.send(data)
+                    sent += len(data)
+                    now = monotonic() - start
+                    if now - reported >= .1 or sent == limit:
+                        update(total + sent, now)
+                        reported = now
+            if stop.is_set():
+                break
+            sock.settimeout(_timeout(deadline))
+            with client.getresponse() as reply:
+                if not 200 <= reply.status < 300:
+                    break
+                if not upload:
+                    # HTTP/1.0 may detach the socket from the client after headers.
+                    while reply.length != 0 and sent < limit and not stop.is_set() and monotonic() < deadline:
+                        if deadline - monotonic() < 4:
+                            sock.settimeout(_timeout(deadline))
+                        data = reply.read1(min(len(block), limit-sent))
+                        if not data:
+                            break
+                        sent += len(data)
+                        now = monotonic() - start
+                        if now - reported >= .1 or sent == limit:
+                            update(total + sent, now)
+                            reported = now
+        except ERRORS:
+            if upload or not sent:
+                break
+            # A download cut off by the phase deadline still has a useful sample.
+            total += sent
+            elapsed = monotonic() - start
+            break
+        finally:
+            if client is not None:
+                client.close()
+        if not sent:
+            break
+        total += sent
         elapsed = monotonic() - start
-        return round(sent * 8 / elapsed / 1e6, 1) if sent and elapsed > 0 else None
-    finally:
-        client.close()
+        if not full:
+            break
+        if upload:
+            # Aim for two-second samples, bounded like the OpenWrt uploader.
+            duration = max(.001, monotonic() - t0)
+            limit = max(262144, min(8388608, int(2 * sent / duration)))
+    if total and elapsed > 0 and not stop.is_set():
+        return round(total * 8 / elapsed / 1e6, 1)
+    return None

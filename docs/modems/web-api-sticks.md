@@ -74,6 +74,12 @@ On OpenWrt, Huawei, ZTE and Tenda stop retrying a rejected factory password for 
 
 These Netgear Aircard/Nighthawk sticks expose AT over TCP on `<addr>:5510`. `_ng_at` sends `ATE0` plus the command through `nc` with a 6 s timeout. `AT!GSTATUS?` (Sierra format, see the Sierra doc of the Qualcomm family) is parsed for System mode, Mode, and per-carrier `PCC:` / `SCCn:` blocks (band, bw, Rx chan, RSSI, RSRP, RSRQ, RSSNR, Tx power, Cell ID, PCI, TAC). Model, revision and IMEI come from `ATI`. `cport` is shown as `<addr>:5510`.
 
+AirCard 791L reports separate `(cell 1)` fields. The parser accepts both layouts. Explicit packet detachment or deregistration takes precedence over `Mode: ONLINE` when reporting network status.
+
+## Orbic RC400L (05c6:f622)
+
+On the seven-interface RNDIS layout, interface 2 carries DIAG and interface 3 accepts AT. After the modem identifies itself as RC400L, the shared LTE reader can use `AT+CESQ` over an existing AT port. The profile leaves driver binding and USB composition unchanged.
+
 ## USB composition switch (`hilink.sh mode debug|normal`)
 
 Some HiLink modems can expose serial AT ports in USB debug mode. Depending on the firmware these ports provide TAC, band, EARFCN, USSD and an AT console. The E3372 switches from 12d1:14dc to 12d1:1566 and exposes six ports in about 10 s. The change can disable the web UI. OpenWrt controls automatic switching with the per-modem `at_debug` setting. Linux limits automatic switching to [eligible ZTE profiles](../../desktop/linux/README.md) with an Ethernet-only layout and an installed ADB client.

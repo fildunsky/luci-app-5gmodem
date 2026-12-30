@@ -15,7 +15,7 @@ const ctx = {
         state(key) { return cache[key] || {}; },
         withFlag(ip, country) { return country + ' ' + ip; }
     },
-    document: { getElementById(id) {
+    document: { querySelector() { return null; }, getElementById(id) {
         return rows[id] ||= { style: {}, classList: { toggle(_, on) { this.dual = on; } } };
     } },
     E: (tag, attrs, value) => ({ attrs, value }),

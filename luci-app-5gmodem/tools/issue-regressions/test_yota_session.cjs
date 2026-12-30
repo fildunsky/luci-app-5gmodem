@@ -6,7 +6,8 @@ const views = path.resolve(__dirname, '../../htdocs/luci-static/resources/view/m
 const read = name => fs.readFileSync(path.join(views, name + '.js'), 'utf8');
 const page = read('5gdetail');
 const card = new Function('baseclass', read('networkcard'))({ extend: obj => obj });
-const el = { 'sc-lamp': {}, 'sc-text': {}, connst: {}, conndur: {} };
+const line = { classList: { toggle(key, value) { line[key] = value; } } };
+const el = { 'sc-lamp': {}, 'sc-text': {parentElement:line}, connst: {}, conndur: {} };
 const doc = { getElementById: id => el[id] };
 const code = (start, end) => {
     const from = page.indexOf(start), to = page.indexOf(end, from);
@@ -15,14 +16,14 @@ const code = (start, end) => {
 };
 const paint = new Function('document', '_', 'mutil', 'networkcard', 'Date', 'String',
     code('function simProblem(', 'function noAtStatusText(') +
-    code('function updateSimpleLine(', 'function doctorWait(') +
+    code('var _simpleLinks =', '// The legacy RAT gradients') +
     code('var _connBase = null;', 'window.setInterval(connTick') +
     'function simpleOn(){return true;} var E, _lastJson, wicon = "";\n' +
-    'return function(json){_lastJson=json;updateSimpleLine(json);\n' +
+    'return function(json,links){_lastJson=json;simpleLinks(links,Date.now());\n' +
     code("if (document.getElementById('connst')) {", 'updateUsbFlapWarn(json);') +
-    'return { ok: doctorOk(), tick: connTick }; }'
+    'return { ok: dataSessionUp(json), tick: connTick }; }'
 )(doc, s => s, { localizeBytes: s => s, formatDuration: card.formatDuration },
-  { paintConnection: (_, view, seconds, rx, tx) => { view.stats = [seconds, rx, tx]; } },
+  { ...card, paintConnection: (_, view, seconds, rx, tx) => { view.stats = [seconds, rx, tx]; } },
   { now: () => now }, Object.assign(value => String(value), { format: s => s }));
 let now = 1000;
 const session = { registration:'1', data_connected:true, conn_status:'Connected', signal:'60',
@@ -82,14 +83,26 @@ el.simtip = {
     getAttribute(k) { return this[k]; }, setAttribute(k, v) { this[k] = v; },
     appendChild(rows) { this.rows = rows; }
 };
-const refresh = new Function('document', 'SIMdata', 'updateSimIcon', '_', 'json',
+const refresh = new Function('document', 'SIMdata', 'updateSimIcon', '_', 'networkcard', 'json',
     code('function sameRender(', 'var mmIdx') +
     code('function simProblem(', 'function noAtStatusText(') +
     code("if (document.getElementById('operator'))", 'var _hasPhone ='))
-    .bind(null, doc, popup, () => {}, s => s);
+    .bind(null, doc, popup, () => {}, s => s, card);
 refresh({...sim, phone: '', registration: '1'});
 assert.equal(el.simtip.rows.length, 6);
 refresh({...sim, registration: '1'});
 assert.equal(el.simtip.rows.at(-1), sim.phone);
 refresh({imei: sim.imei, registration: 'SIM not inserted'});
 assert.deepEqual(el.simtip.rows, ['SIM IMSI', '-', 'SIM ICCID', '-', 'Modem IMEI', sim.imei]);
+
+// A fresh watchdog snapshot updates the heading without waiting for another AT query.
+const live = {...session, iface:'cell', ipaddr:'192.0.2.9', conn_time_sec:30};
+paint(live, [{iface:'other', health:'up'}, {iface:'cell', health:'up', limited:true}]);
+assert.match(el['sc-lamp'].className, /limited/);
+assert.equal(el['sc-text'].textContent, 'Access limited');
+assert.equal(line.title, 'An allowlist may be active');
+assert.equal(line['tg-long-state'], false);
+paint(live, [{iface:'other', health:'down'}, {iface:'cell', health:'up'}]);
+assert.equal(el['sc-text'].textContent, 'Internet is working');
+assert.equal(line.title, '');
+assert.equal(line['tg-long-state'], false);

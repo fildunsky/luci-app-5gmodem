@@ -110,8 +110,13 @@ if (out.sim_state == 'absent' || out.sim_state == 'locked') {
 }
 if (ARGV[0] && w.device == ARGV[0] && match(w.device, /^ccmni[0-9]+$/)) {
 	out.netdev = w.device;
-	if (number(w.rx_bytes, 0, 1e18)) out.rx = bytes(w.rx_bytes);
-	if (number(w.tx_bytes, 0, 1e18)) out.tx = bytes(w.tx_bytes);
+	for (let key in ['rx','tx']) {
+		let raw = w[key + '_bytes'];
+		if (number(raw, 0, 1e18)) {
+			out[key] = bytes(raw);
+			out[key + '_bytes'] = '' + raw;
+		}
+	}
 }
 let reg = { 'home network':'1', roaming:'5', searching:'2', refused:'3', 'not registered':'0' };
 if (type(n.registration) == 'string' && n.registration in reg) out.registration = reg[n.registration];

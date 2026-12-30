@@ -7,6 +7,62 @@ from test_runtime_audit import SHARE, shell
 
 
 class CompalRadio(unittest.TestCase):
+    def test_nas_uses_serving_rat_once_and_ignores_stale_lte(self):
+        script = r'''
+DEVICE=/dev/null
+PROFILE_FAMILY=compal
+PROFILE_AT_TRANSPORT=1
+REGOK=1
+MODE_NUM=11
+MODE='5G SA'
+at_static() { :; }
+mmcli() { return 1; }
+band4g() { echo "B$1"; }
+band5g() { echo "n$1"; }
+qmi_channel_free() { return 0; }
+sms_tool() {
+    case "$4" in
+        'AT$QCRSRP?'|'AT$QCSQ'|at+binfo) echo LTE >> "$TESTDIR/commands";;
+    esac
+}
+qmicli() {
+    case "$*" in
+        *--nas-get-rf-band-info*)
+            if [ "$RAT" = NSA ]; then
+                echo "Active Band Class: 'eutran-3'"
+                echo "Active Channel: '1300'"
+            fi
+            echo "Active Band Class: 'ngran-78'"
+            echo "Active Channel: '630000'" ;;
+        *--nas-get-signal-info*)
+            echo NAS >> "$TESTDIR/commands"
+            printf "LTE:\n  RSRP: '-81 dBm'\n  RSRQ: '-11 dB'\n  SNR: '12.5 dB'\n"
+            if [ "$RAT" = empty ]; then
+                echo "5G:"
+                echo "  RSRP: 'n/a'"
+                echo "  SNR: '-3276.8 dB'"
+            else
+                printf "5G:\n  RSRP: '-98 dBm'\n  SNR: '0.0 dB'\n  RSRQ: '-9 dB'\n"
+            fi
+            echo "Other:"
+            echo "  RSRP: '-40 dBm'" ;;
+    esac
+}
+if [ "$RAT" = NSA ]; then MODE_NUM=13; MODE='5G NSA'; fi
+. "$RES/modem/usb/05c690d6"
+printf '%s|%s|%s|%s|%s\n' "$PBAND" "$EARFCN" "$RSRP" "$RSRQ" "$SINR"
+'''
+        for rat, expected in [('SA', 'n78|630000|-98|-9|0.0'),
+                              ('empty', 'n78|630000|||'),
+                              ('NSA', 'B3|1300|-81|-11|12.5')]:
+            with self.subTest(rat=rat), tempfile.TemporaryDirectory() as work:
+                result = shell(script, dict(os.environ, RES=str(SHARE), TESTDIR=work, RAT=rat))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+                calls = (Path(work) / 'commands').read_text().splitlines()
+                self.assertEqual(calls.count('NAS'), 1)
+                self.assertEqual('LTE' in calls, rat == 'NSA')
+
     def test_gps_explanation_requires_missing_radio_report_and_current_receiver(self):
         profile = (SHARE / 'modem/usb/05c690d6').read_text()
         with tempfile.TemporaryDirectory() as work:
@@ -31,7 +87,7 @@ sms_tool() { [ "$4" = at+binfo ] && printf '%s\n' "$BINFO"; }
                 last.write_text('{"family":"compal","state":"' + state + '","source":"at"}')
                 if stale:
                     os.utime(last, (1, 1))
-                result = shell(script, dict(os.environ, BINFO=data))
+                result = shell(script, dict(os.environ, RES=str(SHARE), BINFO=data))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), want)
 
@@ -70,7 +126,7 @@ profile_metrics usb/05c69025 T99W175 "" qmi direct
 printf '%s|%s\n' "$PROFILE_FAMILY" "$_metrics_handler"
 '''
         for key in ('05c690d5', '05c690d6', '05c69025', '1e2d00b7', '04b79058',
-                    '05c69058', '05c69091', '05c6901f'):
+                    '05c69058', '05c69091', '05c6901f', '05c690ad'):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as work:
                 result = shell(script, dict(os.environ, KEY='usb/' + key, RES=str(SHARE), TESTDIR=work))
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -117,6 +173,6 @@ sms_tool() {
                 ('', 'TX POWER INFO:<INVALID>\nLTE RRC STATE:IDLE_CAMPED_NORMAL', '-80||1'),
                 ('', 'TX POWER INFO:<INVALID>', '-80||'),
                 ('', 'tx_pwr: -256 dBm', '-80||')):
-            result = shell(script, dict(os.environ, RSSI=rssi, BINFO=report))
+            result = shell(script, dict(os.environ, RES=str(SHARE), RSSI=rssi, BINFO=report))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, want, report)

@@ -1904,9 +1904,20 @@ netgear_metrics_json() {
 			sub(/^[ \t]*:[ \t]*/, "", s); sub(/[ \t]+[A-Z][A-Za-z ]*:.*$/, "", s); sub(/[ \t]+$/, "", s)
 			return (s == "---" || s == "--") ? "" : s
 		}
+		# AirCard labels each field instead of opening a PCC section.
+		/^LTE band \(cell 1\):/ { sec = "P" }
+		/\(cell 1\)/ {
+			sub(/ \(cell 1\)/, "")
+			sub(/^Cell ID:/, "LTE Cell ID:")
+			sub(/^Phy Cell ID:/, "Physical Cell ID:")
+		}
 		/^PCC:/      { sec = "P"; next }
 		/^SCC[0-9]:/ { sec = "S" substr($0, 4, 1); next }
-		/^System mode:/ { print "SYSMODE=" val("System mode") }
+		/^System mode:/ {
+			print "SYSMODE=" val("System mode")
+			if ($0 ~ /PS state:[ \t]*Not attached/) print "DETACHED=1"
+		}
+		/^EMM state:[ \t]*Deregistered/ { print "DETACHED=1" }
 		/^Mode:|[ \t]Mode:/ { print "STATE=" val("Mode") }
 		sec != "" && /^LTE band:/         { print sec "BAND=" val("LTE band") }
 		sec != "" && /^LTE bw:/           { v = val("LTE bw"); sub(/[ \t]*MHz.*/, "", v); print sec "BW=" v }
@@ -1947,7 +1958,10 @@ netgear_metrics_json() {
 	case "$_model" in [Nn][Ee][Tt][Gg][Ee][Aa][Rr]*|"") ;; *) _model="Netgear $_model" ;; esac
 	[ -n "$_model" ] || _model="Netgear"
 	_pct=$(sig_percent "LTE" "$_rsrp" "$_rsrq" "$_sinr" "" "" "$_rssi")
-	_reg=0; [ "$(_ngv STATE)" = "ONLINE" ] && [ -n "$_mode" ] && _reg=1
+	# ONLINE describes the radio. A detached modem can still measure a cell.
+	_ng_state=$(_ngv STATE)
+	[ "$(_ngv DETACHED)" != 1 ] || _ng_state="OFFLINE"
+	_reg=0; [ "$_ng_state" = "ONLINE" ] && [ -n "$_mode" ] && _reg=1
 	_csq=""
 	case "$_rssi" in
 		-[0-9]*) _ri=${_rssi%%.*}; _csq=$(( ( _ri + 113 ) / 2 ))
@@ -1971,7 +1985,7 @@ netgear_metrics_json() {
 	printf '"txpower":"%s",' "${_tx:+$_tx dBm}"
 	printf '%s' "$_sc"
 	printf '"csq":"%s",' "$_csq"
-	printf '"conn_status":"%s"' "$(jsafe "$(_ngv STATE)")"
+	printf '"conn_status":"%s"' "$(jsafe "$_ng_state")"
 	printf '}\n'
 }
 

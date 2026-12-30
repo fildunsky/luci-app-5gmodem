@@ -170,6 +170,10 @@ class BridgeTest(unittest.TestCase):
         client.features.provider.web.device.return_value.panel = panel
         session = RouterSession(client, panel, record=record)
         self.assertTrue(session.remote.data['modem']['cell_trials'])
+        self.modem['luci'] = dict(s1band='B7', s1rsrp=-92)
+        self.adapter.update({'modems':[self.modem]})
+        rows = session.exec('/usr/share/5gmodem/5gmodem.sh', ['hist', 'for='+panel.key])
+        self.assertEqual(rows[0][8][0][:2], [1, '-92'])
         def invoke(*args):
             return session.exec('/usr/share/5gmodem/bands.sh', ['celltrial', *args, 'for='+panel.key])
         with patch.object(self.adapter, 'profile_cell', return_value={'celllock':'off'}):

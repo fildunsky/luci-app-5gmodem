@@ -18,6 +18,16 @@ const gestures = part('var _npDrag =', 'function visibilityCards(');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function startup() {
+    let progress;
+    const meter = new Function('document', widget + 'return {setStProgress,state:_st};')({
+        querySelectorAll:()=>[{style:{setProperty:(name,val)=>{progress=val;}}}]
+    });
+    Object.assign(meter.state, {phase:'running',secs:12,elapsed:0.2,elapsedAt:Date.now(),hasData:true,bytePercent:75});
+    meter.setStProgress();
+    assert.equal(progress,'75.0%','byte-limited Web phase');
+    Object.assign(meter.state, {elapsed:6,elapsedAt:Date.now(),bytePercent:0});
+    meter.setStProgress();
+    assert.equal(progress,'50.0%','time-limited LuCI phase');
     // The first GET can beat both the page's initial status and the start RPC.
     for (const previous of [{running:0,ok:0}, {running:0,ok:1,down_mbps:42}, {running:0,cancelled:1}]) {
         const timers = [], reads = [], calls = [];

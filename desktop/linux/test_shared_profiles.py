@@ -44,7 +44,7 @@ class SharedProfiles(unittest.TestCase):
         # A previously confirmed product/revision must survive an unavailable
         # second CGMM query (e.g. while using a managed AT transport).
         for key in ('05c690d5', '05c690d6', '05c69025', '1e2d00b7', '05c69058',
-                    '04b79058', '05c69091', '05c6901f'):
+                    '04b79058', '05c69091', '05c6901f', '05c690ad'):
             with self.subTest(key=key):
                 identity = dict(product='VOS_5G') if key != '05c69025' else dict(revision='SG500M2-X.1')
                 data = run_profile('usb/' + key, read, **identity)

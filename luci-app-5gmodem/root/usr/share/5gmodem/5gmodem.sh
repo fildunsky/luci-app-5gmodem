@@ -243,7 +243,7 @@ case "$_pm_arg" in
 esac
 case "$_pm_arg" in
 	'' ) : ;;
-	*[!0-9.:_-]*) : ;;
+	*[!0-9.:_-]*) [ "$1" != hist ] || POLL_MODEM="$_pm_arg" ;;
 	*) POLL_MODEM="$_pm_arg" ;;
 esac
 
@@ -391,17 +391,117 @@ if [ -n "$_WANT" ]; then
 	fi
 fi
 
-if [ "$1" = "hist" ]; then
-	_hn=$(uptime_s)
-	[ -s "$HIST" ] || { echo '[]'; exit 0; }
-	awk -v now="$_hn" 'BEGIN { printf "[" }
-		{ a = now - $1; if (a < 0 || a > 600) next
-		  pb = ""; for (i = 8; i <= NF; i++) pb = pb (pb == "" ? "" : " ") $i
-		  gsub(/["\\]/, "", pb)
-		  printf "%s[%d,\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"]", (n++ ? "," : ""), a, $2, $3, $4, $5, $6, $7, pb }
+# Preserve the original eight PCC fields. Optional field nine holds
+# [slot, RSRP, RSRQ, SINR, RSSI, PCI, channel, band] for each measured SCC.
+# Optional field ten holds [temperature, received, sent, connection uptime].
+_history_read() {
+	[ -s "$HIST" ] || { echo '[]'; return; }
+	awk -v now="$(uptime_s)" '
+		function carrier(g,    v,m,i,b,s) {
+			m = split(g, v, " ")
+			if (m < 8) return ""
+			s = ""
+			for (i = 2; i <= 7; i++) {
+				if (v[i] != "-" && v[i] !~ /^-?[0-9]+([.][0-9]+)?$/) return ""
+				s = s ",\"" v[i] "\""
+			}
+			b = v[8]
+			for (i = 9; i <= m; i++) b = b " " v[i]
+			gsub(/[^a-zA-Z0-9 @().+-]/, "", b)
+			return s ",\"" substr(b,1,64) "\""
+		}
+		# Optional device metrics follow the carrier list. Keep old rows intact.
+		function device(g,    v,i) {
+			if (split(g, v, " ") != 5) return ""
+			if (v[2] !~ /^-?[0-9]+([.][0-9]+)?$/ || length(v[2]) > 10) v[2] = "-"
+			for (i = 3; i <= 4; i++)
+				if (v[i] !~ /^[0-9]+([.][0-9]+)?[KMGT]?i?B$/ || length(v[i]) > 23) v[i] = "-"
+			if (v[5] !~ /^[0-9]+$/ || length(v[5]) > 10) v[5] = "-"
+			if (v[2] v[3] v[4] == "---") return ""
+			return ",[\"" v[2] "\",\"" v[3] "\",\"" v[4] "\",\"" v[5] "\"]"
+		}
+		BEGIN { printf "[" }
+		$1 ~ /^[0-9]+$/ {
+			a = now - $1
+			if (a < 0 || a > 600) next
+			m = split($0, groups, /[|]/)
+			p = carrier(groups[1])
+			if (!p) next
+			printf "%s[%d%s", (n++ ? "," : ""), a, p
+			sep = ",["
+			d = ""
+			for (j = 2; j <= m; j++) {
+				if (groups[j] ~ /^d /) { d = device(groups[j]); continue }
+				if (groups[j] !~ /^[1-4] /) continue
+				c = carrier(groups[j])
+				if (!c) continue
+				printf "%s[%s%s]", sep, substr(groups[j],1,1), c
+				sep = ","
+			}
+			if (sep == ",") printf "]"
+			else if (d) printf ",[]"
+			printf "%s]", d
+		}
 		END { print "]" }' "$HIST"
+}
+
+if [ "$1" = "hist" ]; then
+	if [ -n "$_pm_arg" ] && [ "$_pm_arg" != "$_POLL_AM" ]; then echo '[]'; exit 0; fi
+	_history_read
 	exit 0
 fi
+
+# AT collectors already have the values in ash. Keep this path cheap and
+# usable on older releases without ucode.
+_history_carrier() {
+	local slot="$1" state="$2" band="$3" fields="" value
+	shift 3
+	case "$state" in *deactiv*|*inactiv*|*DEACTIV*|*INACTIV*) return ;; esac
+	case "$band" in ''|*[!A-Za-z0-9.@\(\)\ +\-]*) band=- ;; esac
+	case "$1$2$3$4" in
+		''|-|--|---|----) [ "$slot" = 0 ] || return ;;
+		*) measured=1 ;;
+	esac
+	for value in "$@"; do
+		case "$value" in ''|*[!0-9.-]*) value=- ;; esac
+		fields="$fields $value"
+	done
+	if [ "$slot" = 0 ]; then
+		line="$fields $band"
+	elif [ "$band" != - ] || { [ -n "$6" ] && [ "$6" != - ]; }; then
+		line="$line|$slot$fields $band"
+	fi
+}
+
+# Only complete, newly published snapshots can contribute a sample.
+_history_record() {
+	local stamp line="" measured="" temp rx tx duration
+	IFS=' ' read -r stamp _ < /proc/uptime
+	if [ "$1" = at ]; then
+		_history_carrier 0 "" "$PBAND" "$RSRP" "$RSRQ" "$SINR" "$RSSI" "$PCI" "$EARFCN"
+		_history_carrier 1 "$S1STATE" "$S1BAND" "$S1RSRP" "$S1RSRQ" "$S1SINR" "$S1RSSI" "$S1PCI" "$S1EARFCN"
+		_history_carrier 2 "$S2STATE" "$S2BAND" "$S2RSRP" "$S2RSRQ" "$S2SINR" "$S2RSSI" "$S2PCI" "$S2EARFCN"
+		_history_carrier 3 "$S3STATE" "$S3BAND" "$S3RSRP" "$S3RSRQ" "$S3SINR" "$S3RSSI" "$S3PCI" "$S3EARFCN"
+		_history_carrier 4 "$S4STATE" "$S4BAND" "$S4RSRP" "$S4RSRQ" "$S4SINR" "$S4RSSI" "$S4PCI" "$S4EARFCN"
+		temp=${TEMP%% *}; temp=${temp%%&*}; temp=${temp%%°*}
+		case "$temp" in ''|*[!0-9.-]*) temp=- ;; esac
+		rx=${_SN_RX_BYTES:+${_SN_RX_BYTES}B}; tx=${_SN_TX_BYTES:+${_SN_TX_BYTES}B}
+		duration=$CT
+		case "$duration" in ''|*[!0-9]*) duration=- ;; esac
+		if [ "$temp" != - ] || [ -n "$rx$tx" ]; then
+			line="$line|d $temp ${rx:--} ${tx:--} $duration"
+		elif [ -z "$measured" ]; then
+			return 0
+		fi
+	else
+		line=$(ucode "$RES/signal-history.uc" "$CACHE" 2>/dev/null) || return 0
+		[ -n "$line" ] || return 0
+	fi
+	printf '%s %s\n' "${stamp%%.*}" "$line" >> "$HIST" 2>/dev/null || return 0
+	if [ "$(wc -l < "$HIST" 2>/dev/null)" -gt 260 ] 2>/dev/null; then
+		tail -n 240 "$HIST" > "$HIST.$$" 2>/dev/null && mv -f "$HIST.$$" "$HIST"
+	fi
+}
 
 _resolve_missing_path() {
 	_sh_mark=/tmp/5gmodem/selfresolve
@@ -514,7 +614,7 @@ if fg360_native "$_POLL_AM"; then
 	}
 	if _fg_snapshot > "$CACHE.p$$" 2>/dev/null \
 	   && [ "$(jsonfilter -i "$CACHE.p$$" -e '@.backend' 2>/dev/null)" = fg360 ]; then
-		mv "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP"
+		mv "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP" && _history_record
 		_fg_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
 		if [ "$_fg_iface" = wan ] && fg360_telstra && [ -z "$_fg_operator" ]; then
 			rm -f /tmp/5gmodem/op_wan /tmp/5gmodem/netpri_op_wan
@@ -636,7 +736,7 @@ if [ -n "$_POLL_AM" ] \
 			_tj_bytes=$(ifconfig "$_tj_nd" 2>/dev/null | awk -F'[()]' '/bytes/ {printf "%s|%s",$2,$4}')
 			_tj_android="${_tj_android%?},\"conn_time\":\"$_tj_ctstr\",\"conn_time_sec\":\"$_tj_ct\",\"rx\":\"$(json_esc "${_tj_bytes%%|*}")\",\"tx\":\"$(json_esc "${_tj_bytes#*|}")\"}"
 			printf '%s\n' "$_tj_android" > "$CACHE.a$$"
-			mv "$CACHE.a$$" "$CACHE" && uptime_s > "$STAMP"
+			mv "$CACHE.a$$" "$CACHE" && uptime_s > "$STAMP" && _history_record
 			_tj_op=$(printf '%s' "$_tj_android" | jsonfilter -e '@.operator_name' 2>/dev/null)
 			[ -n "$_tj_if" ] && [ -n "$_tj_op" ] && operator_clean "$_tj_op" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
 			# The lists of modems and uplinks name the device from the section, not from the USB descriptor
@@ -656,7 +756,7 @@ if [ -n "$_POLL_AM" ] \
 	fi
 	if [ "$_tj_os" = router ] && [ "$_tj_st" = ready ] && [ -n "$_tj_gw" ]; then
 		if [ -n "$_openstick_net" ] && "$RES/openstick.sh" "$_POLL_AM" snapshot > "$CACHE.p$$"; then
-			mv -f "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP"
+			mv -f "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP" && _history_record
 			_os_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
 			[ -z "$_tj_if" ] || [ -z "$_os_operator" ] ||
 				operator_clean "$_os_operator" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
@@ -713,7 +813,7 @@ if [ -n "$_POLL_AM" ] \
 				"${_rt_tp:+$_rt_tp &deg;C}" "${_rt_tps:--}" "${_rt_ph:--}" "$_rt_cts" "$_rt_cto" "$_rt_ctsn" "$_rt_rx" "$_rt_tx" "$_tj_if" "${_tj_ip:--}" "$_tj_gw" "$_tj_nd" > "$_rt_tmp"
 			cat "$_rt_tmp"
 			if jsonfilter -i "$_rt_tmp" -e '@.modem' >/dev/null 2>&1; then
-				mv "$_rt_tmp" "$CACHE" && uptime_s > "$STAMP"
+				mv "$_rt_tmp" "$CACHE" && uptime_s > "$STAMP" && _history_record
 				_rt_opc=$(operator_clean "$_rt_op")
 				[ -n "$_tj_if" ] && [ -n "$_rt_opc" ] && printf '%s' "$_rt_opc" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
 				_rt_vp="$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_POLL_AM/idProduct" 2>/dev/null)"
@@ -793,7 +893,7 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 			case "$_hl_out" in *'"iface":'*) _hl_sj="$_hl_out" ;;
 				*) _hl_sj="{\"iface\":\"$(uci -q get "5gmodem.$_hl_sec.network")\",${_hl_out#\{}" ;;
 			esac
-			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && mv "$CACHE.h$$" "$CACHE" && uptime_s > "$STAMP.h$$" && mv "$STAMP.h$$" "$STAMP"
+			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && mv "$CACHE.h$$" "$CACHE" && uptime_s > "$STAMP.h$$" && mv "$STAMP.h$$" "$STAMP" && _history_record
 			printf '%s\n' "$_hl_out"
 			_hl_on=$(printf '%s' "$_hl_out" | jsonfilter -e '@.operator_name' 2>/dev/null)
 			_hl_oi=$(uci -q get "5gmodem.$_hl_sec.network")
@@ -1208,6 +1308,8 @@ fi
 CONN_TIME="-"
 RX="-"
 TX="-"
+_SN_RX_BYTES=""
+_SN_TX_BYTES=""
 
 SECSTATUS=$(ifstatus "$SEC" 2>/dev/null)
 _SECST_FOR="$SEC"
@@ -1239,6 +1341,9 @@ if [ -n "$NETUP" ]; then
 			if [ -n "$_RXTX" ]; then
 				RX="${_RXTX%%|*}"
 				TX="${_RXTX##*|}"
+				# Keep exact counters for interval deltas. Formatted MiB/GiB round off small transfers.
+				IFS= read -r _SN_RX_BYTES 2>/dev/null < "/sys/class/net/$IFACE/statistics/rx_bytes" || _SN_RX_BYTES=""
+				IFS= read -r _SN_TX_BYTES 2>/dev/null < "/sys/class/net/$IFACE/statistics/tx_bytes" || _SN_TX_BYTES=""
 			fi
 		fi
 fi
@@ -1732,7 +1837,7 @@ _SN_CPORT="${DEVICE:-$_CPORT_MM}"
 [ "$IS_ROAMING" = 1 ] && _SN_ROAM10=1 || _SN_ROAM10=0
 COPS=$(operator_clean "$COPS"); HOME_OP=$(operator_clean "$HOME_OP")
 _sanv _POLL_AM IPADDR IPADDR6 SEC CONN_TIME CT
-_sanv CONN_TIME_SINCE RX TX MODEL _SN_VIDPID TEMP
+_sanv CONN_TIME_SINCE RX TX MODEL _SN_VIDPID TEMP _SN_RX_BYTES _SN_TX_BYTES
 _sanv THERM ANTPORTS RXDIV FW PROTO _SN_IFPROTO
 _sanv _SN_APN _SN_PDP CSQ CSQ_PER COPS HOME_OP
 _sanv HOME_MCC HOME_MNC PHONE COPS_MCC COPS_MNC LOC
@@ -1772,6 +1877,8 @@ cat <<EOF
 "conn_status":"${_J__SN_CONNST}",
 "rx":"${_J_RX}",
 "tx":"${_J_TX}",
+"rx_bytes":"${_J__SN_RX_BYTES}",
+"tx_bytes":"${_J__SN_TX_BYTES}",
 "modem":"${_J_MODEL}",
 "alias":"${_J__SN_ALIAS}",
 "vidpid":"${_J__SN_VIDPID}",
@@ -3185,18 +3292,7 @@ if [ -s "$_TMP" ] && jsonfilter -i "$_TMP" -e '@.modem' >/dev/null 2>&1; then
 	cat "$_TMP"
 	mv "$_TMP" "$CACHE"
 	uptime_s > "$STAMP"
-	case "$RSRP$RSRQ$SINR$RSSI" in
-		''|-|--|---|----) ;;
-		*)
-			_hv() { case "$1" in ''|*[!0-9.-]*) _hvo="$_hvo -" ;; *) _hvo="$_hvo $1" ;; esac; }
-			IFS=' ' read -r _hvo _ < /proc/uptime; _hvo="${_hvo%%.*}"
-			_hv "$RSRP"; _hv "$RSRQ"; _hv "$SINR"; _hv "$RSSI"; _hv "$PCI"; _hv "$EARFCN"
-			printf '%s %s\n' "$_hvo" "${PBAND:--}" >> "$HIST" 2>/dev/null
-			if [ "$(wc -l < "$HIST" 2>/dev/null)" -gt 260 ] 2>/dev/null; then
-				tail -n 240 "$HIST" > "$HIST.$$" 2>/dev/null && mv -f "$HIST.$$" "$HIST"
-			fi
-			;;
-	esac
+	_history_record at
 else
 	cat "$_TMP" 2>/dev/null
 	rm -f "$_TMP"

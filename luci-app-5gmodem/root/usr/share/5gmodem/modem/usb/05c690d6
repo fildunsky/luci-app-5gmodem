@@ -213,12 +213,7 @@ if [ "$REGOK" = "1" ]; then
 			T=$(echo "$OB" | grep -o "physical cell ID [0-9]*" | awk '{print $NF}')
 			[ -n "$T" ] && PCI="$T"
 
-			O2=$(sms_tool -d $DEVICE at "at+cesq")
-			# CESQ starts with GSM RXLEV, which is 99 on LTE. It is not CSQ.
-			T=$(echo "$O2" | awk -F[,:] '/^\+CESQ/ {print $7}' | xargs)
-			case "$T" in ''|*[!0-9]*|255) ;; *) RSRP=$((T-141)) ;; esac
-			T=$(echo "$O2" | awk -F[,:] '/^\+CESQ/ {print $6}' | xargs)
-			case "$T" in ''|*[!0-9]*|255) ;; *) RSRQ=$((T/2-20)) ;; esac
+			. "$RES/modem/usb/_cesq"
 			_BSIG=$(echo "$OB" | tr -d '\r' | grep -m1 'RSRQ .*RSRP .*SINR ')
 			T=$(echo "$_BSIG" | sed -n 's/.*RSRP *\(-[0-9][0-9]*\).*/\1/p')
 			[ -n "$T" ] && RSRP="$T"
@@ -234,6 +229,7 @@ if [ "$REGOK" = "1" ]; then
 		ORF=$(qmicli -d "$_WDM" -p $_MBIM_OPT --nas-get-rf-band-info 2>/dev/null)
 	fi
 
+	_cp_sa=0
 	if [ "$_QMICLI_OK" = "1" ] && { [ "x$MODE_NUM" = "x13" ] || [ "x$MODE_NUM" = "x11" ] \
 		|| ! echo "$MODE" | grep -q "B[0-9]"; }; then
 		ATECH=$(echo "$_MM_K" | awk -F': *' '/access-technologies\.value/{print $2}' | xargs)
@@ -247,9 +243,12 @@ if [ "$REGOK" = "1" ]; then
 			LSTR="${LSTR}${LSTR:+ + }${BL}"
 		done
 		NSTR=""
+		_cp_nr_primary=""
 		for NUM in $(echo "$ORF" | sed -n "s/.*Active Band Class: *'ngran-\([0-9]*\)'.*/\1/p" | awk '!n[$0]++'); do
 			HAS_NR=1
-			NSTR="${NSTR}${NSTR:+ + }$(band5g "$NUM")"
+			BL=$(band5g "$NUM")
+			[ -n "$_cp_nr_primary" ] || _cp_nr_primary=$BL
+			NSTR="${NSTR}${NSTR:+ + }$BL"
 		done
 
 		LTETECH="LTE"
@@ -263,14 +262,35 @@ if [ "$REGOK" = "1" ]; then
 
 		NR_LIVE=0
 		[ -n "$NSTR" ] && NR_LIVE=1
-		if [ "$HAS_NR" = "1" ] && [ "$NR_LIVE" = "0" ] && [ "$_QMICLI_OK" = "1" ]; then
-			_nr_rsrp=$(qmicli -d "$_WDM" -p $_MBIM_OPT --nas-get-signal-info 2>/dev/null \
-				| awk '/^5G:/{f=1;next} /^[A-Z0-9]+:|^$/{f=0} f' \
-				| sed -n "s/.*RSRP: '\(-\?[0-9.]*\).*/\1/p" | head -1)
-			case "$_nr_rsrp" in
-				''|-32768*|-3276.8*) : ;;
-				*) [ "$(awk "BEGIN{print ($_nr_rsrp < -1 && $_nr_rsrp > -160)?1:0}" 2>/dev/null)" = 1 ] && NR_LIVE=1 ;;
-			esac
+		# A single NAS reply can contain a previous LTE reading alongside
+		# the live NR signal. Keep one snapshot and select the serving RAT.
+		_cp_nas_read=0
+		if [ "$HAS_LTE" = 0 ] && { [ "$HAS_NR" = 1 ] || [ "$MODE_NUM" = 11 ]; }; then
+			_cp_sa=1
+			[ -z "$PBAND" ] && PBAND=$_cp_nr_primary
+		fi
+		if { [ "$HAS_NR" = 1 ] && [ "$NR_LIVE" = 0 ]; } || { [ "$_cp_sa" = 1 ] && [ -z "$RSRP" ]; }; then
+			OSIG=$(qmicli -d "$_WDM" -p $_MBIM_OPT --nas-get-signal-info 2>/dev/null)
+			_cp_nas_read=1
+			_cp_nr_sig=$(printf '%s\n' "$OSIG" | awk -F"'" '
+				/^5G:/ { nr=1; next }
+				/^[^[:space:]]/ { nr=0 }
+				nr && $2 ~ /^-?[0-9]+([.][0-9]+)? dBm?$/ {
+					split($2, v, " ")
+					if ($1 ~ /RSRP:/ && v[1]+0 > -160 && v[1]+0 < -1) p=v[1]
+					if ($1 ~ /RSRQ:/ && v[1]+0 >= -44 && v[1]+0 <= 20) q=v[1]
+					if ($1 ~ /SNR:/ && v[1]+0 >= -24 && v[1]+0 <= 40) s=v[1]
+				}
+				END { print p "|" q "|" s }')
+			IFS='|' read -r _nr_rsrp _nr_rsrq _nr_sinr <<EOF
+$_cp_nr_sig
+EOF
+			[ -n "$_nr_rsrp" ] && NR_LIVE=1
+			if [ "$_cp_sa" = 1 ]; then
+				[ -n "$RSRP" ] || RSRP=$_nr_rsrp
+				[ -n "$RSRQ" ] || RSRQ=$_nr_rsrq
+				[ -n "$SINR" ] || SINR=$_nr_sinr
+			fi
 		fi
 		BANDSTR="$LSTR"
 		[ "$HAS_NR" = "1" ] && [ "$NR_LIVE" = "0" ] && [ -n "$LSTR" ] && BANDSTR="4G $LSTR"
@@ -280,8 +300,8 @@ if [ "$REGOK" = "1" ]; then
 		T=$(echo "$ORF" | sed -n "s/.*Active Channel: *'\([0-9]*\)'.*/\1/p" | head -1)
 		[ -z "$EARFCN" ] && [ -n "$T" ] && EARFCN="$T"
 
-		if [ -z "$RSRP" ]; then
-			OSIG=$(qmicli -d "$_WDM" -p $_MBIM_OPT --nas-get-signal-info 2>/dev/null)
+		if [ "$_cp_sa" = 0 ] && [ -z "$RSRP" ]; then
+			[ "$_cp_nas_read" = 1 ] || OSIG=$(qmicli -d "$_WDM" -p $_MBIM_OPT --nas-get-signal-info 2>/dev/null)
 			LB=$(echo "$OSIG" | awk '/^LTE:/{f=1;next} /^5G:|^$/{f=0} f')
 			T=$(echo "$LB" | sed -n "s/.*RSSI: '\(-\?[0-9.]*\).*/\1/p"); [ -n "$T" ] && RSSI="$T"
 			T=$(echo "$LB" | sed -n "s/.*RSRQ: '\(-\?[0-9.]*\).*/\1/p"); [ -n "$T" ] && RSRQ="$T"
@@ -291,6 +311,13 @@ if [ "$REGOK" = "1" ]; then
 	fi
 
 	_QC_LTE=1
+	# On standalone NR an LTE query can return the previous LTE cell.
+	if [ "$_cp_sa" = 1 ] || { [ "$MODE_NUM" = 11 ] && [ "$_QMICLI_OK" != 1 ]; }; then
+		_QC_LTE=0
+		if [ "$_QMICLI_OK" != 1 ]; then
+			. "$RES/modem/usb/_cesq"
+		fi
+	fi
 	case "$MODE" in
 		*UMTS*|*HSPA*|*HSDPA*|*HSUPA*|*WCDMA*|*GSM*|*EDGE*|*GPRS*|3G*|2G*) _QC_LTE=0 ;;
 	esac

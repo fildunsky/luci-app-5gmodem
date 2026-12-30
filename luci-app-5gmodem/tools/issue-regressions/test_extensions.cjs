@@ -9,7 +9,7 @@ const baseclass = { extend: identity };
 const failure = () => { throw new Error('extension failure'); };
 const makeExtensions = new Function('baseclass', 'fs', 'L', 'console', read('5gmodem/ext.js'));
 const makeButtons = new Function('view', 'fs', 'ui', 'ext', 'document', 'window', 'L', 'E', '_',
-    'Element', 'DocumentFragment', read('view/modem5g/buttons.js'));
+    'Element', 'DocumentFragment', 'modemtabs', read('view/modem5g/buttons.js'));
 
 class Element {
     constructor(children) {
@@ -86,7 +86,8 @@ async function main() {
     const responses = { detect: { buttons: [] }, leds: { leds: [] }, services: { services: [] } };
     const buttons = makeButtons(baseclass, {
         exec: (_file, [type]) => Promise.resolve({ stdout: JSON.stringify(responses[type]) }),
-    }, {}, ext, document, {}, L, (_tag, _attrs, children) => new Element(children), identity, Element, DocumentFragment);
+    }, {}, ext, document, {}, L, (_tag, _attrs, children) => new Element(children), identity, Element, DocumentFragment,
+    { attachGlance() {} });
     const body = buttons.render();
     assert.equal(body.children.length, 1);
     await new Promise(resolve => setImmediate(resolve));

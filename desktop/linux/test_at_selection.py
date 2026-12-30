@@ -93,6 +93,39 @@ _catalog_dir=$PWD/modem
         self.assertEqual(self.shell('profile_at_candidates 1-3 ' + ports), '')
         self.shell('tty_no_at /dev/ttyUSB40')
 
+    def test_rxm_qmi_only_dun_is_at(self):
+        self.attach('1-4', '90ad', ['ff']*5 + ['08', 'ff'], 30)
+        node = self.usb/'1-4'
+        (node/'idVendor').write_text('05c6\n')
+        for i, pair in enumerate(('ff30', '4201', '0000', '0000', 'ffff', '0650', 'ffff')):
+            d = node / f'1-4:1.{i}'
+            (d/'bInterfaceSubClass').write_text(pair[:2]+'\n')
+            (d/'bInterfaceProtocol').write_text(pair[2:]+'\n')
+        ports = ' '.join('/dev/ttyUSB'+str(i) for i in [31, 33, 30, 7, 35, 34, 32])
+        self.assertEqual(self.shell('profile_at_candidates 1-4 '+ports), '/dev/ttyUSB32')
+        self.assertEqual(self.hint(32), 'ID_MM_PORT_TYPE_AT_PRIMARY=1')
+        self.assertEqual(self.hint(33), 'ID_MM_PORT_TYPE_GPS=1')
+        self.assertEqual(self.hint(30), 'ID_MM_PORT_TYPE_QCDM=1')
+        self.assertEqual(self.hint(31), '')
+        (node/'1-4:1.1/bInterfaceProtocol').write_text('ff\n')
+        self.assertEqual(self.hint(32), '')
+
+    def test_fm101_and_telit_layouts_skip_other_serial_ports(self):
+        for i, (vid, pid, classes, expected) in enumerate((
+                ('2cb7','01a2',['02','0a'] + ['ff']*4, [0]),
+                ('2cb7','01a3',['02','0a','ff'], []),
+                ('2cb7','01a4',['02','0a'] + ['ff']*5, [1]),
+                ('05c6','f622',['e0','0a'] + ['ff']*5, [1]),
+                ('1bc7','1037',['ff']*5, [2,3]),
+                ('1bc7','1038',['ff']*4, [1,2]))):
+            path, start = f'2-{i+1}', 50 + 10 * i
+            self.attach(path, pid, classes, start)
+            (self.usb/path/'idVendor').write_text(vid+'\n')
+            ports = ' '.join('/dev/ttyUSB'+str(start+n) for n in reversed(range(classes.count('ff'))))
+            self.assertEqual(self.shell('profile_at_candidates '+path+' '+ports),
+                             ' '.join('/dev/ttyUSB'+str(start+n) for n in expected))
+        self.assertEqual(self.hint(60), 'ID_MM_PORT_TYPE_GPS=1')
+
     def test_other_oem_layouts_require_complete_signature(self):
         node = self.fox()
         ports = '/dev/ttyUSB42 /dev/ttyUSB40'

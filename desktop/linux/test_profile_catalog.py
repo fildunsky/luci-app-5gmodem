@@ -151,7 +151,7 @@ class Catalog(unittest.TestCase):
                     self.assertEqual(row.get('band_access') == 'read', owner == 'direct')
 
     def test_compal_extra_compositions_require_positive_identity(self):
-        for key in ('usb/05c69058', 'usb/04b79058', 'usb/05c69091', 'usb/05c6901f', 'usb/05c6905b'):
+        for key in ('usb/05c69058', 'usb/04b79058', 'usb/05c69091', 'usb/05c6901f', 'usb/05c6905b', 'usb/05c690ad'):
             plain = resolve(key, product='Qualcomm HS-USB')
             for prop in ('family', 'gps', 'metrics', 'bands'):
                 self.assertNotIn(prop, plain)
@@ -198,6 +198,103 @@ class SharedCases(unittest.TestCase):
         self.assertEqual(resolve('usb/2c7c0307', 'Quectel EM12G-MSFT')['bands'], '2c7c0512EM12G-MSFT')
         self.assertNotIn('bands', resolve('usb/2c7c0307', 'EM12G-MSFT2'))
         self.assertNotIn('metrics', resolve('usb/413c81b5'))
+
+    def test_reference_pcie_id_requires_a_confirmed_model(self):
+        key = 'pci/17cb0309'
+        for model, revision, match in (('Qualcomm', '', False), ('T99W6400', '', False),
+                                       ('DP25-42843-47', '', False), ('DW5934e', '', True),
+                                       ('T99W640', '', True), ('DP25-42843-47', 'FDE2.F0.0', True)):
+            row = resolve(key, model, revision)
+            expected = 'pci/105be11d' if match else ''
+            self.assertEqual(row.get('metrics', ''), expected)
+            self.assertEqual(ash('profile_resolve "$KEY" "$MODEL" "$REV" "" "" "" "" metrics',
+                                 KEY=key, MODEL=model, REV=revision), expected)
+            self.assertFalse(set(row) & {'bands', 'driver', 'esim', 'prefer', 'fcc'})
+
+    def test_sierra_standalone_has_no_lte_anchor(self):
+        gstatus = ('!GSTATUS:\r\nSystem mode: NR5G PS state: Not attached\r\n'
+                   'NR5G TAC: 000001    NR5G Cell ID: 100000001 (4294967297)\r\n'
+                   'NR5G band: n78    NR5G Carrier ID: 0\r\n'
+                   'NR5G dl bw: 80 MHz    NR5G ul bw: Unknown\r\n'
+                   'NR5G Rx chan: 630000\r\n'
+                   'NR5G(sub6) Rx0 RSSI (dBm): -80.3  NR5G(sub6) Rx1 RSSI (dBm): -70.1\r\n'
+                   'NR5G RSRP (dBm): -98    NR5G RSRQ (dB): -10\r\nNR5G SINR (dB): 0.0')
+        for pid in ('119990d3', '119990e3'):
+            for pci, want in (('0', '0'), ('1007', '1007'), ('1008', None), ('---', None), ('1,2', None)):
+                calls = []
+                def query(cmd):
+                    calls.append(cmd.lower())
+                    return gstatus if 'gstatus' in cmd.lower() else '!NRPCI:  ' + pci + '\r\nOK'
+                row = run_profile('usb/' + pid, query, mode='5G')
+                self.assertEqual(calls, ['at!gstatus?', 'at!nrpci?'])
+                self.assertEqual(row['mode'], '5G SA | n78 (3500 MHz)')
+                self.assertEqual(row['pband'], 'n78 (3500 MHz) @80 MHz')
+                self.assertEqual(row.get('pci'), want)
+                self.assertEqual(row['cid_dec'], '4294967297')
+                self.assertEqual(row['tac_d'], '1')
+                self.assertFalse(set(row) & {'s1band', 's1rsrp', 'neighbors'})
+                self.assertEqual([row[k] for k in ('earfcn','rssi','rsrp','rsrq','sinr')],
+                                 ['630000','-70.1','-98','-10','0.0'])
+        for fmt in ('78', 'N78'):
+            calls = []
+            def no_channel(cmd):
+                calls.append(cmd)
+                return gstatus.replace('n78', fmt).replace('630000', '---').replace('80 MHz', '---')
+            row = run_profile('usb/119990d3', no_channel, mode='5G')
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(row['pband'].startswith('n78 '))
+            self.assertFalse(set(row) & {'earfcn', 'pci'})
+        row = run_profile('usb/119990d3', lambda cmd: 'System mode: NR5G\nNR5G band: ---\n'
+                          'NR5G TAC: FFFF  NR5G Cell ID: FFFFFFFF (4294967295)', mode='5G')
+        self.assertFalse(set(row) & {'pband','pci','earfcn','tac_d','cid_dec','s1band'})
+
+    def test_hotspot_requires_an_identified_orbic_module(self):
+        key = 'usb/05c6f622'
+        other = resolve(key, 'Qualcomm')
+        self.assertFalse(set(other) & {'driver', 'metrics', 'bands', 'label'})
+        for model in ('RC400L', 'Orbic RC400L'):
+            self.assertEqual(resolve(key, model).get('metrics'), 'usb/2cb701a2')
+        calls = []
+        def query(cmd):
+            calls.append(cmd.lower())
+            return '+CESQ: 99,99,255,255,21,45'
+        self.assertEqual(run_profile(key, query, model='RC400L'), {'rsrp': '-96', 'rsrq': '-9.5'})
+        self.assertEqual(calls, ['at+cesq'])
+
+    def test_fm101_and_compal_cesq_scales(self):
+        def query(cmd):
+            return '+CESQ: 99,99,255,255,21,45,65,57,50' if cmd.lower() == 'at+cesq' else ''
+        for code in ('2cb701a2', '2cb701a4', '413c8213', '413c8215'):
+            key = 'usb/' + code
+            self.assertEqual(run_profile(key, query), {'rsrp': '-96', 'rsrq': '-9.5'})
+            self.assertEqual(run_profile(key, lambda _: '+CESQ: 99,99,255,255,35,255'), {})
+            self.assertEqual(run_profile(key, lambda _: '+CESQ: 99,99,255,255,0,0'),
+                             {'rsrp':'-141', 'rsrq':'-20'})
+            self.assertFalse(set(resolve(key)) & {'driver', 'bands', 'prefer', 'mm_only', 'fcc', 'esim'})
+        self.assertEqual(run_profile('usb/2cb701a3', self.fail), {})
+        self.assertEqual(run_profile('usb/05c690ad', self.fail, model='Generic'), {})
+        row = run_profile('usb/05c690ad', query, mode='5G', model='RXM-G1')
+        self.assertEqual([row[k] for k in ('rsrp','rsrq','sinr')], ['-100','-11','1.5'])
+        row = run_profile('usb/05c690ad', lambda _: '+CESQ: 99,99,255,255,21,45,255,255,255',
+                          mode='5G', model='RXM-G1')
+        self.assertFalse(set(row) & {'rsrp','rsrq','sinr'})
+
+    def test_le910cx_lte_rfsts(self):
+        reply = '#RFSTS: "001 01",1300,-97,-70,-9.5,0001,35,64,19,0,0000001,"","Test, Test",3,3,155\r\nOK'
+        for pid in ('34', '35', '36', '37', '38', '3b', '3c'):
+            key = 'usb/1bc710' + pid
+            calls = []
+            row = run_profile(key, lambda cmd: calls.append(cmd.lower()) or reply)
+            self.assertEqual(calls, ['at#rfsts'])
+            self.assertEqual([row[k] for k in ('earfcn','rsrp','rssi','rsrq','txpower','sinr','pband')],
+                             ['1300','-97','-70','-9.5','3.5 dBm','11','B3 (1800 MHz)'])
+            self.assertFalse(set(resolve(key)) & {'bands','driver','usb_dial','prefer','mm_only'})
+        row = run_profile(key, lambda _: reply.replace(',35,', ',,').replace(',3,3,155', ',3,255,255'))
+        self.assertNotIn('txpower', row)
+        self.assertNotIn('sinr', row)
+        self.assertEqual(row['pband'], 'B3 (1800 MHz)')
+        self.assertEqual(run_profile(key, lambda _: reply.replace('-97','255')), {})
+        self.assertEqual(run_profile(key, self.fail, mode='3G'), {})
 
     def test_sierra_umts_channel_and_strongest_primary_rssi(self):
         for key in ('119990c3', '413c81a3', '413c81a4', '11999071', '119990d3'):

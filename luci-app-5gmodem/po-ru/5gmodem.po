@@ -2683,8 +2683,20 @@ msgstr "Показывать на светодиодах корпуса"
 msgid "Reads the same snapshot as the pages - the modem is not polled separately. Applies immediately, no Save needed."
 msgstr "Берётся тот же снимок, что и на страницах, — модем отдельно не опрашивается. Применяется сразу, «Сохранить» не нужно."
 
-msgid "Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing"
-msgstr "Пороги совпадают с раскраской на странице «Сеть»: три лампочки и зелёный цвет значат одно и то же"
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr "Светодиоды сигнала уже заняты. Проверьте системные настройки светодиодов и назначения кнопок."
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr "Чем сильнее сигнал, тем больше светодиодов горит. При потере регистрации в сети все гаснут."
+
+msgid "Weak to strong signal — red, green."
+msgstr "От слабого сигнала к сильному — красный, зелёный."
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr "От слабого сигнала к сильному — красный, жёлтый, белый."
+
+msgid "Weak to strong signal — red, blue, green."
+msgstr "От слабого сигнала к сильному — красный, синий, зелёный."
 
 msgid "Speed test needs the curl package: install it with \"apk add curl\" (or \"opkg install curl\"). It is not bundled - libcurl is noticeable on routers with 8 MB of flash."
 msgstr "Для теста скорости нужен пакет curl: установите его командой «apk add curl» (или «opkg install curl»). В комплект он не входит — libcurl заметен на роутерах с 8 МБ флеша."
@@ -4785,41 +4797,11 @@ msgstr "Слабый сигнал — попробуйте переставит�
 msgid "Antenna alignment"
 msgstr "Юстировка антенны"
 
-msgid "Internet not working?"
-msgstr "Интернет не работает?"
-
-msgid "Check and fix"
-msgstr "Проверить и починить"
-
-msgid "Checking the connection…"
-msgstr "Проверяю подключение…"
-
-msgid "The connection is fine"
-msgstr "Подключение в порядке"
-
-msgid "If sites still do not open, check the SIM balance and tariff"
-msgstr "Если сайты всё равно не открываются — проверьте баланс и тариф SIM-карты"
-
 msgid "No connection"
 msgstr "Подключения нет"
 
 msgid "Reconnecting…"
 msgstr "Переподключаюсь…"
-
-msgid "Done — the internet is back"
-msgstr "Готово — интернет восстановлен"
-
-msgid "Did not help"
-msgstr "Не помогло"
-
-msgid "Restarting the modem…"
-msgstr "Перезагружаю модем…"
-
-msgid "Power-cycling the modem over USB…"
-msgstr "Сбрасываю модем по питанию USB…"
-
-msgid "Automatic fixes did not help — check the SIM card, the antennas and the balance"
-msgstr "Автоматически починить не удалось — проверьте SIM-карту, антенны и баланс"
 
 msgid "Read eSIM (drops the connection briefly)"
 msgstr "Прочитать eSIM (связь ненадолго прервётся)"
@@ -5825,8 +5807,8 @@ msgstr "На телефоне страница «Сеть» получает с�
 msgid "SIM card and modem memory (MT)"
 msgstr "SIM-карта и память модема (MT)"
 
-msgid "While locked to one cell the modem usually stops carrier aggregation, so the speed may drop."
-msgstr "Пока модем привязан к одной соте, он обычно отключает агрегацию частот, и скорость может упасть."
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr "Фиксация может отключить агрегацию и снизить скорость."
 
 msgid "Internet priorities only"
 msgstr "Только приоритеты интернета"
@@ -7769,8 +7751,8 @@ msgstr "Режим моста (IP pass-through)"
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr "Модем отдаёт роутеру адрес оператора вместо своего частного, двойного NAT нет. Настройка хранится в модеме; при изменении соединение устанавливается заново."
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
-msgstr "Закрепиться можно за любой сотой из таблицы «Соседние соты»: кнопка с замком в её строке."
+msgid "Tap the lock icon in Neighbour cells."
+msgstr "Нажмите замок в «Соседних сотах»."
 
 msgid "Locked to this cell. Click to unlock"
 msgstr "Привязка к этой соте. Нажмите, чтобы снять"
@@ -8076,8 +8058,11 @@ msgstr "Замер соседней соты с совпадающими PCI и 
 msgid "Serving tower"
 msgstr "Текущая БС"
 
-msgid "No default route"
-msgstr "Нет маршрута по умолчанию"
+msgid "Local network only"
+msgstr "Только локальная сеть"
+
+msgid "This computer does not use this interface to access the Internet."
+msgstr "Компьютер не использует этот интерфейс для выхода в интернет."
 
 msgid "Map proxy"
 msgstr "Прокси для карт"
@@ -8304,8 +8289,11 @@ msgstr "Предпочитать полноценный интернет при 
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr "Если других рабочих каналов нет, подключение с ограниченным доступом продолжит использоваться."
 
-msgid "Limited internet access. An allowlist may be active."
-msgstr "Ограниченный доступ в интернет. Возможно, действуют белые списки."
+msgid "Access limited"
+msgstr "Доступ ограничен"
+
+msgid "An allowlist may be active"
+msgstr "Похоже на белые списки"
 
 msgid "Delete all SMS"
 msgstr "Удалить все SMS"
@@ -8543,3 +8531,138 @@ msgstr "1 ч"
 
 msgid "24 h"
 msgstr "24 ч"
+
+msgid "Add widget"
+msgstr "Добавить виджет"
+
+msgid "An active band is being removed. The connection may drop."
+msgstr "Вы отключаете активный диапазон. Связь может прерваться."
+
+msgid "Changes last until reload"
+msgstr "Изменения действуют до обновления страницы"
+
+msgid "Classic"
+msgstr "Классика"
+
+msgid "Connection time"
+msgstr "Время в сети"
+
+msgid "Customize"
+msgstr "Настроить"
+
+msgid "Filled tiles show allowed bands"
+msgstr "Цветом выделены разрешённые диапазоны"
+
+msgid "Interface style"
+msgstr "Вид интерфейса"
+
+msgid "Maximum"
+msgstr "Максимум"
+
+msgid "Minimum"
+msgstr "Минимум"
+
+msgid "Move earlier"
+msgstr "Передвинуть назад"
+
+msgid "Move later"
+msgstr "Передвинуть вперёд"
+
+
+msgid "New layout"
+msgstr "Новый"
+
+msgid "On air"
+msgstr "В эфире"
+
+
+
+msgid "Remove widget"
+msgstr "Убрать виджет"
+
+msgid "Samples"
+msgstr "Замеров"
+
+msgid "Signal history"
+msgstr "История сигнала"
+
+msgid "Width"
+msgstr "Ширина"
+
+msgid "Half height"
+msgstr "Половина высоты"
+
+msgid "Average"
+msgstr "Среднее"
+
+msgid "Free slots"
+msgstr "Свободно"
+
+msgid "Loaded messages"
+msgstr "Загружено SMS"
+
+msgid "Message storage"
+msgstr "Память SMS"
+
+msgid "Receive level"
+msgstr "Уровень приёма"
+
+msgid "Last reading"
+msgstr "Последний замер"
+
+msgid "Receive level spread"
+msgstr "Разница между антеннами"
+
+msgid "Reference signal power"
+msgstr "Мощность сигнала"
+
+msgid "Router archive"
+msgstr "Архив роутера"
+
+msgid "Signal to noise and interference"
+msgstr "Сигнал / помехи"
+
+msgid "Unread only"
+msgstr "Новые"
+
+msgid "Compact modem card"
+msgstr "Компактная карточка модема"
+
+msgid "Pro"
+msgstr "Про"
+
+msgid "Download speed"
+msgstr "Приём"
+
+msgid "Upload speed"
+msgstr "Передача"
+
+msgid "Days"
+msgstr "Дни"
+
+msgid "Hours"
+msgstr "Часы"
+
+msgid "Minutes"
+msgstr "Минуты"
+
+msgid "Seconds"
+msgstr "Секунды"
+
+msgid "Speed test mode"
+msgstr "Режим теста скорости"
+
+msgid "Full"
+msgstr "Полный"
+
+msgid "Quick"
+msgstr "Быстрый"
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr "Полный — по 15 секунд на приём и передачу по умолчанию. Расход трафика может быть большим. Быстрый — до 25 МБ на приём и 4 МБ на передачу, до 12 секунд в каждую сторону."
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr "Не удалось загрузить раскладку. Обновите страницу и попробуйте снова."
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr "Раскладку изменили на другом устройстве. Нажмите «Отмена», чтобы загрузить новую версию."

@@ -3,11 +3,11 @@
 [ -d /tmp/5gmodem ] || mkdir -p /tmp/5gmodem 2>/dev/null
 RES=/usr/share/5gmodem
 CFG=5gmodem
+set -f
 
 LEDS_DIR="${LEDS_DIR:-/sys/class/leds}"
 
 LED_NAMES=$(uci -q get "$CFG.@5gmodem[0].signal_leds_names")
-[ -n "$LED_NAMES" ] || LED_NAMES="white:signal1 white:signal2 white:signal3"
 
 enabled() {
 	case "$(uci -q get "$CFG.@5gmodem[0].signal_leds")" in
@@ -27,11 +27,69 @@ if [ -z "$RGB_NAMES" ]; then
 fi
 
 bars_present() {
+	[ -n "$LED_NAMES" ] || return 1
 	for _l in $LED_NAMES; do
 		[ -w "$LEDS_DIR/$_l/brightness" ] || return 1
 	done
 	return 0
 }
+
+# Board-specific names are also used by Wi-Fi signal meters and dual modem
+# activity LEDs. Only select these on boards with a matching cellular bank.
+numbered() {
+	local n="$2"
+	while [ "$n" -le "$3" ]; do
+		LED_NAMES="${LED_NAMES:+$LED_NAMES }$1$n"
+		n=$((n + 1))
+	done
+}
+
+LEVEL_STYLE=bars
+board_leds() {
+	local board="" prefix
+	[ ! -r /tmp/sysinfo/board_name ] || read -r board < /tmp/sysinfo/board_name
+	case "$board" in
+		cudy,lt400e-v1) numbered blue:signal 1 3 ;;
+		cudy,lt700-outdoor-v1) numbered green:mobile- 1 3 ;;
+		asus,4g-ax56) numbered white:rssi- 1 3 ;;
+		bolt,arion) numbered blue:sig 1 3 ;;
+		wavlink,ws-wn572hp3-4g) LED_NAMES="blue:rssilow blue:rssimedium blue:rssihigh" ;;
+		teltonika,rutc50|teltonika,rutm50) numbered green:rssi- 1 3 ;;
+		glinet,gl-x2000) numbered green:indicator- 1 4 ;;
+		glinet,gl-x3000|glinet,gl-xe3000) numbered green:5g:led 1 4 ;;
+		meig,slt866) numbered blue:signal 1 4 ;;
+		totolink,lr1200) numbered blue:rssi 1 4 ;;
+		tplink,archer-mr200) numbered white:signal 1 4 ;;
+		mikrotik,chateau-5g-r17-ax) numbered green:mobile- 1 5 ;;
+		telco-electronics,x1)
+			LED_NAMES="green:modem-rssi-lowest green:modem-rssi-low green:modem-rssi-medium green:modem-rssi-high green:modem-rssi-highest" ;;
+		teltonika,rut230-v1) numbered green:signal-strength- 0 4 ;;
+		teltonika,rut955|teltonika,rut955-h7v3c0) numbered green:signal 0 4 ;;
+		teltonika,rut200|teltonika,rut241|teltonika,rut976|teltonika,rut9x1|teltonika,rut9x6|teltonika,rutm11)
+			numbered green:rssi- 1 5 ;;
+		tozed,zlt-s12-pro) numbered blue:signal 1 5 ;;
+
+		# One signal lens with separate colour channels, weakest first.
+		cudy,p2-v1) LEVEL_STYLE=level; LED_NAMES="red:mobile yellow:mobile white:mobile" ;;
+		arcadyan,aw1000) LEVEL_STYLE=level; LED_NAMES="red:signal blue:signal green:signal" ;;
+		teltonika,rutm30|zbtlink,zbt-z8114ax-ds)
+			LEVEL_STYLE=level; LED_NAMES="red:rssi blue:rssi green:rssi" ;;
+		dlink,dwr-960|dlink,dwr-961-a1) LEVEL_STYLE=level; LED_NAMES="red:signal green:signal" ;;
+		dlink,dwr-512-b|dlink,dwr-921-c1|dlink,dwr-922-e2)
+			LEVEL_STYLE=level; LED_NAMES="red:sigstrength green:sigstrength" ;;
+		*)
+			# LT300 v3, LT500 Outdoor v1, TP-Link MR and compatible boards.
+			for prefix in white green oem:green; do
+				[ -e "$LEDS_DIR/$prefix:signal0" ] && continue
+				[ -e "$LEDS_DIR/$prefix:signal4" ] && continue
+				numbered "$prefix:signal" 1 3
+				bars_present && return 0
+				LED_NAMES=""
+			done ;;
+	esac
+}
+
+[ -n "$LED_NAMES" ] || board_leds
 
 rgb_present() {
 	set -- $RGB_NAMES
@@ -44,13 +102,42 @@ rgb_present() {
 
 STYLE=$(uci -q get "$CFG.@5gmodem[0].signal_leds_style")
 case "$STYLE" in
-	bars) ;;
+	bars) STYLE=$LEVEL_STYLE ;;
 	rgb) ;;
-	*) if bars_present; then STYLE=bars; elif rgb_present; then STYLE=rgb; else STYLE=bars; fi ;;
+	*) if [ -z "$LED_NAMES" ] && rgb_present; then STYLE=rgb; else STYLE=$LEVEL_STYLE; fi ;;
 esac
 
+# A brightness write can disconnect a kernel trigger. Never claim an active
+# bank, including when a trigger is attached after the service has started.
+triggers_free() {
+	local led triggers
+	for led in $LED_NAMES; do
+		[ -e "$LEDS_DIR/$led/trigger" ] || continue
+		read -r triggers < "$LEDS_DIR/$led/trigger"
+		case " $triggers " in *" [none] "*|" none ") ;; *) return 1 ;; esac
+	done
+	return 0
+}
+
+# Some defaults (e.g. P2 and GL-X3000) assign the LEDs to netdev before
+# the corresponding interface exists. Check persistent ownership as well.
+bank_free() {
+	local assigned entry
+	triggers_free || return 1
+	assigned=$(uci -q show system | sed -n "s/^[^.]*\.[^.]*\.sysfs='\([^']*\)'$/\1/p")
+	assigned="$assigned $(uci -q show "$CFG" | sed -n "s/^[^.]*\.[^.]*\.leds_[^=]*='\([^']*\)'$/\1/p")"
+	for entry in $assigned; do
+		case " $LED_NAMES " in *" ${entry%%=*} "*) return 1 ;; esac
+	done
+	return 0
+}
+
 leds_present() {
-	if [ "$STYLE" = rgb ]; then rgb_present; else bars_present; fi
+	if [ "$STYLE" = rgb ]; then rgb_present; return; fi
+	bars_present || return 1
+	set -- $LED_NAMES
+	LEVELS=$#
+	bank_free || { BUSY=1; return 1; }
 }
 
 RGB_LAST=""
@@ -90,7 +177,7 @@ set_leds() {
 	_want="$1"; _i=0
 	for _l in $LED_NAMES; do
 		_i=$((_i + 1))
-		if [ "$_i" -le "$_want" ]; then
+		if [ "$_i" -eq "$_want" ] || { [ "$STYLE" = bars ] && [ "$_i" -lt "$_want" ]; }; then
 			printf '%s' "$(led_max "$_l")" > "$LEDS_DIR/$_l/brightness" 2>/dev/null
 		else
 			printf '0' > "$LEDS_DIR/$_l/brightness" 2>/dev/null
@@ -104,25 +191,22 @@ case "$METRIC" in rsrp|rsrq|sinr|signal) ;; *) METRIC=rsrp ;; esac
 leds_for_metric() {
 	_v=$(printf '%s' "$1" | sed -n 's/^\(-\{0,1\}[0-9]\{1,\}\).*/\1/p')
 	[ -n "$_v" ] || { printf '0'; return; }
+	# The original three steps use the second and fourth cutoffs. Four
+	# segments add a middle step and five also distinguish weak signals.
 	case "${2:-$METRIC}" in
-		rsrp)
-			if   [ "$_v" -ge -80 ];  then printf '3'
-			elif [ "$_v" -ge -100 ]; then printf '2'
-			else printf '1'; fi ;;
-		rsrq)
-			if   [ "$_v" -ge -10 ]; then printf '3'
-			elif [ "$_v" -ge -15 ]; then printf '2'
-			else printf '1'; fi ;;
-		sinr)
-			if   [ "$_v" -ge 10 ]; then printf '3'
-			elif [ "$_v" -ge 0 ];  then printf '2'
-			else printf '1'; fi ;;
+		rsrp) set -- -110 -100 -90 -80 ;;
+		rsrq) set -- -18 -15 -12 -10 ;;
+		sinr) set -- -5 0 5 10 ;;
 		signal)
-			if   [ "$_v" -ge 75 ]; then printf '3'
-			elif [ "$_v" -ge 45 ]; then printf '2'
-			elif [ "$_v" -ge 1 ];  then printf '1'
-			else printf '0'; fi ;;
+			[ "$_v" -gt 0 ] || { printf '0'; return; }
+			set -- 25 45 60 75 ;;
 	esac
+	local n=1
+	[ "$LEVELS" -ge 5 ] && [ "$_v" -ge "$1" ] && n=$((n + 1))
+	[ "$LEVELS" -ge 2 ] && [ "$_v" -ge "$2" ] && n=$((n + 1))
+	[ "$LEVELS" -ge 4 ] && [ "$_v" -ge "$3" ] && n=$((n + 1))
+	[ "$LEVELS" -ge 3 ] && [ "$_v" -ge "$4" ] && n=$((n + 1))
+	printf '%s' "$n"
 }
 
 update_rgb() {
@@ -148,7 +232,7 @@ update_once() {
 
 	case "$_reg" in
 		1|5) : ;;
-		*) set_leds 0; return ;;
+		*) triggers_free && set_leds 0; return ;;
 	esac
 
 	_val=$(printf '%s' "$_j" | jsonfilter -e "@.$METRIC" 2>/dev/null)
@@ -157,7 +241,7 @@ update_once() {
 		_val=$(printf '%s' "$_j" | jsonfilter -e '@.signal' 2>/dev/null)
 		_n=$(leds_for_metric "$_val" signal)
 	fi
-	set_leds "$_n"
+	triggers_free && set_leds "$_n"
 }
 
 case "$1" in
@@ -166,8 +250,10 @@ detect)
 		if [ "$STYLE" = rgb ]; then
 			printf '{"available":1,"style":"rgb","leds":"%s"}\n' "$RGB_NAMES"
 		else
-			printf '{"available":1,"style":"bars","leds":"%s"}\n' "$LED_NAMES"
+			printf '{"available":1,"style":"%s","leds":"%s"}\n' "$STYLE" "$LED_NAMES"
 		fi
+	elif [ "$BUSY" = 1 ]; then
+		printf '{"available":0,"busy":1}\n'
 	else
 		printf '{"available":0}\n'
 	fi

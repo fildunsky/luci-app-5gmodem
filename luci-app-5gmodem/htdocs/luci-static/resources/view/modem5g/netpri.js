@@ -23,6 +23,7 @@ function loadWidgetFlags() {
 		_widgets.status    = on('widget_status');
 		_widgets.services  = on('widget_services');
 		_widgets.speedtest = on('widget_speedtest');
+		_st.quick = uci.get('5gmodem', '@5gmodem[0]', 'speedtest_mode') === 'quick';
 		var _nrv = uci.get('5gmodem', '@5gmodem[0]', 'netpri_rank');
 		_netpriRank = (_nrv === '1') ? 'num' : (_nrv === 'icon') ? 'icon' : '';
 		_widgetOrder = String(uci.get('5gmodem', '@5gmodem[0]', 'widget_order') || '').split(/\s+/).filter(Boolean);
@@ -35,6 +36,30 @@ function loadWidgetFlags() {
 	});
 }
 function effectiveSvcs() { return _svcWidgets; }
+
+// Keep custom host names out of layout preferences and drag payloads.
+// The key only identifies a tile. Actual actions always use the controller's data.
+function widgetTiles() {
+	var tiles = [], used = new Set();
+	function add(kind, i, name, order, label) {
+		var h = 0;
+		for (var j = 0; j < name.length; j++) { h = (Math.imul(h, 31) + name.charCodeAt(j)) >>> 0; }
+		var key = kind + '-' + h.toString(36);
+		while (used.has(key)) { key += 'x'; }
+		used.add(key);
+		tiles.push({ key: key, kind: kind, index: i, label: label, order: _widgetOrder.indexOf(order) });
+	}
+	_pingWidgets.forEach(function(w, i) {
+		var info = workbench.pingInfo(w.host);
+		add('ping', i, w.host, 'p:' + w.host, _('Ping') + ' · ' + (info.custom ? i + 1 : info.name));
+	});
+	effectiveSvcs().forEach(function(v, i) {
+		var k = sscKindForSvc(v), brand = k && PANEL_BRAND[k];
+		add('services', i, v, 's:' + (brand ? brand.wkey : v),
+			_('Services') + ' · ' + (brand ? brand.name : SVC_KNOWN[v] ? svcName(v) : i + 1));
+	});
+	return tiles.sort(function(a,b) { return (a.order < 0 ? Infinity : a.order) - (b.order < 0 ? Infinity : b.order); });
+}
 
 var _pingState = {}, _pingUplink, _pingGeneration = 0;
 var _svcState = {};
@@ -52,7 +77,8 @@ function setStProgress() {
 		cards.forEach(function(c) { c.style.removeProperty('--st-p'); }); return;
 	}
 	var ms = _st.elapsed * 1000 + (Date.now() - _st.elapsedAt);
-	var pct = ms / (_st.secs * 1000) * 100;
+	// Quick stops at the byte or time limit. Full only reports time.
+	var pct = Math.max(_st.bytePercent || 0, ms / (_st.secs * 1000) * 100);
 	if (pct < 0) { pct = 0; } if (pct > 100) { pct = 100; }
 	cards.forEach(function(c) { c.style.setProperty('--st-p', pct.toFixed(1) + '%'); });
 }
@@ -64,7 +90,7 @@ function stArrow(name) {
 	return E('img', { 'class': 'netpri-st-arrow' + dir, 'src': mutil.icon('icons/5gmodem/' + name + '.svg'), 'width': 11, 'height': 11, 'alt': '' });
 }
 
-function stSpeedContent() {
+function stSpeedContent(modular) {
 	var sep = function() { return E('span', { 'style': 'opacity:.4; margin:0 .35em;' }, '|'); };
 	var unit = function() { return E('span', { 'class': 'netpri-st-unit' }, _('Mbps')); };
 	var num = function(v, dim, live) {
@@ -77,11 +103,14 @@ function stSpeedContent() {
 		return E('span', { 'class': 'netpri-st-pair' }, [ node, stArrow(arrow) ]);
 	};
 
-	if (_st.phase === 'fail') { return [ E('span', {}, _('Test failed')) ]; }
+	if (_st.phase === 'fail' && !modular) { return [ E('span', {}, _('Test failed')) ]; }
 
 	var running = (_st.phase === 'running');
 	var dlDim, dlNode, ulDim, ulNode;
-	if (running && !_st.upPhase) {
+	if (_st.phase === 'fail') {
+		dlNode = num('—', true, false);
+		ulNode = num('—', true, false);
+	} else if (running && !_st.upPhase) {
 		dlNode = num(null, false, true);
 		ulNode = num(_st.up, true, false);
 	} else if (running && _st.upPhase) {
@@ -90,6 +119,7 @@ function stSpeedContent() {
 	} else if (_st.phase === 'done') {
 		dlNode = num(_st.down, _st.down == null, false);
 		ulNode = num(_st.up, _st.up == null, false);
+		if (_st.down == null) { dlNode.textContent = '—'; }
 		if (_st.up == null && _st.upErr) {
 			ulNode.textContent = '\u2014';
 			ulNode.setAttribute('data-tooltip', /^http-/.test(_st.upErr)
@@ -109,10 +139,10 @@ function stServiceLabel(s) {
 	return s || _('Speed test');
 }
 
-function stCardInner() {
-	return [
+function stCardInner(modular) {
+	var content = [
 		E('span', { 'class': 'netpri-sub' }, [ stServiceLabel(_st.service) ]),
-		E('span', { 'class': 'netpri-name netpri-st-speed' }, stSpeedContent()),
+		E('span', { 'class': 'netpri-name netpri-st-speed' }, stSpeedContent(modular)),
 		_st.ip ? E('span', {
 			'class': 'netpri-ip',
 			'style': _st.ipLocal ? 'opacity:.55;font-style:italic' : null,
@@ -120,22 +150,50 @@ function stCardInner() {
 		}, [ _st.ipLocal ? _st.ip : extip.withFlag(_st.ip, _st.cc) ])
 		       : E('span', { 'class': 'netpri-ip empty' }, '***.***.***.***')
 	];
+	if (modular) {
+		// One hit target. The gauge becomes a stop indicator during a run.
+		var running = _st.phase === 'running';
+		var badge = E('span', { 'class': 'tg-speed-icon' + (running ? ' running' : ''),
+			'aria-hidden': 'true' });
+		badge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">' +
+			(running ? '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>' :
+				'<path d="M4.6 19a10 10 0 1 1 14.8 0M12 14l5-6M6 13H5m14 0h-1M12 6V5"/><circle cx="12" cy="14" r="1"/>') + '</svg>';
+		// All phases share one title slot, including on narrow, translated cards.
+		var stop = E('span', { 'class': 'tg-speed-stop' }, _('Stop'));
+		var error = E('span', { 'class': 'tg-speed-error' }, _('Test failed'));
+		var title = E('span', { 'class': 'tg-speed-title' }, [ content[0], stop, error ]);
+		var label = running ? stop : _st.phase === 'fail' ? error : content[0];
+		label.classList.add('tg-speed-current');
+		content[0] = E('span', { 'class': 'tg-speed-top' }, [ badge, title ]);
+		content[1].querySelectorAll('.netpri-st-pair').forEach(function(pair, index) {
+			pair.dataset.rate = index ? _('Upload speed') : _('Download speed');
+			pair.dataset.unit = _('Mbps');
+		});
+		content.push(E('span', { 'class': 'tg-speed-meter', 'aria-hidden': 'true' }));
+	}
+	return content;
 }
 
-function stCard() {
+function speedHint() {
+	return _st.phase === 'running' ? _('Stop') :
+		_('Speed test') + ' · ' + (_st.quick ? _('Quick') : _('Full'));
+}
+
+function stCard(modular) {
 	return E('button', {
 		'type': 'button',
 		'class': 'btn cbi-button netpri-btn netpri-st',
 		'data-wkey': 'speed',
-		'data-tooltip': _('Measure the real download/upload speed over the modem - a quick way to see whether carrier aggregation is actually working'),
+		'data-tooltip': speedHint(),
 		'click': runSpeedtest
-	}, stCardInner());
+	}, stCardInner(modular));
 }
 
 function patchStCard() {
 	document.querySelectorAll('.netpri-st').forEach(function(card) {
+		card.setAttribute('data-tooltip', speedHint());
 		while (card.firstChild) { card.removeChild(card.firstChild); }
-		stCardInner().forEach(function(n) { card.appendChild(n); });
+		stCardInner(card.closest && card.closest('.tg-db-net')).forEach(function(n) { card.appendChild(n); });
 	});
 }
 
@@ -160,21 +218,30 @@ function animateLive(target) {
 
 var _renderedKey = '';
 var _renderedPhase = '';
+function stTrace(card) {
+	var panel = card.closest && card.closest('.tg-db-port');
+	if (panel && panel.tgTrace && (_st.phase === 'running' || _st.phase === 'done')) {
+		panel.tgTrace(card, _st.dlTrace, false);
+		panel.tgTrace(card, _st.ulTrace, true);
+	}
+}
 function refreshStCard() {
 	var key = _st.phase + (_st.upPhase ? ':up' : '');
 	var full = key + '|' + (_st.ip || '');
 	if (full !== _renderedKey) {
-		patchStCard();
-		_renderedKey = full;
 		if (key !== _renderedPhase) {
+			if (_liveRaf) { window.cancelAnimationFrame(_liveRaf); _liveRaf = null; }
 			if (_st.phase === 'running') { _liveDisplay = 0; _st.phaseStart = Date.now(); }
 			_renderedPhase = key;
 		}
+		patchStCard();
+		_renderedKey = full;
 	}
 	document.querySelectorAll('.netpri-st').forEach(function(card) {
 		card.classList.toggle('st-dl', _st.phase === 'running' && !_st.upPhase);
 		card.classList.toggle('st-ul', _st.phase === 'running' && !!_st.upPhase);
 		card.classList.toggle('st-wait', _st.phase === 'running' && !_st.hasData);
+		stTrace(card);
 	});
 	if (_st.phase === 'running') { animateLive(_st.upPhase ? (_st.liveUp || 0) : (_st.live || 0)); }
 	setStProgress();
@@ -187,9 +254,10 @@ function runSpeedtest() {
 		return;
 	}
 	_stRun++;
+	_st.dlTrace = []; _st.ulTrace = [];
 	_st.phase = 'running'; _st.live = 0; _st.liveUp = 0; _st.upPhase = false;
 	_st.down = null; _st.up = null; _st.ip = ''; _st.ipLocal = false;
-	_st.hasData = false; _st.elapsed = null;
+	_st.hasData = false; _st.elapsed = null; _st.bytePercent = 0;
 	_st.phaseStart = Date.now();
 	_renderedKey = ''; _liveDisplay = 0;
 	refreshStCard();
@@ -241,9 +309,17 @@ function stPoll(start) {
 				_st.phase = 'running';
 				var wasUp = _st.upPhase;
 				_st.upPhase = (j.phase === 'up');
+				_st.bytePercent = Number(j.byte_percent) || 0;
 				if (wasUp !== _st.upPhase) { _st.hasData = false; _st.elapsed = null; }
 				if (j.live_down != null) { _st.live = j.live_down; }
 				if (j.live_up != null) { _st.liveUp = j.live_up; }
+				// Reuse the current test's bounded status loop. Never start a test for a chart.
+				var sample = _st.upPhase ? j.live_up : j.live_down;
+				if (sample != null && isFinite(sample) && +sample >= 0) {
+					var series = _st.upPhase ? 'ulTrace' : 'dlTrace';
+					if (!_st[series]) { _st[series] = []; }
+					_st[series].push(+sample);
+				}
 					if (j.secs != null) { _st.secs = j.secs; }
 				if (j.elapsed != null) { _st.elapsed = +j.elapsed; _st.elapsedAt = Date.now(); }
 				if (+(_st.upPhase ? _st.liveUp : _st.live) > 0) { _st.hasData = true; }
@@ -475,7 +551,7 @@ function panelUrl(kind, st) {
 	var scheme = st.scheme === 'https' ? 'https' : 'http';
 	return scheme + '://' + host + ':' + port + (st.path || defaults.path);
 }
-function ssClashBtn(kind) {
+function ssClashBtn(kind, modular) {
 	var st = _ssc[kind];
 	var br = PANEL_BRAND[kind] || PANEL_BRAND.go;
 	var host = window.location.hostname;
@@ -498,7 +574,9 @@ function ssClashBtn(kind) {
 		'click': function() { window.open(url, '_blank', 'noopener'); }
 	}, [
 		svcRankEl(ic),
-		E('span', { 'class': 'netpri-sub' }, [ String(st.version || br.name) ]),
+		E('span', { 'class': 'netpri-sub' }, modular ? [
+			E('span', { 'class': 'tg-svc-state' }, sscState(st)), st.version ? ' · ' + st.version : ''
+		] : String(st.version || br.name)),
 		E('span', { 'class': 'netpri-name' }, [ dot, ic, E('span', {}, br.name) ]),
 		kind === 'nikki' ? E('span', { 'class': 'netpri-ip' }, [ host ]) :
 		sscProfileLine(kind)
@@ -563,6 +641,10 @@ function updatePingCard(host) {
 		d.classList.remove('on', 'off', 'unknown'); d.classList.add(_pDot(st)); d.title = _pTip(st, info);
 	});
 	document.querySelectorAll(sel + ' .netpri-ip').forEach(function(el) { el.textContent = _pMs(st); });
+	document.querySelectorAll(sel).forEach(function(card) {
+		var panel = card.closest && card.closest('.tg-db-port');
+		if (panel && panel.tgTrace) { panel.tgTrace(card, st && st.trace); }
+	});
 	npFitRow();
 }
 var _pingAnim = {};
@@ -639,7 +721,12 @@ function pingOnce(host) {
 		if (_pingTimer[host]) { window.clearTimeout(_pingTimer[host]); _pingTimer[host] = null; }
 		var prev = (_pingState[host] && _pingState[host].ok && _pingState[host].ms != null)
 			? _pingState[host].ms : 0;
-		_pingState[host] = { done: true, ok: !!j.ok, ms: (j.ms != null ? j.ms : null),
+		var trace = (_pingState[host] && _pingState[host].trace) || [];
+		if (j.ok && j.ms != null && isFinite(j.ms) && +j.ms >= 0) {
+			trace.push(+j.ms);
+			if (trace.length > 30) { trace.shift(); }
+		}
+		_pingState[host] = { done: true, ok: !!j.ok, ms: (j.ms != null ? j.ms : null), trace: trace,
 		                     why: j.why || null, ip: j.ip || null };
 		document.querySelectorAll(sel).forEach(function(c) { c.classList.remove('ping-busy'); });
 		updatePingCard(host);
@@ -766,7 +853,7 @@ function svcCard(service) {
 	var sic = svcIcon(service);
 	return E('button', attrs, [
 		svcRankEl(sic),
-		E('span', { 'class': 'netpri-sub' }, [ String(_sTop(r)) ]),
+		E('span', { 'class': 'netpri-sub' + (r && r.version ? '' : ' tg-svc-duplicate') }, [ String(_sTop(r)) ]),
 		E('span', { 'class': 'netpri-name' }, [ dot, sic, E('span', {}, [ svcName(service) ]) ]),
 		E('span', { 'class': 'netpri-ip' }, [ String(_sBottom(r)) ])
 	]);
@@ -776,7 +863,10 @@ function updateSvcCard(service) {
 	document.querySelectorAll(sel + ' .netpri-svcdot').forEach(function(d) {
 		d.classList.remove('on', 'off', 'unknown'); d.classList.add(_sDot(r));
 	});
-	document.querySelectorAll(sel + ' .netpri-sub').forEach(function(el) { el.textContent = _sTop(r); });
+	document.querySelectorAll(sel + ' .netpri-sub').forEach(function(el) {
+		el.textContent = _sTop(r);
+		el.classList.toggle('tg-svc-duplicate', !(r && r.version));
+	});
 	document.querySelectorAll(sel + ' .netpri-ip').forEach(function(el) { el.textContent = _sBottom(r); });
 	npFitRow();
 }
@@ -832,11 +922,15 @@ function svcStatusInit(services) {
 	_svcAggStart();
 }
 
+function sscState(st) {
+	if (st.switching) { return _('Restarting…'); }
+	return st.running == null ? '—' : (st.running ? _('running') : _('stopped'));
+}
 function sscPaintDot(dot, st, name) {
-	dot.classList.remove('on', 'off');
-	dot.classList.add(st.running ? 'on' : 'off');
+	dot.classList.remove('on', 'off', 'unknown');
+	dot.classList.add(st.running == null ? 'unknown' : (st.running ? 'on' : 'off'));
 	dot.title = st.switching ? _('Service is restarting…') :
-		(st.running ? _('%s is running') : _('%s is stopped')).format(name);
+		st.running == null ? _('No data') : (st.running ? _('%s is running') : _('%s is stopped')).format(name);
 	dot.style.background = st.switching ? '#d29922' : '';
 	dot.style.boxShadow = st.switching ? '0 0 5px 1px rgba(210,153,34,.85)' : '';
 	dot.style.animation = st.switching ? 'dot-breathe 1.1s ease-in-out infinite' : '';
@@ -846,6 +940,9 @@ function updateSscDot(kind) {
 	var nm = (PANEL_BRAND[kind] || PANEL_BRAND.go).name;
 	document.querySelectorAll('.netpri-ssclash[data-ssckind="' + kind + '"] .netpri-svcdot').forEach(function(d) {
 		sscPaintDot(d, st, nm);
+	});
+	document.querySelectorAll('.netpri-ssclash[data-ssckind="' + kind + '"] .tg-svc-state').forEach(function(el) {
+		el.textContent = sscState(st);
 	});
 	if (st.switching) { sscRefreshLabels(kind); }
 }
@@ -864,7 +961,7 @@ function stInit() {
 		var j = {}; try { j = JSON.parse(out || '{}'); } catch (e) {}
 		if (j.service) { _st.service = j.service; }
 		if (j.running && _st.phase !== 'running') {
-			_st.phase = 'running'; _st.hasData = false; _st.elapsed = null;
+			_st.phase = 'running'; _st.hasData = false; _st.elapsed = null; _st.bytePercent = 0;
 			_st.upPhase = (j.phase === 'up');
 			_renderedKey = ''; _liveDisplay = 0;
 			refreshStCard(); stProgStart();
@@ -899,6 +996,7 @@ function loadList() {
 		});
 		arr._hiddenActive = visibility ? visibility.hidden_active : '';
 		arr._ok = ok;
+		arr._readAt = Date.now();
 		if (arr.length || visibility) {
 			_npEmptyStreak = 0;
 			_npLast = arr;
@@ -1187,6 +1285,7 @@ function _npTeardown() {
 		if (d.slot && d.slot.parentNode) { d.slot.parentNode.insertBefore(card, d.slot); d.slot.parentNode.removeChild(d.slot); }
 		_npCards(d.row, d.attr).forEach(function(c) { c.style.transition = ''; c.style.transform = ''; });
 		_npFixRightStart(d.row);
+		if (d.row.classList.contains('tg-route-flow')) { npArrows(d.row); }
 	}
 	return d;
 }
@@ -1249,6 +1348,10 @@ function _npEnableReorder(row, commit, attr) {
 	});
 }
 
+function localOnlyHint() {
+	return _('This computer does not use this interface to access the Internet.');
+}
+
 function visibilityCards(choices, uplinks, rank) {
 	var knownProto = { wireguard: 'WireGuard', amneziawg: 'AmneziaWG', qmi: 'QMI', mbim: 'MBIM',
 		modemmanager: 'ModemManager', dhcp: 'DHCP', pppoe: 'PPPoE', ncm: 'NCM', ccmni: 'CCMNI' };
@@ -1270,7 +1373,7 @@ function visibilityCards(choices, uplinks, rank) {
 				E('span', { 'class': 'netpri-sub' }, [ o.iface ]),
 				nameEl(card)
 			].concat(L.env.desktop && !o.has_route
-				? [ E('span', { 'class': 'netpri-sub' }, _('No default route')) ] : [])),
+				? [ E('span', { 'class': 'netpri-sub', 'data-tooltip': localOnlyHint() }, _('Local network only')) ] : [])),
 			E('span', { 'class': 'netpri-visibility-control' }, [ input ])
 		]) };
 	});
@@ -1322,7 +1425,9 @@ function healthModal(redraw) {
 				} }, _('Save'))
 			])
 		], 'hw-modal');
-		var _hwSec = document.querySelector('.netpribar') || document.querySelector('.cbi-section');
+		var _hwSec = document.querySelector('.tg-db-modular .tg-db-strip:not(:empty)') ||
+			document.querySelector('.tg-db-modular .tg-db-grid') ||
+			document.querySelector('.netpribar') || document.querySelector('.cbi-section');
 		var _hwMd = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
 		if (_hwSec && _hwMd) {
 			var _hwW = Math.round(_hwSec.getBoundingClientRect().width) + 'px';
@@ -1342,7 +1447,9 @@ function priorityAddress(o, active) {
 		.format(ex.src || '?', o.ip || '-') };
 }
 
-function buildBar(list, redraw) {
+var _routeObserver;
+function buildBar(list, redraw, targets) {
+	if (_routeObserver) { _routeObserver.disconnect(); }
 	var active = list._hiddenActive ? null : activeIface(L.env.desktop ? list.filter(function(o) {
 		return o.has_route;
 	}) : list);
@@ -1357,16 +1464,18 @@ function buildBar(list, redraw) {
 		if (ma !== mb) { return ma - mb; }
 		return (b.ip ? 1 : 0) - (a.ip ? 1 : 0);
 	});
+	var noRoutes = 0;
 	var btns = _sorted.map(function(o, _rank) {
 		var isA = (o.iface === active);
 		var isGone = (o.health === 'gone');
 		var isOrphan = !!o.nozone;
 		var readOnly = L.env.desktop && !o.route_editable;
+		var noRoute = L.env.desktop && !o.has_route;
 		return E('button', {
 			'class': 'btn cbi-button netpri-btn tg-uplink' + (isGone ? ' netpri-slot netpri-gone' : (isOrphan ? ' netpri-slot' : (isA ? ' active' : ''))),
 			'data-iface': readOnly ? null : o.iface,
 			'aria-disabled': readOnly ? 'true' : null,
-			'data-tooltip': L.env.desktop && !o.has_route ? _('No default route') : isOrphan
+			'data-tooltip': noRoute ? localOnlyHint() : isOrphan
 				? _('This Wi-Fi uplink is not in the wan firewall zone - click to add it and make it usable')
 				: (o.iface + (o.metric != null ? (' · metric ' + o.metric) : '')),
 			'click': function(ev) {
@@ -1445,7 +1554,7 @@ function buildBar(list, redraw) {
 					E('span', { 'class': 'netpri-name' }, [ o.iface ]),
 					E('span', { 'class': 'netpri-ip' }, [
 						E('span', { 'class': 'netpri-svcdot netpri-health off', 'title': _('No internet on this link') }),
-						(forTxt ? forTxt + ' | ' : '') + stepCmd
+						E('span', {}, (forTxt ? forTxt + ' | ' : '') + stepCmd)
 					])
 				];
 			}
@@ -1455,7 +1564,8 @@ function buildBar(list, redraw) {
 				[ isOrphan ? _('not in wan zone — click to fix') : (o.sub || o.iface) ]),
 			nameEl(o),
 			(function() {
-				var address = priorityAddress(o, active);
+				if (noRoute) { noRoutes++; }
+				var address = noRoute ? { text: _('Local network only') } : priorityAddress(o, active);
 				return E('span', {
 					'class': 'netpri-ip' + (address.text ? '' : ' empty'),
 					'data-tooltip': address.tip || null
@@ -1463,14 +1573,13 @@ function buildBar(list, redraw) {
 					o.health ? E('span', {
 						'class': 'netpri-svcdot netpri-health ' +
 							(o.health === 'up' ? (o.limited ? 'limited' : 'on') : (o.health === 'down' || o.health === 'gone' ? 'off' : 'unknown')),
-						'title': (o.health === 'up' && o.limited) ? _('Limited internet access. An allowlist may be active.')
+						'title': noRoute ? null : (o.health === 'up' && o.limited) ? _('An allowlist may be active')
 						       : (o.health === 'up') ? _('Internet is working (%s ms)').format(o.hms)
 						       : (o.health === 'down') ? _('No internet on this link')
 						       : (o.health === 'gone') ? _('Device is gone')
 						       : _('Checking…')
 					}) : '',
-					L.env.desktop && !o.has_route ? _('No default route') :
-					E('span', { 'class': 'netpri-address' }, [ address.text || '***.***.***.***' ])
+					E('span', { 'class': noRoute ? 'netpri-no-route' : 'netpri-address' }, [ address.text || '***.***.***.***' ])
 				]);
 			})()
 			];
@@ -1481,12 +1590,12 @@ function buildBar(list, redraw) {
 	if (_widgets.services) {
 		effectiveSvcs().forEach(function(svc) {
 			var _sk = sscKindForSvc(svc);
-			if (_sk) { right.push(ssClashBtn(_sk)); }
+			if (_sk) { right.push(ssClashBtn(_sk, !!targets)); }
 			else { right.push(svcCard(svc)); }
 		});
 	}
-	if (_widgets.speedtest) { right.push(stCard()); }
-	if (_widgetOrder.length) {
+	if (_widgets.speedtest) { right.push(stCard(!!targets)); }
+	if (!targets && _widgetOrder.length) {
 		right.sort(function(a, b) {
 			var ia = _widgetOrder.indexOf(a.getAttribute('data-wkey'));
 			var ib = _widgetOrder.indexOf(b.getAttribute('data-wkey'));
@@ -1495,8 +1604,10 @@ function buildBar(list, redraw) {
 			return ia - ib;
 		});
 	}
-	if (right.length) { right[0].classList.add('netpri-rightstart'); }
-	btns = btns.concat(right);
+	if (!targets) {
+		if (right.length) { right[0].classList.add('netpri-rightstart'); }
+		btns = btns.concat(right);
+	}
 	var kids = [];
 	if (_widgets.netpri) {
 		kids.push(E('div', { 'class': 'netpribar-title' }, [
@@ -1531,26 +1642,85 @@ function buildBar(list, redraw) {
 			]));
 		}
 	}
-	var rowEl = E('div', { 'class': 'netpri-row' + (_npTwoCol ? ' netpri-2col' : '') }, btns);
-	if (_widgets.netpri) { _npEnableReorder(rowEl, redraw); }
-	_npEnableReorder(rowEl, null, 'data-wkey');
-	kids.push(rowEl);
-	var _bar = E('div', { 'class': 'netpribar' }, kids);
+	function makeBar(items, header, kind) {
+		var row = E('div', { 'class': 'netpri-row' + (!targets && _npTwoCol ? ' netpri-2col' : '') }, items);
+		if (kind === 'route' && items.length > 1) {
+			row.classList.add('tg-route-flow');
+			for (var i = 1; i < items.length; i++) {
+				row.appendChild(E('span', { 'class': 'tg-route-arrow', 'aria-hidden': 'true' }));
+			}
+			if (typeof ResizeObserver !== 'undefined') {
+				if (!_routeObserver) {
+					_routeObserver = new ResizeObserver(function(entries) {
+						entries.forEach(function(entry) { npArrows(entry.target); });
+					});
+				}
+				_routeObserver.observe(row);
+			}
+		}
+		if (_widgets.netpri && (!kind || kind === 'route')) { _npEnableReorder(row, redraw); }
+		if (!kind) { _npEnableReorder(row, null, 'data-wkey'); }
+		return E('div', { 'class': 'netpribar' }, header.concat([row]));
+	}
+	var _bar;
+	if (targets) {
+		var groups = { route: btns, ping: [], services: [], speed: [] };
+		right.forEach(function(c) {
+			var key = c.getAttribute('data-wkey') || '';
+			groups[key === 'speed' ? 'speed' : c.hasAttribute('data-host') ? 'ping' : 'services'].push(c);
+		});
+		Object.keys(targets).forEach(function(k) {
+			var port = targets[k], tile = port.tgTile;
+			var group = tile ? [groups[tile.kind][tile.index]] : groups[k];
+			if (port.tgHeading) { port.tgHeading(kids, group.length, noRoutes); }
+			port.replaceChildren(makeBar(group, k === 'route' && !port.tgHeading ? kids : [], k));
+			if (tile && tile.kind === 'ping' && port.tgTrace) {
+				var state = _pingState[group[0].getAttribute('data-host')];
+				port.tgTrace(group[0], state && state.trace);
+			}
+		});
+	} else { _bar = makeBar(btns, kids); }
 	window.setTimeout(npSyncTheme, 0);
 	npWatchTheme();
 	npWatchFit();
 	return _bar;
 }
 
+// Position only in the gaps. Arrows are outside the buttons so the
+// operator watermarks can stay clipped and drag targets keep their size.
+function npArrows(row) {
+	if (!row.isConnected || !row.offsetWidth || row.querySelector('.netpri-lift')) { return; }
+	var cards = row.querySelectorAll('.tg-uplink');
+	var gaps = Array.from(cards).slice(1).map(function(next, i) {
+		var prev = cards[i], left = prev.offsetLeft, top = prev.offsetTop;
+		var right = left + prev.offsetWidth, bottom = top + prev.offsetHeight;
+		if (next.offsetTop >= bottom) {
+			return [(Math.max(left, next.offsetLeft) + Math.min(right, next.offsetLeft + next.offsetWidth)) / 2,
+				(bottom + next.offsetTop) / 2, 90];
+		}
+		var rtl = left > next.offsetLeft;
+		return [(rtl ? left + next.offsetLeft + next.offsetWidth : right + next.offsetLeft) / 2,
+			(top + bottom) / 2, rtl ? 180 : 0];
+	});
+	row.querySelectorAll('.tg-route-arrow').forEach(function(arrow, i) {
+		var gap = gaps[i];
+		if (!gap) { return; }
+		arrow.style.left = gap[0] + 'px';
+		arrow.style.top = gap[1] + 'px';
+		arrow.style.transform = 'translate(-50%, -50%) rotate(' + gap[2] + 'deg)';
+	});
+}
+
 var _npTwoCol = false;
 var _npFitHooked = false;
 function npFitRow() {
 	document.querySelectorAll('.netpribar .netpri-row').forEach(function(row) {
-		if (!row.isConnected) { return; }
+		if (row.classList.contains('tg-route-flow')) { npArrows(row); return; }
+		if (!row.isConnected || row.closest('.tg-db-net')) { return; }
 		row.classList.remove('netpri-2col');
 		var two = false;
 		if (window.getComputedStyle(row).display === 'grid') {
-			row.querySelectorAll('.netpri-btn:not(.netpri-st) .netpri-name, .netpri-btn:not(.netpri-st) .netpri-name > span:last-child, .netpri-btn:not(.netpri-st) .netpri-ip').forEach(function(el) {
+			row.querySelectorAll('.netpri-btn:not(.netpri-st) .netpri-name, .netpri-btn:not(.netpri-st) .netpri-name > span:last-child, .netpri-btn:not(.netpri-st) .netpri-ip, .tg-uplink .netpri-ip > span:last-child').forEach(function(el) {
 				if (el.scrollWidth > el.clientWidth + 1) { two = true; }
 			});
 		}
@@ -1573,9 +1743,9 @@ function npWatchFit() {
 }
 
 function npSyncTheme() {
-	var bar = document.querySelector('.netpribar');
-	if (!bar || !bar.isConnected) { return; }
-	bar.classList.toggle('netpri-dark', isDarkUI(bar));
+	document.querySelectorAll('.netpribar').forEach(function(bar) {
+		bar.classList.toggle('netpri-dark', isDarkUI(bar));
+	});
 }
 var _npThemeWatched = false;
 function npWatchTheme() {
@@ -1598,7 +1768,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40243,
+	API: 40300,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
@@ -1616,14 +1786,28 @@ return baseclass.extend({
 			} };
 		});
 	},
-	mount: function() {
+	mount: function(onLinks) {
 		var wrap = E('div', { 'class': 'netpri-mount' });
+		var targets = null;
 		try { window.localStorage.removeItem('netpri-last'); } catch (e) {}
 		var redraw = function(l2) {
-			var fresh = buildBar(l2, redraw);
-			if (wrap.firstChild) { wrap.replaceChild(fresh, wrap.firstChild); }
-			else { wrap.appendChild(fresh); }
+			if (onLinks && l2._ok) { onLinks(l2, l2._readAt); }
+			var fresh = buildBar(l2, redraw, targets);
+			if (fresh) { wrap.replaceChildren(fresh); }
 			refreshStCard();
+		};
+		// Keep one polling and action owner. Reattach the same model on a
+		// layout change, without restarting probes or writing route metrics.
+		wrap.tgModules = {
+			keys: [], tiles: [],
+			show: function(next) {
+				if (targets === next) { return; }
+				if (_npDrag) { _npEnd({ type: 'pointercancel', pointerId: _npDrag.pid }); }
+				targets = next;
+				wrap.classList.toggle('tg-net-docked', !!next);
+				if (next) { wrap.replaceChildren(); }
+				redraw(lastList());
+			}
 		};
 		var quickCheck = L.env.desktop && desktopHealthCheck(function() {
 			if (document.hidden || !document.body.contains(wrap) || _npDrag || _npApplying) { return; }
@@ -1644,7 +1828,15 @@ return baseclass.extend({
 			extip.subscribe(_npExtipSub);
 		});
 		loadWidgetFlags().then(function() {
-			redraw(lastList());
+			var enabled = wrap.tgModules.keys;
+			wrap.tgModules.tiles = widgetTiles();
+			if (_widgets.netpri) { enabled.push('route'); }
+			if (_widgets.status && _pingWidgets.length) { enabled.push('ping'); }
+			if (_widgets.speedtest) { enabled.push('speed'); }
+			if (_widgets.services && effectiveSvcs().length) { enabled.push('services'); }
+			wrap.tgModules.ready = true;
+			wrap.dispatchEvent(new Event('tg-net-ready'));
+			if (!targets) { redraw(lastList()); }
 			_npRecheck = function() { L.resolveDefault(loadList()).then(apply); };
 			_npRecheck();
 			if (_widgets.speedtest) { stInit(); }

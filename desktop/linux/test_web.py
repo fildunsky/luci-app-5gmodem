@@ -44,6 +44,10 @@ class OpenStickTest(unittest.TestCase):
         self.link = link.start()
         self.addCleanup(link.stop)
 
+    def test_standalone_signal_history_is_available(self):
+        config = self.api.uci('get', {'config': '5gmodem'})
+        self.assertEqual(config['values']['main']['show_history'], '1')
+
     def call(self, cmd, *args):
         return self.api.exec("/usr/share/5gmodem/" + cmd + ".sh", list(args))
 
@@ -161,9 +165,68 @@ class OpenStickTest(unittest.TestCase):
         self.assertEqual(data["series"]["signal.openstick"][0][1], 78)
         self.assertEqual(data["series"]["temp.openstick"][0][1], 43)
         self.assertEqual(data["list"]["persist"], 0)
+        history = self.call("5gmodem", "hist")
+        self.assertEqual(history[0][1:9], ["-"] * 7 + [[]])
+        self.assertEqual(float(history[0][9][0]), 43)
+        self.assertEqual(history[0][9][1:3], ["1024B", "128B"])
 
 
 class BrowserTest(unittest.TestCase):
+    def test_signal_history_follows_saved_setting(self):
+        from web import DesktopBackend
+        with TemporaryDirectory() as tmp, patch('web.Thread'), patch('modem.LinuxProvider'), \
+                patch.dict('os.environ', XDG_CONFIG_HOME=tmp):
+            directory = Path(tmp) / '5gmodem-web'
+            directory.mkdir()
+            for saved in (None, '1', '0'):
+                if saved is not None:
+                    (directory / 'luci.json').write_text(json.dumps({'main': {'show_history': saved}}))
+                desktop = DesktopBackend()
+                try:
+                    self.assertEqual(desktop.adapter.config['main'].get('show_history', '1'), saved or '1')
+                finally:
+                    desktop.close()
+
+    @patch("web.russian_catalog", return_value={})
+    def test_widget_layouts_shared_across_browsers_and_restarts(self, _):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            device = SimpleNamespace(features=SimpleNamespace(directory=directory))
+
+            def website():
+                return Website(directory, "127.0.0.1", desktop=device)
+
+            def call(session, *args, valid=True):
+                values = dict(command="/usr/share/5gmodem/setopt.sh", params=["widgets", *args])
+                result = session.file("exec", values)
+                if valid:
+                    self.assertEqual(result["code"], 0, result)
+                    return json.loads(result["stdout"])
+                self.assertNotEqual(result["code"], 0)
+
+            site = website()
+            left = site.session(site.create(FakePanel()))
+            right = site.session(site.create(FakePanel()))
+            self.assertEqual(call(left), {"pro": "0:auto", "simple": "0:auto"})
+            data = "route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2"
+            call(left, "pro", "0", data)
+            self.assertEqual(call(right)["pro"], "1:" + data)
+            self.assertTrue(call(right, "pro", "0", "temp=8")["conflict"])
+            call(right, "simple", "0", "traffic=4")
+            saved = {"pro": "1:" + data, "simple": "1:traffic=4"}
+            self.assertEqual(call(left), saved)
+            file = directory / "widget-layouts.json"
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            site = website()
+            reopened = site.session(site.create(FakePanel()))
+            self.assertEqual(call(reopened), saved)
+            for value in ("route=1", "temp=1", "cell=12", "bad=2", "ping-example.test=2",
+                          "traffic=2,traffic=4", "rsrp=2,", "trial=0", "abc" * 3000):
+                call(reopened, "pro", "1", value, valid=False)
+            call(reopened, "../", "1", "auto", valid=False)
+            self.assertEqual(call(reopened), saved)
+            self.assertEqual(call(reopened, "pro", "1", "auto")["pro"], "2:auto")
+
     @patch("web.russian_catalog", return_value={})
     def test_at_favorites_persist_across_sessions_and_updates(self, _):
         with TemporaryDirectory() as tmp:

@@ -78,6 +78,36 @@ class USBTest(unittest.TestCase):
         self.addCleanup(device.close)
         return device
 
+    def test_netgear_aircard_and_nighthawk_registration(self):
+        for aircard in (True, False):
+            with self.subTest(aircard=aircard):
+                body = ('System mode: LTE    PS state: Not attached\nEMM state: Deregistered\n'
+                        'LTE band (cell 1): B3\nLTE bw (cell 1): 20 MHz\n'
+                        'LTE Rx chan (cell 1): 1300\nRSRP (cell 1) (dBm): -80.3\n'
+                        'RSSNR (cell 1) (dB): 0\nPhy Cell ID (cell 1): 0\nCell ID (cell 1): 1'
+                        if aircard else
+                        'System mode: LTE    PS state: Attached\nEMM state: Registered\n'
+                        'PCC:\nLTE band: B3\nLTE Rx chan: 1300\nPhysical Cell ID: 0\n'
+                        'SCC1:\nLTE band: B7\nLTE Rx chan: 3000')
+                stub = """_ng_at() {
+    if [ "$2" = ATI ]; then echo "Model: Fixture"; else
+        printf '%s\\n' '!GSTATUS:
+Current Time: 0  Mode: ONLINE
+%s'
+    fi
+}
+""" % ('%s', body)
+                driver = self.root/'netgear.sh'
+                driver.write_text(web_modems.DRIVER.read_text().replace('operation="$1"',stub+'operation="$1"'))
+                with patch('web_modems.DRIVER',driver):
+                    row = json.loads(self.device('0846:68e1').run('metrics'))
+                self.assertEqual((row['pci'], row['earfcn']), ('0','1300'))
+                if aircard:
+                    self.assertEqual((row['registration'], row['conn_status']), ('0','OFFLINE'))
+                    self.assertEqual((row['pband'],row['rsrp'],row['sinr']), ('B3 @20 MHz','-80.3','0'))
+                else:
+                    self.assertEqual((row['registration'],row['mode'],row['s1band']), ('1','LTE-A','B7'))
+
     def test_router_catalog_shared_with_openwrt(self):
         helper, = web_modems.shell_functions((web_modems.RES / 'lib.sh').read_text(), ('usb_gadget_vid',))
         script = helper.replace('/usr/share/5gmodem/', str(web_modems.RES) + '/') + '''

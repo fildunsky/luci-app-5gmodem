@@ -564,6 +564,11 @@ return view.extend({
 	fillCodes: function(list) {
 		var self = this, host = this._c && this._c.codes;
 		if (!host) { return; }
+		var search = host.previousElementSibling;
+		if (search && search.classList.contains('tg-template-search')) {
+			search.firstElementChild.value = '';
+			search.lastElementChild.hidden = true;
+		}
 		host.innerHTML = '';
 		if (!list.length) {
 			host.appendChild(E('div', { 'class': 'tg-ussd-none' }, _('No USSD codes available')));
@@ -800,7 +805,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1046,6 +1051,7 @@ return view.extend({
 			E('h3', {}, _('USSD codes')),
 			this.renderModemPager(),
 			c.seg || '',
+			modemtabs.templateSearch && modemtabs.templateSearch(c.codes),
 			c.codes,
 			E('div', { 'class': 'tg-ussd-actions' }, [
 				iconButton('pen', _('USSD templates'), '', { 'click': function() {

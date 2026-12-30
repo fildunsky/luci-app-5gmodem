@@ -19,6 +19,89 @@ class WidgetTests(unittest.TestCase):
         self.state = self.base / "state.json"
         self.widgets = Widgets(self.state, True)
 
+    def test_speed_mode_upgrade_and_save(self):
+        old = dict(self.widgets.config, widget_services='1', speedtest_url=probes.CLOUD)
+        del old['speedtest_mode']
+        self.state.write_text(json.dumps(old))
+        widgets = Widgets(self.state, False)
+        self.assertEqual(widgets.config, dict(old, speedtest_mode='full'))
+        self.assertEqual(list(widgets.settings()['choices']['speedtest_mode']), ['full', 'quick'])
+        widgets.settings(dict(old, speedtest_mode='quick'))
+        widgets.settings(old)
+        self.assertEqual(Widgets(self.state, True).config, dict(old, speedtest_mode='quick'))
+        with self.assertRaises(ValueError):
+            widgets.settings(dict(old, speedtest_mode='invalid'))
+        self.assertEqual(widgets.config['speedtest_mode'], 'quick')
+
+    @patch('web_widgets.probes', return_value=('down', 'up'))
+    def test_full_default_snapshots_settings_and_stops(self, _discover):
+        self.widgets.config['extip_enabled'] = '0'
+        def measure(url, upload, stop, update, *, full):
+            self.assertTrue(full)
+            update(50_000_000, 2)
+            result = self.widgets.speed('status')
+            self.assertEqual((result['secs'], result['elapsed']), (15, 2))
+            self.assertNotIn('byte_percent', result)
+            self.widgets.speed('stop')
+        with patch('web_widgets.Thread') as thread, patch('web_widgets.transfer', side_effect=measure) as test:
+            self.widgets.speed('start')
+            self.widgets.speed('start')
+            thread.assert_called_once()
+            self.assertEqual(self.widgets.speed('status')['secs'], 15)
+            self.widgets.settings(dict(self.widgets.config, speedtest_mode='quick'))
+            self.widgets.measure(*thread.call_args.kwargs['args'])
+            test.assert_called_once()
+            self.assertEqual(self.widgets.speed('status')['cancelled'], 1)
+            self.widgets.speed('start')
+            self.assertEqual(self.widgets.speed('status')['secs'], 12)
+
+    def test_full_repeats_until_one_deadline_per_direction(self):
+        # A fresh finite file every second, and a server accepting POSTs.
+        for upload in (False, True):
+            clock = [0]
+            posted = []
+            def connect(url, *, deadline):
+                self.assertEqual(deadline, 15)
+                client = Mock()
+                reply = client.getresponse.return_value
+                reply.__enter__ = Mock(return_value=reply)
+                reply.__exit__ = Mock(return_value=False)
+                reply.status = 200
+                def send(data):
+                    clock[0] += len(data) / 1048576
+                    posted.append(len(data))
+                client.send.side_effect = send
+                def chunks():
+                    reply.length = 32 * 65536
+                    for _ in range(32):
+                        clock[0] += 1 / 32
+                        reply.length -= 65536
+                        yield bytes(65536)
+                    raise AssertionError('read beyond a completed HTTP response')
+                reply.read1.side_effect = chunks()
+                return client, '/'
+            with patch('web_probes.connection', side_effect=connect) as conn, \
+                    patch('web_probes.monotonic', side_effect=lambda: clock[0]):
+                result = probes.transfer('test', upload, Event(), Mock(), full=True)
+                self.assertEqual(result, 8.4 if upload else 16.8)
+                self.assertEqual(clock[0], 15)
+                self.assertGreater(conn.call_count, 1)
+                if upload:
+                    self.assertGreater(sum(posted), probes.UPLOAD)
+
+    def test_full_rejects_empty_response_and_unconfirmed_post(self):
+        for upload, code in ((False, 200), (True, 413)):
+            client = Mock()
+            reply = client.getresponse.return_value
+            reply.__enter__ = Mock(return_value=reply)
+            reply.__exit__ = Mock(return_value=False)
+            reply.status = code
+            reply.read1.return_value = b''
+            with patch('web_probes.connection', return_value=(client, '/')) as conn:
+                self.assertIsNone(probes.transfer('test', upload, Event(), Mock(), full=True))
+                conn.assert_called_once()
+                client.close.assert_called_once()
+
     def test_widget_background_upgrade(self):
         self.assertEqual(self.widgets.config['netpri_rank'], 'icon')
         original = dict(self.widgets.config, widget_speedtest='0')
@@ -285,12 +368,72 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(transfer.call_count, 2)
         self.assertEqual(self.widgets.speed('status')['cancelled'], 1)
 
+    @patch('web_widgets.probes', return_value=('sample-down', 'sample-up'))
+    def test_fast_measurement_reaches_byte_limits_before_timeout(self, _discover):
+        samples = []
+        def measure(_url, upload, _stop, report, *, full):
+            self.assertFalse(full)
+            self.assertEqual(self.widgets.speed("status")["secs"], 12)
+            limit = probes.UPLOAD if upload else probes.LIMIT
+            for size in (limit // 2, limit):
+                report(size, size / limit)
+                status = self.widgets.speed('status')
+                samples.append((status['phase'], status['byte_percent']))
+            return limit * 8 / 1e6
+
+        self.widgets.config['extip_enabled'] = '0'
+        self.widgets.config['speedtest_mode'] = 'quick'
+        with patch('web_widgets.transfer', side_effect=measure), patch('web_widgets.Thread') as thread:
+            results = []
+            for _ in range(2):
+                self.widgets.speed('start')
+                self.widgets.measure(self.widgets.config)
+                results.append(self.widgets.speed('status'))
+            self.assertEqual(thread.call_count, 2)
+        self.assertEqual(samples, [('down', 50), ('down', 100), ('up', 50), ('up', 100)] * 2)
+        self.assertEqual((results[0]['down_mbps'], results[0]['up_mbps']), (200, 32))
+        self.assertNotEqual(results[0]['run'], results[1]['run'])
+
+    @patch('web_widgets.probes', return_value=('sample-down', 'sample-up'))
+    def test_partial_measurement_and_both_phases_failed(self, _discover):
+        self.widgets.config['extip_enabled'] = '0'
+        for down, up, ok in [(40, None, 1), (None, 5, 1), (None, None, 0)]:
+            with patch('web_widgets.transfer', side_effect=[down, up]):
+                self.widgets.measure(self.widgets.config)
+            status = self.widgets.speed('status')
+            self.assertEqual(status['ok'], ok)
+            self.assertEqual('up_error' in status, up is None)
+
     def test_server_rejecting_upload_never_counts(self):
         client = Mock()
         client.getresponse.return_value.__enter__ = Mock(return_value=Mock(status=413))
         client.getresponse.return_value.__exit__ = Mock(return_value=False)
         with patch('web_probes.connection', return_value=(client, '/')), patch('web_probes.UPLOAD', 16):
             self.assertIsNone(probes.transfer('test', True, Event(), Mock()))
+            client.close.assert_called_once()
+
+    def test_fast_transfers_stop_at_bytes_without_waiting_for_timeout(self):
+        # A local, deterministic stream at 200 Mbps down and 32 Mbps up.
+        for upload, limit, rate in ((False, 25_000_000, 200), (True, 4_000_000, 32)):
+            client = Mock()
+            reply = client.getresponse.return_value
+            reply.__enter__ = Mock(return_value=reply)
+            reply.__exit__ = Mock(return_value=False)
+            reply.status = 200
+            sent = 0
+            def chunk(n):
+                nonlocal sent
+                sent += n
+                self.assertLessEqual(sent, limit)
+                return bytes(n)
+            reply.read1.side_effect = chunk
+            client.send.side_effect = lambda data: chunk(len(data))
+            report = Mock()
+            with patch('web_probes.connection', return_value=(client, '/')), \
+                    patch('web_probes.monotonic', side_effect=lambda: sent / limit):
+                self.assertEqual(probes.transfer('test', upload, Event(), report), rate)
+            report.assert_called_with(limit, 1)
+            self.assertEqual(sent, limit)
             client.close.assert_called_once()
 
 

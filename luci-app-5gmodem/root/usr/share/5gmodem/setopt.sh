@@ -1,5 +1,11 @@
 #!/bin/sh
 
+# UI preferences are independent of modem state and pending UCI transactions.
+if [ "$1" = widgets ]; then
+	shift
+	exec /bin/sh /usr/share/5gmodem/widget-layout.sh "$@"
+fi
+
 . /usr/share/5gmodem/lib.sh 2>/dev/null
 RES=/usr/share/5gmodem
 

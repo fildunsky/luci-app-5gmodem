@@ -8,6 +8,7 @@ The per-modem metric profiles under `modem/usb/` for SDX55-based modules. The T9
 |---|---|---|
 | 05c6:90d5 | Foxconn T99W175, MBIM composition; also an early Compal RXM-G1 prototype | `05c690d5` (Compal → `05c690d6`) |
 | 05c6:9025 | Foxconn T99W175, QMI composition; also Compal RXM-G1 after `AT+USBCOMP=debug` | `05c69025` (Compal → `05c690d6`) |
+| 05c6:90ad | RXM-G1 after model confirmation. The seven-interface QMI layout has AT on interface 2 and GNSS on 3. | `05c690d6` |
 | 05c6:90d6 | Compal RXM-G1 on custom firmware ("Tri Cascade Inc. VOS_5G", revision contains `RXMG1`) | `05c690d6` |
 | 05c6:9063 | Compal RXM-G1 factory composition (no AT ports at all, only cdc-wdm + wwan) | `05c69063` → `05c690d6` with `_IS_COMPAL=1` |
 | 1e2d:00b3 | Dell DW5930e / T99W175 / MV31-W (Thales customer ID) | `1e2d00b3` |

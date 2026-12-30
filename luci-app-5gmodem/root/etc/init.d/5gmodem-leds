@@ -23,5 +23,5 @@ stop_service() {
 }
 
 service_triggers() {
-	procd_add_reload_trigger "5gmodem"
+	procd_add_reload_trigger "5gmodem" "system"
 }

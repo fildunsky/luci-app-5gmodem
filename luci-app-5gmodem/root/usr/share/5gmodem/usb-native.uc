@@ -14,13 +14,13 @@ function read(cmd) {
 	return trim(out);
 }
 
-function current() {
+function current(cacheOnly) {
 	if (!fs.access(base + 'listmodems.sh')) return null;
 	let devices = json(read(base + 'listmodems.sh'));
 	check(type(devices) == 'array' && length(devices) == 1);
 	let path = devices[0].path;
 	check(type(path) == 'string' && match(path, /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,80}$/));
-	let row = json(read(base + '5gmodem.sh cached 10 for=' + path));
+	let row = json(read(base + '5gmodem.sh ' + (cacheOnly ? 'peek ' : 'cached 10 for=') + path));
 	check(row.path == path && !row.error && !row.openstick && row.backend != 'router');
 	if (row.iface_proto == 'modemmanager' || row.protocol == 'modemmanager')
 		return { mm: true, path, row, model: row.modem || devices[0].model };
@@ -125,15 +125,25 @@ function lanDisplay(result, row) {
 			if (type(row[k]) == 'string' && match(row[k], /^[0-9]{14,22}$/)) fields[k] = row[k];
 	}
 	if (result.modem.connected)
-		for (let k in ['rx','tx'])
-			if (type(row[k]) == 'string' && match(row[k], /^[0-9]+([.,][0-9]+)? *[KMGTPE]?i?B$/))
+		for (let k in ['rx','tx']) {
+			let raw = row[k + '_bytes'];
+			if (type(raw) == 'string' && match(raw, /^[0-9]{1,20}$/))
+				fields[k] = raw + ' B';
+			else if (type(row[k]) == 'string' && match(row[k], /^[0-9]+([.,][0-9]+)? *[KMGTPE]?i?B$/))
 				fields[k] = row[k];
+		}
 	if (row.backend == 'fg360') fields.thermal_family = 'fg360';
 	result.lan_display = fields;
 }
 
 export function run(action, data, owner, allow_at, paired, lan) {
-	let s = current();
+	let s = current(action == 'history');
+	if (action == 'history') {
+		check(paired && s && (s.mm ? mm.run('owner', null, null) : s.owner) === owner);
+		let rows = json(read(base + '5gmodem.sh hist for=' + s.path));
+		check(type(rows) == 'array');
+		return { rows };
+	}
 	if (action == 'native-gps') {
 		check(paired && s && (s.mm ? mm.run('owner', null, null) : s.owner) === owner);
 		check(length(keys(data)) == 1 && type(data.action) == 'string' &&

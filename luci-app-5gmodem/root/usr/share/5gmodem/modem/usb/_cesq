@@ -1,0 +1,25 @@
+# TS 27.007 +CESQ. Use the lower edge of each bin, like the existing
+# LTE RSRP reader. The first pair is GSM RXLEV/BER, never LTE or NR.
+_cesq=$(sms_tool -d "$DEVICE" at "at+cesq" 2>/dev/null | awk -F"[:,]" -v rat="$MODE_NUM" '
+	function valid(x, high) { return x ~ /^[0-9]+$/ && x + 0 <= high }
+	/^\+CESQ:/ {
+		gsub(/[[:space:]]/, "")
+		if (rat == "11") {
+			if (NF != 10) next
+			if (valid($8, 126)) q = $8 / 2 - 43.5
+			if (valid($9, 126)) p = $9 - 157
+			if (valid($10, 127)) s = $10 / 2 - 23.5
+		} else {
+			if (NF != 7 && NF != 10) next
+			if (valid($6, 34)) q = $6 / 2 - 20
+			if (valid($7, 97)) p = $7 - 141
+		}
+		print p "|" q "|" s
+		exit
+	}')
+IFS='|' read -r _cesq_p _cesq_q _cesq_s <<EOF
+$_cesq
+EOF
+case "$RSRP" in ""|-) [ -z "$_cesq_p" ] || RSRP=$_cesq_p ;; esac
+case "$RSRQ" in ""|-) [ -z "$_cesq_q" ] || RSRQ=$_cesq_q ;; esac
+case "$SINR" in ""|-) [ -z "$_cesq_s" ] || SINR=$_cesq_s ;; esac

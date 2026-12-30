@@ -2491,8 +2491,20 @@ msgstr "在机身 LED 上显示"
 msgid "Reads the same snapshot as the pages - the modem is not polled separately. Applies immediately, no Save needed."
 msgstr "读取与页面相同的快照——不会单独轮询调制解调器。立即生效，无需保存。"
 
-msgid "Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing"
-msgstr "阈值与「网络」页面所用颜色一致，因此三个 LED 全亮与绿色数值含义相同"
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr "信号指示灯已被占用。请检查系统 LED 设置和按键分配。"
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr "信号越强，亮起的指示灯越多。调制解调器失去网络注册时，所有指示灯都会熄灭。"
+
+msgid "Weak to strong signal — red, green."
+msgstr "信号由弱到强依次为红、绿。"
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr "信号由弱到强依次为红、黄、白。"
+
+msgid "Weak to strong signal — red, blue, green."
+msgstr "信号由弱到强依次为红、蓝、绿。"
 
 msgid "Speed test needs the curl package: install it with \"apk add curl\" (or \"opkg install curl\"). It is not bundled - libcurl is noticeable on routers with 8 MB of flash."
 msgstr "测速需要 curl 软件包：请用“apk add curl”（或“opkg install curl”）安装。它未随应用一起打包——在 8 MB 闪存的路由器上 libcurl 的体积很可观。"
@@ -4513,41 +4525,11 @@ msgstr "信号弱——尝试将路由器移近窗户或连接外置天线"
 msgid "Antenna alignment"
 msgstr "天线对准"
 
-msgid "Internet not working?"
-msgstr "网络不通？"
-
-msgid "Check and fix"
-msgstr "检查并修复"
-
-msgid "Checking the connection…"
-msgstr "正在检查连接…"
-
-msgid "The connection is fine"
-msgstr "连接正常"
-
-msgid "If sites still do not open, check the SIM balance and tariff"
-msgstr "如果网页仍打不开，请检查 SIM 卡余额和套餐"
-
 msgid "No connection"
 msgstr "无连接"
 
 msgid "Reconnecting…"
 msgstr "正在重新连接…"
-
-msgid "Done — the internet is back"
-msgstr "完成——互联网已恢复"
-
-msgid "Did not help"
-msgstr "未能解决"
-
-msgid "Restarting the modem…"
-msgstr "正在重启模块…"
-
-msgid "Power-cycling the modem over USB…"
-msgstr "正在通过 USB 给模块断电重启…"
-
-msgid "Automatic fixes did not help — check the SIM card, the antennas and the balance"
-msgstr "自动修复未能解决——请检查 SIM 卡、天线和余额"
 
 msgid "Read eSIM (drops the connection briefly)"
 msgstr "读取 eSIM（连接会短暂中断）"
@@ -5545,8 +5527,8 @@ msgstr "在手机上，“网络”页面会显示摘要栏、标签页和信号
 msgid "SIM card and modem memory (MT)"
 msgstr "SIM 卡和模块存储 (MT)"
 
-msgid "While locked to one cell the modem usually stops carrier aggregation, so the speed may drop."
-msgstr "锁定到单个小区期间，模块通常会停用载波聚合，速度可能下降。"
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr "锁定可能会停用载波聚合并降低网速。"
 
 msgid "Internet priorities only"
 msgstr "仅互联网优先级"
@@ -7484,8 +7466,8 @@ msgstr "桥接模式（IP 直通）"
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr "调制解调器把运营商分配的地址直接交给路由器，而不是它自己的私有地址，因此没有双重 NAT。该设置保存在调制解调器中；更改后会重新建立连接。"
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
-msgstr "“邻区”表中的任一小区都可以用该行的锁形按钮锁定。"
+msgid "Tap the lock icon in Neighbour cells."
+msgstr "点击“邻区”中的锁形图标。"
 
 msgid "Locked to this cell. Click to unlock"
 msgstr "已锁定到此小区。点击解锁"
@@ -7791,8 +7773,11 @@ msgstr "PCI 和 EARFCN 相同的邻区测量值"
 msgid "Serving tower"
 msgstr "当前服务基站"
 
-msgid "No default route"
-msgstr "无默认路由"
+msgid "Local network only"
+msgstr "仅限局域网"
+
+msgid "This computer does not use this interface to access the Internet."
+msgstr "此计算机不通过此接口访问互联网。"
 
 msgid "Map proxy"
 msgstr "地图代理"
@@ -7956,8 +7941,11 @@ msgstr "启用白名单时优先使用可完整访问互联网的连接"
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr "如果没有可用的无限制连接，将继续使用受限连接。"
 
-msgid "Limited internet access. An allowlist may be active."
-msgstr "互联网访问受限，可能已启用白名单。"
+msgid "Access limited"
+msgstr "访问受限"
+
+msgid "An allowlist may be active"
+msgstr "可能已启用白名单"
 
 msgid "Delete all SMS"
 msgstr "删除所有短信"
@@ -8195,3 +8183,138 @@ msgstr "1 小时"
 
 msgid "24 h"
 msgstr "24 小时"
+
+msgid "Add widget"
+msgstr "添加小组件"
+
+msgid "An active band is being removed. The connection may drop."
+msgstr "正在移除使用中的频段，连接可能会中断。"
+
+msgid "Changes last until reload"
+msgstr "更改仅在刷新页面前有效"
+
+msgid "Classic"
+msgstr "经典"
+
+msgid "Connection time"
+msgstr "连接时长"
+
+msgid "Customize"
+msgstr "自定义"
+
+msgid "Filled tiles show allowed bands"
+msgstr "填色表示允许使用的频段"
+
+msgid "Interface style"
+msgstr "界面样式"
+
+msgid "Maximum"
+msgstr "最大值"
+
+msgid "Minimum"
+msgstr "最小值"
+
+msgid "Move earlier"
+msgstr "前移"
+
+msgid "Move later"
+msgstr "后移"
+
+
+msgid "New layout"
+msgstr "新版"
+
+msgid "On air"
+msgstr "使用中"
+
+
+
+msgid "Remove widget"
+msgstr "移除小组件"
+
+msgid "Samples"
+msgstr "采样数"
+
+msgid "Signal history"
+msgstr "信号历史"
+
+msgid "Width"
+msgstr "宽度"
+
+msgid "Half height"
+msgstr "半高"
+
+msgid "Average"
+msgstr "平均值"
+
+msgid "Free slots"
+msgstr "剩余"
+
+msgid "Loaded messages"
+msgstr "已加载短信"
+
+msgid "Message storage"
+msgstr "短信存储"
+
+msgid "Receive level"
+msgstr "接收电平"
+
+msgid "Last reading"
+msgstr "上次测量"
+
+msgid "Receive level spread"
+msgstr "天线间信号差"
+
+msgid "Reference signal power"
+msgstr "参考信号接收功率"
+
+msgid "Router archive"
+msgstr "路由器存档"
+
+msgid "Signal to noise and interference"
+msgstr "信号与干扰噪声比"
+
+msgid "Unread only"
+msgstr "仅未读"
+
+msgid "Compact modem card"
+msgstr "紧凑型调制解调器卡片"
+
+msgid "Pro"
+msgstr "Pro"
+
+msgid "Download speed"
+msgstr "下载速度"
+
+msgid "Upload speed"
+msgstr "上传速度"
+
+msgid "Days"
+msgstr "天"
+
+msgid "Hours"
+msgstr "小时"
+
+msgid "Minutes"
+msgstr "分钟"
+
+msgid "Seconds"
+msgstr "秒"
+
+msgid "Speed test mode"
+msgstr "测速模式"
+
+msgid "Full"
+msgstr "完整"
+
+msgid "Quick"
+msgstr "快速"
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr "完整模式默认下载和上传各测 15 秒，可能消耗较多流量。快速模式最多下载 25 MB、上传 4 MB，每个方向最长 12 秒。"
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr "无法加载布局。请刷新页面后重试。"
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr "其他设备已更改布局。点击“取消”加载最新版本。"

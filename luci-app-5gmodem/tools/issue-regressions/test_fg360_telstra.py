@@ -179,6 +179,7 @@ check
         self.assertEqual(s['csq'], '21')
         self.assertEqual(s['conn_time'], '0d, 01:01:01')
         self.assertEqual(s['rx'], '2.0 KiB')
+        self.assertEqual((s['rx_bytes'], s['tx_bytes']), ('2048', '256'))
         self.assertEqual(s['ipaddr6'], '2001:db8::1')
         self.assertEqual(s['antenna_mode'], 'external')
         self.assertIn('md_rf=39', s['temps'])

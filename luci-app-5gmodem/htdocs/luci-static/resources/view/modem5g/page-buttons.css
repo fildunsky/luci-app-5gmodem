@@ -39,7 +39,6 @@
 
 .tg-btn-seg { display: inline-flex; border: 1px solid var(--tg-btn-line); border-radius: 7px; overflow: hidden; max-width: 100%; }
 .tg-btn-seg button { font: inherit; font-size: 13px; padding: 5px 11px; border: 0; margin: 0; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
-.tg-btn-seg button + button { border-left: 1px solid var(--tg-btn-line); }
 .tg-btn-seg button.on { background: var(--tg-accent); color: #fff; font-weight: 600; }
 .tg-btn-seg button:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: -2px; }
 
@@ -56,7 +55,7 @@
 .tg-btn-led[data-st="0"] i { background: rgba(128,128,128,.45); }
 .tg-btn-ledst { font-size: .9em; opacity: .6; min-width: 2.2em; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
-.tg-btn-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--tg-btn-line); font-size: 12.5px; }
+.tg-btn-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 10px; font-size: 12.5px; }
 .tg-btn-foot .tg-btn-dbc { width: 5em !important; min-width: 0; }
 .tg-btn-status { display: inline-flex; align-items: center; gap: 4px; }
 .tg-btn-status.ok { color: var(--tg-btn-ok); }

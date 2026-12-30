@@ -143,7 +143,7 @@ uci() {
 
     def test_api_filters_before_sampling_and_rejects_direct_selection(self):
         source = (SHARE / 'netpri.sh').read_text()
-        cases = source[source.index('\ncase "$1" in\nvisibility)'):]
+        cases = source[source.index('\n_netpri_health() {'):]
         stubs = '''
 ifdump_snapshot() { :; }
 ifmap_build() { :; }

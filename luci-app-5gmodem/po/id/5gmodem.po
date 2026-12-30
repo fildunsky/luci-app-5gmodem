@@ -2491,8 +2491,20 @@ msgstr "Tampilkan pada LED casing"
 msgid "Reads the same snapshot as the pages - the modem is not polled separately. Applies immediately, no Save needed."
 msgstr "Membaca snapshot yang sama dengan halaman - modem tidak ditanyai secara terpisah. Langsung diterapkan, tidak perlu Simpan."
 
-msgid "Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing"
-msgstr "Ambang batas sesuai dengan warna di halaman Jaringan, jadi tiga LED dan nilai hijau berarti hal yang sama"
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr "LED sinyal sudah digunakan. Periksa pengaturan LED sistem dan penetapan tombol."
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr "Semakin kuat sinyal, semakin banyak LED yang menyala. Semua LED padam saat modem tidak lagi terdaftar di jaringan."
+
+msgid "Weak to strong signal — red, green."
+msgstr "Sinyal dari lemah hingga kuat — merah, hijau."
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr "Sinyal dari lemah hingga kuat — merah, kuning, putih."
+
+msgid "Weak to strong signal — red, blue, green."
+msgstr "Sinyal dari lemah hingga kuat — merah, biru, hijau."
 
 msgid "Speed test needs the curl package: install it with \"apk add curl\" (or \"opkg install curl\"). It is not bundled - libcurl is noticeable on routers with 8 MB of flash."
 msgstr "Uji kecepatan memerlukan paket curl: pasang dengan \"apk add curl\" (atau \"opkg install curl\"). Paket ini tidak disertakan - libcurl cukup besar pada router dengan flash 8 MB."
@@ -4513,41 +4525,11 @@ msgstr "Sinyal lemah — coba pindahkan router lebih dekat ke jendela atau sambu
 msgid "Antenna alignment"
 msgstr "Pengarahan antena"
 
-msgid "Internet not working?"
-msgstr "Internet tidak berfungsi?"
-
-msgid "Check and fix"
-msgstr "Periksa dan perbaiki"
-
-msgid "Checking the connection…"
-msgstr "Memeriksa koneksi…"
-
-msgid "The connection is fine"
-msgstr "Koneksi baik-baik saja"
-
-msgid "If sites still do not open, check the SIM balance and tariff"
-msgstr "Jika situs masih tidak terbuka, periksa saldo dan paket SIM"
-
 msgid "No connection"
 msgstr "Tidak ada koneksi"
 
 msgid "Reconnecting…"
 msgstr "Menyambung ulang…"
-
-msgid "Done — the internet is back"
-msgstr "Selesai — internet sudah kembali"
-
-msgid "Did not help"
-msgstr "Tidak membantu"
-
-msgid "Restarting the modem…"
-msgstr "Memulai ulang modem…"
-
-msgid "Power-cycling the modem over USB…"
-msgstr "Mati-nyalakan daya modem melalui USB…"
-
-msgid "Automatic fixes did not help — check the SIM card, the antennas and the balance"
-msgstr "Perbaikan otomatis tidak membantu — periksa kartu SIM, antena, dan saldo"
 
 msgid "Read eSIM (drops the connection briefly)"
 msgstr "Baca eSIM (memutus koneksi sebentar)"
@@ -5545,8 +5527,8 @@ msgstr "Di ponsel, halaman Jaringan mendapat bilah ringkasan, tab, dan ubin siny
 msgid "SIM card and modem memory (MT)"
 msgstr "Kartu SIM dan memori modem (MT)"
 
-msgid "While locked to one cell the modem usually stops carrier aggregation, so the speed may drop."
-msgstr "Saat terkunci ke satu sel, modem biasanya menghentikan agregasi carrier, sehingga kecepatan dapat turun."
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr "Penguncian dapat menonaktifkan agregasi carrier dan menurunkan kecepatan."
 
 msgid "Internet priorities only"
 msgstr "Hanya prioritas internet"
@@ -7484,8 +7466,8 @@ msgstr "Mode jembatan (IP pass-through)"
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr "Modem memberikan alamat operator kepada router, bukan alamat privatnya sendiri, sehingga tidak ada NAT ganda. Pengaturan disimpan di modem; koneksi dibuat ulang saat pengaturan diubah."
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
-msgstr "Sel mana pun di tabel Sel tetangga dapat dikunci dengan tombol gembok di barisnya."
+msgid "Tap the lock icon in Neighbour cells."
+msgstr "Ketuk ikon gembok di Sel tetangga."
 
 msgid "Locked to this cell. Click to unlock"
 msgstr "Terkunci ke sel ini. Klik untuk membuka kunci"
@@ -7791,8 +7773,11 @@ msgstr "Pengukuran sel tetangga dengan PCI dan EARFCN yang sama"
 msgid "Serving tower"
 msgstr "Menara yang melayani"
 
-msgid "No default route"
-msgstr "Tidak ada rute default"
+msgid "Local network only"
+msgstr "Hanya jaringan lokal"
+
+msgid "This computer does not use this interface to access the Internet."
+msgstr "Komputer ini tidak menggunakan antarmuka ini untuk mengakses internet."
 
 msgid "Map proxy"
 msgstr "Proksi peta"
@@ -7956,8 +7941,11 @@ msgstr "Utamakan akses internet penuh saat daftar izin aktif"
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr "Tetap gunakan koneksi terbatas jika tidak ada koneksi tanpa batasan."
 
-msgid "Limited internet access. An allowlist may be active."
-msgstr "Akses internet terbatas. Daftar izin mungkin aktif."
+msgid "Access limited"
+msgstr "Akses terbatas"
+
+msgid "An allowlist may be active"
+msgstr "Daftar izin mungkin aktif"
 
 msgid "Delete all SMS"
 msgstr "Hapus semua SMS"
@@ -8195,3 +8183,138 @@ msgstr "1 jam"
 
 msgid "24 h"
 msgstr "24 jam"
+
+msgid "Add widget"
+msgstr "Tambah widget"
+
+msgid "An active band is being removed. The connection may drop."
+msgstr "Pita aktif akan dinonaktifkan. Koneksi mungkin terputus."
+
+msgid "Changes last until reload"
+msgstr "Perubahan berlaku hingga halaman dimuat ulang"
+
+msgid "Classic"
+msgstr "Klasik"
+
+msgid "Connection time"
+msgstr "Waktu koneksi"
+
+msgid "Customize"
+msgstr "Sesuaikan"
+
+msgid "Filled tiles show allowed bands"
+msgstr "Pita yang diizinkan ditandai dengan warna"
+
+msgid "Interface style"
+msgstr "Tampilan antarmuka"
+
+msgid "Maximum"
+msgstr "Maksimum"
+
+msgid "Minimum"
+msgstr "Minimum"
+
+msgid "Move earlier"
+msgstr "Pindahkan ke sebelumnya"
+
+msgid "Move later"
+msgstr "Pindahkan ke berikutnya"
+
+
+msgid "New layout"
+msgstr "Baru"
+
+msgid "On air"
+msgstr "Sedang digunakan"
+
+
+
+msgid "Remove widget"
+msgstr "Hapus widget"
+
+msgid "Samples"
+msgstr "Sampel"
+
+msgid "Signal history"
+msgstr "Riwayat sinyal"
+
+msgid "Width"
+msgstr "Lebar"
+
+msgid "Half height"
+msgstr "Setengah tinggi"
+
+msgid "Average"
+msgstr "Rata-rata"
+
+msgid "Free slots"
+msgstr "Tersedia"
+
+msgid "Loaded messages"
+msgstr "SMS dimuat"
+
+msgid "Message storage"
+msgstr "Penyimpanan SMS"
+
+msgid "Receive level"
+msgstr "Tingkat penerimaan"
+
+msgid "Last reading"
+msgstr "Pengukuran terakhir"
+
+msgid "Receive level spread"
+msgstr "Selisih antar antena"
+
+msgid "Reference signal power"
+msgstr "Daya sinyal referensi"
+
+msgid "Router archive"
+msgstr "Arsip router"
+
+msgid "Signal to noise and interference"
+msgstr "Sinyal / derau dan interferensi"
+
+msgid "Unread only"
+msgstr "Belum dibaca"
+
+msgid "Compact modem card"
+msgstr "Kartu modem ringkas"
+
+msgid "Pro"
+msgstr "Pro"
+
+msgid "Download speed"
+msgstr "Kecepatan unduh"
+
+msgid "Upload speed"
+msgstr "Kecepatan unggah"
+
+msgid "Days"
+msgstr "Hari"
+
+msgid "Hours"
+msgstr "Jam"
+
+msgid "Minutes"
+msgstr "Menit"
+
+msgid "Seconds"
+msgstr "Detik"
+
+msgid "Speed test mode"
+msgstr "Mode uji kecepatan"
+
+msgid "Full"
+msgstr "Lengkap"
+
+msgid "Quick"
+msgstr "Cepat"
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr "Secara bawaan, mode Lengkap berjalan 15 detik per arah dan dapat menghabiskan banyak kuota. Mode Cepat mengunduh hingga 25 MB dan mengunggah hingga 4 MB, maksimal 12 detik per arah."
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr "Tata letak gagal dimuat. Muat ulang halaman dan coba lagi."
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr "Tata letak diubah di perangkat lain. Pilih Batal untuk memuat versi terbaru."

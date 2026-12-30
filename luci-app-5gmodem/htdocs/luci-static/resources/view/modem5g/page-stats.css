@@ -24,7 +24,7 @@
 
 /* header controls: switches and the background segment. Plain <button>s with every property themes
    touch set here (bootstrap and argon style bare buttons: gradients, shadows, fixed heights). */
-.tg-stats-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(128, 128, 128, .2); }
+.tg-stats-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; padding-top: 12px; }
 .tg-stats-ctl > .tg-stats-reset { margin-left: auto !important; }
 .tg-stats-head .tg-stats-main { font-size: 1.35em; line-height: 1.25; }
 .tg-stats-head .tginfo-status .tg-stats-trf { font-variant-numeric: tabular-nums; opacity: .85; }
@@ -54,7 +54,6 @@
    !important because some themes give bare buttons their own padding, radius and height */
 .tg-stats-seg { display: inline-flex; align-items: stretch; flex-wrap: nowrap; box-sizing: border-box; height: 28px; border: 1px solid rgba(128, 128, 128, .4); border-radius: 7px; overflow: hidden; max-width: 100%; vertical-align: middle; }
 .tg-stats .tg-stats-seg button { padding: 0 11px !important; border: 0 !important; border-radius: 0 !important; margin: 0 !important; height: auto !important; min-height: 0 !important; background: transparent !important; color: inherit !important; box-shadow: none !important; }
-.tg-stats .tg-stats-seg button + button { border-left: 1px solid rgba(128, 128, 128, .4) !important; }
 .tg-stats .tg-stats-seg button.on { background: var(--tg-accent) !important; color: #fff !important; font-weight: 600; }
 .tg-stats .tg-stats-path { width: 13em !important; max-width: 100%; height: 28px !important; min-height: 0 !important; line-height: 20px !important; padding: 3px 9px !important; border: 1px solid rgba(128, 128, 128, .4) !important; background: transparent !important; color: inherit !important; box-shadow: none !important; margin: 0 !important; font-size: 12.5px !important; border-radius: 7px !important; box-sizing: border-box; }
 .tg-stats .tg-stats-reset { padding: 0 11px !important; color: var(--tg-stats-bad) !important; border-color: rgba(229, 72, 77, .5) !important; }
@@ -129,7 +128,7 @@
 .tg-stats-rates > span:first-child { flex-basis: 100%; color: var(--tg-muted); }
 .tg-stats-quota {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding-top: 10px; border-top: 1px solid rgba(128,128,128,.22);
+  padding-top: 10px;
   font-size: 12px; font-variant-numeric: tabular-nums;
 }
 .tg-stats .tg-stats-quota .tg-stats-sw { margin-left: auto; }
@@ -155,7 +154,7 @@
 .tg-quota-footer, .tg-quota-footer > .right {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
 }
-.tg-quota-footer { padding-top: 16px; border-top: 1px solid rgba(128,128,128,.25); }
+.tg-quota-footer { padding-top: 16px; }
 .tg-quota-footer > .right { margin: 0 0 0 auto; padding: 0; }
 #modal_overlay .tg-quota-footer .cbi-button { margin: 0 !important; }
 @media (max-width: 480px) {

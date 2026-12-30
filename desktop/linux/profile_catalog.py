@@ -86,7 +86,21 @@ def stage_profiles(target, *, udev=None):
 
 def _known_profile(key):
     return valid(key) and ((RES / 'modem' / key).is_file()
-                           or bool({'metrics', 'bands', 'variants'} & resolve(key).keys()))
+                           or bool({'metrics', 'bands', 'variants'} & resolve(key).keys())
+                           or _conditional_pci(key))
+
+
+@lru_cache(maxsize=64)
+def _conditional_pci(key):
+    # Some PCI IDs identify a chipset. Select their reader only after CGMM.
+    if not key.startswith('pci/'):
+        return False
+    try:
+        lines = (RES / 'modem/catalog.tsv').read_text().splitlines()
+    except OSError:
+        return False
+    return any(line.startswith(key + '\t') and re.search(r'\smetrics=', line)
+               for line in lines)
 
 
 def _soc_profile(path):

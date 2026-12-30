@@ -513,6 +513,7 @@ var CACHED_RES = [
 	'view/modem5g/networkcard.js', 'view/modem5g/workbench.js', 'view/modem5g/privacy.js', 'view/modem5g/bandsui.js', 'view/modem5g/healthform.js', 'view/modem5g/buttons.js',
 	'view/modem5g/align.js', 'view/modem5g/5gstats.js', 'view/modem5g/modem.css',
 	'view/modem5g/fresh.js', 'view/modem5g/icons.js', 'view/modem5g/netarrange.js',
+	'view/modem5g/dashboard.js', 'view/modem5g/page-design.css',
 	'view/modem5g/mobileview.js', 'view/modem5g/page-buttons.css', 'view/modem5g/page-esim.css',
 	'view/modem5g/page-settings.css', 'view/modem5g/sms.js', 'view/modem5g/page-sms.css',
 	'view/modem5g/gps.js', 'view/modem5g/mapaccount.js', 'view/modem5g/maplayers.js',
@@ -1079,6 +1080,31 @@ function widgetAnimator(curRank) {
 	return anim;
 }
 
+// Browser-only preferences. These actions must never trigger a UCI save.
+function appearanceActions(section) {
+	var host = section && section.querySelector('.cbi-section-node');
+	if (!host || host.querySelector('.tg-appearance-actions')) { return; }
+	var privacy = E('button', { 'class': 'btn cbi-button tg-look-privacy', 'type': 'button',
+		'click': function() {
+			var eye = document.querySelector('button.tg-privacy');
+			if (eye) { eye.click(); }
+		} });
+	host.prepend(E('div', { 'class': 'tg-appearance-actions' }, [
+		privacy, E('a', { 'class': 'btn cbi-button', 'href': L.url('admin','modem','5gmodem','detail') + '#widgets' },
+			_('Network') + ' · ' + _('Customize'))
+	]));
+	paintAppearance(privacy);
+}
+function paintAppearance(privacy) {
+	if (privacy) {
+		privacy.textContent = document.documentElement.classList.contains('tg-private') ? _('Show private data') : _('Hide private data');
+	}
+}
+function syncAppearance() {
+	paintAppearance(document.querySelector('.tg-look-privacy'));
+}
+window.addEventListener('tg-privacy-change', syncAppearance);
+
 if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') {
 	return view.extend({
 		load: function() {
@@ -1088,7 +1114,11 @@ if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') 
 				serviceIcon: svcIconEl, removeButton: wlRemoveBtn, usb: usbpairs
 			});
 		},
-		render: function(page) { return page; },
+		render: function(page) {
+			modemtabs.attachGlance();
+			appearanceActions(page.querySelector('[data-tgset="look"]'));
+			return page;
+		},
 		handleSave: null,
 		handleReset: null,
 		handleSaveApply: null
@@ -1098,7 +1128,7 @@ if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') 
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ extip, healthform, modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ extip, healthform, modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1247,11 +1277,18 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 
-		o = disp.option(form.Flag, 'simple_view', _('Simple view of the Network page'),
-			_('Show only the essentials: modem name, signal, status lamp and the restart button. Expert blocks (bands, cell info, TTL, interface details) are hidden. Off by default.'));
+		o = disp.option(form.Flag, 'simple_view', _('Pro'),
+			_('Show only the essentials, or the full expert view'));
+		o.enabled = '0';
+		o.disabled = '1';
 		o.default = '0';
 		o.rmempty = false;
 		o.depends({ netonly: '1', '!reverse': true });
+		var simpleFlag = o;
+		simpleFlag.onchange = function(ev, section, value) {
+			var toggle = document.querySelector('.tg-view-simple');
+			if (toggle && toggle.syncFromForm) { toggle.syncFromForm(value === '1' || value === false); }
+		};
 
 		o = disp.option(form.Flag, 'show_stats', _('Collect statistics'),
 			_('Collects uplink latency, signal, temperature and monthly traffic, and shows the "Statistics" tab with the charts. Series live in RAM; monthly traffic can be kept across reboots on the tab itself.'));
@@ -1489,6 +1526,13 @@ return view.extend({
 		var sts = stv.subsection;
 		sts.anonymous = true;
 		sts.title = _('Speed test');
+
+		o = sts.option(form.ListValue, 'speedtest_mode', _('Speed test mode'),
+			_('Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction.'));
+		o.value('full', _('Full'));
+		o.value('quick', _('Quick'));
+		o.default = 'full';
+		o.rmempty = false;
 
 		o = sts.option(form.Value, 'speedtest_url', ARROW_DOWN + ' ' + _('Download source'),
 			_('Source for the download test. "Internetometer" asks Yandex for the nearest CDN node before each run, which is the best choice over Russian cellular; it also sets the upload endpoint unless you picked one yourself. For a plain URL, a BIGGER file lets the speed ramp up over the ~15-second test. RU-hosted sources (Selectel/Yandex/Tele2) work over Russian cellular; Cloudflare/Hetzner may be blocked there. Approx. size shown.'));
@@ -1927,7 +1971,13 @@ return view.extend({
 		SECS.forEach(function(d) {
 			var orig = d[0].renderContents;
 			d[0].renderContents = function() {
-				var tag = function(el) { if (el && el.setAttribute) { el.setAttribute('data-tgset', d[1]); } return el; };
+				var tag = function(el) {
+					if (el && el.setAttribute) {
+						el.setAttribute('data-tgset', d[1]);
+						if (d[1] === 'look') { appearanceActions(el); }
+					}
+					return el;
+				};
 				var el = orig.apply(this, arguments);
 				return (el && typeof el.then === 'function') ? el.then(tag) : tag(el);
 			};
@@ -1943,14 +1993,31 @@ return view.extend({
 			return 'main';
 		})();
 
+		var tabIcons = {
+			main: 'M3 6h9m5 0h4M3 17h4m5 0h9M12 4h5v4h-5zM7 15h5v4H7z',
+			look: 'M3 4h18v16H3zM3 9h18M10 9v11',
+			hw: 'M2 12h5l3-9 4 18 3-9h5',
+			tele: 'M4 20V10m8 10V4m8 16v-7',
+			extip: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
+			exp: 'M4 6l6 6-6 6m8 0h8'
+		};
 		var tabLis = {};
 		var tabMenu = E('ul', { 'class': 'cbi-tabmenu tg-set-tabs', 'role': 'tablist' }, SECS.map(function(d) {
+			var ns = 'http://www.w3.org/2000/svg';
+			var glyph = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+			glyph.setAttribute('aria-hidden', 'true');
+			glyph.setAttribute('class', 'tg-db-icon');
+			glyph.setAttribute('width', '17');
+			glyph.setAttribute('height', '17');
+			glyph.setAttribute('viewBox', '0 0 24 24');
+			path.setAttribute('d', tabIcons[d[1]]);
+			glyph.appendChild(path);
 			tabLis[d[1]] = E('li', { 'class': 'cbi-tab-disabled', 'data-tab': d[1] }, [
 				E('a', {
 					'href': '#',
 					'role': 'tab',
 					'click': function(ev) { ev.preventDefault(); selectTab(d[1]); }
-				}, d[2])
+				}, [ glyph, d[2] ])
 			]);
 			return tabLis[d[1]];
 		}));
@@ -2053,6 +2120,13 @@ return view.extend({
 		return Promise.resolve(m.render()).then(function(formNode) {
 			_asNode = formNode;
 			_asSig = formSig();
+			var toggle = document.querySelector('.tg-view-simple');
+			if (toggle) {
+				toggle.saveInForm = function(value) {
+					simpleFlag.getUIElement(sid0()).setValue(value);
+					autoSave();
+				};
+			}
 			// the watchdog form saves itself through health.sh; its events must not
 			// trigger a map save (a heavy one runs setopt.sh applyset)
 			var inHw = function(ev) { return !!(ev.target && ev.target.closest && ev.target.closest('.hw-form, .tg-mapaccount')); };

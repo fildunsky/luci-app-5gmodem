@@ -87,8 +87,8 @@
 
 .tg-align-hint { font-size: 12.5px; color: var(--tg-muted); }
 .tg-align-tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.tg-align-tbl th { text-align: left; font-weight: 600; color: var(--tg-muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid rgba(128,128,128,.25); }
-.tg-align-tbl td { padding: 7px 8px; border-bottom: 1px solid rgba(128,128,128,.18); }
+.tg-align-tbl th { text-align: left; font-weight: 600; color: var(--tg-muted); font-size: 12px; padding: 6px 8px; }
+.tg-align-tbl td { padding: 7px 8px; }
 .tg-align-tbl td.b, .tg-align-tbl td.v { font-weight: 600; }
 .tg-align-tbl td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .tg-align-tbl tr.pick { cursor: pointer; }

@@ -22,6 +22,49 @@ function checkboxes(node) {
 		? [ check ] : checkboxes(check));
 }
 
+test('the initial desktop preview picks the newest conversation without marking it read', () => {
+	const S = { screen: 'list', autoOpen: true, open: null };
+	const dialogs = [{ key: 'Newest', newCount: 1 }, { key: 'Other', newCount: 1 }];
+	let phone = true;
+	const ctx = vm.createContext({ S, isPhone: () => phone, buildDialogs: () => dialogs });
+	vm.runInContext(cut('function openDlg(', 'function dlgTitle(') +
+		cut('function autoPick(', 'function paintOpen('), ctx);
+	ctx.autoPick();
+	assert.equal(S.open, null);
+	phone = false;
+	ctx.autoPick();
+	assert.equal(S.open, 'Newest');
+	assert.equal(S.screen, 'list');
+	assert.equal(dialogs[0].newCount, 1);
+	S.open = 'Other';
+	ctx.autoPick();
+	assert.equal(S.open, 'Other');
+});
+
+test('the mobile pane stays valid when desktop has no thread, shows the feed or has a draft', () => {
+	const S = { screen: 'list', view: 'dlg', threadSel: new Set(), pushed: false };
+	const root = element('div');
+	const ctx = vm.createContext({
+		S, root, isPhone: () => false, openDlg: () => S.open, paintOpen() {},
+		viewSegs: [], lp: {}, setSelMode() {}, setThreadSelMode() {}
+	});
+	S.sel = new Set();
+	vm.runInContext(cut('function setScreen(', 'function goScreen(') +
+		cut('function setView(', 'function setSelMode('), ctx);
+	ctx.setScreen('thread');
+	assert.equal(root.attrs['data-screen'], 'list');
+	S.open = 'Sender';
+	ctx.setScreen('thread');
+	assert.equal(root.attrs['data-screen'], 'thread');
+	ctx.setView('feed');
+	assert.equal(root.attrs['data-screen'], 'list');
+	ctx.setScreen('thread');
+	assert.equal(root.attrs['data-screen'], 'list');
+	ctx.setScreen('new');
+	ctx.setView('dlg');
+	assert.equal(root.attrs['data-screen'], 'new');
+});
+
 function fixture() {
 	const message = (index, text, parts, epoch) =>
 		({ index, text, parts, epoch, raw: 'Sender', local: '09:00', isNew: false });
@@ -57,7 +100,7 @@ function fixture() {
 			if (args[0] === 'delete-status') { return JSON.stringify({ state: 'done', ok: batch }); }
 			return '';
 		} },
-		ui: { addNotification(_, msg) { notices.push(msg); } }, window: { setTimeout(callback) { callback(); } },
+		ui: { addNotification(_, msg) { notices.push(msg); } }, window: { setTimeout(callback) { callback(); }, addEventListener() {} },
 		_: label => label, E: element, ibtn: (_, label, cls, attrs) => element('button', attrs, label),
 		icon: name => element('span', {}, name), dom: { content(node, children) { node.children = children; } },
 		openDlg: () => dialogue, autoPick() {}, paintOpen() {}, isPhone: () => false,
@@ -92,6 +135,28 @@ function fixture() {
 		deleteFromList() { context.lp.bDel.attrs.click(); return deletion; }
 	};
 }
+
+test('unread filter clears previous selections and keeps read SMS outside bulk actions', () => {
+	const { context: c, state, dialogue } = fixture();
+	state.msgs[0].isNew = true;
+	dialogue.newCount = 1;
+	state.sel.add('9');
+	c.setUnread(true);
+	assert.equal(c.lp.items.children.length, 1);
+	assert.equal(state.sel.size, 0);
+	state.sel.add('1');
+	assert.deepEqual(Array.from(c.selectedMsgs(), m => m.index), ['1']);
+	state.view = 'dialogs';
+	c.setUnread(true);
+	assert.equal(c.lp.items.children.length, 1);
+	state.sel.add('Sender');
+	assert.deepEqual(Array.from(c.selectedMsgs(), m => m.index), ['1']);
+	c.setUnread(false);
+	assert.equal(state.sel.size, 0);
+	assert.equal(c.lp.items.children.length, 2);
+	state.sel.add('Sender');
+	assert.deepEqual(Array.from(c.selectedMsgs(), m => m.index), ['1', '7-8']);
+});
 
 test('conversation deletion submits only the selected SMS and all of its parts', async () => {
 	const f = fixture();

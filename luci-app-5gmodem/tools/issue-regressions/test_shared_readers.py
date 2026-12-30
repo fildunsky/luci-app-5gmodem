@@ -73,6 +73,7 @@ uptime_s() { echo "$NOW"; }
 jsonfilter() { if [ "$2" = @ ]; then grep -q '"iface":'; else cat >/dev/null; fi; }
 uci() { :; }
 _active_onbus() { echo 1; }
+_history_record() { echo "$_MKEY" >> "$D/history"; }
 read_modem() (
 _MKEY=$1; _POLL_AM=$1; _hl_sec=m_$1; CACHE=$D/$1; STAMP=$D/$1.time
 """ + block + r"""
@@ -91,6 +92,7 @@ read_modem b > "$D/replaced"
 """
         self.script(code.replace('/sys/bus/usb/devices', str(self.tmp/'usb')))
         self.assertEqual(sorted((self.tmp/'queries').read_text().splitlines()), list('aaabb'))
+        self.assertEqual(sorted((self.tmp/'history').read_text().splitlines()), ['a', 'b'])
         for i in ('1','2','3','4','b'):
             self.assertEqual(json.loads((self.tmp/('result'+i)).read_text())['iface'], 'b' if i == 'b' else 'a')
         self.assertEqual(json.loads((self.tmp/'stale').read_text())['iface'], 'a')

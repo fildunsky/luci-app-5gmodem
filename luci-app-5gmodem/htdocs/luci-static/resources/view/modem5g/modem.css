@@ -285,6 +285,20 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
 }
 .netpribar .netpri-btn .netpri-ip { font-size: .78em; font-weight: 400; opacity: .75; font-variant-numeric: tabular-nums; }
 .netpribar .netpri-btn .netpri-ip.empty { opacity: .4; }
+/* Keep the glow outside the line box. Only the text may be clipped. */
+html:not(.tg-modern) #view .netpribar .netpri-btn > .netpri-name:has(> .netpri-svcdot) {
+	overflow: visible;
+}
+html:not(.tg-modern) #view .netpribar .tg-uplink > .netpri-ip:has(> .netpri-health) {
+	display: flex; align-items: center; overflow: visible;
+}
+html:not(.tg-modern) .netpribar .tg-uplink .netpri-ip > .netpri-health {
+	/* Center on the digits, slightly above the line box center. */
+	margin-left: 2px; margin-top: -.12em;
+}
+html:not(.tg-modern) .netpribar .tg-uplink .netpri-ip > span:not(.netpri-health) {
+	min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
 .netpribar .netpri-btn.active {
 	border-left: 3px solid var(--tg-accent) !important;
 }
@@ -670,7 +684,6 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
   #ca-table .ca-row .ca-cc {
     grid-column: 1 / -1;
     font-weight: 600;
-    border-bottom: 1px solid rgba(128,128,128,.2);
     margin-bottom: .15em;
   }
   #ca-table .ca-row .td[data-l]::before {
@@ -726,7 +739,6 @@ html.tg-fixcheck input[type="radio"]:checked::after { background: currentColor; 
   #nb-table .nb-row .td:first-child {
     grid-column: 1 / -1;
     font-weight: 600;
-    border-bottom: 1px solid rgba(128,128,128,.2);
     margin-bottom: .15em;
   }
   #nb-table .nb-row .td[data-l]::before {
@@ -886,6 +898,8 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
   opacity: 0.7;
 }
 .tginfo-info .tginfo-connstatus { font-size: .92em; opacity: .8; }
+.tg-conn-label, .tg-conn-speed { display: none; }
+.tg-conn-flow { display: contents; }
 .tginfo-conn:has(> .tg-conn-stat) {
   display: flex;
   flex-wrap: wrap;
@@ -908,7 +922,7 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
 @supports not (text-box: trim-both cap alphabetic) {
   .tg-conn-stat > svg { position: relative; top: -.08em; }
 }
-.tg-conn-clock { padding-right: .45em; border-right: 1px solid rgba(128,128,128,.4); }
+.tg-conn-clock { padding-right: .45em; }
 .tginfo-info .tginfo-band.btn {
   padding: .06em .45em !important;
   margin: 0 .12em !important;
@@ -942,7 +956,8 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
 .tginfo-info .tginfo-extip {
   white-space: nowrap;
 }
-body.sc-simple .tginfo-info .has-ext .tginfo-locip,
+html:not(.tg-modern) body.sc-simple .tginfo-info .has-ext .tginfo-locip,
+body.sc-simple .tginfo-info .has-ext:not(#modemip) .tginfo-locip,
 body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
   display: none !important;
 }
@@ -1188,7 +1203,6 @@ body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
   color: var(--tg-muted);
   padding: 4px 12px;
   background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   letter-spacing: 0.06em;
 }
 .tg-code-body {
@@ -1313,7 +1327,7 @@ body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
 .btncmd { position:relative; }
 .btnterm { background:var(--tg-term-bg); border:1px solid rgba(255,255,255,.08); border-radius:8px; }
 .btnterm-hd { font-size:10px; color:var(--tg-muted); letter-spacing:.06em; padding:4px 12px;
-  border-bottom:1px solid rgba(255,255,255,.06); background:rgba(255,255,255,.04);
+  background:rgba(255,255,255,.04);
   border-radius:8px 8px 0 0; }
 .btnterm-body { position:relative; }
 .btnterm input { width:100%; box-sizing:border-box; background:transparent; border:0;
@@ -1599,7 +1613,6 @@ pre.ussdcommand-output::before {
   color: var(--tg-muted);
   letter-spacing: 0.06em;
   background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   margin: -9px -12px 9px;
   padding: 4px 12px;
 }
@@ -1637,7 +1650,6 @@ pre.atcommand-output::before {
   color: var(--tg-muted);
   letter-spacing: 0.06em;
   background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   margin: -9px -12px 9px;
   padding: 4px 12px;
 }
@@ -1665,7 +1677,6 @@ pre.atcommand-output.has-output::after {
   box-shadow:none !important; min-width:0 !important; background:transparent;
   padding:.45em 1.1em; cursor:pointer; font:inherit; color:inherit; opacity:.6; }
 .btnseg button.active { background:rgba(127,127,127,.20); opacity:1; font-weight:600; }
-.btnseg button + button { border-left:1px solid rgba(127,127,127,.3) !important; }
 .btninfo { position:relative; padding:.7em 2.3em .7em .85em; margin:.2em 0 .9em;
   border-radius:8px; font-size:.86em; line-height:1.4;
   background:rgba(90,150,255,.10); border:1px solid rgba(90,150,255,.28); }
@@ -1934,7 +1945,7 @@ pre.atcommand-output.has-output::after {
 .esim-notif{margin-top:14px;border:1px solid rgba(224,72,61,.35);border-radius:8px;padding:10px 12px;background:rgba(224,72,61,.06)}
 .esim-notif-h{font-weight:600;margin-bottom:2px}
 .esim-notif-sub{font-size:85%;opacity:.75;margin-bottom:8px}
-.esim-notif-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid rgba(128,128,128,.15);flex-wrap:wrap}
+.esim-notif-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;flex-wrap:wrap}
 .esim-notif-op{font-weight:600}
 .esim-notif-host{font-size:82%;opacity:.7}
 .esim-notif-btns{flex:0 0 auto;white-space:nowrap}
@@ -1943,7 +1954,7 @@ pre.atcommand-output.has-output::after {
 #esim-profiles td,#esim-profiles th{white-space:nowrap}
 .esim-steps{margin-top:8px;font-size:88%;opacity:.8;min-height:1.3em}
 .esim-step{padding:1px 0;font-family:ui-monospace,Menlo,Consolas,monospace}
-.esim-set{margin-top:18px;border-top:1px solid rgba(128,128,128,.25);padding-top:10px}
+.esim-set{margin-top:18px;padding-top:10px}
 .esim-set>summary{cursor:pointer;font-size:92%;opacity:.75;user-select:none}
 .esim-set>summary:hover{opacity:1}
 .esim-set .cbi-value{margin-top:10px}
@@ -1972,11 +1983,6 @@ pre.atcommand-output.has-output::after {
   .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) > .tr {
     display: block;
     padding: .4em 0;
-    border-bottom: 1px solid rgba(128,128,128,.16);
-  }
-  .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) > tbody > .tr:last-child,
-  .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) > .tr:last-child {
-    border-bottom: none;
   }
   .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) .td {
     display: block;
@@ -2033,7 +2039,6 @@ pre.atcommand-output.has-output::after {
   #antports-table .ant-row .ant-port {
     grid-column: 1 / -1;
     font-weight: 600;
-    border-bottom: 1px solid rgba(128,128,128,.2);
     margin-bottom: .15em;
   }
   #antports-table .ant-row .td[data-l]::before {
@@ -2141,12 +2146,41 @@ pre.atcommand-output.has-output::after {
 .tg-modem-form table.cbi-section-table th,
 .tg-modem-form .cbi-section-table-row { overflow: visible; }
 
-.tg-simple-toggle {
-  margin: .4em .2em .6em 0;
+.tg-hist-carriers:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
 }
-.tg-boxed-sec .tg-simple-toggle {
-  margin-top: -.5em;
+.tg-hist-carriers[hidden] { display: none !important; }
+#view .tg-hist-carriers button {
+  appearance: none;
+  cursor: pointer;
+  margin: 0;
+  padding: 6px 12px;
+  min-height: 34px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid rgba(128,128,128,.34);
+  border-radius: var(--tg-radius, 4px);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  box-shadow: none;
+  text-shadow: none;
+  white-space: nowrap;
 }
+#view .tg-hist-carriers button:hover,
+#view .tg-hist-carriers button[aria-pressed=true] {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+}
+#view .tg-hist-carriers button[aria-pressed=true] {
+  background: var(--db-tint, color-mix(in srgb, var(--tg-accent) 10%, transparent));
+  box-shadow: inset 0 0 0 1px var(--tg-accent);
+}
+#view .tg-hist-carriers button:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: 2px; }
 
 .tg-hist-grid {
   display: grid;
@@ -2188,6 +2222,7 @@ pre.atcommand-output.has-output::after {
   cursor: crosshair;
 }
 .tg-hist-plot svg { width: 100%; height: 64px; display: block; overflow: visible; max-width: none; }
+.tg-hist-samples { fill: none; stroke: var(--tg-accent); stroke-width: 5; stroke-linecap: round; }
 .tg-hist-line { fill: none; stroke: var(--tg-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .tg-hist-area { fill: var(--tg-accent); fill-opacity: .1; stroke: none; }
 .tg-hist-avg { stroke: currentColor; stroke-opacity: .35; stroke-width: 1; stroke-dasharray: 3 4; }
@@ -2299,12 +2334,11 @@ pre.atcommand-output.has-output::after {
 .tg-arr-tools { display: inline-flex; align-items: center; gap: 6px; margin-right: .5em; }
 .tg-arr-tools .tg-arr-reset,
 .tg-arr-tools .tg-arr-done,
-.tg-arr-edit .tg-arr-tools .tg-arr-open { display: none; }
-.tg-arr-edit .tg-arr-tools .tg-arr-reset,
-.tg-arr-edit .tg-arr-tools .tg-arr-done { display: inline-flex; }
-.tg-arr-edit .tg-simple-toggle { cursor: default !important; opacity: 1 !important; }
-.tg-arr-edit .tg-simple-toggle > :not(.tg-arr-tools) { display: none !important; }
-.tg-arr-edit .tg-arr-tools { margin-right: 0; }
+.tg-arr-tools.tg-arr-editing .tg-arr-open { display: none; }
+.tg-arr-tools.tg-arr-editing .tg-arr-reset,
+.tg-arr-tools.tg-arr-editing .tg-arr-done { display: inline-flex; }
+body.sc-simple #modem-reboot-block,
+body.sc-simple [data-widget="reboot"],
 body.sc-simple .tg-arr-tools,
 body.sc-simple .tg-arr-ctl,
 body.sc-simple .tg-arr-strip { display: none !important; }
@@ -2339,8 +2373,7 @@ body.sc-simple .tg-arr-strip { display: none !important; }
 body:not(.sc-simple) .tg-arr-host:not(.tg-arr-edit) > .tg-arr-off { display: none !important; }
 
 @media (max-width: 700px) {
-  #rebootn > td.tg-rb-pad,
-  #doctorlogn > td.tg-rb-pad { display: none !important; }
+  #rebootn > td.tg-rb-pad { display: none !important; }
 }
 
 .tg-actrow {
@@ -2475,8 +2508,7 @@ body:not(.sc-simple) .tg-arr-host:not(.tg-arr-edit) > .tg-arr-off { display: non
   }
   body.tg-mv:not(.sc-simple) .tg-mv-h { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 2px; }
   body.tg-mv:not(.sc-simple) .tg-mv-h em { font-style: normal; font-weight: 400; opacity: .7; }
-  body.tg-mv:not(.sc-simple) .tg-mv-car { display: grid; grid-template-columns: 46px 1fr auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--tg-track); font-size: 13px; }
-  body.tg-mv:not(.sc-simple) .tg-mv-h + .tg-mv-car { border-top: 0; }
+  body.tg-mv:not(.sc-simple) .tg-mv-car { display: grid; grid-template-columns: 46px 1fr auto; gap: 6px; align-items: center; padding: 6px 0; font-size: 13px; }
   body.tg-mv:not(.sc-simple) .tg-mv-t { font-size: 11px; letter-spacing: .06em; opacity: .65; }
   body.tg-mv:not(.sc-simple) .tg-mv-r { font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -2593,7 +2625,7 @@ body:not(.sc-simple) .tg-arr-host:not(.tg-arr-edit) > .tg-arr-off { display: non
   body.tg-mv #modem-info-block .tginfo-envrow { display: contents; }
   body.tg-mv #modem-info-block .tginfo-right > #apnline { margin-left: auto !important; }
   body.tg-mv #modem-info-block .tginfo-right:not(:has(> .tginfo-simslot-row > :not([style*="display: none"]):not([style*="display:none"]), > .tginfo-envrow > .tginfo-temp:not([style*="display: none"]):not([style*="display:none"]), > #apnline:not([style*="display: none"]):not([style*="display:none"]))),
-  body.tg-mv.sc-simple #modem-info-block .tginfo-right:not(:has(> .tginfo-simslot-row > :not([style*="display: none"]):not([style*="display:none"]), > .tginfo-envrow > .tginfo-temp:not([style*="display: none"]):not([style*="display:none"]))) { display: none !important; }
+  html:not(.tg-modern) body.tg-mv.sc-simple #modem-info-block .tginfo-right:not(:has(> .tginfo-simslot-row > :not([style*="display: none"]):not([style*="display:none"]), > .tginfo-envrow > .tginfo-temp:not([style*="display: none"]):not([style*="display:none"]))) { display: none !important; }
   body.tg-mv #modem-info-block .tginfo-simslot .cbi-button { font-size: 13px !important; line-height: 18px !important; padding: 5px 12px !important; }
 
   body.tg-mv .netpribar .netpri-row {
@@ -2686,7 +2718,7 @@ body.sc-netonly #modem-reboot-block,
 body.sc-netonly [data-blk],
 body.sc-netonly .tg-mv-tabs,
 body.sc-netonly .tg-mv-sig,
-body.sc-netonly .tg-simple-toggle,
+body.sc-netonly .tg-view-context,
 body.sc-netonly #sc-advice { display: none !important; }
 
 #modem-info-block[data-rat] {
@@ -2884,7 +2916,6 @@ html:not(.tg-boxed-sec) #modem-info-block:not([data-rat]) {
   body.tg-mv:not(.sc-simple) .tg-mv-bp-nr { color: #8b5cf6; background: rgba(139, 92, 246, .16); }
   body.tg-mv:not(.sc-simple) .tg-mv-cct { font-size: 12px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   body.tg-mv:not(.sc-simple) .tg-mv-car { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
-  body.tg-mv:not(.sc-simple) .tg-mv-car:first-child { border-top: 0; }
   body.tg-mv:not(.sc-simple) .tg-mv-cv { font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 }
@@ -2895,7 +2926,6 @@ html:not(.tg-boxed-sec) #modem-info-block:not([data-rat]) {
   body.tg-mv #modem-info-block .tg-mv-badge:not([hidden]) ~ .tginfo-info { grid-column: 5; }
 }
 
-.tg-simple-toggle { flex-wrap: wrap; }
 .tg-updbar {
   order: -1;
   margin-right: auto;
@@ -3011,7 +3041,7 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-ctl a { display: grid !important; place-items: center; }
 .tg-gps-ctl a svg { display: block; }
 .tg-gps-ctl a.on { background: var(--tg-accent); color: #fff; }
-.tg-gps-mapfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 10px 14px; border-top: 1px solid rgba(128,128,128,.2); }
+.tg-gps-mapfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 10px 14px; }
 .tg-gps-open { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .tg-gps-open > span { color: var(--tg-muted); margin-right: 2px; }
 .tg-gps-open a { padding: 2px 9px; border: 1px solid rgba(128,128,128,.35); border-radius: var(--tg-radius); color: inherit; text-decoration: none; white-space: nowrap; }
@@ -3029,7 +3059,7 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-style { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .tg-gps-style > span { color: var(--tg-muted); }
 .tg-gps-ctl { display: flex; }
-.tg-gps-ctl a { border-bottom: 0 !important; border-right: 1px solid #8884; border-radius: 0 !important; }
+.tg-gps-ctl a { border-bottom: 0 !important; border-radius: 0 !important; }
 .tg-gps-layerbutton { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: 0; background: var(--background-color-high, #fff); color: var(--text-color-high, var(--text-color, #26313f)); cursor: pointer; }
 .tg-gps-layerbutton[aria-expanded="true"] { color: var(--tg-accent); border-color: var(--tg-accent); }
 .tg-gps-layers { position: absolute; z-index: 1000; top: 50px; right: 10px; width: 300px; max-width: calc(100% - 20px); max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid #8885; border-radius: 8px; background: var(--background-color-high, #fff); color: var(--text-color-high, var(--text-color, #26313f)); box-shadow: 0 4px 18px #0003; font-size: 13px; }
@@ -3038,10 +3068,10 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-layerclose { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 22px; cursor: pointer; }
 .tg-gps-layerclose:hover { background: #8882; }
 .tg-gps-external-layers { display: flex; flex-direction: column; gap: 12px; }
-.tg-gps-layergroup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #8883; }
+.tg-gps-layergroup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; padding-bottom: 12px; }
 .tg-gps-layergroup > b, .tg-gps-layergroup > .tg-gps-layerstatus { grid-column: 1 / -1; }
-.tg-gps-layers > .tg-gps-layergroup:last-child { padding-bottom: 0; border-bottom: 0; }
-.tg-gps-layers .tg-gps-style { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #8883; }
+.tg-gps-layers > .tg-gps-layergroup:last-child { padding-bottom: 0; }
+.tg-gps-layers .tg-gps-style { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-bottom: 12px; }
 .tg-gps-layers .tg-gps-style select { width: 100% !important; max-width: none !important; box-sizing: border-box; padding-right: 32px !important; }
 .tg-gps-layerfilters { align-items: center; flex-wrap: wrap; gap: 10px; }
 .tg-gps-layerfilters select { margin: 0 !important; min-width: 0; max-width: 100%; box-sizing: border-box; }
@@ -3049,7 +3079,7 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-layerfilters select:last-child { flex: 0 1 70px; width: 70px; }
 .tg-gps-layerstatus { flex-basis: 100%; color: var(--tg-muted); }
 .tg-gps-layerstatus:empty { display: none; }
-.tg-mapaccount { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(128,128,128,.2); }
+.tg-mapaccount { margin-top: 20px; padding-top: 16px; }
 .tg-gps-map-pin { background: transparent; border: 0; }
 .tg-gps-speedpill, .tg-gps-towerplate { width: max-content; white-space: nowrap; cursor: pointer; background: var(--background-color-high, #fff); color: var(--text-color-high, var(--text-color, #26313f)); font-family: inherit; }
 .tg-gps-speedpill { display: flex; align-items: center; gap: 5px; padding: 4px 9px 4px 6px; border-radius: 14px; border: 1.5px solid var(--speed-color); box-shadow: 0 0 10px -3px var(--speed-color); font-size: 12px; line-height: 1; transform: translate(-50%, -50%); }
@@ -3057,7 +3087,7 @@ html.tg-theme-argon [data-page^="admin-modem-5gmodem"] .cbi-value-field:has(> .c
 .tg-gps-speedcluster { box-shadow: -3px 3px 0 -1px var(--background-color-high, #fff), -3px 3px 0 0 var(--speed-color), -6px 6px 0 -1px var(--background-color-high, #fff), -6px 6px 0 0 var(--speed-color); }
 .tg-gps-speedcluster em { position: absolute; right: -9px; top: -12px; min-width: 17px; padding: 2px 3px; border-radius: 10px; color: #131418; background: var(--speed-color); border: 1px solid var(--background-color-high, #fff); font: 700 10px/1.2 sans-serif; text-align: center; }
 .tg-gps-measure-list { max-height: 250px; overflow-y: auto; min-width: 180px; }
-.tg-gps-measure-row { padding: 6px 0; border-bottom: 1px solid #8883; }
+.tg-gps-measure-row { padding: 6px 0; }
 .tg-gps-measure-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; }
 .tg-gps-towerplate { position: relative; padding: 2px 6px; border: 1px solid #8854d0; border-radius: 6px; box-shadow: 0 1px 5px #0004; font-size: 10px; line-height: 1.3; text-align: center; transform: translate(-50%, calc(-100% - 5px)); }
 .tg-gps-towerplate::after { content: ''; position: absolute; left: 50%; bottom: -5px; width: 6px; height: 6px; margin-left: -3px; background: #8854d0; border-radius: 50%; }
@@ -3135,9 +3165,8 @@ h3.tg-sms-coll, h3.tg-stats-coll, h3.tg-ussd-coll { display: flex !important; }
 .cbi-button.tg-gps-copy { color: inherit !important; }
 .cbi-button.tg-at-ico-btn { box-shadow: none !important; }
 .tg-pg-head { margin-bottom: 1em; }
-/* themes without section boxes (bootstrap): the header card gets the separator line and air
-   the boxed themes get from the card frame itself */
-html:not(.tg-boxed-sec) .tg-pg-head { margin-bottom: 1.4em; padding-bottom: .9em; border-bottom: 1px solid rgba(127, 127, 127, .22); }
+/* Allow extra space for the heading on themes without a section frame. */
+html:not(.tg-boxed-sec) .tg-pg-head { margin-bottom: 1.4em; padding-bottom: .9em; }
 
 /* status chip in a page title: themes give h3 a tall line-height (and some a margin or padding on
    its children), which the chip took over and grew to twice its height on phones; the chip of the

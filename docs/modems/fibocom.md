@@ -8,6 +8,9 @@ See also `docs/FM350-reference.md` for the FM350 AT command reference.
 
 | USB ID | Model | Profile file | Data path | Metric sources |
 |---|---|---|---|---|
+| 2cb7:01a2, 01a4 | FM101-GL | `2cb701a2` | Host-managed | LTE `+CESQ` on AT interface 2 or 3 respectively |
+| 2cb7:01a3 | FM101-GL | Port identification only | MBIM | The serial interface carries GNSS data. Skip it during AT discovery. |
+| 413c:8213, 8215 | FM101R-GL | `2cb701a2` | Host-managed | LTE `+CESQ` when an AT port is available |
 | 0e8d:7127 | FM350-GL (`AT+GTUSBMODE` 41, RNDIS) | `0e8d7127` | proto `fibocom` | `AT+GTCCINFO?;+GTCAINFO?;+CESQ;+GTRXPATHEN?` batch, `AT+ETHERMAL?` |
 | 0e8d:7126 | FM350 / T700 variant (early firmware, T700 reference PID) | `0e8d7126` (sources `0e8d7127`) | proto `fibocom` | same as 0e8d:7127 |
 | 8087:095a | L850-GL / L860-GL, Intel XMM, ACM + NCM | `8087095a` | proto `fibocom` (XMM branch) | `AT+XLEC?;+XMCI=1;+XCCINFO=1;+XCCINFO?`, `at@errc:pcell_scell_measurement_info()`, `AT+MTSM=1` |

@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 import gi
 from gi.repository import Gio, GLib
 
-from luci_host import checkout, webkit_icon_style, webkit_reports
+from luci_host import REQUEST_ERRORS, checkout, webkit_icon_style, webkit_reports
+from openstick import Expired
 from web import DesktopBackend, Website, WebServer
 from web_net import auto_panel
 
@@ -53,13 +54,68 @@ def desktop_libraries():
         return Gtk, None
 
 
-def signal_percent(adapter):
-    if monotonic() - adapter.snapshots[1] > 30:
-        return None
-    value = (adapter.modem() or {}).get('signal')
-    if isinstance(value, (int, float)) and 0 <= value <= 100:
+def percent(value):
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 3:
+        value = int(value)
+    if type(value) in (int, float) and 0 <= value <= 100:
         return int(value)
     return None
+
+
+class TrayReader:
+    """Read the selected modem without doing I/O on the GTK thread."""
+
+    def __init__(self):
+        self.worker = None
+        self.retry_at = 0
+
+    @staticmethod
+    def refresh(site, peer):
+        # The hidden WebKit view can suspend JS polling. Share the dashboard's
+        # status cache and never log in, change the selection or queue behind AT.
+        remote = peer.remote
+        if not remote.lock.acquire(blocking=False):
+            return
+        try:
+            item = site.desktop.adapter.modem()
+            if (item and item['id'] == peer.path and site.tray_router(item) is peer
+                    and site.desktop.provider.web.device(item).panel == peer.panel
+                    and (remote.status_at is None or monotonic() - remote.status_at >= 10)):
+                remote.status()
+        except (Expired, *REQUEST_ERRORS):
+            pass  # The last reading expires even if the router is unreachable.
+        finally:
+            remote.lock.release()
+
+    def read(self, site):
+        adapter = site.desktop.adapter
+        now = monotonic()
+        item = adapter.modem()
+        if not item or now - adapter.snapshots[1] >= 30:
+            return None
+        local = percent(item.get('signal'))
+        if item.get('transport') != 'router':
+            return local
+        peer = site.tray_router(item)
+        if not peer:
+            return local
+        remote = peer.remote
+        stamp = remote.status_at
+        if ((stamp is None or now - stamp >= 10) and now >= self.retry_at
+                and not (self.worker and self.worker.is_alive())):
+            self.retry_at = now + 10
+            self.worker = Thread(target=self.refresh, args=(site, peer), daemon=True)
+            self.worker.start()
+        if stamp is None or now - stamp >= 30:
+            return local
+        data = remote.data
+        modem = data.get('modem', {})
+        if not modem.get('present'):
+            return None
+        # Match RouterSession.exec: a detailed radio measurement overrides
+        # the summary value. Keep private metrics out of public telemetry.
+        fields = data.get('measurements') or {}
+        return percent(fields.get('signal', modem.get('signal')))
 
 
 def tray_available(bus):
@@ -81,6 +137,7 @@ class Launcher(Application):
     def __init__(self):
         super().__init__(application_id=APP_ID)
         self.server = self.window = self.view = self.tray = None
+        self.reader = TrayReader()
 
     def stop(self):
         if self.window:
@@ -174,7 +231,7 @@ class Launcher(Application):
 
     def update_signal(self):
         if self.server and self.tray:
-            self.tray.update(signal_percent(self.server.host.desktop.adapter))
+            self.tray.update(self.reader.read(self.server.host))
         return True
 
     def do_startup(self):

@@ -9,13 +9,13 @@ let reset, code = 0;
 const rpc = {
     exec: async (script, args) => { calls.push([script, args]); return {code}; }
 };
-const register = new Function('s','form','res','activePath','activeVp','mSec','uci','fs','ui','E','_',
+const register = new Function('s','form','uiProfile','activePath','activeVp','mSec','uci','fs','ui','E','_',
     debug.slice(debug.indexOf('function usbOption('), debug.indexOf("if (!activeIsHilink) {", debug.indexOf('function usbOption('))));
 function profile(lines) {
     register({taboption(tab, type, key) {
         assert.equal(tab, 'expert');
         return flags[key] = {getUIElement: () => ({setValue: value => { reset = value; }})};
-    }}, {}, {8: lines}, '1-1', '1234:0001', 'm_1_1', {get: () => '1234:0002'},
+    }}, {}, lines, '1-1', '1234:0001', 'm_1_1', {get: () => '1234:0002'},
         rpc, {addNotification() {}}, () => {}, t => t);
 }
 (async () => {

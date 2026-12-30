@@ -99,7 +99,7 @@ Instant-save verbs for the Modem/Settings pages: roaming, atdebug, mmat, noat, d
 - ipwatch: sets or deletes network.<iface>.ipwatch (fibocom proto address watch, see health-and-recovery.md) and reconnects the interface, since the watcher starts at dial time.
 - atdebug/mmat/noat create the modem section *with* `path` if missing: without path the modem drops out of "Saved profiles" (modemswitch.sh profiles) and every m_* loop keyed by path; atdebug used to create a bare section that stayed pathless forever if it ran before resolve. mmat = AT polling of an MM-owned modem (mm_at_allowed in quirks.sh); noat = no background AT (bg_at_off in lib.sh).
 - dnsfb: DNS fallback state *is* network.<iface>.dns (no separate flag). Applied with `ubus call network reload`, not ifup: static dns is picked up by re-reading config and the user is fixing an already-up link. mkiface keeps it across interface re-creation (OLDDNS). `shift 3` only when there are 3+ args: otherwise the verb's own arguments ended up in the server list (audit 2026-09-12).
-- reconnect ("doctor" button step 1): ifdown/ifup in background with fds detached - rpcd waits for EOF and ifup may take tens of seconds.
+- reconnect: ifdown/ifup in background with fds detached - rpcd waits for EOF and ifup may take tens of seconds.
 - applyset: rpcd staged deltas live in the shared /tmp/.uci (uci -c is not a sandbox), so a plain commit picks them up; LuCI menu cache is flushed for tab gating. Also applies SMS storage to the modem in background (set_sms_storage): the config choice only changes reading (sms_tool -s sends mem1); where new messages land is decided by mem3 of +CPMS, otherwise messages keep filling the SIM. Drops the listmodems.sh cache so the "this is a modem" checkbox takes effect immediately rather than after up to 8 s.
 - menuflush: LuCI menu tree is cached by mtime of menu files, not by uci, so options gating tabs via menu.d `depends.uci` (align_enabled) need /tmp/luci-indexcache* removed or the tab changes only after reboot.
 
@@ -199,13 +199,26 @@ The marker belongs to one physical path and USB generation.
   when a connection is requested. The helper rechecks radio power after recovery.
 
 ## signal-leds.sh
-`signal-leds.sh detect|once|off|run|metric <m>|enable|disable` - signal level on case LEDs (Cudy LT300 and compatibles), run by /etc/init.d/5gmodem-leds.
+`signal-leds.sh detect|once|off|run|metric <m>|enable|disable` - signal level on case LEDs, run by /etc/init.d/5gmodem-leds in Full and Lite.
 - Does not poll the modem. The original script sent AT+CESQ every 10 s: on LT300 (MT7628, 56 MB RAM) that slowed the system, and two processes on one AT port slow each other ~3x and break SMS reads. Now it reads `5gmodem.sh cached <ttl>` (cache if fresh, otherwise one locked poll); TTL is interval + 5 s so ticks do not always find the snapshot stale. With the web page or 5gtop open the LEDs cost nothing.
 - `LEDS_DIR` overrides /sys/class/leds for testing without hardware (`LEDS_DIR=/tmp/5gmodem/fakeleds signal-leds.sh once`).
-- LED names from `signal_leds_names` (default `white:signal1 white:signal2 white:signal3`). Availability is checked by LED presence, not board_name (compatible boards; LT300 revisions without them).
+- `signal_leds_names` sets the ordered list explicitly. Otherwise `board_leds` looks up the OpenWrt board ID in `/tmp/sysinfo/board_name`. The generic fallback requires three consecutive `signal1` through `signal3` devices under one prefix (`white:`, `green:`, or `oem:green:`) without a fourth or a zero-indexed segment. Other names require the exact board. Many Wi-Fi repeaters expose similar RSSI and signal LEDs.
+- LuCI calls `signal-leds.sh detect` asynchronously after rendering the Modem page. The service and the UI use the same result. `bars` lights consecutive segments, `level` selects one colour at a time, and the original `rgb` mode indicates modem status independently of signal strength.
+- Each signal bank must be complete and writable. Detection and service startup check for system LED assignments, button mappings and kernel triggers. A conflict returns `available=0, busy=1`. The running service also checks the trigger before writing a reading. The service never removes an assignment. A user who wants to repurpose a reserved LED must first free it, then restart `5gmodem-leds`.
+- Cudy LT300 v3, LT400E v1 and LT500 Outdoor v1 use white, blue and green `signal1…3` respectively. LT700 Outdoor v1 uses `green:mobile-1…3`. P2 v1 uses red, yellow and white `mobile` channels. OpenWrt normally reserves its white channel for USB activity.
+- Other supported layouts include the four-segment Archer MR200, GL-X2000 and SLT866, the five-segment Chateau 5G R17 ax and several Teltonika models, and multicolour indicators on the Qualcomm AW1000 and RUTM30. The AW1000 Ultra is a different board. GL-X3000, GL-XE3000, DWR-921 C1 and DWR-922 E2 have conflicting netdev assignments in standard images.
+- For new boards compare the DTS and included DTSI files with `board.d/01_leds` and system LED aliases. Check both explicit labels and the kernel names generated from colour, function and enumerator. Extend the synthetic sysfs tests in `test_signal_leds.cjs`.
 - Enabled by default where LEDs exist: empty `signal_leds` means "never configured", only explicit 0 disables (stock Cudy firmware shows the indicator).
 - Brightness uses each LED's max_brightness (1 or 255).
-- Metric `signal_leds_metric` (rsrp default: tied to physics, not compressed at the top). Thresholds match the web page colouring (5gdetail.js qcolor). Percent (CSQ) thresholds are stricter: on LT300 it stayed at 64-74% with clearly different quality and always lit three LEDs. Missing metric (e.g. SINR on 3G) falls back to percent; not registered (registration not 1/5) => all off.
+- `signal_leds_metric` defaults to RSRP. Three segments use the existing cutoffs below. Four add a middle step and five add a weak-signal step. Two-colour indicators use the lower of the original cutoffs. A missing metric falls back to signal percentage. Zero percent or no registration turns the signal bank off.
+
+| Metric | Three segments | Extra step for four or five | Extra step for five |
+| --- | --- | --- | --- |
+| RSRP (dBm) | −100, −80 | −90 | −110 |
+| RSRQ (dB) | −15, −10 | −12 | −18 |
+| SINR (dB) | 0, 10 | 5 | −5 |
+| Signal (%) | 45, 75 | 60 | 25 |
+
 - enable/disable/metric write and commit uci here rather than uci.save in the browser, which would leave "unsaved changes" in LuCI staging after a checkbox click.
 
 ## antenna.sh

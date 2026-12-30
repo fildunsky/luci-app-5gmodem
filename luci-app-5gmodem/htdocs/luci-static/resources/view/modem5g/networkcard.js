@@ -3,6 +3,68 @@
 
 // Shared Network card layout and signal presentation. Data access belongs to the host.
 
+// Keep only the last successful set of receive chains for each active carrier.
+// These display-only readings never become live measurements or history samples.
+function antennaCache() {
+	var previous, hints, last;
+	function value(v) { return v == null || v === '-' ? '' : String(v).trim(); }
+	function band(v) { return value(v).split(/\s*(?:@|\()/)[0]; }
+	function connected(j) {
+		return !/^(?:0|2|3|4|SIM not inserted|SIM is locked)$/.test(j.registration) &&
+			!/^(?:absent|locked)$/.test(j.sim_state) && j.antenna_mode !== 'switching' &&
+			String(j.gps_radio_limit) !== '1';
+	}
+	return function(j) {
+		if (j.error === 'busy') { return []; }
+		if (j.error || Number(j.age) >= 30) {
+			previous = hints = last = null;
+			return [];
+		}
+		function same(k) { return value(j[k]) === value(previous[k]); }
+		var reuse = previous && (j.modem || j.path) && connected(j) && connected(previous) &&
+			qualRat(previous.mode) === qualRat(j.mode) && band(j.pband) === band(previous.pband) &&
+			['path','modem','backend','thermal_family','simslot','sim_state','pci','earfcn'].every(same) &&
+			!(Number(j.conn_time_sec) < Number(previous.conn_time_sec)) &&
+			((/^\d+$/.test(value(j.pci)) && /^\d+$/.test(value(j.earfcn))) ||
+			 ['cid','cid_dec','cid_hex'].some(function(k) { return value(j[k]) && same(k); }));
+
+		// Supplementary queries (e.g. FG360 MIPC) can omit identifiers and
+		// bandwidth together with the readings. Compare with the last known
+		// values so a later conflicting answer still invalidates the cache.
+		var known = {};
+		['imei','imsi','iccid','cid','cid_hex','cid_dec','operator_code','operator_mcc','operator_mnc',
+		 'antenna_mode','rxdiv'].forEach(function(k) {
+			var v = value(j[k]);
+			if (!v) { return; }
+			known[k] = v;
+			if (reuse && hints[k] && hints[k] !== v) { reuse = false; }
+		});
+		hints = reuse ? Object.assign(hints, known) : known;
+
+		var readings = [], at = Date.now() - 1000 * Math.max(0, Number(j.age) || 0);
+		for (var i = 0; i <= 4; i++) {
+			var p = i ? 's' + i : '';
+			if (i && (!band(j[p + 'band']) || /deactiv|inactiv/i.test(j[p + 'state'] || ''))) { continue; }
+			var raw = value(j[p + 'antports']);
+			var ports = raw && raw.split(/\s+/).filter(function(port) {
+				return /^\d+:(-?\d+(\.\d+)?)?:(-?\d+(\.\d+)?)?(:(-?\d+(\.\d+)?)?)?$/.test(port) && /:-?\d/.test(port);
+			});
+			if (ports.length) {
+				readings[i] = { ports: ports.join(' '), at: at };
+			} else if (reuse && last[i] && (!i || (band(j[p + 'band']) === band(previous[p + 'band']) &&
+					same(p + 'pci') && same(p + 'earfcn')))) {
+				readings[i] = { ports: last[i].ports, at: last[i].at, cached: true };
+			}
+		}
+		previous = j;
+		last = readings;
+		return readings;
+	};
+}
+function readingTime(reading, _) {
+	return reading && reading.cached ? _('Last reading') + ' · ' + new Date(reading.at).toLocaleTimeString() : '';
+}
+
 // waiting_sim is a dialler flag. It can outlive a SIM insertion or a PIN prompt.
 function withSimStatus(sample) {
 	var reg = String(sample.registration == null ? '' : sample.registration).trim();
@@ -187,6 +249,7 @@ function paintMetric(E, _, pg, metrics, key) {
 	if (rawVal == null || rawVal === '' || rawVal === '-' || isNaN(vn)) {
 		pf.style.width = '0%';
 		pf.style.background = 'rgba(128,128,128,.35)';
+		pg.setAttribute('data-tg-reading', '—');
 		pg.setAttribute('title', '—');
 		if (tv) { tv.textContent = '—'; }
 		return;
@@ -194,9 +257,12 @@ function paintMetric(E, _, pg, metrics, key) {
 
 	var lvl = qualLevel(key, vn, rat, rsrq), pc = qualPct(key, vn, rat, rsrq);
 	if (pc == null) { pc = 0; }
-	pf.style.width = (pc < 3 ? 3 : pc) + '%';
+	pf.style.width = Math.max(4, pc) + '%';
 	pf.style.background = (lvl == null) ? 'rgba(128,128,128,.45)' : QUAL_GRAD[lvl];
 	var vt = vn + (unit ? (' ' + unit) : '');
+	// Privacy mode removes tooltips. The signal reading is public and must
+	// remain legible even when the theme uses the title as a bar label.
+	pg.setAttribute('data-tg-reading', vt);
 	pg.setAttribute('title', (lvl == null) ? vt : (vt + ' | ' + qualLabel(lvl, _)));
 	if (tv) {
 		tv.textContent = '';
@@ -212,7 +278,7 @@ function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 	var txt = has ? String(text != null ? text : v) : '-';
 	var level = has ? qualLevel(key, v, rat, cap) : null;
 	var color = level == null ? null : QUAL_COLOR[level];
-	var width = level == null ? null : qualPct(key, v, rat);
+	var width = level == null ? null : qualPct(key, v, rat, cap);
 	var pc = width == null ? null : Math.max(4, width);
 
 	if (proton) {
@@ -223,6 +289,7 @@ function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 				pb = E('div', { 'class': 'cbi-progressbar' }, [ E('div', { 'style': 'box-shadow:none' }) ]);
 				td.appendChild(pb);
 			}
+			pb.setAttribute('data-tg-reading', txt);
 			pb.setAttribute('title', txt);
 			var pf = pb.firstElementChild;
 			pf.style.width = pc + '%';
@@ -323,8 +390,328 @@ function paintCarrierMetric(E, _, td, key, carrier, rat, proton) {
 		rat, key === 'rssi' ? carrier.rsrq : undefined, proton);
 }
 
+// Keep each extra carrier with its plus sign and its own frequency. Work
+// on escaped modem text before adding markup or translated tooltips.
+function carrierLine(_, mode, idle) {
+	var sep = '<span class="tg-air-sep" style="font-weight:normal;opacity:.65">';
+	var text = mode.replace(/[&<>]/g, function(c) {
+		return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c];
+	});
+	var activeEnd = text.length, paired = false;
+	idle.forEach(function(band) {
+		if (/^[Bn]\d+$/.test(band)) { text += ' + ' + band; }
+	});
+	var line = text.replace(/(\+\s*)?\b([Bn]\d+)\b(?:\s*(\([^)]*\)))?|\([^)]*\)|\|/g, function(token, plus, band, freq, offset) {
+		if (token === '|') { return sep + '|</span>'; }
+		if (!band) { return '<span class="tginfo-freq">' + token + '</span>'; }
+		var standby = offset >= activeEnd, nr = band[0] === 'n';
+		var style = standby ? 'tginfo-band tginfo-band-idle' :
+			'cbi-button-action important tginfo-band' + (nr ? ' tginfo-band-nr' : '');
+		var tip = standby ?
+			_('Standby carrier: the network has assembled this band into the aggregation but it is idle now - it activates when traffic grows') :
+			_('Active carrier: this band is carrying your data right now');
+		var chip = '<span class="tg-air-carrier">' + (plus ? sep + '+</span> ' : '') +
+			'<span class="btn cbi-button ' + style + '" title="' + tip + '">' + band + '</span>' +
+			(freq ? ' <span class="tginfo-freq">' + freq + '</span>' : '') + '</span>';
+		// In the wrapping summary, keep two consecutive NR carriers on the
+		// same band together. Each retains its own plus sign and state.
+		if (paired) { paired = false; return chip + '</span>'; }
+		var next = nr && /^\s*\+\s*(n\d+)\b/.exec(text.slice(offset + token.length));
+		paired = next && next[1] === band;
+		return (paired ? '<span class="tg-air-pair">' : '') + chip;
+	});
+	return '<span class="tg-air-line">' + line + '</span>';
+}
+
+// A separate slot keeps intermittent radio readings out of the band list.
+// Classic renders both spans inline. New positions them independently.
+function radioBlock(E, mode) {
+	return E('div', { 'class': 'tg-radio-block' }, [ mode, E('span', { 'class': 'tg-radio-rank tginfo-freq' }) ]);
+}
+
+function paintRank(block, _, json) {
+	var rank = block.querySelector('.tg-radio-rank');
+	if (!rank) { return; }
+	var text = '', tip = '';
+	var pm = parseInt(json.pmimo, 10);
+	if (pm >= 1 && pm <= 4) {
+		text = 'MIMO ' + pm + '×' + pm;
+		tip = _('Transmission rank: the network is sending %d parallel data streams right now').format(pm);
+	} else if (json.rxdiv === 'noant') {
+		text = 'RX 1';
+		tip = _('Receive diversity: on, but the second antenna is not connected');
+	} else if (json.rxdiv === '4rx' || json.rxdiv === '2rx' || json.rxdiv === 'off') {
+		text = (json.rxdiv === '4rx') ? 'RX 4' : (json.rxdiv === '2rx') ? 'RX 2' : 'RX 1';
+		tip = (json.rxdiv === '4rx') ? _('Receive diversity: on, 4 receivers (4RX)')
+		         : (json.rxdiv === '2rx') ? _('Receive diversity: on (2RX)')
+		         : _('Receive diversity: off - the second antenna is not used');
+	} else {
+		var ports = String(json.antports || '').trim().split(/\s+/).filter(function(l) { return (/:-?\d/).test(l); });
+		if (ports.length) {
+			var count = ports.filter(function(l) {
+				var m = l.match(/^\d+:(-?\d+)/);
+				return m && parseInt(m[1], 10) > -130;
+			}).length;
+			text = 'RX ' + count + '/' + ports.length;
+			tip = _('Receive chains: %d of %d antenna ports hear the network (details in the Antenna ports table)').format(count, ports.length);
+		}
+	}
+	if (rank.textContent !== text) { rank.textContent = text; }
+	if (rank.title !== tip) { rank.title = tip; }
+}
+
+// Use only exact byte counters. Differencing rounded MiB values would
+// turn continuous traffic into bursts. Drop the baseline on a reconnect.
+function summarySample(j, now) {
+	function raw(key) {
+		var value = j[key + '_bytes'];
+		if (/^\d+$/.test(value)) { return Number(value); }
+		var match = /^(\d+) B$/.exec(j[key]);
+		return match ? Number(match[1]) : NaN;
+	}
+	var rx = raw('rx'), tx = raw('tx'), duration = parseInt(j.conn_time_sec, 10);
+	if (!Number.isSafeInteger(rx) || !Number.isSafeInteger(tx) || !(duration >= 0)) { return null; }
+	return { device: [j.path,j.modem,j.iface,j.simslot,j.imsi,j.iccid,j.sim_state].join('|'),
+		time: now - Math.max(0, Number(j.age) || 0), duration: duration, rx: rx, tx: tx };
+}
+// Resolve only catalog icons. In roaming the decoration belongs to the home SIM.
+function summaryBrand(j) {
+	if (/^(?:SIM |eSIM |Network personalization PIN)/.test(j.registration) ||
+			/^(?:absent|locked)$/.test(j.sim_state)) { return null; }
+	var home = j.home_operator && j.home_operator !== '-' && (+j.roaming === 1 || +j.registration === 5 || +j.registration === 7);
+	var plmn = home ? String(j.home_mcc || '') + (j.home_mnc || '') :
+		String(j.operator_mcc || '') + (j.operator_mnc || '');
+	var name = home || !j.operator_name || j.operator_name === '-' ? j.home_operator : j.operator_name;
+	return operatorIcon(name, j.sim_operator_code || plmn);
+}
+
+// Reuse the live IP rows, including their privacy masks and country flags.
+// Leaving New or losing IPv6 puts IPv4 back in the ordinary connection grid.
+function summaryAddresses(box, active) {
+	var pop = box.querySelector('.tg-ip-stack');
+	var v6 = box.querySelector('#modemip6n,.tg-sum-modemip6n');
+	var v4 = box.querySelector('#modemipn,.tg-sum-modemipn');
+	if (!active || !v6 || v6.style.display === 'none') {
+		if (pop) {
+			if (v4) { pop.before(v4); }
+			if (v6) { pop.before(v6); }
+			pop.remove();
+		}
+		return;
+	}
+	if (!pop) {
+		pop = document.createElement('details');
+		pop.className = 'tg-ip-stack';
+		var trigger = document.createElement('summary');
+		var fallback = document.createElement('span');
+		fallback.textContent = 'IPv6';
+		var panel = document.createElement('div');
+		panel.className = 'tg-tpop';
+		(v4 || v6).before(pop);
+		if (v4) { trigger.appendChild(v4); }
+		trigger.appendChild(fallback);
+		panel.appendChild(v6);
+		pop.append(trigger, panel);
+		pop.onpointerenter = function(e) {
+			if (e.pointerType === 'mouse') { pop.open = true; }
+		};
+		pop.onpointerleave = function(e) {
+			if (e.pointerType === 'mouse') { pop.open = false; }
+		};
+		// Native summary activation handles touch, Enter and Space.
+		trigger.onclick = function() { trigger.focus({ preventScroll: true }); };
+		trigger.onblur = function() { pop.open = false; };
+		pop.onkeydown = function(e) {
+			if (e.key === 'Escape') { pop.open = false; }
+		};
+	}
+	pop.firstElementChild.lastElementChild.hidden = !!v4 && v4.style.display !== 'none';
+}
+
+function paintSummaryDetails(box, j, brand, icon, _) {
+	summaryAddresses(box, !!j);
+	// Clip only the illustration. The SIM and temperature popovers must
+	// remain free to extend outside the modem card.
+	var mark = box.querySelector('.tg-summary-mark');
+	if (mark && mark.dataset.brand !== brand) { mark.remove(); mark = null; }
+	if (!mark && brand) {
+		mark = document.createElement('span');
+		mark.className = 'tg-summary-mark';
+		mark.dataset.brand = brand;
+		mark.setAttribute('aria-hidden', 'true');
+		var img = document.createElement('img');
+		img.alt = '';
+		img.draggable = false;
+		img.src = icon('icons/5gmodem/' + brand + '.svg');
+		mark.appendChild(img);
+		box.appendChild(mark);
+	}
+	var previous = box._tgSample;
+	var current = j && !/^(?:SIM |eSIM )/.test(j.registration) ? summarySample(j, Date.now() / 1000) : null;
+	var dt = current && previous ? current.time - previous.time : 0;
+	var continuous = current && previous && current.device === previous.device &&
+		current.duration >= previous.duration && current.rx >= previous.rx && current.tx >= previous.tx;
+	// A redraw or a short polling interval must not keep moving the
+	// baseline forward before the first rate can be calculated.
+	if (!continuous || dt < 0 || dt >= 3) {
+		box._tgSample = current;
+		function speed(k) {
+			if (!continuous || dt < 3 || dt > 30) { return '0'; }
+			var value = ((current[k] - previous[k]) * 8 / (dt * 1000000)).toFixed(1);
+			return value === '0.0' ? '0' : value;
+		}
+		box._tgRate = [speed('rx'), speed('tx')];
+	}
+	var rate = box.querySelector('.tg-conn-speed');
+	if (rate && box._tgRate) {
+		rate.children[0].textContent = '↓ ' + box._tgRate[0];
+		rate.children[1].textContent = '↑ ' + box._tgRate[1];
+	}
+}
+
+function simProblem(reg, _) {
+	switch (reg) {
+	case 'SIM not inserted': return _('SIM not inserted');
+	case 'SIM is locked': return _('SIM is locked');
+	case 'SIM PIN required': return _('SIM PIN required');
+	case 'SIM PUK required': return _('SIM PUK required');
+	case 'SIM failure': return _('SIM failure');
+	case 'SIM busy': return _('SIM busy');
+	case 'SIM wrong': return _('SIM wrong');
+	case 'eSIM has no profile': return _('The active eSIM has no profile: switch to the physical SIM or download a profile');
+	case 'Network personalization PIN required': return _('Network personalization PIN required');
+	default: return '';
+	}
+}
+
+function hasSessionAddress(json) {
+	// A tether can keep its local address while the mobile session is down.
+	if (json.data_connected === false) { return false; }
+	return [json.ipaddr, json.ipaddr6].some(function(addr) {
+		var ip = String(addr || '').trim().split('/')[0];
+		if (ip.indexOf(':') >= 0) { return !/^(?:::$|::1$|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:)/i.test(ip); }
+		return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && !/^(?:0\.|127\.|169\.254\.)/.test(ip);
+	});
+}
+
+function noAtStatusText(json, _) {
+	if (json.at_unavailable === '1')
+		return _('No AT port in the current USB mode.');
+	return _('Metrics are not polled: background AT polling is off');
+}
+
+function tetherText(json, _) {
+	if (json.tether === 'router') {
+		if (json.tether_state === 'ready') {
+			var router = json.tether_name === 'AI OpenStick'
+				? _('%s shares internet over USB.').format(json.tether_name)
+				: _('A router shares internet over USB.');
+			return router + (json.ipaddr ? ' ' + _('This router got the address %s from it.').format(json.ipaddr) : '')
+				+ ' ' + (json.openstick
+					? _('The modem asks for its web password - enter it on the Modem page')
+					: _('Signal, operator and SMS are managed on that router.'));
+		}
+		return _('A router is connected over USB but has not given an address yet.');
+	}
+	if (json.tether !== 'iphone') {
+		var nm = (json.tether_name && json.tether_name !== '-') ? json.tether_name : _('Phone');
+		if (json.tether_state === 'ready') {
+			return _('%s shares internet over USB.').format(nm) + (json.ipaddr ? ' ' + _('Address: %s.').format(json.ipaddr) : '')
+				+ ' ' + (json.tether === 'android'
+					? _('To read cellular metrics, enable USB debugging and authorize this router on the phone.')
+					: _('Signal, operator and SMS are not available from a phone.'));
+		}
+		return _('%s is connected but does not share internet. Turn on USB tethering on the phone.').format(nm);
+	}
+	switch (json.tether_state) {
+	case 'ready':
+		return _('iPhone shares internet over USB.') + (json.ipaddr ? ' ' + _('Address: %s.').format(json.ipaddr) : '')
+			+ ' ' + _('Signal, operator and SMS are not available from an iPhone.');
+	case 'no_hotspot':
+		return _('iPhone is connected but does not share internet. Turn on Personal Hotspot on the iPhone.');
+	case 'no_usbmuxd':
+	case 'no_driver':
+		return _('iPhone is connected. To use it as a USB modem, install the usbmuxd and kmod-usb-net-ipheth packages.');
+	default:
+		return _('iPhone is connected. Unlock it, tap Trust on the iPhone and turn on Personal Hotspot.');
+	}
+}
+
+// A route may be on Wi-Fi while a modem still has a valid session.
+// Only a probe for this exact interface can confirm Internet access.
+function linkStatus(link, _) {
+	if (!link) { return null; }
+	if (link.health === 'gone') { return { state: 'off', text: _('Device is gone') }; }
+	// Manual-only uplinks can still be selected and carry traffic.
+	if (link.manual && !link.live && (!link.health || link.health === 'down' || link.health === 'unknown')) {
+		return { state: 'unknown', text: _('Manually disabled') };
+	}
+	if (link.health === 'down') {
+		var localOnly = link.has_route === false;
+		var reason = localOnly ? _('Local network only') : _('No internet on this link');
+		var step = [null, _('Reconnecting'), _('Rebooting'), _('USB power cycle')][Number(link.healstep)];
+		var status = { state: 'off', text: step ? reason + ' · ' + step : reason };
+		if (localOnly) { status.tip = _('This computer does not use this interface to access the Internet.'); }
+		return status;
+	}
+	if (link.health === 'unknown') { return { state: 'unknown', text: _('Checking…') }; }
+	if (link.health === 'limited' || (link.health === 'up' && link.limited)) {
+		return { state: 'limited', text: _('Access limited'), tip: _('An allowlist may be active') };
+	}
+	if (link.health === 'up' || link.health === 'full') {
+		return { state: 'on', text: _('Internet is working') };
+	}
+	return null;
+}
+
+function simpleStatus(json, _, links) {
+	var reg = String(json.registration || '');
+	var regOk = (reg === '1' || reg === '5');
+	var hasIp = hasSessionAddress(json);
+	var st, txt;
+	if (simProblem(reg, _))  { st = 'off';     txt = simProblem(reg, _); }
+	else if (regOk && (hasIp || json.data_connected === true)) { st = 'on'; txt = _('Online'); }
+	else if (regOk)       { st = 'unknown'; txt = _('Registered on the network, connecting…'); }
+	else if (reg === '7') { st = 'unknown'; txt = _('SMS only — no data connection'); }
+	else if (json.tether) { st = (json.tether_state === 'ready') ? 'on' : 'unknown'; txt = tetherText(json, _); }
+	else if (!json.modem || json.modem === '-') { st = 'off'; txt = _('No modem found') + ' — ' + _('Plug the modem into USB — setup is automatic'); }
+	else { st = 'off'; txt = _('No network') + ' — ' + _('Check the SIM card and the antennas'); }
+	if (json.no_at == '1' && (reg === '' || reg === '-') && json.modem && json.modem !== '-') {
+		if (hasIp) { st = 'on'; txt = _('Online'); }
+		else { st = 'unknown'; txt = noAtStatusText(json, _); }
+	}
+	if (json.error === 'busy' && !regOk && !hasIp && !simProblem(reg, _)) {
+		st = 'unknown'; txt = _('Collecting data from the modem…');
+	}
+	// A stale positive sample must not mask a missing SIM or a new connection attempt.
+	if (!json.error && json.iface && json.iface !== '-' && Array.isArray(links) &&
+		!simProblem(reg, _) && reg !== '7' && reg !== '6' && (json.modem && json.modem !== '-' || json.tether)) {
+		var row = links.find(function(o) { return o && o.iface === json.iface; });
+		var verdict = linkStatus(row, _);
+		if (verdict && (st === 'on' || verdict.state === 'off' || (row.manual && verdict.state === 'unknown'))) {
+			verdict.registered = regOk;
+			return verdict;
+		}
+	}
+	return { state: st, text: txt, registered: regOk };
+}
+
+function simpleLine(E, _, status, live) {
+	function field(name) {
+		return live ? { id: 'sc-' + name } : { 'class': 'tg-sum-' + name };
+	}
+	var lamp = field('lamp');
+	lamp['class'] = (lamp['class'] || '') + ' netpri-svcdot ' + (status ? status.state : 'unknown');
+	var line = field('line');
+	if (status && status.tip) { line.title = status.tip; }
+	if (status && status.text.length > 35) { line['class'] = (line['class'] || '') + ' tg-long-state'; }
+	return E('span', line, [
+		E('span', lamp), E('span', field('text'), status ? status.text : _('Checking the modem…'))
+	]);
+}
+
 function summary(E, content) {
-	var children = [ E('div', { 'class': 'tginfo-signal', 'id': 'signal' }, [ '-' ]) ];
+	var children = [ content.signal || E('div', { 'class': 'tginfo-signal', 'id': 'signal' }, [ '-' ]) ];
 	if (content.sim) { children.push(content.sim); }
 	children.push(
 		E('div', { 'class': 'tginfo-status' }, content.status),
@@ -585,19 +972,23 @@ var CONNECTION_ICONS = {
 	tx: '<svg width="11" height="11" viewBox="0 0 52 52" aria-hidden="true"><path fill="#0099ff" d="M43.7,38H8.3c-1,0-1.7-1.3-0.9-2.2l17.3-21.2c0.6-0.8,1.9-0.8,2.5,0l17.5,21.2C45.4,36.7,44.8,38,43.7,38z"/></svg>'
 };
 
-function paintConnection(E, box, seconds, rx, tx) {
+function paintConnection(E, box, seconds, rx, tx, readOnly, _) {
 	var parts = box._connectionParts;
 	if (!parts || parts.clock.parentNode.parentNode !== box) {
 		parts = {};
 		var rows = [ 'clock', 'rx', 'tx' ].map(function(key) {
 			var group = E('span', { 'class': 'tg-conn-stat tg-conn-' + key });
 			group.innerHTML = CONNECTION_ICONS[key];
-			parts[key] = E('span', key === 'clock' ? { 'id': 'conndur' } : {});
+			parts[key] = E('span', key === 'clock' && !readOnly ? { 'id': 'conndur' } : {});
 			group.appendChild(parts[key]);
 			return group;
 		});
-		box.textContent = '';
-		rows.forEach(function(row) { box.appendChild(row); });
+		var label = function(text) { return E('span', { 'class': 'tg-conn-label' }, text); };
+		box.replaceChildren(label(_('Connection time')), rows[0], label(_('Traffic')),
+			E('span', { 'class': 'tg-conn-flow' }, rows.slice(1)), label(_('Speed')),
+			E('span', { 'class': 'tg-conn-speed' }, [
+				E('span', {}, '↓ 0'), E('span', {}, '↑ 0'), _('Mbps')
+			]));
 		box._connectionParts = parts;
 	}
 	parts.clock.textContent = formatDuration(seconds);
@@ -632,17 +1023,17 @@ function mobileLevelClass(lvl) {
 	return [ 'tg-mv-bad', 'tg-mv-warn', 'tg-mv-ok', 'tg-mv-good' ][lvl] || '';
 }
 
-function mobileSpark(a) {
-	if (a.length < 3) { return '<svg class="tg-mv-spark" aria-hidden="true"></svg>'; }
+function mobileSpark(a, x) {
+	if (a.length < 2) { return '<svg class="tg-mv-spark" aria-hidden="true"></svg>'; }
 	var mn = Math.min.apply(null, a), mx = Math.max.apply(null, a);
 	if (mx - mn < 1) { mx = mn + 1; }
-	var pts = a.map(function(x, i) {
-		return (i * 100 / (a.length - 1)).toFixed(1) + ',' + (16 - 14 * (x - mn) / (mx - mn)).toFixed(1);
+	var pts = a.map(function(value, i) {
+		return (x ? x[i] : i * 100 / (a.length - 1)).toFixed(1) + ',' + (16 - 14 * (value - mn) / (mx - mn)).toFixed(1);
 	}).join(' ');
 	return '<svg class="tg-mv-spark" viewBox="0 0 100 18" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + pts + '"/></svg>';
 }
 
-function mobileSignalTile(_, key, label, unit, v, rat, history, rsrq) {
+function mobileSignalTile(_, key, label, unit, v, rat, history, rsrq, x) {
 	var lvl = qualLevel(key, v, rat, rsrq);
 	var pct = qualPct(key, v, rat, rsrq);
 	var word = (lvl == null) ? '' : qualLabel(lvl, _);
@@ -651,7 +1042,7 @@ function mobileSignalTile(_, key, label, unit, v, rat, history, rsrq) {
 		'<div class="tg-mv-k"><span>' + label + '</span><span class="tg-mv-w">' + word + '</span></div>' +
 		'<div class="tg-mv-v">' + (Math.round(v * 10) / 10) + ' <small>' + unit + '</small></div>' +
 		'<div class="tg-mv-meter"><i style="width:' + (pct == null ? 0 : pct) + '%"></i></div>' +
-		mobileSpark(history) + '</div>';
+		mobileSpark(history, x) + '</div>';
 }
 
 function mobileTechnology(mode, count) {
@@ -674,6 +1065,8 @@ return baseclass.extend({
 	formatDuration: formatDuration,
 	paintBattery: paintBattery,
 	withSimStatus: withSimStatus,
+	antennaCache: antennaCache,
+	readingTime: readingTime,
 	paintConnection: paintConnection,
 	updateIndicator: updateIndicator,
 	paintUpdate: paintUpdate,
@@ -705,6 +1098,18 @@ return baseclass.extend({
 	carrierFromNeighbor: carrierFromNeighbor,
 	carrierMetricSource: carrierMetricSource,
 	paintCarrierMetric: paintCarrierMetric,
+	carrierLine: carrierLine,
+	radioBlock: radioBlock,
+	paintRank: paintRank,
+	summaryBrand: summaryBrand,
+	paintSummaryDetails: paintSummaryDetails,
+	summaryAddresses: summaryAddresses,
+	simpleStatus: simpleStatus,
+	simpleLine: simpleLine,
+	simProblem: simProblem,
+	hasSessionAddress: hasSessionAddress,
+	tetherText: tetherText,
+	noAtStatusText: noAtStatusText,
 	summary: summary,
 	paintSignal: paintSignal
 });

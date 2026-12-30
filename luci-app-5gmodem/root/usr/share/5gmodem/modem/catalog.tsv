@@ -65,6 +65,9 @@ usb/05c69063	-	family=compal metrics=usb/05c69063 bands=05c69063 gps=compal band
 usb/05c69063	owner=direct	band_access=read
 usb/05c69091	-	data=2 driver=option1 newid=ff adb=1 coldplug=bind probe=compal at_layout=FOX
 usb/05c69091	family=compal	family=compal metrics=usb/05c690d6 gps=compal
+# The QMI composition shares a Qualcomm ID. Identify the module separately.
+usb/05c690ad	-	probe=compal at_layout=RXM
+usb/05c690ad	family=compal	family=compal metrics=usb/05c690d6 gps=compal
 usb/05c690b4	-	metrics=usb/05c690b4 bands=05c690b4 web=rndis,at driver=option1 newid=ff adb=1 coldplug=bind
 usb/05c690d5	-	generic_label=T99W175 metrics=usb/05c690d5 bands=05c690d5 gps=foxconn slots=qmi esim_reset=1 prefer=foxconn probe=compal esim=1 adb=1 coldplug=bind repair=modemmanager at_layout=FOX
 usb/05c690d5	proto=mbim|mbimp	mm_only=1 recovery_probe=compal
@@ -80,6 +83,10 @@ usb/05c69215	-	metrics=usb/05c69215 bands=05c69215
 usb/05c69625	-	metrics=usb/05c69625 bands=05c69625
 usb/05c6f00e	-	web=net,mm200,MM200-1/M150-4/MF150-4/UZ801/Android
 usb/05c6f601	-	metrics=usb/05c6f601
+# RNDIS hotspot. Keep the DIAG and auxiliary ports free. The PID alone
+# does not identify a particular modem or justify binding a serial driver.
+usb/05c6f622	-	at_layout=CNQADDD
+usb/05c6f622	module=RC400L|ORBICRC400L	label=Orbic_RC400L metrics=usb/2cb701a2
 usb/084668e1	-	web=net,netgear
 usb/0e8d2004	-	web_radio=mtk web=mixed,mt60,t60_extchg_k62
 usb/0e8d2008	-	web_radio=mtk
@@ -146,6 +153,14 @@ usb/19d21557	-	web_debug=enable
 usb/19d21602	-	bands=19d21602
 usb/19d21603	-	bands=19d21603
 usb/1bbb0196	-	metrics=usb/1bbb0196 bands=1bbb0196 web=mixed,hilink driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1
+# LE910Cx ThreadX compositions. The custom serial channel is not an AT port.
+usb/1bc71034	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=AMX
+usb/1bc71035	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=AMCN
+usb/1bc71036	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=AM
+usb/1bc71037	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=QDAMX
+usb/1bc71038	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=DAMX
+usb/1bc7103b	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=QDAM
+usb/1bc7103c	-	generic_label=LE910C4-WWX metrics=usb/1bc71034 at_layout=DAM
 usb/1bc71040	-	metrics=usb/1bc71040 bands=1bc71040 ussd=raw3g slots=simdet
 usb/1bc71040	proto=qmi|qmiraw,owner=direct	band_recovery=wds
 usb/1bc71041	-	metrics=usb/1bc71041 bands=1bc71041
@@ -265,6 +280,10 @@ usb/2cb7010b	-	metrics=usb/2cb7010b bands=2cb7010b
 usb/2cb70110	-	metrics=usb/2cb70110 bands=2cb70110 driver=option1 newid=ff adb=1 coldplug=bind debug_ports=1
 usb/2cb70111	-	metrics=usb/2cb70111 bands=2cb70111
 usb/2cb701a0	-	metrics=usb/2cb701a0
+# FM101 laptop variants. The three-interface composition has only GNSS beside MBIM.
+usb/2cb701a2	-	label=Fibocom_FM101-GL generic_label=FM101-GL metrics=usb/2cb701a2 at_layout=CNADDD
+usb/2cb701a3	-	label=Fibocom_FM101-GL generic_label=FM101-GL at_layout=CNG
+usb/2cb701a4	-	label=Fibocom_FM101-GL generic_label=FM101-GL metrics=usb/2cb701a2 at_layout=CNDADDD
 usb/2cb70210	-	exact_vendor=Fibocom
 usb/2cb70210	model=L830-EB	generic_label=L830-EB metrics=usb/2cb7000b
 usb/2cb70a04	-	metrics=usb/2cb70a04 bands=2cb70a04 fibocom=unisoc
@@ -312,6 +331,8 @@ usb/413c81e6	-	metrics=usb/413c81e6 bands=413c81e6 gps=foxconn mm_at=dedicated p
 usb/413c81e6	proto=qmi|qmiraw|mbim|mbimp	mm_only=1
 usb/808707f9	-	metrics=usb/808707f9
 usb/8087095a	-	xmm_switch=1 metrics=usb/8087095a bands=8087095a
+usb/413c8213	-	label=Fibocom_FM101R-GL generic_label=FM101R-GL gps=fibocom metrics=usb/2cb701a2
+usb/413c8215	-	label=Fibocom_FM101R-GL generic_label=FM101R-GL gps=fibocom metrics=usb/2cb701a2
 
 # PCI
 pci/03f009c8	-	metrics=pci/03f009c8 bands=03f009c8
@@ -326,7 +347,7 @@ pci/105be0d9	-	metrics=pci/105be0d9 bands=105be0d9
 pci/105be0f5	-	metrics=pci/105be0f5 bands=105be0f5 esim=1
 pci/105be0f9	-	metrics=pci/105be0f9 bands=105be0f9
 pci/105be118	-	metrics=pci/105be118 bands=105be118
-pci/105be11d	-	metrics=pci/105be11d bands=105be11d esim=1
+pci/105be11d	-	generic_label=DW5934e metrics=pci/105be11d bands=105be11d esim=1
 pci/105be11e	-	metrics=pci/105be11e bands=105be11e
 pci/126900b3	-	metrics=pci/126900b3 bands=126900b3
 pci/126900b4	-	metrics=pci/126900b4 bands=126900b4
@@ -337,6 +358,10 @@ pci/14c34d75	-	metrics=pci/14c34d75 bands=14c34d75
 pci/17cb0306_18d7	-	metrics=pci/17cb0306_18d7 bands=17cb0306_18d7
 pci/17cb0308	-	metrics=pci/17cb0308 bands=17cb0308
 pci/17cb0308_18d7	-	metrics=pci/17cb0308_18d7 bands=17cb0308_18d7
+# The Qualcomm reference PCI ID alone cannot distinguish the module.
+pci/17cb0309	-	generic_label=Qualcomm
+pci/17cb0309	module=T99W640|DW5934E|DELLDW5934E	metrics=pci/105be11d
+pci/17cb0309	module=DP254284347|DELLDP254284347,firmware=FDE2F0	metrics=pci/105be11d
 pci/1eac1001	-	metrics=pci/1eac1001
 pci/1eac1002	-	metrics=pci/1eac1002 bands=1eac1002
 pci/1eac1004	-	metrics=pci/1eac1004 bands=1eac1004

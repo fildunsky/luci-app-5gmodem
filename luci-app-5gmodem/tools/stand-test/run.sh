@@ -115,7 +115,7 @@ if [ "$SOAK" != 0 ]; then
 	DUR=$((SOAK * 60))
 	mkdir -p "$OUT/soak"
 	PAGE_WAIT=$((DUR * 1000)) CDP_PORT=9463 "$HERE/chrome.sh" "$OUT/soak" "$SID" "$HOST" 1280 detail \
-		| sed 's/\tpage\.detail\.1280/\tsoak.page-errors/; /doctor-check/d' > "$OUT/soak/page.tsv" &
+		| sed 's/\tpage\.detail\.1280/\tsoak.page-errors/' > "$OUT/soak/page.tsv" &
 	CPID=$!
 	T=$((DUR + 120)) ssh_ "DUR=$DUR STEP=30 sh -s" < "$HERE/stand/soak.sh" > "$OUT/soak/samples.txt"
 	wait "$CPID"

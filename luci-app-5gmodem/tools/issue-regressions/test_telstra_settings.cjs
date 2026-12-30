@@ -4,7 +4,7 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/5gdebug.js'), 'utf8');
 const parts = src.split('if (!activeIsHilink && (!nativeTelstra || telstraProfile)) {');
 assert.equal(parts.length, 3);
-const load = new Function('uci','s','nativeTelstra','nativeMipc','res', `
+const load = new Function('uci','s','nativeTelstra','nativeMipc','uiProfile', `
  const activeIsHilink=false, mIfExists=true, mIfName='wan', form={}, ListDropdown={}, _=x=>x;
  let o;
  ${src.match(/var telstraProfile = [^;]+;/)[0]}
@@ -17,7 +17,7 @@ function profile(proto, flag) {
  const opts={}, conf={proto};
  const uci={get:(_,i,k)=>conf[k], set:(_,i,k,v)=>{conf[k]=v}, unset:(_,i,k)=>{delete conf[k]}};
  const s={taboption:(_,t,k)=>opts[k]={values:[],value(v){this.values.push(v)}, depends(){}}};
- load(uci,s,proto==='telstra',proto==='mipc',{8:flag});
+ load(uci,s,proto==='telstra',proto==='mipc',flag);
  return {opts,conf};
 }
 assert.deepEqual(profile('telstra','').opts,{});

@@ -111,6 +111,22 @@ const button = (n, initial, now) => ({
   while (failed.timers.length) await failed.tick();
   assert.deepEqual(failed.notices, [['The modem did not confirm the network mode change.', 'warning']]);
 
+  const hint = page();
+  const notes = [];
+  hint.document.getElementById = id => id === 'celllockn' ? {style:{}} :
+    id === 'celllock-cell' ? {appendChild: n => { if (n.tag === 'div') notes.push(n.text); }} : null;
+  hint.ctx.sameRender = () => false;
+  hint.ui.createHandlerFn = (_, fn) => fn;
+  hint.E = (tag, attrs, text) => ({tag, text});
+  hint.renderCellLock('off', false);
+  assert.deepEqual(notes, ['Tap the lock icon in Neighbour cells. Locking may disable carrier aggregation and reduce speed.']);
+  notes.length = 0;
+  hint.renderCellLock('off', true);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /LTE frequency.*carrier aggregation/);
+  assert.doesNotMatch(notes[0], /Neighbour cells/);
+  assert.equal(hint._cellLockCaNote().text, 'Locking may disable carrier aggregation and reduce speed.');
+
   const l = page();
   assert.equal(l.lockedCell().saved, true);
   l.renderCellLock('off');

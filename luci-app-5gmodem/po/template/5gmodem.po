@@ -1895,7 +1895,7 @@ msgstr ""
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr ""
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
+msgid "Tap the lock icon in Neighbour cells."
 msgstr ""
 
 msgid "Locked to this cell. Click to unlock"
@@ -2205,7 +2205,10 @@ msgstr ""
 msgid "Serving tower"
 msgstr ""
 
-msgid "No default route"
+msgid "Local network only"
+msgstr ""
+
+msgid "This computer does not use this interface to access the Internet."
 msgstr ""
 
 msgid "Map proxy"
@@ -2352,7 +2355,10 @@ msgstr ""
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr ""
 
-msgid "Limited internet access. An allowlist may be active."
+msgid "Access limited"
+msgstr ""
+
+msgid "An allowlist may be active"
 msgstr ""
 
 msgid "Delete all SMS"
@@ -2530,4 +2536,157 @@ msgid "1 h"
 msgstr ""
 
 msgid "24 h"
+msgstr ""
+
+msgid "Add widget"
+msgstr ""
+
+msgid "An active band is being removed. The connection may drop."
+msgstr ""
+
+msgid "Changes last until reload"
+msgstr ""
+
+msgid "Classic"
+msgstr ""
+
+msgid "Connection time"
+msgstr ""
+
+msgid "Customize"
+msgstr ""
+
+msgid "Filled tiles show allowed bands"
+msgstr ""
+
+msgid "Interface style"
+msgstr ""
+
+msgid "Maximum"
+msgstr ""
+
+msgid "Minimum"
+msgstr ""
+
+msgid "Move earlier"
+msgstr ""
+
+msgid "Move later"
+msgstr ""
+
+
+msgid "New layout"
+msgstr ""
+
+msgid "On air"
+msgstr ""
+
+
+
+msgid "Remove widget"
+msgstr ""
+
+msgid "Samples"
+msgstr ""
+
+msgid "Signal history"
+msgstr ""
+
+msgid "Width"
+msgstr ""
+
+msgid "Half height"
+msgstr ""
+
+msgid "Average"
+msgstr ""
+
+msgid "Free slots"
+msgstr ""
+
+msgid "Loaded messages"
+msgstr ""
+
+msgid "Message storage"
+msgstr ""
+
+msgid "Receive level"
+msgstr ""
+
+msgid "Last reading"
+msgstr ""
+
+msgid "Receive level spread"
+msgstr ""
+
+msgid "Reference signal power"
+msgstr ""
+
+msgid "Router archive"
+msgstr ""
+
+msgid "Signal to noise and interference"
+msgstr ""
+
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr ""
+
+msgid "Unread only"
+msgstr ""
+
+msgid "Compact modem card"
+msgstr ""
+
+msgid "Pro"
+msgstr ""
+
+msgid "Download speed"
+msgstr ""
+
+msgid "Upload speed"
+msgstr ""
+
+msgid "Days"
+msgstr ""
+
+msgid "Hours"
+msgstr ""
+
+msgid "Minutes"
+msgstr ""
+
+msgid "Seconds"
+msgstr ""
+
+msgid "Speed test mode"
+msgstr ""
+
+msgid "Full"
+msgstr ""
+
+msgid "Quick"
+msgstr ""
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr ""
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr ""
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr ""
+
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr ""
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr ""
+
+msgid "Weak to strong signal — red, green."
+msgstr ""
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr ""
+
+msgid "Weak to strong signal — red, blue, green."
 msgstr ""

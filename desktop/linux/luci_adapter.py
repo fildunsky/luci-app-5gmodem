@@ -1,5 +1,6 @@
 """Translate the 5gmodem LuCI contracts to native Linux operations."""
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from base64 import b64encode
 from copy import deepcopy
@@ -85,6 +86,110 @@ def protocol(modem):
     return "dhcp" if modem["transport"] in ("adb", "hilink", "router") else "modemmanager"
 
 
+def apply_serving_cell(modem, row):
+    cell = modem.get("serving_cell") or {}
+    for key in ("earfcn", "pci"):
+        if cell.get(key) is not None:
+            row[key] = str(cell[key])
+    # Keep frequency and width when the profile already has the same band.
+    if modem.get("band") and str(row.get("pband") or "-").partition(" ")[0] != modem["band"]:
+        row["pband"] = modem["band"]
+
+
+def signal_record(modem):
+    """Same compact, numeric-only history contract as OpenWrt's hist command."""
+    source = modem.get("luci") or {}
+    if source.get("error") or str(source.get("onbus")) == "0":
+        return None
+    if re.fullmatch(r"[0-9]+", str(source.get("age", ""))) and float(source["age"]) >= 30:
+        return None
+    row = dict(source)
+    if modem.get("transport") not in ("hilink", "router"):
+        row.update({k: v for k, v in ((modem.get("metrics") or {}).get("values") or {}).items() if v is not None})
+        if modem.get("transport") != "adb":
+            apply_serving_cell(modem, row)
+
+    def number(key):
+        value = str(row.get(key, ""))
+        return value if re.fullmatch(r"-?[0-9]{1,9}(\.[0-9]{1,8})?", value) else "-"
+
+    primary, secondary = [], []
+    for slot in range(5):
+        p = f"s{slot}" if slot else ""
+        band = re.match(r"([Bn][0-9]+|GSM [0-9]+)\b", str(row.get((p or "p") + "band", "")))
+        fields = [number(p + k) for k in ("rsrp", "rsrq", "sinr", "rssi", "pci", "earfcn")]
+        fields.append(band[1] if band else "-")
+        if not slot:
+            primary = fields
+        elif (fields[:4] != ["-"] * 4 and (band or fields[5] != "-")
+              and not re.search("deactiv|inactiv", str(row.get(p + "state")), re.I)):
+            secondary.append([slot, *fields])
+    connection = {} if modem.get("transport") in ("hilink", "router") else (modem.get("connection") or {})
+
+    def counter(key):
+        raw = connection.get(key + "_bytes", row.get(key + "_bytes"))
+        if re.fullmatch(r"[0-9]{1,20}", str(raw)):
+            return str(raw) + "B"
+        value = str(row.get(key, "")).replace(" ", "")
+        return value if re.fullmatch(r"[0-9]{1,20}(\.[0-9]{1,3})?[KMGT]?i?B", value) else "-"
+
+    temp = modem.get("temp") if modem.get("temp") is not None else row.get("mtemp")
+    match = re.match(r"(-?[0-9]{1,3}(\.[0-9]{1,4})?)( |°|&deg;|$)", str(temp))
+    device = [match[1] if match else "-", counter("rx"), counter("tx")]
+    if device != ["-"] * 3:
+        seconds = str(connection.get("seconds", row.get("conn_time_sec", "")))
+        device.append(seconds if re.fullmatch(r"[0-9]{1,10}", seconds) else "-")
+        return [*primary, secondary, device]
+    if secondary:
+        primary.append(secondary)
+    return primary if secondary or primary[:4] != ["-"] * 4 else None
+
+
+class SignalHistory:
+    """Bounded RAM only. Do not mix reconnects, SIM swaps or parallel modems."""
+    def __init__(self):
+        self.lock = Lock()
+        self.rows = {}
+
+    @staticmethod
+    def key(modem):
+        identity = (modem.get("details") or {}).get("identity") or {}
+        row = modem.get("luci") or {}
+        return fingerprint(modem["id"], modem.get("transport"), modem.get("statistics_id"),
+                           identity.get("imei") or row.get("imei"),
+                           identity.get("iccid") or identity.get("imsi") or row.get("iccid") or row.get("imsi"))
+
+    def update(self, modems, now, panels=None):
+        with self.lock:
+            current = {}
+            for modem in modems:
+                key = self.key(modem)
+                series = self.rows.get(key)
+                if series is None:
+                    series = deque(maxlen=240)
+                current[key] = series
+                while series and now - series[0][0] > 600:
+                    series.popleft()
+                # A web panel can return its last sample during a failed refresh.
+                # Reuse the acquisition time rather than repeating stale values.
+                panel = panels.get(modem["id"]) if panels else None
+                stamp = panel.stamp if panel and panel.sample is modem else now
+                if stamp < now - 30 or (series and stamp - series[-1][0] < 3):
+                    continue
+                sample = signal_record(modem)
+                if sample:
+                    series.append((stamp, sample))
+            self.rows = current
+
+    def read(self, modem):
+        if not modem:
+            return []
+        with self.lock:
+            now = monotonic()
+            return [[round(now - stamp, 1), *sample] for stamp, sample in self.rows.get(self.key(modem), ())
+                    if 0 <= now - stamp <= 600]
+
+
 def metrics(modem, at):
     path = modem_path(modem)
     details = modem.get("details", {})
@@ -151,12 +256,7 @@ def metrics(modem, at):
             if cell.get(key) is not None:
                 row[field + "_dec"] = str(cell[key])
                 row[field + "_hex"] = format(cell[key], "X")
-        for key in ("earfcn", "pci"):
-            if cell.get(key) is not None:
-                row[key] = str(cell[key])
-        # The profile may include frequency and bandwidth for the same carrier.
-        if modem.get("band") and (row.get("pband") or "-").split()[0] != modem["band"]:
-            row["pband"] = modem["band"]
+        apply_serving_cell(modem, row)
         if modem.get("mode") in ("4G", "4G+", "5G | 4G") and cell.get("id") and cell["id"] < 2**28:
             row.setdefault("enbid", str(cell["id"] >> 8))
         if modem.get("temp") is not None:
@@ -180,6 +280,7 @@ class LuCIAdapter:
         self.trials = {}
         self.config_lock = RLock()
         self.config_dirty = False
+        self.signal_history = SignalHistory()
         self.snapshots = ([], monotonic())
         self.snapshot_seen = False
         self.active = None
@@ -214,8 +315,9 @@ class LuCIAdapter:
         self.config["main"].setdefault("netpri_rank", DEFAULT_CARD_BACKGROUND)
         features.settings["collect"] = self.config["main"].get("show_stats") != "0"
 
-    def update(self, snapshot):
+    def update(self, snapshot, panels=None):
         self.snapshots = (snapshot.get("modems", []), monotonic())
+        self.signal_history.update(*self.snapshots, panels=panels)
         self.snapshot_seen = True
         self.check_outbox(self.snapshots[0])
 
@@ -1077,6 +1179,10 @@ class LuCIAdapter:
                     if suggested and configured:
                         context['apn_matches_operator'] = configured == suggested
             return diagnostic(args, row, modem, context=context)
+        if command == "5gmodem.sh" and action == "hist":
+            if not path and len(args) > 1:
+                modem = self.modem(args[1])
+            return self.signal_history.read(modem)
         if command == "5gmodem.sh" and action in ("peek", "cached"):
             if action == "peek" and len(args) > 1:
                 modem = self.modem(args[1])

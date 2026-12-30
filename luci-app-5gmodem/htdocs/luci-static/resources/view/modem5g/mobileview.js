@@ -3,6 +3,7 @@
 'require uci';
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.networkcard as networkcard';
+'require view.modem5g.dashboard as dashboard';
 
 var LS_TAB = '5gm-mvtab';
 var TAB_KEYS = [ 'sig', 'freq', 'cell', 'more' ];
@@ -48,12 +49,15 @@ function setTab(t) {
 
 function tagChildren() {
 	var h = st.host;
+	// In the unified grid native sections temporarily leave the host.
+	// Their absence must not reset the last selected Classic phone tab.
+	if (h.classList.contains('tg-db-modular')) { return; }
 	Array.prototype.forEach.call(h.children, function(n) {
 		if (n === st.tabs) { return; }
 		var t = 'top';
 		var blk = n.getAttribute('data-blk');
 		if (blk && BLK_TAB[blk]) { t = BLK_TAB[blk]; }
-		else if (n === st.sig) { t = 'sig'; }
+		else if (n === st.sig || n.classList.contains('tg-board') || n.classList.contains('tg-db-head')) { t = 'sig'; }
 		if (n.getAttribute('data-mv') !== t) { n.setAttribute('data-mv', t); }
 	});
 	TAB_KEYS.forEach(function(k) {
@@ -66,12 +70,15 @@ function tagChildren() {
 	if (st.tabBtn[st.tab] && st.tabBtn[st.tab].hidden) { setTab('sig'); }
 }
 
-function tile(key, label, unit, v, rat, hk) {
-	var id = hk || key;
-	var history = st.hist[id] || (st.hist[id] = []);
-	history.push(v);
-	if (history.length > SPARK_N) { history.shift(); }
-	return networkcard.mobileSignalTile(_, key, label, unit, v, rat, history);
+function tile(key, label, unit, v, rat, slot, redraw) {
+	var id = slot + ':' + key, traces = st.traces && st.traces[slot];
+	var trace = traces && traces[key];
+	var history = trace ? trace.values : (st.hist[id] || (st.hist[id] = []));
+	if (!trace && !redraw) {
+		history.push(v);
+		if (history.length > SPARK_N) { history.shift(); }
+	}
+	return networkcard.mobileSignalTile(_, key, label, unit, v, rat, history, undefined, trace && trace.x);
 }
 
 function freqPart(s) {
@@ -93,7 +100,7 @@ function carriers(j) {
 		if (!s || s === '-') { continue; }
 		var stt = String(j['s' + i + 'state'] || '');
 		if (/deactiv|inactiv/i.test(stt)) { continue; }
-		out.push({ t: /^n\d/.test(bandPart(s)) ? 'NR' : 'SCC' + i, b: s, r: j['s' + i + 'rsrp'], q: j['s' + i + 'rsrq'], s: j['s' + i + 'sinr'] });
+		out.push({ t: /^n\d/.test(bandPart(s)) ? 'NR' : 'SCC' + i, slot: i, b: s, r: j['s' + i + 'rsrp'], q: j['s' + i + 'rsrq'], s: j['s' + i + 'sinr'] });
 	}
 	return out;
 }
@@ -135,7 +142,7 @@ function setHtml(el, h) {
 	el.innerHTML = h;
 }
 
-function render(j) {
+function render(j, redraw) {
 	var rat = mutil.qualRat(j.mode);
 	mutil.qualRssiCap(j.rsrq);
 	var cs = carriers(j);
@@ -146,7 +153,7 @@ function render(j) {
 	var html = '';
 	defs.forEach(function(d) {
 		var v = val(d[3]);
-		if (v != null) { html += tile(d[0], d[1], d[2], v, rat); }
+		if (v != null) { html += tile(d[0], d[1], d[2], v, rat, 0, redraw); }
 	});
 	var pcc = cs.length && cs[0].t === 'PCC' ? cs[0] : null;
 	setHtml(st.pccHead, pcc ? ccHead(pcc) : '');
@@ -159,7 +166,7 @@ function render(j) {
 	if (nrc) {
 		[ [ 'rsrp', 'RSRP', 'dBm', nrc.r ], [ 'rsrq', 'RSRQ', 'dB', nrc.q ], [ 'sinr', 'SINR', 'dB', nrc.s ] ].forEach(function(d) {
 			var v = val(d[3]);
-			if (v != null) { nh += tile(d[0], d[1], d[2], v, 'nr', 'nr' + d[0]); }
+			if (v != null) { nh += tile(d[0], d[1], d[2], v, 'nr', nrc.slot, redraw); }
 		});
 	}
 	setHtml(st.nrHead, nrc ? ccHead(nrc) : '');
@@ -180,12 +187,17 @@ function render(j) {
 function syncSim() {
 	var box = document.getElementById('simslotn');
 	if (!st || !st.sim || !box) { return; }
-	var mob = window.matchMedia && window.matchMedia('(max-width: 700px)').matches;
+	// Only Classic needs a separate phone panel. Keep the live buttons,
+	// including their handlers, inside the New summary at every width.
+	var separate = !document.documentElement.classList.contains('tg-modern') &&
+		window.matchMedia && window.matchMedia('(max-width: 700px)').matches;
 	if (!st.simHome && box.parentNode !== st.simBody) { st.simHome = box.parentNode; }
-	var dst = mob ? st.simBody : st.simHome;
+	var dst = separate ? st.simBody : st.simHome;
 	if (dst && box.parentNode !== dst) { dst.appendChild(box); }
-	st.sim.hidden = !mob || box.style.display === 'none' || !box.children.length;
+	st.sim.hidden = !separate || box.style.display === 'none' || !box.children.length;
 }
+
+window.addEventListener('tg-design-change', syncSim);
 
 function markMhz() {
 	if (!st || !st.host.isConnected) { return; }
@@ -197,6 +209,7 @@ function markMhz() {
 function clearSig() {
 	if (!st) { return; }
 	st.hist = {};
+	st.traces = null;
 	setHtml(st.tiles, '');
 	st.pcc.hidden = true;
 	setHtml(st.nrTiles, '');
@@ -208,9 +221,9 @@ function clearSig() {
 }
 
 return baseclass.extend({
-	API: 40243,
+	API: 40300,
 
-	prepare: function(root) {
+	prepare: function(root, unmeasured) {
 		st = null;
 		document.body.classList.toggle('tg-mv', enabled());
 		if (!enabled()) { return; }
@@ -258,14 +271,39 @@ return baseclass.extend({
 			if (mq.addEventListener) { mq.addEventListener('change', onMq); } else if (mq.addListener) { mq.addListener(onMq); }
 		}
 		setTab(st.tab);
+		try { dashboard.prepare(host, mib, unmeasured); } catch (e) {}
 		tagChildren();
 	},
 
 	reset: function() {
+		dashboard.reset();
+		if (st) { st.validUntil = 0; }
 		if (st && st.host.isConnected) { clearSig(); tagChildren(); }
 	},
 
-	tick: function(json) {
+	// Switching back from Classic should not wait for a poll or count the
+	// same sample twice in the mobile history.
+	redraw: function(json) {
+		if (!st || !st.host.isConnected || !json || json.error || Date.now() >= st.validUntil) { return; }
+		try { dashboard.tick(json, st.traces); } catch (e) { dashboard.reset(); }
+	},
+
+	// The initial history request may finish after the first live paint.
+	// Repaint both layouts without adding a second copy of this reading.
+	setHistory: function(json, traces) {
+		if (!st || !st.host.isConnected || json !== st.json || Date.now() >= st.validUntil) { return; }
+		st.traces = traces;
+		dashboard.setHistory(traces);
+		render(json, true);
+	},
+
+	tick: function(json, traces) {
+		if (st) {
+			st.json = json;
+			st.traces = traces;
+			st.validUntil = Date.now() + (30 - Math.max(0, parseInt(json && json.age, 10) || 0)) * 1000;
+		}
+		try { dashboard.tick(json, traces); } catch (e) { dashboard.reset(); }
 		if (st && st.host.isConnected) { markMhz(); window.setTimeout(markMhz, 0); }
 		if (!st || !st.host.isConnected || !json || json.error) {
 			if (st && st.host.isConnected) {

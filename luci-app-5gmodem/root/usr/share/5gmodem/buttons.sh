@@ -173,7 +173,14 @@ _leds_take() {
 		_led_detach "$_ln"; _any=1
 	done
 	set +f
-	[ "$_any" = 1 ] && { uci -q commit system; /etc/init.d/led reload 2>/dev/null; _sync_leds_all; }
+	[ "$_any" = 1 ] || return 0
+	uci -q commit system
+	# Direct UCI commits here do not emit LuCI's config.change event.
+	if /etc/init.d/5gmodem-leds enabled 2>/dev/null; then
+		/etc/init.d/5gmodem-leds reload >/dev/null 2>&1
+	fi
+	/etc/init.d/led reload 2>/dev/null
+	_sync_leds_all
 	return 0
 }
 

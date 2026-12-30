@@ -15,7 +15,7 @@ _SG=$(printf '%s\n' "$_SG_RAW" | awk '
 		if (n < k) return ""
 		s = a[k]
 		gsub(/[()]/, "", s)
-		return (s == "---" || s == "--") ? "" : s
+		return (s == "---" || s == "--" || s == "-" || tolower(s) == "unknown") ? "" : s
 	}
 	function put(k, v) { if (v != "") V[k] = v }
 	function best(k, v) { if (v != "" && (!(k in V) || v + 0 > V[k] + 0)) V[k] = v }
@@ -41,12 +41,38 @@ _SG=$(printf '%s\n' "$_SG_RAW" | awk '
 	                           best("S" n "RSRP", after("SCC" n " Rx" c " RSRP")) }
 	/^PCC Tx Power/          { put("TXPWR", after("PCC Tx Power")) }
 	/^Tx Power/              { put("TXPWR", after("Tx Power")) }
-	/TAC/                    { put("TACHEX", after("TAC", 1)); put("TACDEC", after("TAC", 2)) }
-	/Cell ID/                { put("CIDHEX", after("Cell ID", 1)); put("CIDDEC", after("Cell ID", 2)) }
+	/TAC/ && (!/NR5G TAC/ || V["SYSMODE"] ~ /^(NR5G|SA|ENDC_SA)$/) {
+		v = after("TAC", 1); d = after("TAC", 2)
+		if (v ~ /^[0-9a-fA-F]+$/ && v !~ /^[fF]+$/ && length(v) <= 6) {
+			put("TACHEX", v)
+			if (d ~ /^[0-9]+$/) put("TACDEC", d)
+		}
+	}
+	/Cell ID/ && (!/NR5G Cell ID/ || V["SYSMODE"] ~ /^(NR5G|SA|ENDC_SA)$/) {
+		v = after("Cell ID", 1); d = after("Cell ID", 2)
+		if (v ~ /^[0-9a-fA-F]+$/ && v !~ /^[fF]+$/ && length(v) <= 9 && v !~ /^0+$/) {
+			put("CIDHEX", v)
+			if (d ~ /^[0-9]+$/) put("CIDDEC", d)
+		}
+	}
 	/^RSRQ/                  { put("RSRQ", after("RSRQ")) }
 	/^SINR/                  { put("SINR", after("SINR")) }
-	/NR5G band/              { put("NRBAND", after("NR5G band")) }
-	/NR5G bw/                { put("NRBW", after("NR5G bw")) }
+	/NR5G band/ {
+		v = after("NR5G band")
+		sub(/^[Nn]/, "", v)
+		if (v ~ /^[1-9][0-9]*$/ && length(v) <= 3) put("NRBAND", "n" v)
+	}
+	/NR5G (dl )?bw/ {
+		v = after("bw")
+		if (v ~ /^[0-9]+([.][0-9]+)?$/ && v + 0 > 0) put("NRBW", v)
+	}
+	/NR5G Tx Power/          { put("NRTX", after("NR5G Tx Power")) }
+	/^NR5G\(sub6\) Rx/ {
+		for (i = 0; i < 4; i++) {
+			v = after("Rx" i " RSSI")
+			if (v ~ /^-[0-9]+(\.[0-9]+)?$/ && v + 0 > -160) best("NRRSSI", v)
+		}
+	}
 	/NR5G Rx chan/           { put("NREARFCN", after("NR5G Rx chan")) }
 	/NR5G RSRP/              { put("NRRSRP", after("NR5G RSRP")) }
 	/NR5G RSRQ/              { put("NRRSRQ", after("NR5G RSRQ")) }
@@ -96,6 +122,43 @@ if [ -n "$T" ]; then
 	_sg CIDDEC; CID_DEC=$_V
 	[ -n "$CID_DEC" ] || CID_DEC=$(printf "%d" "0x$T" 2>/dev/null)
 fi
+
+# In standalone mode the NR section describes the primary carrier. Do
+# not query LTE neighbours or copy an LTE PCI into the serving NR cell.
+case "$_SYSMODE" in
+	NR5G|SA|ENDC_SA)
+		MODE="5G SA"
+		[ -n "$_NRBAND" ] || return 0
+		PBAND=$(band5g "${_NRBAND#n}")
+		MODE="$MODE | $PBAND"
+		_sg NRBW
+		if [ -n "$_V" ]; then
+			BANDWIDTH="$_V MHz"
+			PBAND="$PBAND @$BANDWIDTH"
+		fi
+		_sg NREARFCN
+		_nr_chan=$_V
+		case "$_nr_chan" in
+			''|0|*[!0-9]*) _nr_chan= ;;
+			*) [ "$_nr_chan" -le 3279165 ] || _nr_chan= ;;
+		esac
+		_sg NRRSRP; [ -z "$_V" ] || RSRP=$_V
+		_sg NRRSRQ; [ -z "$_V" ] || RSRQ=$_V
+		_sg NRSINR; [ -z "$_V" ] || SINR=$_V
+		_sg NRRSSI; [ -z "$_V" ] || RSSI=$_V
+		_sg NRTX; [ -z "$_V" ] || TXPOWER="$_V dBm"
+		if [ -n "$_nr_chan" ]; then
+			EARFCN=$_nr_chan
+			_nr_pci=$(sms_tool -d "$DEVICE" at "at!nrpci?" 2>/dev/null | awk '
+				/^!NRPCI:/ {
+					sub(/^!NRPCI:[ \t]*/, ""); sub(/[[:space:]]+$/, "")
+					if ($0 ~ /^[0-9]+$/ && $0 + 0 <= 1007) print $0 + 0
+					exit
+				}')
+			[ -z "$_nr_pci" ] || PCI=$_nr_pci
+		fi
+		return 0 ;;
+esac
 
 _sg PRSRP; T=$_V; [ -n "$T" ] && RSRP="$T"
 _sg PRSSI; T=$_V; [ -n "$T" ] && RSSI="$T"
@@ -236,7 +299,6 @@ fi
 case "$_SYSMODE" in
 	'')    [ -n "$_NRBAND" ] && MODE="5G NSA" ;;
 	ENDC)  [ -n "$_NRBAND" ] && MODE="5G NSA" || MODE="LTE" ;;
-	NR5G|SA|ENDC_SA) MODE="5G SA" ;;
 	LTE)   [ -n "$_NRBAND" ] && MODE="5G NSA" || MODE="LTE" ;;
 	WCDMA|HSPA|UMTS) MODE="WCDMA" ;;
 	*)     [ -n "$_NRBAND" ] && MODE="5G NSA" || MODE="$_SYSMODE" ;;

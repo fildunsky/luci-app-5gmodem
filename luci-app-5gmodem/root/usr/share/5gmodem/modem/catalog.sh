@@ -114,6 +114,16 @@ profile_at_layout() {
 	read -r pid < "$usb/idProduct" || return 1
 	layout=$(profile_get "usb/$vid$pid" at_layout)
 	case "$layout" in
+		RXM)
+			read -r cfg < "$usb/bConfigurationValue" || return 1
+			read -r count < "$usb/bNumInterfaces" && [ "$count" = 7 ] || return 1
+			# DIAG, ADB, DUN, NMEA, QMI, storage, DPL. Only DUN accepts AT.
+			local base="$usb/$1:$cfg"
+			for cls in ff/ff/30 ff/42/01 ff/00/00 ff/00/00 ff/ff/ff 08/06/50 ff/ff/ff; do
+				_fox_descriptor "$base.$i" "$cls" || return 1
+				i=$((i + 1))
+			done
+			echo QXAGXXX; return 0 ;;
 		FOX2) _fox_layout "$usb" FOX2 || echo DDDDDDD; return 0 ;;
 		FOX) _fox_layout "$usb" FOX; return $? ;;
 	esac
@@ -165,7 +175,7 @@ profile_at_blocked() {
 	case "$2" in /dev/ttyUSB*) ;; *) return 1 ;; esac
 	layout=$(profile_at_layout "$1" 2>/dev/null) || return 1
 	case "$layout" in
-		CNADGDD|DDDDDDD)
+		CNADGDD|DDDDDDD|QXAGXXX)
 			[ "$(profile_at_role "$1" "$layout" "$2" 2>/dev/null)" != A ]; return $? ;;
 	esac
 	case "$(profile_at_role "$1" "$layout" "$2" 2>/dev/null)" in

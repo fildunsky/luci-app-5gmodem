@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from secrets import token_urlsafe
 from subprocess import run, SubprocessError
-from threading import Thread
+from threading import Lock, Thread
 from telemetry import write_json
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -150,6 +150,64 @@ def target_options(command, args):
     return args
 
 
+_layout_lock = Lock()
+_LAYOUT_KEYS = set("route speed rsrp sinr rsrq rssi rscp ecio temp traffic time chart ant "
+                   "carriers neighbors trial ttl reboot freq cell hist".split())
+_WIDE_KEYS = set("chart carriers neighbors trial ttl reboot freq cell hist".split())
+
+
+def valid_layout(value):
+    """Same compact format as widget-layout.sh. Zero marks a hidden automatic card."""
+    if value == "auto":
+        return True
+    if not isinstance(value, str) or not 1 <= len(value) <= 8192 or value.count(",") >= 128:
+        return False
+    seen = set()
+    visible = False
+    for item in value.split(","):
+        key, _, size = item.partition("=")
+        tile = re.fullmatch(r"(ping|services)-[a-z0-9]{1,48}", key)
+        if key in seen or (not tile and key not in _LAYOUT_KEYS):
+            return False
+        if size not in ("0", "1", "2", "4", "8", "12", "16"):
+            return False
+        if size == "1" and not tile or size == "12" and key != "speed":
+            return False
+        if size != "0":
+            if key in _WIDE_KEYS and int(size) < 8 or key == "route" and int(size) < 4:
+                return False
+            visible = True
+        seen.add(key)
+    return visible
+
+
+def widget_layouts(path, args):
+    # All browsers, including Web on Windows, share the same server state.
+    with _layout_lock:
+        try:
+            layouts = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            layouts = {"pro": "0:auto", "simple": "0:auto"}
+        if not isinstance(layouts, dict) or set(layouts) != {"pro", "simple"}:
+            raise ValueError("Invalid layout file")
+        for row in layouts.values():
+            if not isinstance(row, str) or not re.match(r"^(0|[1-9][0-9]{0,8}):", row) or not valid_layout(row.partition(":")[2]):
+                raise ValueError("Invalid layout record")
+        if not args:
+            return layouts
+        if len(args) != 3:
+            raise ValueError("Invalid layout request")
+        mode, version, data = args
+        if mode not in layouts or not re.fullmatch(r"0|[1-9][0-9]{0,8}", version) or not valid_layout(data):
+            raise ValueError("Invalid layout")
+        if layouts[mode].partition(":")[0] != version:
+            return {"conflict": True}
+        if version == "0" or layouts[mode] != version + ":" + data:
+            layouts[mode] = f"{int(version) + 1}:{data}"
+            write_json(path, layouts, 0o600)
+        return layouts
+
+
 class LuCIHost:
     def __init__(self, source, adapter, dark=False, maps=None):
         self.source = source
@@ -157,6 +215,7 @@ class LuCIHost:
         self.maps = maps
         self.favorites_path = (Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
                                / "5gmodem-desktop" / "at-favorites.json")
+        self.layout_path = self.favorites_path.with_name("widget-layouts.json")
         self.adapter = adapter
         self.token = token_urlsafe(24)
         self.prefix = "/" + self.token
@@ -251,6 +310,8 @@ L.require({json.dumps(module)}).catch(error => {{
         return None
 
     def execute(self, command, args, env=None):
+        if command == "/usr/share/5gmodem/setopt.sh" and args and args[0] == "widgets":
+            return widget_layouts(self.layout_path, args[1:])
         if command == "/usr/share/5gmodem/smsbridge.sh" and args and args[0] == "target":
             if len(args) < 3 or not args[1]:
                 raise ValueError("Missing SMS target")

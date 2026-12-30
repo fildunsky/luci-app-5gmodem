@@ -389,6 +389,11 @@ return view.extend({
 	fillList: function(items) {
 		var self = this, host = this._t && this._t.list;
 		if (!host) { return; }
+		var search = host.previousElementSibling;
+		if (search && search.classList.contains('tg-template-search')) {
+			search.firstElementChild.value = '';
+			search.lastElementChild.hidden = true;
+		}
 		host.innerHTML = '';
 		if (!items.some(function(it) { return it.type === 'cmd'; })) {
 			host.appendChild(E('div', { 'class': 'tg-at-none' }, _('No AT commands available')));
@@ -460,7 +465,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -673,6 +678,7 @@ return view.extend({
 			E('h3', {}, _('AT commands')),
 			this.renderModemPager(),
 			fileSel,
+			modemtabs.templateSearch && modemtabs.templateSearch(t.list),
 			t.list,
 			E('div', { 'class': 'tg-at-actions' }, [
 				iconButton('star', _('Favorites'), '', { 'click': function() { self.editFavorite(); } }),

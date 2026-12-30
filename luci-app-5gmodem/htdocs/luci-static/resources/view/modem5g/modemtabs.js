@@ -5,8 +5,13 @@
 'require poll';
 'require ui';
 'require view.modem5g.mutil as mutil';
+'require view.modem5g.networkcard as networkcard';
 'require view.modem5g.workbench as workbench';
 'require view.modem5g.privacy as privacy';
+
+var DESIGN_KEY = '5gmodem.design.v1';
+var SIMPLE_KEY = '5gmodem.simple.v1';
+var simpleOverride = null;
 
 (function() {
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
@@ -15,13 +20,31 @@
 	if (/\/cyberpunk\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-cyberpunk');
 	}
-	if (document.getElementById('tg-modem-css')) { return; }
-	var l = document.createElement('link');
-	l.id = 'tg-modem-css';
-	l.rel = 'stylesheet';
-	l.type = 'text/css';
-	l.href = L.resource('view/modem5g/modem.css');
-	document.head.appendChild(l);
+	if (!document.getElementById('tg-modem-css')) {
+		var l = document.createElement('link');
+		l.id = 'tg-modem-css';
+		l.rel = 'stylesheet';
+		l.type = 'text/css';
+		l.href = L.resource('view/modem5g/modem.css');
+		document.head.appendChild(l);
+	}
+	if (document.getElementById('tg-design-css')) { return; }
+	var layout = document.createElement('link');
+	layout.id = 'tg-design-css';
+	layout.rel = 'stylesheet';
+	// LuCI versions module URLs, but L.resource() may return an unversioned
+	// stylesheet. Keep its browser cache in sync with the loaded JS.
+	var sheet = L.resource('view/modem5g/page-design.css');
+	layout.href = sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
+		encodeURIComponent((L.env && L.env.resource_version) || '40300');
+	document.head.appendChild(layout);
+	// Some LuCI themes use a dark palette without setting data-darkmode.
+	var body = document.body;
+	if (body) {
+		var rgb = getComputedStyle(body).color.match(/[0-9]+/g);
+		if (rgb && +rgb[1] > 155) { document.documentElement.classList.add('tg-design-dark'); }
+	}
+	mountDesign();
 })();
 
 (function() {
@@ -34,18 +57,214 @@
 		var p = document.createElement('div');
 		p.className = 'cbi-section';
 		p.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden';
+		// Probe native controls without any app classes. In Bootstrap a section
+		// is only a layout wrapper. Its network cards use .ifacebox instead.
+		var card = document.createElement('div');
+		card.className = 'ifacebox';
+		var button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'btn cbi-button';
+		var field = document.createElement('input');
+		field.type = 'text';
+		field.className = 'cbi-input-text';
+		p.append(card, button, field);
 		host.appendChild(p);
 		var cs = getComputedStyle(p);
 		var bg = cs.backgroundColor || '';
 		var framed = (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none')
 			|| (cs.boxShadow && cs.boxShadow !== 'none')
 			|| (bg !== '' && bg !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(bg));
+		// A framed theme can deliberately use square corners. Never replace
+		// its zero radius with a value from a different component.
+		var radius = cs.borderTopLeftRadius;
+		if (!framed && parseFloat(radius) === 0) { radius = getComputedStyle(card).borderTopLeftRadius; }
+		var buttonRadius = getComputedStyle(button).borderTopLeftRadius;
+		var fieldRadius = getComputedStyle(field).borderTopLeftRadius;
+		de.style.setProperty('--db-native-card', radius);
+		de.style.setProperty('--db-native-button', buttonRadius);
+		de.style.setProperty('--db-native-field', fieldRadius);
 		host.removeChild(p);
 		if (framed) { de.classList.add('tg-boxed-sec'); }
 	}
 	if (document.body) { run(); }
 	else { document.addEventListener('DOMContentLoaded', run); }
 })();
+
+// The layout is a per-browser preference. Do not reload LuCI or discard a form
+// (or a pending modem selection) when switching presentation.
+function designSwitch() {
+	var root = document.documentElement;
+	var bar = E('div', { 'class': 'tg-design', 'role': 'group', 'aria-label': _('Interface style') });
+	var frame, fade;
+	function prepareSwitch() {
+		// Commit layout changes in one paint. Themes may otherwise animate the
+		// width, padding and position of every newly visible control.
+		if (frame) { window.cancelAnimationFrame(frame); }
+		if (fade) { fade.cancel(); fade = null; }
+		root.classList.add('tg-design-changing');
+		frame = window.requestAnimationFrame(function() {
+			frame = window.requestAnimationFrame(function() {
+				root.classList.remove('tg-design-changing');
+				frame = 0;
+			});
+		});
+	}
+	function fadeIn() {
+		var view = document.getElementById('view');
+		if (view && view.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			fade = view.animate([{ opacity: 0.8 }, { opacity: 1 }], { duration: 130, easing: 'ease-out' });
+		}
+	}
+	function select(classic) {
+		root.classList.toggle('tg-modern', !classic);
+		bar.firstChild.setAttribute('aria-pressed', String(!classic));
+		bar.lastChild.setAttribute('aria-pressed', String(classic));
+	}
+	[ _('New layout'), _('Classic') ].forEach(function(label, i) {
+		bar.appendChild(E('button', { 'type': 'button', 'click': function(ev) {
+			ev.preventDefault();
+			if (root.classList.contains('tg-modern') === (i === 0)) { return; }
+			prepareSwitch();
+			if (i === 1) {
+				document.querySelectorAll('.tg-template-search input').forEach(function(input) {
+					if (!input.value) { return; }
+					input.value = '';
+					input.dispatchEvent(new Event('input'));
+				});
+			}
+			select(i === 1);
+			try { window.localStorage.setItem(DESIGN_KEY, i ? 'classic' : 'new'); } catch (e) {}
+			window.dispatchEvent(new Event('tg-design-change'));
+			fadeIn();
+		} }, label));
+	});
+	var classic = true;
+	try { classic = window.localStorage.getItem(DESIGN_KEY) !== 'new'; } catch (e) {}
+	// A direct link to the widget editor is temporary, even in Classic.
+	select(classic && window.location.hash !== '#widgets');
+	return bar;
+}
+
+// Pro is the inverse of the existing simple_view option. Keep saved preferences.
+// Standalone Web also runs against read-only OpenStick backends.
+function simpleView() {
+	if (simpleOverride !== null) { return simpleOverride; }
+	if (window.location.hash === '#widgets') { return false; }
+	if (L.env.standalone) {
+		try {
+			var saved = window.localStorage.getItem(SIMPLE_KEY);
+			if (saved !== null) { return saved === '1'; }
+		} catch (e) {}
+	}
+	return uci.get('5gmodem', '@5gmodem[0]', 'simple_view') === '1';
+}
+
+function simpleSwitch() {
+	var name = _('Pro');
+	var button = E('button', { 'class': 'tg-view-simple', 'type': 'button', 'role': 'switch',
+		'title': _('Show only the essentials, or the full expert view'), 'aria-label': name, 'aria-checked': 'true' }, [
+		E('span', { 'class': 'tg-view-track', 'aria-hidden': 'true' }),
+		E('span', {}, name)
+	]);
+	function paint() {
+		button.hidden = uci.get('5gmodem', '@5gmodem[0]', 'netonly') === '1';
+		var simple = !button.hidden && simpleView();
+		button.setAttribute('aria-checked', String(!simple));
+		document.body.classList.toggle('sc-simple', simple);
+	}
+	button.disabled = true;
+	L.resolveDefault(uci.load('5gmodem')).then(function() {
+		var before = document.body.classList.contains('sc-simple');
+		paint();
+		button.disabled = false;
+		// The first cached summary may have been skipped while UCI loaded.
+		if (before !== document.body.classList.contains('sc-simple')) {
+			window.dispatchEvent(new Event('tg-simple-change'));
+		}
+	});
+	function changed(next) {
+		simpleOverride = next;
+		paint();
+		window.dispatchEvent(new Event('tg-simple-change'));
+	}
+	button.onclick = function() {
+		var next = !simpleView(), value = next ? '1' : '0';
+		button.disabled = true;
+		Promise.resolve().then(function() {
+			if (L.env.standalone) {
+				window.localStorage.setItem(SIMPLE_KEY, value);
+				return;
+			}
+			// The Settings form already owns its write queue and field values.
+			if (button.saveInForm) { return button.saveInForm(value); }
+			return fs.exec('/usr/share/5gmodem/setopt.sh', ['simpleview', value]).then(function(result) {
+				if (result.code) { throw new Error(result.stderr || String(result.code)); }
+			});
+		}).then(function() {
+			changed(next);
+		}).catch(function(err) {
+			ui.addNotification(null, E('p', {}, err.message), 'error');
+		}).finally(function() { button.disabled = false; });
+	};
+	button.syncFromForm = changed;
+	if (L.env.standalone) {
+		window.addEventListener('storage', function(e) {
+			if (e.key !== SIMPLE_KEY && e.key !== null) { return; }
+			changed(null);
+		});
+	}
+	return button;
+}
+
+// The same host sits above the section menu on pages with and without
+// a modem selector. Rebuilding the modem list must not replace the tools.
+function mountDesign(modems) {
+	var header = document.querySelector('.tg-view-header');
+	if (!header) {
+		header = E('div', { 'class': 'tg-view-header' }, [
+			E('div', { 'class': 'tg-view-tools', 'role': 'group', 'aria-label': _('Interface style') },
+				[E('div', { 'class': 'tg-view-context' }), designSwitch(), simpleSwitch()])
+		]);
+		placeBar(header);
+	}
+	if (modems && modems.parentNode !== header) { header.insertBefore(modems, header.firstChild); }
+}
+
+// Search only the template list currently loaded by the view. A query never
+// touches the command input or an RPC. Clearing it restores the original DOM.
+function templateSearch(list) {
+	var field = E('input', { type: 'search', 'class': 'cbi-input-text',
+		placeholder: _('Search'), 'aria-label': _('Search'), autocomplete: 'off', maxlength: '100' });
+	var empty = E('small', { role: 'status' }, _('Nothing found'));
+	var wrap = E('div', { 'class': 'tg-template-search' }, [ field, empty ]);
+	function update() {
+		var query = field.value.trim().toLowerCase();
+		var count = 0;
+		list.querySelectorAll('.tg-at-row,.tg-ussd-code').forEach(function(row) {
+			var match = !query || row.textContent.toLowerCase().indexOf(query) !== -1;
+			row.hidden = !match;
+			if (match) { count++; }
+		});
+		list.querySelectorAll('.tg-at-group').forEach(function(group) {
+			var panel = group.lastElementChild, heading = group.firstElementChild;
+			var match = !!query && !!group.querySelector('.tg-at-row:not([hidden])');
+			group.hidden = !!query && !match;
+			heading.disabled = !!query;
+			var expanded = match || group.classList.contains('open');
+			heading.setAttribute('aria-expanded', String(expanded));
+			panel.classList.toggle('open', expanded);
+			panel.inert = !expanded;
+		});
+		empty.hidden = !query || count > 0;
+		list.scrollTop = 0;
+	}
+	empty.hidden = true;
+	field.addEventListener('input', update);
+	field.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); }
+	});
+	return wrap;
+}
 
 function vendor(m) {
 	var pr = String((m && m.product) || '');
@@ -316,16 +535,21 @@ function ghostBar() {
 }
 
 function placeBar(el) {
+	var view = document.getElementById('view');
+	if (view && view.parentNode) { view.parentNode.insertBefore(el, view); }
 	var tries = 0;
 	(function place() {
-		if (el.parentNode) { return; }
 		var anchor = document.querySelector('#web-modems') || document.querySelector('#tabmenu')
-			|| document.querySelector('ul.cbi-tabmenu')
-			|| document.querySelector('.cbi-tabmenu');
-		if (anchor && anchor.parentNode) { anchor.parentNode.insertBefore(el, anchor); return; }
+			|| document.querySelector('#maincontent ul.cbi-tabmenu');
+		if (anchor && anchor.parentNode && (!view || !view.contains(anchor))) {
+			if (anchor.previousElementSibling !== el) { anchor.parentNode.insertBefore(el, anchor); }
+			return;
+		}
 		if (tries++ < 20) { window.setTimeout(place, 150); return; }
-		var c = document.querySelector('#maincontent') || document.querySelector('#view') || document.body;
-		if (c) { c.insertBefore(el, c.firstChild); }
+		if (!el.parentNode) {
+			var c = document.getElementById('maincontent') || document.body;
+			if (c) { c.insertBefore(el, c.firstChild); }
+		}
 	})();
 }
 
@@ -367,6 +591,161 @@ function pathsSig(list) {
 	return list.map(function(m) {
 		return [ m.path, m.vidpid || '', m.model || '', m.operator || '', m.operator_plmn || '', m.sim_icon === true ].join('|');
 	}).sort().join(',');
+}
+
+// A read-only summary on secondary pages. Do not mount Network itself here:
+// it owns the dialler, AT polling, the history and its popovers.
+// Render the same field grid without Network's live form IDs or actions.
+// Only the cached snapshot for the selected device is used.
+function glanceValues(data, brand, links) {
+	var op = mutil.cellVal(data.operator_name) || mutil.cellVal(data.home_operator);
+	var empty = data.registration === 'SIM not inserted', locked = data.registration === 'SIM is locked';
+	var label = empty ? _('SIM not inserted') : locked ? _('SIM is locked') : op || _('Modem');
+	var logo = empty ? 'op-nosim' : brand || 'op-sim';
+	var sim = E('span', { 'class': 'tg-sum-simv' }, E('img', { 'class': 'tg-sum-simicon',
+		'src': mutil.icon('icons/5gmodem/' + logo + '.svg'), 'alt': '' }));
+	var level = parseInt(data.signal, 10), signal = E('div', { 'class': 'tginfo-signal tg-sum-signal' });
+	networkcard.paintSignal(E, signal, level >= 0 && level <= 100 ? level : null);
+	var registration = { 0: _('Not registered'), 1: _('Registered'), 2: _('Searching..'),
+		3: _('Registering denied'), 5: _('Roaming'), 6: _('Registered, only SMS'), 7: _('Online, only SMS') };
+	var status = [ E('div', { 'class': 'tginfo-op tg-sum-operator' }, label),
+		E('div', { 'class': 'tginfo-reg tg-sum-sim' }, registration[data.registration] || '') ];
+	var mode = mutil.formatModeDisplay(mutil.cellVal(data.mode), data) || '';
+	var idle = [], widths = [];
+	for (var i = 0; i <= 4; i++) {
+		var raw = mutil.cellVal(data[(i ? 's' + i : 'p') + 'band']);
+		if (!raw) { continue; }
+		if (i && /deactiv|inactiv/i.test(data['s' + i + 'state'] || '')) {
+			var band = raw.match(/^[Bn]\d+/);
+			if (band && data['s' + i + 'state'] === 'deactivated') { idle.push(band[0]); }
+			continue;
+		}
+		widths.push(parseFloat(mutil.caSplitBand(raw).bw || (i ? '' : data.bandwidth)));
+	}
+	var width = '';
+	if (widths.length && widths.every(function(w) { return isFinite(w) && w > 0; })) {
+		width = widths.reduce(function(a,b) { return a + b; }, 0) + ' MHz';
+	}
+	var air = E('span', { 'class': 'tginfo-tech tg-sum-mode',
+		'data-db-label': _('On air') + (width ? ' · ' + width : ''), 'data-db-width': width || null });
+	air.innerHTML = networkcard.carrierLine(_, mode, idle);
+	var distance = parseInt(data.bs_distance, 10);
+	if (distance > 0) {
+		air.appendChild(E('span', { 'class': 'tginfo-freq tginfo-dist' },
+			'~' + (distance >= 1000 ? (distance / 1000).toFixed(1) + ' km' : distance + ' m')));
+	}
+	if (widths.length > 1) { air.appendChild(E('span', { 'class': 'tginfo-ca' }, widths.length + 'CA')); }
+	var radio = networkcard.radioBlock(E, air);
+	networkcard.paintRank(radio, _, mode ? data : {});
+	var connection = [radio], actions = [];
+	var temp = parseFloat(data.mtemp);
+	if (isFinite(temp)) {
+		actions.push(E('div', { 'class': 'tginfo-envrow' }, E('div', { 'class': 'tginfo-temp tg-sum-tempn',
+			'title': _('Modem temperature') }, [
+			E('img', { 'src': mutil.icon('icons/5gmodem/ctemp.svg'), 'width': 16, 'height': 16, 'alt': '' }),
+			E('span', {}, temp + ' °C')
+		])));
+	}
+	function address(v, ip) {
+		if (!ip || ip === '0.0.0.0' || ip === '::') { return; }
+		var field = 'tg-sum-modemip' + (v === 6 ? '6' : '');
+		connection.push(E('div', { 'class': 'tginfo-ip ' + field + 'n' }, [
+			E('span', { 'class': 'tginfo-iplabel' }, 'IPv' + v + ':'),
+			E('span', { 'class': field + ' tg-private-field' }, ip)
+		]));
+	}
+	if (!empty && !locked) {
+		if (mutil.cellVal(data.phone).length > 3) {
+			status.push(E('span', { 'class': 'tginfo-phone tg-sum-phone tg-private-field' }, mutil.formatPhone(data.phone)));
+		}
+		var secs = parseInt(data.conn_time_sec, 10), rx = mutil.cellVal(data.rx), tx = mutil.cellVal(data.tx);
+		if (secs >= 0 || rx || tx) {
+			var conn = E('div', { 'class': 'tginfo-conn tg-sum-connst' });
+			networkcard.paintConnection(E, conn, secs >= 0 ? secs + Math.max(0, Number(data.age) || 0) : '-',
+				mutil.localizeBytes(rx || '-'), mutil.localizeBytes(tx || '-'), true, _);
+			connection.push(conn);
+		}
+		address(4, mutil.cellVal(data.ipaddr));
+		address(6, mutil.cellVal(data.ipaddr6));
+		var apn = mutil.cellVal(data.iface_apn), pdp = mutil.cellVal(mutil.pdpLabel(data.iface_pdptype));
+		if (data.backend !== 'hilink' && data.at_debug !== '1' && (apn || pdp)) {
+			actions.push(E('div', { 'class': 'tg-sum-apnline' }, [ E('strong', {}, 'APN: '),
+				E('span', { 'class': 'tg-private-field' }, (apn || _('default')) + (pdp ? ' | ' + pdp : '')) ]));
+		}
+	}
+	var general = networkcard.summary(E, { signal: signal, sim: sim, status: status, connection: connection,
+		actions: E('div', { 'class': 'tginfo-right' }, actions) });
+	var alias = mutil.cellVal(data.alias).trim();
+	var name = alias || mutil.cellVal(data.modem) || _('Modem');
+	var proto = data.backend === 'hilink' ? 'HiLink' : mutil.cellVal(mutil.protoLabel(data.iface_proto || data.protocol));
+	return [ E('h3', { 'class': 'tg-sum-modemname' }, [
+		E('span', { 'class': alias ? 'tg-personal-only' : '' }, name),
+		proto ? E('span', { 'class': 'tginfo-proto' }, proto) : '',
+		networkcard.simpleLine(E, _, networkcard.simpleStatus(data, _, links), false)
+	]), general ];
+}
+
+function attachGlance(path) {
+	var host = document.getElementById('view');
+	if (!host || host._tgGlance) { return; }
+	var box = E('section', { 'class': 'tg-glance tginfo tg-db-ready', 'aria-label': _('Modem') });
+	host._tgGlance = box;
+	var pending = false, expiry;
+	function selected() {
+		var tab = document.querySelector('.modembar .modemtab.active[data-path]');
+		if (path) { return path; }
+		if (tab) { return tab.getAttribute('data-path'); }
+		try { return window.sessionStorage.getItem('5gm-tab') || ''; } catch (e) { return ''; }
+	}
+	function clear() {
+		window.clearTimeout(expiry);
+		networkcard.paintSummaryDetails(box, null);
+		box.remove();
+	}
+	function visible() {
+		return document.documentElement.classList.contains('tg-modern');
+	}
+	function update() {
+		if (!host.isConnected || !visible() || document.hidden || pending) { return Promise.resolve(); }
+		var want = selected();
+		if (box._path && box._path !== want && want) { clear(); }
+		pending = true;
+		var j;
+		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', want ? ['peek', want] : ['peek']), '').then(function(out) {
+			try { j = JSON.parse(out); } catch (e) {}
+			if (!j || j.error || !j.iface || j.iface === '-' || !visible() || want !== selected()) { return ''; }
+			// There is no priority bar on secondary pages. Read the cached verdict
+			// for this interface only, without starting an OpenWrt operator scan.
+			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/netpri.sh',
+				L.env.desktop ? ['list'] : ['verdict', j.iface]), '');
+		}).then(function(out) {
+			pending = false;
+			var links;
+			try { links = JSON.parse(out); } catch (e) {}
+			if (!visible() || !host.isConnected || want !== selected() || !j || !j.path ||
+				(want && want !== j.path) || j.error || String(j.onbus) === '0' || Number(j.age) >= 30) {
+				clear();
+				return;
+			}
+			box._path = j.path;
+			var data = networkcard.withSimStatus(j), brand = networkcard.summaryBrand(data);
+			box.replaceChildren.apply(box, glanceValues(data, brand, links));
+			networkcard.paintSummaryDetails(box, data, brand, mutil.icon, _);
+			if (!box.isConnected) { host.insertBefore(box, host.firstChild); }
+			window.clearTimeout(expiry);
+			expiry = window.setTimeout(clear, (30 - Math.max(0, Number(j.age) || 0)) * 1000);
+		});
+	}
+	function sync() {
+		if (!visible()) { clear(); }
+		else if (!box.isConnected) { update(); }
+	}
+	window.addEventListener('tg-design-change', sync);
+	document.addEventListener('visibilitychange', function() { if (!document.hidden) { update(); } });
+	// LuCI inserts the view after render returns. Avoid placing the card in
+	// the loading placeholder that gets replaced during the same frame.
+	window.requestAnimationFrame(update);
+	poll.add(update, 10);
 }
 
 function watchModems(bar, sig) {
@@ -574,7 +953,8 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40243,
+	API: 40300,
+	templateSearch: templateSearch,
 
 	serialLabel: function(m) {
 		if (!m) return '';
@@ -614,7 +994,10 @@ return baseclass.extend({
 		});
 	},
 
-	attach: function() {
+	attachGlance: attachGlance,
+	simpleView: simpleView,
+	attach: function(opts) {
+		if (!opts || !opts.network) { attachGlance(opts && opts.path); }
 		window.setTimeout(function() {
 			applyEsimTabVisibility(0);
 			applyUssdTabVisibility();
@@ -623,12 +1006,12 @@ return baseclass.extend({
 		applyGateTabs();
 
 		var bar = document.querySelector('.modembar');
-		if (bar && !bar.classList.contains('modembar-loading')) { return Promise.resolve(); }
+		if (bar && !bar.classList.contains('modembar-loading')) { mountDesign(bar); return Promise.resolve(); }
 
 		if (!bar) {
 			bar = E('div', { 'class': 'modembar modembar-loading' }, [ ghostBar() ]);
-			placeBar(bar);
 		}
+		mountDesign(bar);
 
 		return loadModems().then(function(st) {
 			bar.classList.remove('modembar-loading');

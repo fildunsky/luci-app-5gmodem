@@ -132,8 +132,8 @@ def main():
         reg = str(peek.get('registration', ''))
         ip = not dash(peek.get('ipaddr'))
         ok = (reg in ('1', '5') and ip) or (str(peek.get('no_at')) == '1' and dash(reg) and ip)
-        res('PASS' if ok else 'FAIL', 'doctor.check-only', 0,
-            'doctorOk=%s (reg=%s ip=%s)' % (ok, reg, peek.get('ipaddr')))
+        res('PASS' if ok else 'FAIL', 'metrics.session', 0,
+            'registered=%s address=%s' % (reg in ('1', '5'), ip))
     act = bl.get('active', {}).get('out', '').strip()
     jcheck(bl, 'listmodems', 'modems.listmodems', lambda d: isinstance(d, list) and any(m.get('path') == act for m in d), 'active modem not listed')
     b = bl.get('detect')

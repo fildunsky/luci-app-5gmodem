@@ -47,6 +47,18 @@ test('managed and direct SMS clients keep distinct names', () => {
 	}
 });
 
+test('router badges never expose a synthetic LAN port, even during startup', () => {
+	const ctx = page('router', false, undefined, true);
+	ctx.smsPort = () => '/dev/5gmodem/web_lan_192_0_2_1';
+	assert.equal(ctx.sms_transport(), '5gmodem LAN');
+	ctx.smsPath = () => 'web_lan_192_0_2_1';
+	ctx.smsPort = () => '';
+	assert.equal(ctx.sms_transport(), '5gmodem LAN');
+	ctx.smsPath = () => 'web_1_2';
+	ctx.uci.get = (config, section, key) => key === 'backend' ? 'router' : '';
+	assert.equal(ctx.sms_transport(), '5gmodem USB');
+});
+
 test('portless sending requires the selected ModemManager transport', () => {
 	assert.equal(page('modemmanager', true).smsCanSend(''), true);
 	assert.equal(page('modemmanager', false).smsCanSend(''), false);

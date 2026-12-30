@@ -700,16 +700,16 @@ function renderCellLock(state, earfcnOnly) {
 		}, [ txt ]));
 	}
 
-	cell.appendChild(E('div', {
-		'style': 'opacity:.65; font-size:90%; margin-top:.3em'
-	}, _earfcnOnly ? _('The modem prefers this LTE frequency. The network may still select another channel.') : _('Any cell from the Neighbour cells table can be locked with the lock button in its row.')));
-	cell.appendChild(_cellLockCaNote());
+	cell.appendChild(_cellLockCaNote(_earfcnOnly
+		? _('The modem prefers this LTE frequency. The network may still select another channel.')
+		: _('Tap the lock icon in Neighbour cells.')));
 }
 
-function _cellLockCaNote() {
+function _cellLockCaNote(hint) {
+	var warning = _('Locking may disable carrier aggregation and reduce speed.');
 	return E('div', {
 		'style': 'opacity:.65; font-size:90%; margin-top:.3em'
-	}, _('While locked to one cell the modem usually stops carrier aggregation, so the speed may drop.'));
+	}, hint ? hint + ' ' + warning : warning);
 }
 
 function renderCellLock5g(state) {
@@ -1677,7 +1677,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40243,
+	API: 40300,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

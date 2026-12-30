@@ -59,6 +59,7 @@ async function test() {
     check(doc.documentElement.classList.contains('tg-private'), 'mode must precede render');
     view.innerHTML = `
       <div class="tg-simple-toggle"></div>
+      <div class="alert-message warning proton-alert-floating">Test notice</div>
       <span id="phone">0000000000</span><span id="modemip">192.0.2.1</span>
       <div class="tginfo-right"><div id="apnline" style="text-align:right;font-size:85%"><div><strong>APN: </strong><span style="font-family:monospace">internet.example.test</span> | IPv4</div></div></div>
       <span class="tg-modem-papn">APN: internet.example.test.extended</span>
@@ -92,6 +93,8 @@ async function test() {
     for (const selector of ['.netpri-health','.netpri-sub','#wifi-iface','#wan-iface','#operator','#rsrp','#nb-table td:nth-child(2)','#model'])
         check(!masked(get(selector)), selector);
     const search = get('.tg-sms-search input');
+    check(getComputedStyle(get('.proton-alert-floating')).visibility === 'hidden' &&
+      getComputedStyle(get('.proton-alert-floating'), '::after').display === 'none', 'no floating privacy bar');
     check(!masked(get('.tg-sms-inbox')) && masked(get('.tg-sms-inbox .tg-private-field')) && !masked(get('.modem-display-text')), 'inbox label');
     check(!masked(search) && search.matches(':placeholder-shown'), 'empty search');
     check(getComputedStyle(search.parentElement,'::after').content === 'none', 'no empty mask');

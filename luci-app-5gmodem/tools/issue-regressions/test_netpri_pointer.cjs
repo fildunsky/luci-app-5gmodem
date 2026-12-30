@@ -30,7 +30,7 @@ for (const desktop of [false, true]) {
 // The desktop inventory already contains both, including offline cards.
 for (const desktop of [false, true]) {
     const render = new Function('L', 'E', 'nameEl', 'rankEl', '_',
-        source.slice(source.indexOf('function visibilityCards('), source.indexOf('function visibilityField('))
+        source.slice(source.indexOf('function localOnlyHint('), source.indexOf('function visibilityField('))
         + '\nreturn visibilityCards;')({env: {desktop}},
         (tag, attrs, children) => ({tag, attrs, children}), card => card.label, (_, card, rank) => rank, s => s);
     const live = {iface:'sta0', label:'Test Wi-Fi', type:'wifi', live:true, has_route:true};
@@ -45,7 +45,12 @@ for (const desktop of [false, true]) {
     // LuCI stringifies null in a child array.
     assert.equal(cards[0].row.children[1].children.length, 2);
     assert.equal(cards[1].row.children[1].children.length, desktop ? 3 : 2);
-    assert.equal(Boolean(cards[1].row.children[1].children[2]), desktop);
+    const status = cards[1].row.children[1].children[2];
+    assert.equal(Boolean(status), desktop);
+    if (desktop) {
+        assert.equal(status.children, 'Local network only');
+        assert.equal(status.attrs['data-tooltip'], 'This computer does not use this interface to access the Internet.');
+    }
 }
 const body = source.slice(source.indexOf('function _npEnd('), source.indexOf('function _npEnableReorder('));
 

@@ -2491,8 +2491,20 @@ msgstr "本体の LED に表示"
 msgid "Reads the same snapshot as the pages - the modem is not polled separately. Applies immediately, no Save needed."
 msgstr "各ページと同じスナップショットを読み取ります。モデムに別途問い合わせることはありません。保存しなくてもすぐに反映されます。"
 
-msgid "Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing"
-msgstr "しきい値はネットワークページの色分けと同じです。LED が 3 つ点灯していれば、緑色の値と同じ意味です"
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr "信号レベルの LED はすでに使用中です。システムの LED 設定とボタンの割り当てを確認してください。"
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr "信号が強いほど多くの LED が点灯します。モデムのネットワーク登録が解除されると、すべて消灯します。"
+
+msgid "Weak to strong signal — red, green."
+msgstr "信号が弱い順に赤、緑と変わります。"
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr "信号が弱い順に赤、黄、白と変わります。"
+
+msgid "Weak to strong signal — red, blue, green."
+msgstr "信号が弱い順に赤、青、緑と変わります。"
 
 msgid "Speed test needs the curl package: install it with \"apk add curl\" (or \"opkg install curl\"). It is not bundled - libcurl is noticeable on routers with 8 MB of flash."
 msgstr "速度テストには curl パッケージが必要です: \"apk add curl\" (または \"opkg install curl\") でインストールしてください。libcurl は 8 MB フラッシュのルーターでは大きいため、同梱していません。"
@@ -4513,41 +4525,11 @@ msgstr "信号が弱いです — ルーターを窓に近づけるか、外部�
 msgid "Antenna alignment"
 msgstr "アンテナの向き調整"
 
-msgid "Internet not working?"
-msgstr "インターネットにつながりませんか？"
-
-msgid "Check and fix"
-msgstr "確認して修復"
-
-msgid "Checking the connection…"
-msgstr "接続を確認中…"
-
-msgid "The connection is fine"
-msgstr "接続は正常です"
-
-msgid "If sites still do not open, check the SIM balance and tariff"
-msgstr "それでもサイトが開かない場合は、SIM の残高と料金プランを確認してください"
-
 msgid "No connection"
 msgstr "接続なし"
 
 msgid "Reconnecting…"
 msgstr "再接続中…"
-
-msgid "Done — the internet is back"
-msgstr "完了 — インターネットが復旧しました"
-
-msgid "Did not help"
-msgstr "直りませんでした"
-
-msgid "Restarting the modem…"
-msgstr "モデムを再起動中…"
-
-msgid "Power-cycling the modem over USB…"
-msgstr "USB 経由でモデムの電源を入れ直しています…"
-
-msgid "Automatic fixes did not help — check the SIM card, the antennas and the balance"
-msgstr "自動修復では直りませんでした — SIM カード、アンテナ、残高を確認してください"
 
 msgid "Read eSIM (drops the connection briefly)"
 msgstr "eSIM を読み取る (接続が一時的に切れます)"
@@ -5545,8 +5527,8 @@ msgstr "スマートフォンでは「ネットワーク」ページに概要バ
 msgid "SIM card and modem memory (MT)"
 msgstr "SIM カードとモデムメモリ (MT)"
 
-msgid "While locked to one cell the modem usually stops carrier aggregation, so the speed may drop."
-msgstr "1 つのセルに固定している間は、通常キャリアアグリゲーションが無効になり、速度が落ちることがあります。"
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr "固定するとキャリアアグリゲーションが無効になり、速度が低下する場合があります。"
 
 msgid "Internet priorities only"
 msgstr "インターネット優先度のみ"
@@ -7484,8 +7466,8 @@ msgstr "ブリッジモード (IP パススルー)"
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr "モデムは自身のプライベートアドレスではなく、通信事業者のアドレスをルーターに渡すため、二重 NAT になりません。設定はモデムに保存され、変更すると接続し直します。"
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
-msgstr "「周辺セル」表のどのセルも、その行の鍵ボタンでロックできます。"
+msgid "Tap the lock icon in Neighbour cells."
+msgstr "「周辺セル」の鍵アイコンをタップします。"
 
 msgid "Locked to this cell. Click to unlock"
 msgstr "このセルにロック中。クリックで解除"
@@ -7791,8 +7773,11 @@ msgstr "PCI と EARFCN が一致する隣接セルの測定値"
 msgid "Serving tower"
 msgstr "接続中の基地局"
 
-msgid "No default route"
-msgstr "デフォルトルートがありません"
+msgid "Local network only"
+msgstr "ローカルネットワークのみ"
+
+msgid "This computer does not use this interface to access the Internet."
+msgstr "このコンピューターはインターネットへの接続にこのインターフェースを使用していません。"
 
 msgid "Map proxy"
 msgstr "地図用プロキシ"
@@ -7956,8 +7941,11 @@ msgstr "許可リストが有効なときは制限のないインターネット
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr "制限のない回線が利用できない場合は、制限付きの回線を使い続けます。"
 
-msgid "Limited internet access. An allowlist may be active."
-msgstr "インターネットへのアクセスが制限されています。許可リストが有効な可能性があります。"
+msgid "Access limited"
+msgstr "アクセス制限中"
+
+msgid "An allowlist may be active"
+msgstr "許可リストが有効な可能性があります"
 
 msgid "Delete all SMS"
 msgstr "すべてのSMSを削除"
@@ -8195,3 +8183,138 @@ msgstr "1 時間"
 
 msgid "24 h"
 msgstr "24 時間"
+
+msgid "Add widget"
+msgstr "ウィジェットを追加"
+
+msgid "An active band is being removed. The connection may drop."
+msgstr "使用中のバンドを外すと接続が切れる場合があります。"
+
+msgid "Changes last until reload"
+msgstr "変更はページを再読み込みするまで有効です"
+
+msgid "Classic"
+msgstr "従来"
+
+msgid "Connection time"
+msgstr "接続時間"
+
+msgid "Customize"
+msgstr "カスタマイズ"
+
+msgid "Filled tiles show allowed bands"
+msgstr "色付きは許可されたバンドです"
+
+msgid "Interface style"
+msgstr "画面スタイル"
+
+msgid "Maximum"
+msgstr "最大"
+
+msgid "Minimum"
+msgstr "最小"
+
+msgid "Move earlier"
+msgstr "前へ移動"
+
+msgid "Move later"
+msgstr "後ろへ移動"
+
+
+msgid "New layout"
+msgstr "新規"
+
+msgid "On air"
+msgstr "使用中"
+
+
+
+msgid "Remove widget"
+msgstr "ウィジェットを削除"
+
+msgid "Samples"
+msgstr "サンプル数"
+
+msgid "Signal history"
+msgstr "信号履歴"
+
+msgid "Width"
+msgstr "幅"
+
+msgid "Half height"
+msgstr "高さを半分にする"
+
+msgid "Average"
+msgstr "平均"
+
+msgid "Free slots"
+msgstr "空き容量"
+
+msgid "Loaded messages"
+msgstr "読み込み済み SMS"
+
+msgid "Message storage"
+msgstr "SMS 保存領域"
+
+msgid "Receive level"
+msgstr "受信レベル"
+
+msgid "Last reading"
+msgstr "前回の測定"
+
+msgid "Receive level spread"
+msgstr "アンテナ間の受信差"
+
+msgid "Reference signal power"
+msgstr "基準信号受信電力"
+
+msgid "Router archive"
+msgstr "ルーターのアーカイブ"
+
+msgid "Signal to noise and interference"
+msgstr "信号対干渉雑音比"
+
+msgid "Unread only"
+msgstr "未読のみ"
+
+msgid "Compact modem card"
+msgstr "モデムカードをコンパクトに表示"
+
+msgid "Pro"
+msgstr "Pro"
+
+msgid "Download speed"
+msgstr "ダウンロード速度"
+
+msgid "Upload speed"
+msgstr "アップロード速度"
+
+msgid "Days"
+msgstr "日"
+
+msgid "Hours"
+msgstr "時間"
+
+msgid "Minutes"
+msgstr "分"
+
+msgid "Seconds"
+msgstr "秒"
+
+msgid "Speed test mode"
+msgstr "速度テストのモード"
+
+msgid "Full"
+msgstr "フル"
+
+msgid "Quick"
+msgstr "クイック"
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr "フルは既定でダウンロードとアップロードを各15秒間測定します。通信量が多くなる場合があります。クイックはダウンロードが最大25 MB、アップロードが最大4 MBで、それぞれ最長12秒です。"
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr "レイアウトを読み込めませんでした。ページを再読み込みして、もう一度お試しください。"
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr "別の端末でレイアウトが変更されました。「キャンセル」を押すと最新版を読み込めます。"

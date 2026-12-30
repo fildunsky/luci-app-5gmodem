@@ -6,6 +6,7 @@ The metric profiles for Telit modules. Telit uses its own `#`-prefixed command s
 
 | USB ID | Module | Profile file |
 |---|---|---|
+| 1bc7:1034, 1035, 1036, 1037, 1038, 103b, 103c | LE910C4-WWX family | `1bc71034` |
 | 1bc7:1070 | FN990A28 / FN990Axx (QMI) | `1bc71070` |
 | 1bc7:1071 | FN990A28 / FN990Axx (MBIM) | `1bc71071` → `1bc71070` |
 | 1bc7:1040 | LM960A18 / LN940-CP | `1bc71040` |
@@ -173,6 +174,10 @@ QMI TS through the same proxy using a socket connector bundled with Full.
 - `PCC info:` / `SCC1/2 info:` → `MODE`, `PBAND`, `S1BAND`, `S2BAND` with bandwidth.
 - `tsens_tz_sensor0:` → `TEMP`.
 - `LAC_HEX`/`TAC_HEX`/`CID_HEX` are formatted only from numeric `LAC_DEC`/`CID_DEC`. An empty value gave `printf "%X"` with no argument, which prints `0`, so the card showed LAC 0 when the modem had not reported it.
+
+## LE910C4-WWX family
+
+On registered LTE connections, `AT#RFSTS` supplies the channel, band and signal readings. Transmit power is in tenths of dBm. The SINR code uses a step of 0.2 dB and an offset of −20 dB. The reader discards subscriber fields and accepts commas inside the operator name. The catalog describes AT port order for each USB composition. Band writes and USB composition changes remain outside this profile.
 
 ## LE910-EUG (`1bc71201`)
 

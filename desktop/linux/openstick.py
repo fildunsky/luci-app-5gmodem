@@ -31,7 +31,7 @@ PEER_AT = "/dev/5gmodem/" + PATH
 MODEM = dict(path=PATH, model=NAME, backend="router", proto="dhcp", kind="tether",
              tether="router", product=PRODUCT, vidpid=USB_ID)
 CONFIG = {
-    "main": {".type": "5gmodem", "active_modem": PATH, "show_ttl": "0", "show_history": "0",
+    "main": {".type": "5gmodem", "active_modem": PATH, "show_ttl": "0", "show_history": "1",
              "show_stats": "1", "widget_status": "0", "widget_netpri": "1", "widget_services": "0",
              "widget_speedtest": "0"},
     "sms": {".type": "sms", "storage": "ME", "mergesms": "1", "archive": "0"},
@@ -670,6 +670,20 @@ class OpenStick:
                     return {'success': response.get('success') is True}
                 except (ValueError, OSError):
                     return {'success': False}
+            if name == "5gmodem.sh" and verb == "hist":
+                # Reuse the standalone statistics samples. Signal percentages
+                # cannot stand in for RSRP, so leave the radio fields blank.
+                now = time()
+                rows = []
+                for stamp, _, temp, link in list(self.history)[-60:]:
+                    if not 0 <= now - stamp <= 600:
+                        continue
+                    counters = [f"{link[k]}B" if type(link.get(k)) is int and link[k] >= 0 else "-"
+                                for k in ("rx", "tx")]
+                    if temp is not None or counters != ["-", "-"]:
+                        device = [str(temp) if temp is not None else "-", *counters, str(link.get("seconds", "-"))]
+                        rows.append([round(now - stamp, 1), *(["-"] * 7), [], device])
+                return rows
             if name == "5gmodem.sh" and verb in ("peek", "cached"):
                 return self.snapshot()
             if name == "listmodems.sh":

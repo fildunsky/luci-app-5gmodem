@@ -1,0 +1,4 @@
+# Read standard LTE measurements only on an AT port selected by the host.
+if [ "$REGOK" = 1 ] && [ "$MODE_NUM" = 7 ]; then
+	. "$RES/modem/usb/_cesq"
+fi

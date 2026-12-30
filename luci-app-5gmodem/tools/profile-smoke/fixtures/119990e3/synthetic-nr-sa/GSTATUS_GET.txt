@@ -1,0 +1,10 @@
+!GSTATUS:
+System mode: NR5G    PS state: Attached
+NR5G TAC: 000001    NR5G Cell ID: 100000001 (4294967297)
+NR5G band: n78   NR5G Carrier ID: 0
+NR5G dl bw: 80 MHz    NR5G ul bw: Unknown
+NR5G Rx chan: 630000
+NR5G(sub6) Rx0 RSSI (dBm): -82.6  NR5G(sub6) Rx1 RSSI (dBm): -78.3
+NR5G RSRP (dBm): -93  NR5G RSRQ (dB): -10
+NR5G SINR (dB): 12.5
+OK

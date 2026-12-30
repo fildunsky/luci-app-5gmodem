@@ -36,6 +36,16 @@ function qualSetMode(mode) {
 function qualBandRat(band) {
 	return (/^\s*n\d/).test(String(band == null ? '' : band)) ? 'nr' : _qualRat;
 }
+window.addEventListener('tg-design-change', function() {
+	var card = document.getElementById('modem-info-block');
+	if (card && (card.hasAttribute('data-rat') || card.hasAttribute('data-modern-rat'))) {
+		setCardStyle(card, card.getAttribute('data-rat') || card.getAttribute('data-modern-rat') || '');
+	}
+	if (_lastJson && document.documentElement.classList.contains('tg-modern')) {
+		mobileview.redraw(_lastJson);
+	}
+});
+
 function sinrUnmeasured(sinr, rsrq) {
 	var s = String(sinr == null ? '' : sinr).trim(), q = String(rsrq == null ? '' : rsrq).trim();
 	if (!/^-?[0-9]+(\.[0-9]+)?( ?dB)?$/.test(s) || parseFloat(s) !== 0) { return false; }
@@ -166,6 +176,18 @@ function pollSlotUntilSwitched(wantId, delays) {
 // newcount forks jsonfilter+awk (an adb round trip on phones): ask at most every
 // 15 s and never stack calls when the router answers slowly.
 var _smsEnvAt = 0, _smsEnvBusy = false;
+function paintSmsEnvelope(out) {
+	var env = document.getElementById('smsenv');
+	if (!env) { return; }
+	var count = Number(String(out == null ? '' : out).trim());
+	var unread = Number.isSafeInteger(count) && count > 0;
+	env.style.display = unread ? '' : 'none';
+	if (unread) { env.dataset.unread = count > 99 ? '99+' : String(count); }
+	else { delete env.dataset.unread; }
+	env.title = _('Unread SMS — open Incoming') + (unread ? ' (' + count + ')' : '');
+	env.setAttribute('aria-label', env.title);
+}
+
 function updateSmsEnvelope() {
 	if (!document.getElementById('smsenv')) { return; }
 	if (_smsEnvBusy || Date.now() - _smsEnvAt < 15000) { return; }
@@ -173,12 +195,9 @@ function updateSmsEnvelope() {
 	_smsEnvAt = Date.now();
 	var _args = [ 'newcount' ];
 	if (pageModemPath) { _args.push('for=' + pageModemPath); }
-	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh', _args), '').then(forPage(function(out) {
-		var n = parseInt((out || '').replace(/[^0-9]/g, ''), 10);
-		var env = document.getElementById('smsenv');
-		if (!env) { return; }
-		env.style.display = (n > 0) ? '' : 'none';
-	})).then(function() { _smsEnvBusy = false; }, function() { _smsEnvBusy = false; });
+	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/smsbridge.sh', _args), '')
+		.then(forPage(paintSmsEnvelope))
+		.then(function() { _smsEnvBusy = false; }, function() { _smsEnvBusy = false; });
 }
 
 function finishAndroidSwitch(json) {
@@ -295,7 +314,12 @@ function paintIpRow(kind) {
 	dom.content(val, kids);
 }
 
-function applyExtIp() { paintIpRow('v4'); paintIpRow('v6'); }
+function applyExtIp() {
+	paintIpRow('v4');
+	paintIpRow('v6');
+	var box = document.querySelector('#modem-info-block.tg-db-ready');
+	if (box) { networkcard.summaryAddresses(box, true); }
+}
 
 function updateIpRows(json) {
 	var iface = json.iface && json.iface !== '-' ? json.iface : '';
@@ -641,18 +665,96 @@ function renderCaTable(json) {
 	var tbl = document.getElementById('ca-table');
 	var sec = document.getElementById('ca-comp');
 	if (!tbl) { return; }
-	var data = {};
-	var hasPcc = json.pband && json.pband != '-';
+	var data = json._ca || caComponents(json);
+	var hasPcc = !!data.PCC;
 	var caSum = document.getElementById('ca-sum');
 	if (caSum) {
-		var ca = caSummary(json);
-		// "B3+B1": carriers the modem also uploads on (FM350 reports it per secondary carrier)
-		var ul = /^[Bn]\d+(\+[Bn]\d+)+$/.test(String(json.ulcc || '')) ? String(json.ulcc) : '';
-		var caTxt = ca.n > 1 ? ca.n + 'CA' + (ca.bw ? ' · ' + ca.bw + ' MHz' : '') + (ul ? ' · UL ' + ul : '') : '';
-		var caTitle = ca.n > 1 ? caTip(ca) + (ul ? '\n' + _('Upload is aggregated too: %s').format(ul) : '') : '';
+		var label = json._caLabel || caLabel(json);
+		var caTxt = label.text, caTitle = label.title;
 		if (caSum.textContent !== caTxt || caSum.title !== caTitle) { caSum.textContent = caTxt; caSum.title = caTitle; }
 		caSum.style.display = caTxt ? '' : 'none';
 	}
+	var rx = document.getElementById('ca-rx-chains');
+	if (rx) {
+		var lines = [];
+		[1, 2, 3, 4].forEach(function(i) {
+			var cc = data['SCC' + i], levels = [];
+			if (!cc) return;
+			var reading = json._chains && json._chains[i];
+			String(reading ? reading.ports : json['s' + i + 'antports'] || '').split(/\s+/).forEach(function(port) {
+				var m = /^([1-4]):(-[0-9]{1,3}):$/.exec(port);
+				if (m && +m[2] > -140) levels.push('RX' + (m[1] - 1) + ' ' + m[2]);
+			});
+			if (levels.length) {
+				var when = networkcard.readingTime(reading, _);
+				lines.push('SCC' + i + ' · ' + cc.band + ' · ' + levels.join(' / ') + ' dBm' + (when ? ' · ' + when : ''));
+			}
+		});
+		rx.textContent = lines.join('\n');
+	}
+	var note = document.getElementById('ca-neighbor-note');
+	if (note) {
+		note.hidden = !Object.keys(data).some(function(key) { return !!data[key].neighbor_metrics; });
+	}
+	if (sec) {
+		if (hasPcc) {
+			sec.style.display = '';
+			sec.removeAttribute('data-empty');
+			sec.setAttribute('data-hadata', '1');
+		} else if (sec.getAttribute('data-hadata') !== '1') {
+			var n = (parseInt(sec.getAttribute('data-empty'), 10) || 0) + 1;
+			sec.setAttribute('data-empty', String(n));
+			if (n >= 3) { sec.style.display = 'none'; }
+		}
+	}
+	var txt = function(v) { return (v != null && v !== '' && v !== '-') ? String(v) : '-'; };
+	function paintCell(td, key, c) {
+		if (networkcard.CARRIER_METRICS.indexOf(key) !== -1) {
+			networkcard.paintCarrierMetric(E, _, td, key, c, c.rat || qualBandRat(c.band), IS_PROTON);
+			return;
+		}
+		var up = txt(c['ul' + key]);
+		td.textContent = up === '-' ? txt(c[key]) : '↓ ' + txt(c[key]) + '\n↑ ' + up;
+		td.style.color = '';
+		td.style.fontWeight = '';
+	}
+	var cols = [ 'band', 'bw', 'pci', 'earfcn', 'rsrp', 'rsrq', 'rssi', 'sinr', 'mimo', 'mod', 'state' ];
+	var canLockScc = false;
+	tbl.querySelectorAll('tr.ca-row').forEach(function(row) {
+		var cc = row.getAttribute('data-cc');
+		var c = data[cc] || {};
+		var tds = row.querySelectorAll('td');
+		cols.forEach(function(k, j) { if (tds[j + 1]) { paintCell(tds[j + 1], k, c); } });
+
+		if (cc === 'PCC') { return; }
+		var action = row.querySelector('.ca-lock');
+		if (action) {
+			if (paintCaLock(action, data[cc] && json, cc.slice(3))) { canLockScc = true; }
+		}
+		var has = !!data[cc];
+		if (has) {
+			row.style.display = '';
+			row.setAttribute('data-hadata', '1');
+		} else if (row.getAttribute('data-hadata') !== '1') {
+			row.style.display = 'none';
+		}
+	});
+	tbl.classList.toggle('ca-has-action', canLockScc);
+}
+
+// Both layouts must use the same reported components and the same lock checks.
+// A measured neighbour can fill gaps in the display, never in the lock target.
+function caLabel(json) {
+	var ca = caSummary(json);
+	// "B3+B1": carriers the modem also uploads on (FM350 reports it per secondary carrier)
+	var ul = /^[Bn]\d+(\+[Bn]\d+)+$/.test(String(json.ulcc || '')) ? String(json.ulcc) : '';
+	var caTxt = ca.n > 1 ? ca.n + 'CA' + (ca.bw ? ' · ' + ca.bw + ' MHz' : '') + (ul ? ' · UL ' + ul : '') : '';
+	var caTitle = ca.n > 1 ? caTip(ca) + (ul ? '\n' + _('Upload is aggregated too: %s').format(ul) : '') : '';
+	return { text: caTxt, title: caTitle, summary: ca };
+}
+
+function caComponents(json) {
+	var data = {}, hasPcc = json.pband && json.pband != '-';
 	if (hasPcc) {
 		var p = mutil.caSplitBand(json.pband);
 		data['PCC'] = { band: p.band, bw: p.bw || json.bandwidth, pci: json.pci, earfcn: json.earfcn,
@@ -685,70 +787,13 @@ function renderCaTable(json) {
 			data['SCC' + i] = component;
 		}
 	});
-	var rx = document.getElementById('ca-rx-chains');
-	if (rx) {
-		var lines = [];
-		[1, 2, 3, 4].forEach(function(i) {
-			var cc = data['SCC' + i], levels = [];
-			if (!cc) return;
-			String(json['s' + i + 'antports'] || '').split(/\s+/).forEach(function(port) {
-				var m = /^([1-4]):(-[0-9]{1,3}):$/.exec(port);
-				if (m && +m[2] > -140) levels.push('RX' + (m[1] - 1) + ' ' + m[2]);
-			});
-			if (levels.length) lines.push('SCC' + i + ' · ' + cc.band + ' · ' + levels.join(' / ') + ' dBm');
-		});
-		rx.textContent = lines.join('\n');
-	}
-	var note = document.getElementById('ca-neighbor-note');
-	if (note) {
-		note.hidden = !Object.keys(data).some(function(key) { return !!data[key].neighbor_metrics; });
-	}
-	if (sec) {
-		if (hasPcc) {
-			sec.style.display = '';
-			sec.removeAttribute('data-empty');
-			sec.setAttribute('data-hadata', '1');
-		} else if (sec.getAttribute('data-hadata') !== '1') {
-			var n = (parseInt(sec.getAttribute('data-empty'), 10) || 0) + 1;
-			sec.setAttribute('data-empty', String(n));
-			if (n >= 3) { sec.style.display = 'none'; }
-		}
-	}
-	var txt = function(v) { return (v != null && v !== '' && v !== '-') ? String(v) : '-'; };
-	function paintCell(td, key, c) {
-		if (networkcard.CARRIER_METRICS.indexOf(key) !== -1) {
-			networkcard.paintCarrierMetric(E, _, td, key, c, c.rat || qualBandRat(c.band), IS_PROTON);
-			return;
-		}
-		var up = txt(c['ul' + key]);
-		td.textContent = up === '-' ? txt(c[key]) : '↓ ' + txt(c[key]) + ' ↑ ' + up;
-		td.style.color = '';
-		td.style.fontWeight = '';
-	}
-	var cols = [ 'band', 'bw', 'pci', 'earfcn', 'rsrp', 'rsrq', 'rssi', 'sinr', 'mimo', 'mod', 'state' ];
-	var canLockScc = false;
-	tbl.querySelectorAll('tr.ca-row').forEach(function(row) {
-		var cc = row.getAttribute('data-cc');
-		var c = data[cc] || {};
-		var tds = row.querySelectorAll('td');
-		cols.forEach(function(k, j) { if (tds[j + 1]) { paintCell(tds[j + 1], k, c); } });
+	return data;
+}
 
-		if (cc === 'PCC') { return; }
-		var action = row.querySelector('.ca-lock');
-		if (action) {
-			var target = data[cc] && bandsui.cellLockWritable() && caLockTarget(json, cc.slice(3), bandsui.earfcnOnly());
-			nbLockCell(action, target || {}, false);
-			if (target) { canLockScc = true; }
-		}
-		var has = !!data[cc];
-		if (has) {
-			row.style.display = '';
-			row.setAttribute('data-hadata', '1');
-		} else if (row.getAttribute('data-hadata') !== '1') {
-			row.style.display = 'none';
-		}
-	});
-	tbl.classList.toggle('ca-has-action', canLockScc);
+function paintCaLock(action, json, slot) {
+	var target = json && bandsui.cellLockWritable() && caLockTarget(json, slot, bandsui.earfcnOnly());
+	nbLockCell(action, target || {}, false);
+	return !!target;
 }
 
 function detectBoxedHeading() {
@@ -773,14 +818,13 @@ function sameRender(el, sig) {
 
 var mmIdx = '';
 var ifaceProtoIsMM = false;
-var ledsAvail = false;
 var pageModemPath = '';
 
 // Write actions wait for a tab switch still running on the router (modemswitch.sh switch takes
 // seconds): the scripts act on uci active_modem, which is the previous modem until it returns.
 // Every write also names the page modem (for=<usb path>, read when the action starts), so it
 // cannot land on another modem when active_modem is not the one shown. Only for scripts that
-// take for=: reboot_modem.sh and "setopt.sh reconnect" here.
+// take for=: reboot_modem.sh here.
 function forArgs(args) {
 	return pageModemPath ? (args || []).concat([ 'for=' + pageModemPath ]) : args;
 }
@@ -821,7 +865,7 @@ function resetStickyForModem() {
 	var mv = document.getElementById('mode');
 	if (mv) { mv.textContent = '-'; mv.removeAttribute('data-mh'); }
 	var _mibR = document.getElementById('modem-info-block');
-	if (_mibR) { _mibR.removeAttribute('data-rat'); }
+	if (_mibR) { _mibR.removeAttribute('data-rat'); _mibR.removeAttribute('data-modern-rat'); }
 	var nbw = document.getElementById('nb-comp');
 	if (nbw) {
 		drop(nbw);
@@ -846,6 +890,7 @@ function resetStickyForModem() {
 	_connBase = null;
 	_advSticky = false;
 	_lastJson = null;
+	_readChains = networkcard.antennaCache();
 }
 
 function switchModemInPlace(path) {
@@ -864,10 +909,10 @@ function switchModemInPlace(path) {
 	slotIdleTicks = 1;
 	slotsInflight = false;
 	_smsEnvAt = 0;
+	paintSmsEnvelope(0);
 	var _ssb = document.getElementById('simslotn');
 	if (_ssb) { _ssb.style.display = 'none'; _ssb.innerHTML = ''; _ssb.removeAttribute('data-sig'); }
 	resetStickyForModem();
-	resetDoctor();
 	updateIpRows({});
 	initPowerBtn();
 	histDraw(null);
@@ -911,23 +956,40 @@ function loadMmIdx() {
 
 var onBlockExpand = {};
 function blockExpanded(key) {
+	if (document.documentElement.classList.contains('tg-modern')) { return true; }
 	try { return localStorage.getItem('5gm-blk-' + key) !== '0'; } catch (e) { return true; }
 }
+// The same live forms move between Classic and widgets. Keep the actual
+// open state in sync for band loading and history, without saving a toggle.
+function setBlockOpen(section, expanded) {
+	var body = section.querySelector('.tg-collapse');
+	if (expanded === body.classList.contains('open')) { return; }
+	var key = section.dataset.blk;
+	body.classList.toggle('open', expanded);
+	section.querySelector('.tg-block-title').style.marginBottom = expanded ? '.5em' : '0';
+	section.querySelector('.tg-block-chevron').style.transform = 'rotate(' + (expanded ? '180' : '0') + 'deg)';
+	if (expanded && typeof onBlockExpand[key] === 'function') { onBlockExpand[key](); }
+}
+window.addEventListener('tg-design-change', function() {
+	document.querySelectorAll('#view [data-blk] > .tg-block-title').forEach(function(title) {
+		var section = title.parentNode;
+		setBlockOpen(section, blockExpanded(section.dataset.blk));
+	});
+});
 function collapsibleSection(key, titleText, content, extraAttrs) {
 	var expanded = blockExpanded(key);
-	var chev = E('span', { 'style': 'display:inline-flex;transition:transform .15s ease;transform:rotate(' + (expanded ? '180' : '0') + 'deg)' });
+	var chev = E('span', { 'class': 'tg-block-chevron', 'style': 'display:inline-flex;transition:transform .15s ease;transform:rotate(' + (expanded ? '180' : '0') + 'deg)' });
 	chev.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>';
 	var inner = E('div', { 'class': 'tg-collapse-inner' }, content);
 	var body = E('div', { 'class': 'tg-collapse' + (expanded ? ' open' : '') }, [ inner ]);
 	var title = E('h3', {
+		'class': 'tg-block-title',
 		'style': 'display:flex;align-items:center;gap:.35em;cursor:pointer;user-select:none;margin-bottom:' + (expanded ? '.5em' : '0'),
 		'click': function() {
+			if (document.documentElement.classList.contains('tg-modern')) { return; }
 			var exp = !body.classList.contains('open');
-			body.classList.toggle('open', exp);
-			title.style.marginBottom = exp ? '.5em' : '0';
-			chev.style.transform = 'rotate(' + (exp ? '180' : '0') + 'deg)';
 			try { localStorage.setItem('5gm-blk-' + key, exp ? '1' : '0'); } catch (e) {}
-			if (exp && typeof onBlockExpand[key] === 'function') { onBlockExpand[key](); }
+			setBlockOpen(title.parentNode, exp);
 		}
 	}, [ chev, E('span', {}, titleText) ]);
 	var attrs = { 'class': 'cbi-section tginfo', 'data-blk': key };
@@ -943,7 +1005,7 @@ var HIST_KEYS = [ [ 'rsrp', 'RSRP', 'dBm' ], [ 'rsrq', 'RSRQ', 'dB' ], [ 'sinr',
 var _histOn = true, _hist = null, _histUi = null;
 function histNum(v) {
 	var n = parseFloat(v);
-	return (v == null || v === '' || v === '-' || isNaN(n)) ? null : n;
+	return (v == null || v === '' || v === '-' || !isFinite(n)) ? null : n;
 }
 function histId(v) {
 	var s = String(v == null ? '' : v).trim();
@@ -968,67 +1030,184 @@ function histStore() {
 function histKey(json) {
 	return String(pageModemPath || (json && json.path) || '-');
 }
-function histPush(json) {
-	if (!_histOn || !json) { return; }
-	if (json.rsrp == null && json.rsrq == null && json.sinr == null && json.rssi == null) { return; }
-	if (parseInt(json.age, 10) >= 30) { return; }
-	var st = histStore(), key = histKey(json);
-	var h = st[key] || (st[key] = { c: '', p: [] });
-	var now = Math.round(Date.now() / 100) / 10;
-	if (h.p.length && now - h.p[h.p.length - 1][0] < 3) { return; }
-	var pt = [ now, histNum(json.rsrp), histNum(json.rsrq),
-		sinrUnmeasured(json.sinr, json.rsrq) ? null : histNum(json.sinr), histNum(json.rssi), '' ];
-	var pci = histId(json.pci), ear = histId(json.earfcn);
-	if (pci && ear) {
-		var ck = pci + '/' + ear;
-		if (h.c && h.c !== ck) {
-			var band = histId(mutil.caSplitBand(json.pband).band).replace(/\s*\(.*$/, '');
-			pt[5] = (band || ('EARFCN ' + ear)) + ' · PCI ' + pci;
-		}
-		h.c = ck;
+function histBand(raw) {
+	var band = mutil.caSplitBand(histId(raw)).band;
+	return (band.match(/^(?:[Bn]\d+|GSM \d+)\b/) || [])[0] || '';
+}
+function histValues(json, prefix) {
+	var rsrq = json[prefix + 'rsrq'], sinr = json[prefix + 'sinr'];
+	return [histNum(json[prefix + 'rsrp']), histNum(rsrq),
+		sinrUnmeasured(sinr, rsrq) ? null : histNum(sinr), histNum(json[prefix + 'rssi'])];
+}
+// SCC numbers are slots, not identities. The same band may also occur
+// more than once. Start a new series if either the anchor or the slot changes.
+function histCarriers(json) {
+	var rows = [];
+	if (!json || json.error || parseInt(json.age, 10) >= 30) { return rows; }
+	var key = histKey(json);
+	for (var i = 0; i <= 4; i++) {
+		var p = i ? 's' + i : '', band = histBand(json[(p || 'p') + 'band']);
+		var pci = histId(json[p + 'pci']), ear = histId(json[p + 'earfcn']);
+		if (i && (/deactiv|inactiv/i.test(json[p + 'state'] || '') || (!band && !ear))) { continue; }
+		var values = histValues(json, p);
+		var measured = values.some(function(v) { return v != null; });
+		if (i && !measured) { continue; }
+		rows.push({
+			key: i ? JSON.stringify([key, i]) : key, slot: i, band: band,
+			cell: i ? [histId(json.pci), histId(json.earfcn), band, pci, ear].join('/') : (pci && ear ? pci + '/' + ear : ''),
+			values: values, measured: measured
+		});
 	}
-	h.p.push(pt);
-	while (h.p.length > HIST_CAP || (h.p.length && h.p[0][0] < now - HIST_SPAN)) { h.p.shift(); }
+	return rows;
+}
+function histPush(rows) {
+	var st = histStore(), now = Math.round(Date.now() / 100) / 10, changed = false;
+	rows.forEach(function(row) {
+		if (!row.measured) { return; }
+		var h = st[row.key];
+		if (!h || (row.slot && h.c !== row.cell)) { h = st[row.key] = { c: '', p: [] }; }
+		var mark = '';
+		if (!row.slot && row.cell && h.c && row.cell !== h.c) {
+			var parts = row.cell.split('/');
+			mark = (row.band || ('EARFCN ' + parts[1])) + ' · PCI ' + parts[0];
+		}
+		if (!mark && h.p.length && now - h.p[h.p.length - 1][0] < 3) { return; }
+		if (row.cell) { h.c = row.cell; }
+		h.p.push([now].concat(row.values, mark, row.cell + '/' + row.band));
+		while (h.p.length > HIST_CAP || (h.p.length && h.p[0][0] < now - HIST_SPAN)) { h.p.shift(); }
+		changed = true;
+	});
+	if (changed) {
+		try { window.sessionStorage.setItem('5gm-hist', JSON.stringify(st)); } catch (e) {}
+	}
+}
+// The detailed PCC chart includes handovers. A card describes only the
+// current carrier. Project the matching tail of the same ring onto its SVG.
+function histSparks(rows) {
+	var store = histStore(), since = Date.now() / 1000 - HIST_SPAN, traces = {};
+	rows.forEach(function(row) {
+		var h = store[row.key], id = row.cell + '/' + row.band;
+		if (!row.measured || !h || (row.slot && h.c !== row.cell)) { return; }
+		var start = h.p.length;
+		while (start && h.p[start - 1][0] >= since && h.p[start - 1][6] === id) { start--; }
+		var series = traces[row.slot] = {};
+		HIST_KEYS.forEach(function(m, i) {
+			if (row.values[i] == null) { return; }
+			var values = [], x = [];
+			for (var j = start; j < h.p.length; j++) {
+				var p = h.p[j];
+				if (!Number.isFinite(p[i + 1])) { continue; }
+				values.push(p[i + 1]);
+				x.push(p[0]);
+			}
+			var span = x[x.length - 1] - x[0];
+			if (span > 0) {
+				// Background samples may be much further apart than live ones.
+				var first = x[0];
+				x = x.map(function(t) { return (t - first) * 100 / span; });
+			}
+			series[m[0]] = { values: values, x: x };
+		});
+	});
+	return traces;
+}
+function histUpdate(json) {
+	if (!_histOn || !_histUi) { return; }
+	var rows = histCarriers(json);
+	// A tether may expose only the host interface. Paired routers with
+	// radio measurements use the same local charts as directly attached devices.
+	var show = json.backend !== 'router' || rows.some(function(r) { return r.measured; });
+	histShow(show);
+	if (show) {
+		histPush(rows);
+		histDraw(json, rows);
+	}
+	var now = Date.now();
+	if (rows.some(function(r) { return r.measured; }) ||
+	    (rows.length && (histNum(json.mtemp) != null || histNum(json.rx) != null || histNum(json.tx) != null))) {
+		if (!_histSeedAt || now - _histLastSample > 30000 || (histOpen() && now - _histSeedAt > 30000)) {
+			histSeed();
+		}
+		_histLastSample = now;
+	}
+	return histSparks(rows);
+}
+var _histSeedAt = 0, _histLastSample = 0;
+// Convert both older PCC-only samples and the new optional list of
+// secondaries through the same normalization as live measurements.
+function histMergeSeed(arr, json, now) {
+	var st = histStore(), active = histCarriers(json), series = {}, anchor = '';
+	if (!active.length || !Array.isArray(arr)) { return; }
+	active.forEach(function(row) { series[row.slot] = []; });
+	var fields = ['rsrp','rsrq','sinr','rssi','pci','earfcn','band'];
+	arr.slice(-260).forEach(function(r) {
+		if (!Array.isArray(r) || r.length < 8 || !Number.isFinite(r[0]) || r[0] < 0 || r[0] > HIST_SPAN) { return; }
+		var sample = { path: json.path };
+		function add(v, p) {
+			fields.forEach(function(k, i) {
+				sample[(p || (k === 'band' ? 'p' : '')) + k] = v[i + 1];
+			});
+		}
+		add(r, '');
+		if (Array.isArray(r[8])) {
+			r[8].slice(0, 4).forEach(function(s) {
+				if (Array.isArray(s) && s.length === 8 && Number.isInteger(s[0]) && s[0] >= 1 && s[0] <= 4) {
+					add(s, 's' + s[0]);
+				}
+			});
+		}
+		histCarriers(sample).forEach(function(row) {
+			var pts = series[row.slot], mark = '';
+			if (!pts || !row.measured) { return; }
+			if (row.slot) {
+				var current = active.find(function(c) { return c.slot === row.slot; });
+				// Do not splice two runs together when a slot is reassigned.
+				if (current.cell !== row.cell) { pts.length = 0; return; }
+			} else if (row.cell) {
+				if (anchor && anchor !== row.cell) {
+					mark = (row.band || ('EARFCN ' + sample.earfcn)) + ' · PCI ' + sample.pci;
+				}
+				anchor = row.cell;
+			}
+			pts.push([Math.round((now - r[0]) * 10) / 10].concat(row.values, mark, row.cell + '/' + row.band));
+		});
+	});
+	active.forEach(function(row) {
+		var h = st[row.key], pts = series[row.slot];
+		if (!pts.length) { return; }
+		if (!h || (row.slot && h.c !== row.cell)) { h = st[row.key] = { c: row.cell, p: [] }; }
+		// Prefer the most recent reading when a live and a background poll overlap.
+		var merged = h.p.concat(pts).sort(function(a, b) { return b[0] - a[0]; }), res = [];
+		merged.forEach(function(p) {
+			if (p[0] < now - HIST_SPAN) { return; }
+			var last = res[res.length - 1];
+			if (last && last[0] - p[0] < 3) { if (!last[5] && p[5]) { last[5] = p[5]; } return; }
+			res.push(p);
+		});
+		h.p = res.slice(0, HIST_CAP).reverse();
+		if (!h.c && anchor) { h.c = anchor; }
+	});
 	try { window.sessionStorage.setItem('5gm-hist', JSON.stringify(st)); } catch (e) {}
 }
-var _histSeedAt = 0;
 function histSeed() {
-	if (!_histOn) { return Promise.resolve(); }
+	if (!_histOn || !histCarriers(_lastJson).length) { return Promise.resolve(); }
 	_histSeedAt = Date.now();
-	var key = String(pageModemPath || '-');
+	var key = histKey(_lastJson), epoch = metricsEpoch;
 	var args = [ 'hist' ];
-	if (pageModemPath) { args.push(pageModemPath); }
+	if (pageModemPath) { args.push('for=' + pageModemPath); }
 	return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args), '[]').then(function(out) {
 		var arr = [];
 		try { arr = JSON.parse(out || '[]') || []; } catch (e) {}
-		if (!Array.isArray(arr) || !arr.length || key !== String(pageModemPath || '-')) { return; }
-		var st = histStore(), h = st[key] || (st[key] = { c: '', p: [] });
-		var now = Date.now() / 1000, ck = '', pts = [];
-		arr.forEach(function(r) {
-			if (!Array.isArray(r) || typeof r[0] !== 'number') { return; }
-			var pt = [ Math.round((now - r[0]) * 10) / 10, histNum(r[1]), histNum(r[2]),
-				sinrUnmeasured(r[3], r[2]) ? null : histNum(r[3]), histNum(r[4]), '' ];
-			var pci = histId(r[5]), ear = histId(r[6]);
-			if (pci && ear) {
-				var k2 = pci + '/' + ear;
-				if (ck && ck !== k2) {
-					var band = histId(mutil.caSplitBand(r[7]).band).replace(/\s*\(.*$/, '');
-					pt[5] = (band || ('EARFCN ' + ear)) + ' · PCI ' + pci;
-				}
-				ck = k2;
-			}
-			pts.push(pt);
-		});
-		var merged = pts.concat(h.p).sort(function(a, b) { return a[0] - b[0]; }), res = [];
-		merged.forEach(function(p) {
-			var l = res[res.length - 1];
-			if (l && p[0] - l[0] < 3) { if (!l[5] && p[5]) { l[5] = p[5]; } return; }
-			res.push(p);
-		});
-		h.p = res.filter(function(p) { return p[0] > now - HIST_SPAN; }).slice(-HIST_CAP);
-		if (!h.c && ck) { h.c = ck; }
-		try { window.sessionStorage.setItem('5gm-hist', JSON.stringify(st)); } catch (e) {}
-		histDraw(_lastJson);
+		if (!_histOn || !Array.isArray(arr) || !arr.length || epoch !== metricsEpoch || key !== histKey(_lastJson)) { return; }
+		histMergeSeed(arr, _lastJson, Date.now() / 1000);
+		var rows = histCarriers(_lastJson);
+		histDraw(_lastJson, rows);
+		if (rows.length) {
+			var traces = histSparks(rows);
+			// Optional device samples follow the SCC list in the same response.
+			traces.device = arr;
+			mobileview.setHistory(_lastJson, traces);
+		}
 	});
 }
 function histSvg(tag, attrs) {
@@ -1045,16 +1224,19 @@ function histFmt(v) {
 	return String(Math.round(v * 10) / 10);
 }
 function histBuild() {
-	var ui = { cards: {}, t0: 0, span: HIST_SPAN, pts: [], hover: null };
+	var ui = { cards: {}, t0: 0, span: HIST_SPAN, pts: [], hover: null, slot: 0 };
+	ui.picker = E('div', { 'class': 'tg-hist-carriers', role: 'group', 'aria-label': _('Carriers') });
+	ui.picker.hidden = true;
 	var nodes = HIST_KEYS.map(function(m) {
 		var c = { key: m[0], idx: HIST_KEYS.indexOf(m) + 1, unit: m[2] };
 		c.avg = histSvg('line', { 'class': 'tg-hist-avg', x1: 0, x2: HIST_W, y1: 0, y2: 0, 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
 		c.area = histSvg('path', { 'class': 'tg-hist-area', d: '' });
 		c.line = histSvg('path', { 'class': 'tg-hist-line', d: '', 'vector-effect': 'non-scaling-stroke' });
+		c.samples = histSvg('path', { 'class': 'tg-hist-samples', d: '', 'vector-effect': 'non-scaling-stroke' });
 		c.marks = histSvg('path', { 'class': 'tg-hist-mark', d: '', 'vector-effect': 'non-scaling-stroke' });
 		c.cur = histSvg('line', { 'class': 'tg-hist-cur', x1: 0, x2: 0, y1: 0, y2: HIST_H, 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
 		c.svg = histSvg('svg', { viewBox: '0 0 ' + HIST_W + ' ' + HIST_H, preserveAspectRatio: 'none', role: 'img', 'aria-label': m[1] });
-		[ c.avg, c.area, c.line, c.marks, c.cur ].forEach(function(n) { c.svg.appendChild(n); });
+		[ c.avg, c.area, c.line, c.samples, c.marks, c.cur ].forEach(function(n) { c.svg.appendChild(n); });
 		c.dot = E('span', { 'class': 'tg-hist-dot', 'style': 'display:none' });
 		c.hdot = E('span', { 'class': 'tg-hist-dot tg-hist-hdot', 'style': 'display:none' });
 		c.tip = E('span', { 'class': 'tg-hist-tip', 'style': 'display:none' });
@@ -1090,6 +1272,7 @@ function histBuild() {
 	});
 	_histUi = ui;
 	return E('div', {}, [
+		ui.picker,
 		E('div', { 'class': 'tg-hist-grid' }, nodes),
 		E('div', { 'class': 'tg-hist-note' }, _('Each metric has its own scale. The dashed line is the average; a thin vertical line marks a cell or band change. Point at a chart to read the value.'))
 	]);
@@ -1126,12 +1309,51 @@ function histHover() {
 		c.tip.style.left = Math.max(half, Math.min(w - half, f * w)) + 'px';
 	});
 }
-function histDraw(json) {
+function histSelect(ui, rows, key) {
+	var options = JSON.stringify(rows.map(function(row) { return [row.slot, row.band]; }));
+	var selected = rows.find(function(row) { return row.slot === ui.slot; });
+	if (ui.modem !== key || !selected || (ui.slot && ui.cell !== selected.cell)) {
+		ui.slot = 0;
+		selected = rows[0];
+		ui.hover = null;
+	}
+	ui.modem = key;
+	ui.cell = selected && selected.cell;
+	if (options !== ui.options) {
+		ui.options = options;
+		ui.picker.textContent = '';
+		ui.picker.hidden = rows.length < 2;
+		if (!ui.picker.hidden) {
+			rows.forEach(function(row) {
+				var label = (row.slot ? 'SCC' + row.slot : 'PCC') + (row.band ? ' · ' + row.band : '');
+				var btn = E('button', { type: 'button', 'data-slot': row.slot }, label);
+				btn.onclick = function(ev) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					var current = histCarriers(_lastJson).find(function(c) { return c.slot === row.slot; });
+					if (!current) { return; }
+					ui.slot = current.slot;
+					ui.cell = current.cell;
+					ui.hover = null;
+					histDraw(_lastJson);
+				};
+				ui.picker.appendChild(btn);
+			});
+		}
+	}
+	ui.picker.querySelectorAll('button').forEach(function(b) {
+		b.setAttribute('aria-pressed', String(Number(b.dataset.slot) === ui.slot));
+	});
+	return selected;
+}
+function histDraw(json, rows) {
 	var ui = _histUi;
 	if (!ui || !_histOn) { return; }
 	var body = document.querySelector('[data-blk="hist"] .tg-collapse');
 	if (!body || !body.classList.contains('open')) { return; }
-	var h = histStore()[histKey(json)] || { p: [] };
+	var key = histKey(json), selected = histSelect(ui, rows || histCarriers(json), key);
+	var h = histStore()[selected ? selected.key : key] || { p: [] };
+	if (ui.slot && h.c !== selected.cell) { h = { p: [] }; }
 	var now = Date.now() / 1000;
 	var pts = h.p.filter(function(p) { return p[0] >= now - HIST_SPAN; });
 	var span = pts.length ? Math.max(HIST_MIN_SPAN, Math.min(HIST_SPAN, now - pts[0][0])) : HIST_SPAN;
@@ -1143,11 +1365,12 @@ function histDraw(json) {
 	Object.keys(ui.cards).forEach(function(k) {
 		var c = ui.cards[k], i = c.idx, vals = [];
 		pts.forEach(function(p) { if (p[i] != null) { vals.push(p[i]); } });
-		if (k === 'rssi') { c.root.style.display = vals.length ? '' : 'none'; }
+		var unsupported = (' ' + String(json && json.na || '') + ' ').indexOf(' ' + k + ' ') >= 0;
+		c.root.style.display = (ui.slot ? !vals.length : unsupported || (k === 'rssi' && !vals.length)) ? 'none' : '';
 		c.left.textContent = histClock(span);
 		c.marks.setAttribute('d', marks);
 		if (!vals.length) {
-			c.line.setAttribute('d', ''); c.area.setAttribute('d', '');
+			c.line.setAttribute('d', ''); c.samples.setAttribute('d', ''); c.area.setAttribute('d', '');
 			c.avg.setAttribute('visibility', 'hidden');
 			c.dot.style.display = 'none'; c.empty.style.display = '';
 			c.now.textContent = '-'; c.stat.innerHTML = ''; c.stat.appendChild(E('span', {}, '\u00a0')); c.lvTxt.textContent = ''; c.lvDot.style.background = 'transparent';
@@ -1163,13 +1386,15 @@ function histDraw(json) {
 		a -= pad; b += pad;
 		var Y = function(v) { return HIST_H - 4 - (v - a) / (b - a) * (HIST_H - 8); };
 		c.y = Y;
-		var line = '', area = '', seg = [], prevT = null;
+		var line = '', area = '', samples = '', seg = [], prevT = null;
 		var flush = function() {
 			if (!seg.length) { return; }
 			var d = '';
 			seg.forEach(function(q, n) { d += (n ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); });
-			if (seg.length === 1) { d += 'h0.01'; }
-			line += d;
+			// A background poll can be minutes apart. Make those samples visible
+			// without drawing a continuous line across an unobserved interval.
+			if (seg.length === 1) { samples += d + 'h0.01'; }
+			else { line += d; }
 			if (seg.length > 1) { area += d + 'L' + seg[seg.length - 1][0].toFixed(1) + ' ' + HIST_H + 'L' + seg[0][0].toFixed(1) + ' ' + HIST_H + 'Z'; }
 			seg = [];
 		};
@@ -1180,6 +1405,7 @@ function histDraw(json) {
 		});
 		flush();
 		c.line.setAttribute('d', line);
+		c.samples.setAttribute('d', samples);
 		c.area.setAttribute('d', area);
 		c.avg.setAttribute('y1', Y(avg).toFixed(1)); c.avg.setAttribute('y2', Y(avg).toFixed(1));
 		c.avg.setAttribute('visibility', 'visible');
@@ -1191,7 +1417,7 @@ function histDraw(json) {
 			c.now.textContent = '';
 			c.now.appendChild(document.createTextNode(histFmt(cur) + ' '));
 			c.now.appendChild(E('small', {}, c.unit));
-			var q = caQuality(k, cur);
+			var q = caQuality(k, cur, selected && qualBandRat(selected.band));
 			c.lvDot.style.background = q ? CA_COLOR[q] : 'transparent';
 			c.lvTxt.textContent = q ? _qualLabel(QUAL_NAMES.indexOf(q)) : '';
 		} else {
@@ -1215,7 +1441,7 @@ function histShow(on) {
 }
 onBlockExpand['hist'] = function() {
 	histDraw(_lastJson);
-	// A collapsed block skips the seed, so catch up with the router ring on open.
+	// Reuse the cards’ initial request when the block opens soon after loading.
 	if (Date.now() - _histSeedAt > 30000) { histSeed(); }
 };
 
@@ -1327,9 +1553,6 @@ function renderNa(json) {
 	});
 	var pb = document.getElementById('pband');
 	if (pb && pb.parentNode) { pb.parentNode.style.display = off('pband') ? 'none' : ''; }
-	document.querySelectorAll('.tg-hist-card[data-k]').forEach(function(c) {
-		c.style.display = off(c.getAttribute('data-k')) ? 'none' : '';
-	});
 }
 
 function renderBattery(json) {
@@ -1559,28 +1782,11 @@ function applyTTL(has6) {
 }
 
 function simProblem(reg) {
-	switch (reg) {
-	case 'SIM not inserted': return _('SIM not inserted');
-	case 'SIM is locked': return _('SIM is locked');
-	case 'SIM PIN required': return _('SIM PIN required');
-	case 'SIM PUK required': return _('SIM PUK required');
-	case 'SIM failure': return _('SIM failure');
-	case 'SIM busy': return _('SIM busy');
-	case 'SIM wrong': return _('SIM wrong');
-	case 'eSIM has no profile': return _('The active eSIM has no profile: switch to the physical SIM or download a profile');
-	case 'Network personalization PIN required': return _('Network personalization PIN required');
-	default: return '';
-	}
+	return networkcard.simProblem(reg, _);
 }
 
 function hasSessionAddress(json) {
-	// A tether can keep its local address while the mobile session is down.
-	if (json.data_connected === false) { return false; }
-	return [json.ipaddr, json.ipaddr6].some(function(addr) {
-		var ip = String(addr || '').trim().split('/')[0];
-		if (ip.indexOf(':') >= 0) { return !/^(?:::$|::1$|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:)/i.test(ip); }
-		return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && !/^(?:0\.|127\.|169\.254\.)/.test(ip);
-	});
+	return networkcard.hasSessionAddress(json);
 }
 
 function dataSessionUp(json) {
@@ -1610,9 +1816,7 @@ function connStageText(json) {
 }
 
 function noAtStatusText(json) {
-	if (json.at_unavailable === '1')
-		return _('No AT port in the current USB mode.');
-	return _('Metrics are not polled: background AT polling is off');
+	return networkcard.noAtStatusText(json, _);
 }
 
 function updateUsbFlapWarn(json) {
@@ -1652,7 +1856,7 @@ function updateSimIcon(name, plmn) {
 	if (si.getAttribute('src') != want) { si.setAttribute('src', want); }
 }
 
-function fillAntPorts(raw, rxdiv, isFg360, antennaMode, gpsLimited) {
+function fillAntPorts(reading, rxdiv, isFg360, antennaMode, gpsLimited) {
 	var block = document.getElementById('antports-block');
 	var tbl = document.getElementById('antports-table');
 	if (!block || !tbl) { return; }
@@ -1677,24 +1881,22 @@ function fillAntPorts(raw, rxdiv, isFg360, antennaMode, gpsLimited) {
 		}
 		if (txt) { rxl.setAttribute('data-hadata', '1'); }
 	}
-	var rows = String(raw || '').trim().split(/\s+/).filter(function(l) {
-		return (/^\d+:(-?\d+(\.\d+)?)?:(-?\d+(\.\d+)?)?(:(-?\d+(\.\d+)?)?)?$/).test(l)
-			&& /:-?\d/.test(l);
-	});
-	var hasRsrq = !isFg360 || rows.some(function(l) { return !!l.split(':')[2]; });
-	var hasRssi = rows.some(function(l) { return (/^[^:]*:[^:]*:[^:]*:-?\d/).test(l); });
-	if (!rows.length) {
-		if (isFg360 || gpsLimited || block.getAttribute('data-hadata') !== '1') { block.style.display = 'none'; }
+	if (!reading || !reading.ports) {
+		block.style.display = 'none';
 		return;
 	}
+	var rows = reading.ports.split(' ');
+	var hasRsrq = !isFg360 || rows.some(function(l) { return !!l.split(':')[2]; });
+	var hasRssi = rows.some(function(l) { return (/^[^:]*:[^:]*:[^:]*:-?\d/).test(l); });
 	block.style.display = '';
-	block.setAttribute('data-hadata', '1');
 
 	var ports = rows.map(function(l) { return l.split(':')[0]; }).join(',')
 		+ (hasRsrq ? '+rsrq' : '') + (hasRssi ? '+rssi' : '');
+	var title = document.getElementById('antports-title');
+	var when = networkcard.readingTime(reading, _);
+	var label = (isFg360 ? _('Receive chains') : _('Antenna ports')) + (when ? ' · ' + when : '');
+	if (title && title.textContent !== label) { title.textContent = label; }
 	if (!sameRender(tbl, (isFg360 ? 'rx:' : '') + ports)) {
-		var title = document.getElementById('antports-title');
-		if (title) { title.textContent = isFg360 ? _('Receive chains') : _('Antenna ports'); }
 		tbl.innerHTML = '';
 		tbl.appendChild(E('tr', { 'class': 'tr table-titles' }, [
 			E('th', { 'class': 'th left' }, isFg360 ? 'RX' : _('Antenna port')),
@@ -1816,23 +2018,23 @@ function noModemRemembered() {
 	try { return window.localStorage.getItem('tgm-nomodem') === '1'; } catch (e) { return false; }
 }
 
-var _simpleOverride = null;
 var _advSticky = false;
 var _lastJson = null;
-var _docRun = null;
+var _readChains = networkcard.antennaCache();
 function netOnlyOn() {
 	return uci.get('5gmodem', '@5gmodem[0]', 'netonly') === '1';
 }
 function simpleOn() {
-	if (_simpleOverride !== null) { return _simpleOverride; }
-	return uci.get('5gmodem', '@5gmodem[0]', 'simple_view') === '1';
+	return modemtabs.simpleView();
 }
 function applySimpleVis() {
 	var on = simpleOn();
 	document.body.classList.toggle('sc-simple', on);
 	netarrange.simple(on);
-	var cb = document.getElementById('sc-switch');
-	if (cb) { cb.classList.toggle('on', on); }
+	if (_lastJson) {
+		mobileview.redraw(_lastJson);
+		updateSimpleLine(_lastJson);
+	}
 }
 function buildSimpleUI() {
 	if (document.getElementById('sc-style')) { applySimpleVis(); return; }
@@ -1842,78 +2044,26 @@ function buildSimpleUI() {
 		'body.sc-simple [data-blk="cell"], body.sc-simple [data-blk="freq"],' +
 		'body.sc-simple [data-blk="ttl"], body.sc-simple [data-blk="hist"] { display:none !important; }' +
 		'body.sc-simple #modem-info-block table.table tr { display:none !important; }' +
-		'body.sc-simple #modem-info-block table.table tr#rebootn { display:table-row !important; }' +
-		'body:not(.sc-simple) #doctorn, body:not(.sc-simple) #doctorlogn { display:none !important; }' +
-		'body.sc-simple #modem-reboot-block table.table tr#doctorlogn:has(#doctor-log[style*="display:none"]),' +
-		'body.sc-simple #modem-reboot-block table.table tr#doctorlogn:has(#doctor-log[style*="display: none"]) { display:none !important; }' +
-		'body.sc-simple #modem-info-block table.table tr#doctorn { display:table-row !important; }' +
-		'body.sc-simple #modem-reboot-block table.table tr#doctorn { display:table-row !important; }' +
-		'body.sc-simple #modemchips,' +
-		'body.sc-simple #apnline { display:none !important; }' +
-		'body.sc-simple #modemname #stale-mark { font-size:.78rem; line-height:1.4; height:1.4em; }' +
-		'body.sc-simple #modem-info-block[data-rat] #stale-mark { height:calc(1.4em + 4px); }' +
-		'body.sc-simple #mode .tginfo-freq:not(.tginfo-dist) { display:none !important; }' +
-		'body.sc-simple #modemname { border-bottom:none !important; box-shadow:none !important; }' +
+		'html:not(.tg-modern) body.sc-simple #modemchips,' +
+		'html:not(.tg-modern) body.sc-simple #apnline { display:none !important; }' +
+		'html:not(.tg-modern) body.sc-simple #modemname #stale-mark { font-size:.78rem; line-height:1.4; height:1.4em; }' +
+		'html:not(.tg-modern) body.sc-simple #modem-info-block[data-rat] #stale-mark { height:calc(1.4em + 4px); }' +
+		'html:not(.tg-modern) body.sc-simple #mode .tginfo-freq:not(.tginfo-dist) { display:none !important; }' +
+		'html:not(.tg-modern) body.sc-simple #modemname { border-bottom:none !important; box-shadow:none !important; }' +
 		'#sc-line { display:none; }' +
 		'body.sc-simple #sc-line { display:inline-flex; }' +
-		'body:not(.sc-simple) #sc-advice { display:none !important; }' +
-		'#view { transition: opacity .18s ease; }' +
-		'#view.sc-fading { opacity: 0; }' +
-		'@media (prefers-reduced-motion: reduce) { #view { transition: none; } }'));
+		'html:not(.tg-modern) body:not(.sc-simple) #sc-advice { display:none !important; }'));
 	var head = document.getElementById('modemname');
 	if (head) {
-		head.appendChild(E('span', { 'id': 'sc-line',
-			'style': 'float:right; align-items:center; gap:.45em; font-size:.78rem;'
-				+ 'font-weight:normal; font-family:-apple-system,system-ui,sans-serif;'
-				+ 'line-height:1.4; position:relative; top:.35em; margin-left:.8em;' }, [
-			E('span', { 'id': 'sc-lamp', 'class': 'netpri-svcdot unknown' }),
-			E('span', { 'id': 'sc-text' }, _('Checking the modem…'))
-		]));
-	}
-	var rb = document.getElementById('rebootn');
-	if (!L.env.desktop && rb && rb.parentNode && !document.getElementById('doctorn')) {
-		var drow = E('tr', { 'id': 'doctorn', 'class': 'tr' }, [
-			E('td', { 'class': 'td left', 'width': '33%', 'style': 'vertical-align:middle' }, [ _('Internet not working?') ]),
-			E('td', { 'class': 'td left tginfo-modesw', 'style': 'vertical-align:middle' }, [
-				E('button', { 'class': 'btn cbi-button cbi-button-action',
-					'click': function(ev) { runDoctor(ev.target); } }, _('Check and fix'))
-			])
-		]);
-		rb.parentNode.insertBefore(drow, rb.nextSibling);
-		rb.parentNode.insertBefore(E('tr', { 'id': 'doctorlogn', 'class': 'tr' }, [
-			E('td', { 'class': 'td left tg-rb-pad', 'width': '33%' }, []),
-			E('td', { 'class': 'td left' }, [
-				E('div', { 'id': 'doctor-log',
-					'style': 'display:none; font-size:92%; line-height:1.75; opacity:.9' })
-			])
-		]), drow.nextSibling);
+		head.appendChild(networkcard.simpleLine(E, _, null, true));
 	}
 	var gen = mib.querySelector('.tginfo-general');
 	if (gen) {
 		gen.parentNode.insertBefore(E('div', { 'id': 'sc-advice',
 			'style': 'display:none; font-size:90%; opacity:.8; margin:.5em 0 .2em' }), gen.nextSibling);
 	}
-	mib.parentNode.insertBefore(E('div', {
-		'class': 'tg-simple-toggle',
-		'style': 'display:flex; justify-content:flex-end; align-items:center; gap:.5em;'
-			+ 'font-size:90%; opacity:.85; cursor:pointer; user-select:none',
-		'click': function(ev) {
-			if (ev && ev.target && ev.target.closest && ev.target.closest('.tg-updbar,.tg-privacy')) { return; }
-			_simpleOverride = !simpleOn();
-			fs.exec('/usr/share/5gmodem/setopt.sh',
-				[ 'simpleview', _simpleOverride ? '1' : '0' ]).catch(function() {});
-			var host = document.getElementById('view') || document.body;
-			host.classList.add('sc-fading');
-			window.setTimeout(function() {
-				applySimpleVis();
-				window.setTimeout(function() { host.classList.remove('sc-fading'); }, 30);
-			}, 180);
-		}
-	}, [
-		E('span', { 'id': 'sc-switch', 'class': 'btnsw btnsw-sm' }),
-		E('span', {}, _('Simple view'))
-	]), mib.nextSibling);
-	buildUpdBar(mib.nextSibling);
+	buildUpdBar(document.querySelector('.tg-view-context'));
+	window.addEventListener('tg-simple-change', applySimpleVis);
 	applySimpleVis();
 }
 
@@ -1939,40 +2089,7 @@ function updBarTick(json) {
 	networkcard.paintUpdate(_upd, at, Math.max(0.3, (_upd.period || updSec()) - age));
 }
 function tetherText(json) {
-	if (json.tether === 'router') {
-		if (json.tether_state === 'ready') {
-			var router = json.tether_name === 'AI OpenStick'
-				? _('%s shares internet over USB.').format(json.tether_name)
-				: _('A router shares internet over USB.');
-			return router + (json.ipaddr ? ' ' + _('This router got the address %s from it.').format(json.ipaddr) : '')
-				+ ' ' + (json.openstick
-					? _('The modem asks for its web password - enter it on the Modem page')
-					: _('Signal, operator and SMS are managed on that router.'));
-		}
-		return _('A router is connected over USB but has not given an address yet.');
-	}
-	if (json.tether !== 'iphone') {
-		var nm = (json.tether_name && json.tether_name !== '-') ? json.tether_name : _('Phone');
-		if (json.tether_state === 'ready') {
-			return _('%s shares internet over USB.').format(nm) + (json.ipaddr ? ' ' + _('Address: %s.').format(json.ipaddr) : '')
-				+ ' ' + (json.tether === 'android'
-					? _('To read cellular metrics, enable USB debugging and authorize this router on the phone.')
-					: _('Signal, operator and SMS are not available from a phone.'));
-		}
-		return _('%s is connected but does not share internet. Turn on USB tethering on the phone.').format(nm);
-	}
-	switch (json.tether_state) {
-	case 'ready':
-		return _('iPhone shares internet over USB.') + (json.ipaddr ? ' ' + _('Address: %s.').format(json.ipaddr) : '')
-			+ ' ' + _('Signal, operator and SMS are not available from an iPhone.');
-	case 'no_hotspot':
-		return _('iPhone is connected but does not share internet. Turn on Personal Hotspot on the iPhone.');
-	case 'no_usbmuxd':
-	case 'no_driver':
-		return _('iPhone is connected. To use it as a USB modem, install the usbmuxd and kmod-usb-net-ipheth packages.');
-	default:
-		return _('iPhone is connected. Unlock it, tap Trust on the iPhone and turn on Personal Hotspot.');
-	}
+	return networkcard.tetherText(json, _);
 }
 
 function routerAdminIcon(gw) {
@@ -1989,31 +2106,22 @@ function tetherAdminLink(el, json) {
 	el.insertBefore(routerAdminIcon(gw), el.firstChild);
 }
 
+var _simpleLinks = null, _simpleLinksAt = 0;
+function simpleLinks(rows, at) {
+	_simpleLinks = rows;
+	_simpleLinksAt = at;
+	if (_lastJson) { updateSimpleLine(_lastJson); }
+}
 function updateSimpleLine(json) {
 	var lamp = document.getElementById('sc-lamp');
 	var text = document.getElementById('sc-text');
-	if (!lamp || !text || !simpleOn()) { return; }
-	var reg = String(json.registration || '');
-	var regOk = (reg === '1' || reg === '5');
-	var hasIp = hasSessionAddress(json);
-	var st, txt;
-	if (simProblem(reg))  { st = 'off';     txt = simProblem(reg); }
-	else if (regOk && json.data_connected === true) { st = 'on'; txt = _('Online'); }
-	else if (regOk && hasIp) { st = 'on';  txt = _('Internet is working'); }
-	else if (regOk)       { st = 'unknown'; txt = _('Registered on the network, connecting…'); }
-	else if (reg === '7') { st = 'unknown'; txt = _('SMS only — no data connection'); }
-	else if (json.tether) { st = (json.tether_state === 'ready') ? 'on' : 'unknown'; txt = tetherText(json); }
-	else if (!json.modem || json.modem === '-') { st = 'off'; txt = _('No modem found') + ' — ' + _('Plug the modem into USB — setup is automatic'); }
-	else { st = 'off'; txt = _('No network') + ' — ' + _('Check the SIM card and the antennas'); }
-	if (json.no_at == '1' && (reg === '' || reg === '-') && json.modem && json.modem !== '-') {
-		if (hasIp) { st = 'on'; txt = _('Internet is working'); }
-		else { st = 'unknown'; txt = noAtStatusText(json); }
-	}
-	if (json.error === 'busy' && !regOk && !hasIp && !simProblem(reg)) {
-		st = 'unknown'; txt = _('Collecting data from the modem…');
-	}
-	lamp.className = 'netpri-svcdot ' + st;
-	text.textContent = txt;
+	// The modern heading also uses the status to size its shared row in Pro.
+	if (!lamp || !text || (!simpleOn() && !document.documentElement.classList.contains('tg-modern'))) { return; }
+	var status = networkcard.simpleStatus(json, _, Date.now() - _simpleLinksAt < 30000 ? _simpleLinks : null);
+	lamp.className = 'netpri-svcdot ' + status.state;
+	text.textContent = status.text;
+	text.parentElement.title = status.tip || '';
+	text.parentElement.classList.toggle('tg-long-state', status.text.length > 35);
 	if (json.tether) { tetherAdminLink(text, json); }
 	var adv = document.getElementById('sc-advice');
 	if (adv) {
@@ -2021,8 +2129,8 @@ function updateSimpleLine(json) {
 		var _pc = parseInt(json.signal, 10);
 		var _bad  = !isNaN(_pc) ? (_pc <= 35) : (!isNaN(_rs) && _rs <= -110);
 		var _good = !isNaN(_pc) ? (_pc >= 45) : (isNaN(_rs) || _rs >= -106);
-		if (regOk && _bad) { _advSticky = true; }
-		else if (!regOk || _good) { _advSticky = false; }
+		if (status.registered && _bad) { _advSticky = true; }
+		else if (!status.registered || _good) { _advSticky = false; }
 		if (_advSticky) {
 			if (!adv.firstChild) {
 				adv.appendChild(document.createTextNode(
@@ -2038,84 +2146,12 @@ function updateSimpleLine(json) {
 	}
 }
 
-function doctorOk() {
-	var j = _lastJson || {};
-	var reg = String(j.registration || '');
-	var hasIp = hasSessionAddress(j);
-	if (j.no_at == '1' && (reg === '' || reg === '-')) { return hasIp; }
-	return (reg === '1' || reg === '5') && (hasIp || j.data_connected === true);
+// The legacy RAT gradients also force the foreground of nested icons to white.
+function setCardStyle(card, rat) {
+	var modern = document.documentElement.classList.contains('tg-modern');
+	card.removeAttribute(modern ? 'data-rat' : 'data-modern-rat');
+	card.setAttribute(modern ? 'data-modern-rat' : 'data-rat', rat);
 }
-function resetDoctor() {
-	if (_docRun) { _docRun.button.disabled = false; _docRun = null; }
-	var log = document.getElementById('doctor-log');
-	if (log) { log.innerHTML = ''; log.style.display = 'none'; }
-}
-function doctorWait(secs, run) {
-	if (_docRun !== run) { return Promise.resolve(false); }
-	return new Promise(function(res) {
-		var t0 = Date.now();
-		var iv = window.setInterval(function() {
-			if (_docRun !== run) { window.clearInterval(iv); res(false); }
-			else if (doctorOk()) { window.clearInterval(iv); res(true); }
-			else if (Date.now() - t0 > secs * 1000) { window.clearInterval(iv); res(false); }
-		}, 1500);
-	});
-}
-function runDoctor(btn) {
-	if (_docRun) { return; }
-	// Each delayed stage belongs to the original click, even after A -> B -> A.
-	var run = _docRun = { button: btn };
-	btn.disabled = true;
-	var log = document.getElementById('doctor-log');
-	log.innerHTML = ''; log.style.display = '';
-	var line = function(t) { var el = E('div', {}, t); log.appendChild(el); return el; };
-	var mark = function(el, ok, t) { el.textContent = (ok ? '\u2713 ' : '\u2717 ') + t; };
-	var finish = function() { if (_docRun === run) { _docRun = null; btn.disabled = false; } };
-	var giveup = function() {
-		line(_('Automatic fixes did not help — check the SIM card, the antennas and the balance'));
-		finish();
-	};
-	var l1 = line(_('Checking the connection…'));
-	window.setTimeout(function() {
-		if (_docRun !== run) { return; }
-		if (doctorOk()) {
-			mark(l1, true, _('The connection is fine'));
-			line(_('If sites still do not open, check the SIM balance and tariff'));
-			finish(); return;
-		}
-		mark(l1, false, _('No connection'));
-		var l2 = line(_('Reconnecting…'));
-		execW('/usr/share/5gmodem/setopt.sh', [ 'reconnect' ]).then(function() {
-			return doctorWait(35, run);
-		}).then(function(ok) {
-			if (_docRun !== run) { return; }
-			if (ok) { mark(l2, true, _('Done — the internet is back')); finish(); return; }
-			mark(l2, false, _('Did not help'));
-			var l3 = line(_('Restarting the modem…'));
-			return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'soft' ]).then(function() {
-				return doctorWait(80, run);
-			}).then(function(ok2) {
-				if (_docRun !== run) { return; }
-				if (ok2) { mark(l3, true, _('Done — the internet is back')); finish(); return; }
-				mark(l3, false, _('Did not help'));
-				return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/reboot_modem.sh', forArgs([ 'hasusbpower' ])), '').then(function(out) {
-					if (_docRun !== run) { return; }
-					var m = ''; try { m = (JSON.parse(out || '{}').method) || ''; } catch (e) {}
-					if (!m) { giveup(); return; }
-					var l4 = line(_('Power-cycling the modem over USB…'));
-					return execW('/usr/share/5gmodem/reboot_modem.sh', [ 'usbpower' ]).then(function() {
-						return doctorWait(120, run);
-					}).then(function(ok3) {
-						if (_docRun !== run) { return; }
-						if (ok3) { mark(l4, true, _('Done — the internet is back')); finish(); }
-						else { mark(l4, false, _('Did not help')); giveup(); }
-					});
-				});
-			});
-		}).catch(finish);
-	}, 400);
-}
-
 function applyMetrics(json) {
 					var foreign = !!(json && (json.error === 'not_active'
 						|| (json.path && pageModemPath && json.path !== pageModemPath)));
@@ -2136,11 +2172,17 @@ function applyMetrics(json) {
 					// Web may have requested the band list before the first USB snapshot.
 					var firstDevice = L.env.desktop && _afpDone && (!_lastJson || _lastJson.error === 'no_modem');
 					json = networkcard.withSimStatus(json);
+					json = Object.assign({}, json, { _chains: _readChains(json) });
+					qualSetMode(json.mode);
+					if (!json.error) {
+						json._ca = caComponents(json);
+						json._caLabel = caLabel(json);
+					}
 					_lastJson = json;
 					updateSimpleLine(json);
-					try { mobileview.tick(json); } catch (e) {}
+					var sparks = histUpdate(json);
+					try { mobileview.tick(json, sparks); } catch (e) {}
 					updBarTick(json);
-					qualSetMode(json.mode);
 
 					runAfterFirstPoll();
 					refreshSlotsIfChanged(json);
@@ -2203,12 +2245,6 @@ function applyMetrics(json) {
 					var radioBtn = document.getElementById('rb-radio-btn');
 					if (radioBtn) { radioBtn.style.display = restarts.radio ? '' : 'none'; }
 					if (_ttl) { _ttl.style.display = ''; }
-					histShow(!_remote);
-					if (!_remote) {
-						histPush(json);
-						histDraw(json);
-						if (Date.now() - _histSeedAt > 30000 && histOpen()) { histSeed(); }
-					}
 
 					if (json.backend === 'hilink') {
 						[ 'tacn', 'lacn', 'ca-comp' ].forEach(function(id) {
@@ -2228,8 +2264,10 @@ function applyMetrics(json) {
 					}
 
 					bandsui.pollTick(firstDevice);
-				fillAntPorts(json.antports, json.rxdiv, json.backend === 'fg360', json.antenna_mode,
-					json.gps_radio_limit === '1');
+					if (json.error !== 'busy') {
+						fillAntPorts(json._chains[0], json.rxdiv, json.backend === 'fg360', json.antenna_mode,
+							json.gps_radio_limit === '1');
+					}
 
 					var t;
 					var wicon = mutil.icon('icons/5gmodem/cloading.svg');
@@ -2252,7 +2290,7 @@ function applyMetrics(json) {
 							if ((!json.rx || json.rx === '-') && (!json.tx || json.tx === '-')) {
 								view.textContent = _('Online');
 							} else {
-								networkcard.paintConnection(E, view, '-', mutil.localizeBytes(json.rx), mutil.localizeBytes(json.tx));
+								networkcard.paintConnection(E, view, '-', mutil.localizeBytes(json.rx), mutil.localizeBytes(json.tx), false, _);
 							}
 						}
 						else if (json.conn_time == '' || json.conn_time == '-' ||
@@ -2265,7 +2303,7 @@ function applyMetrics(json) {
 						else {
 						networkcard.paintConnection(E, view,
 								_connBase ? _connBase.sec + Math.floor((Date.now() - _connBase.at) / 1000) : json.conn_time_sec,
-								mutil.localizeBytes(json.rx), mutil.localizeBytes(json.tx));
+								mutil.localizeBytes(json.rx), mutil.localizeBytes(json.tx), false, _);
 						}
 					}
 
@@ -2378,27 +2416,12 @@ function applyMetrics(json) {
 					if (document.getElementById('mode')) {
 						var view = document.getElementById("mode");
 						var mv = String(json.mode || '').trim();
+						networkcard.paintRank(view.parentElement, _, mv && mv !== '-' ? json : {});
 						var _mibR = document.getElementById('modem-info-block');
 						if (_mibR && mutil.ratFill) {
-							_mibR.setAttribute('data-rat', mutil.ratFill(mv));
+							setCardStyle(_mibR, mutil.ratFill(mv));
 						}
 						if (mv && mv != '-') {
-							var mtext = mutil.formatModeDisplay(mv, json).replace(/[&<>]/g, function(c) {
-								return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c];
-							});
-							var _mh = mtext
-								.replace(/\b([Bn])(\d+)\b/g, function(_m, _bl, _bn) {
-									return '<span class="btn cbi-button cbi-button-action important tginfo-band' + (_bl === 'n' ? ' tginfo-band-nr' : '') + '" title="' +
-										_('Active carrier: this band is carrying your data right now') + '">' + _bl + _bn + '</span>';
-								})
-								.replace(/\(([^)]*)\)/g, '<span class="tginfo-freq">($1)</span>')
-								.replace(/\|/g, '<span style="font-weight:normal;opacity:.65">|</span>');
-								var _bsd = parseInt(json.bs_distance, 10);
-								if (_bsd > 0) {
-									var _bskm = (_bsd >= 1000) ? ('~' + (_bsd / 1000).toFixed(1) + 'km')
-									                           : ('~' + _bsd + 'm');
-									_mh += ' <span class="tginfo-freq tginfo-dist">' + _bskm + '</span>';
-								}
 							var _inact = [];
 							for (var _ci = 1; _ci <= 4; _ci++) {
 								if (String(json['s' + _ci + 'state'] || '') !== 'deactivated') { continue; }
@@ -2406,43 +2429,15 @@ function applyMetrics(json) {
 								if (!_cbm) { continue; }
 								_inact.push(_cbm[0]);
 							}
-							if (_inact.length) {
-								_mh += _inact.map(function(b) {
-									return ' <span style="font-weight:normal;opacity:.65">+</span> ' +
-										'<span class="btn cbi-button tginfo-band tginfo-band-idle"' +
-										' title="' + _('Standby carrier: the network has assembled this band into the aggregation but it is idle now - it activates when traffic grows') + '">' + b + '</span>';
-								}).join('');
+							var _mh = networkcard.carrierLine(_, mutil.formatModeDisplay(mv, json), _inact);
+							var _bsd = parseInt(json.bs_distance, 10);
+							if (_bsd > 0) {
+								var _bskm = (_bsd >= 1000) ? ('~' + (_bsd / 1000).toFixed(1) + ' km') : ('~' + _bsd + ' m');
+								_mh += ' <span class="tginfo-freq tginfo-dist">' + _bskm + '</span>';
 							}
-							var _mimoTxt = '', _mimoTip = '';
-							var _pm = parseInt(json.pmimo, 10);
-							if (_pm >= 1 && _pm <= 4) {
-								_mimoTxt = 'MIMO ' + _pm + '×' + _pm;
-								_mimoTip = _('Transmission rank: the network is sending %d parallel data streams right now').format(_pm);
-							} else if (json.rxdiv === 'noant') {
-								_mimoTxt = 'RX 1';
-								_mimoTip = _('Receive diversity: on, but the second antenna is not connected');
-							} else if (json.rxdiv === '4rx' || json.rxdiv === '2rx' || json.rxdiv === 'off') {
-								_mimoTxt = (json.rxdiv === '4rx') ? 'RX 4' : (json.rxdiv === '2rx') ? 'RX 2' : 'RX 1';
-								_mimoTip = (json.rxdiv === '4rx') ? _('Receive diversity: on, 4 receivers (4RX)')
-								         : (json.rxdiv === '2rx') ? _('Receive diversity: on (2RX)')
-								         : _('Receive diversity: off - the second antenna is not used');
-							} else {
-								var _apRows = String(json.antports || '').trim().split(/\s+/).filter(function(l) { return (/:-?\d/).test(l); });
-								if (_apRows.length) {
-									var _apOn = _apRows.filter(function(l) {
-										var m = l.match(/^\d+:(-?\d+)/);
-										return m && parseInt(m[1], 10) > -130;
-									}).length;
-									_mimoTxt = 'RX ' + _apOn + '/' + _apRows.length;
-									_mimoTip = _('Receive chains: %d of %d antenna ports hear the network (details in the Antenna ports table)').format(_apOn, _apRows.length);
-								}
-							}
-							var _ca = caSummary(json);
+							var _ca = json._caLabel ? json._caLabel.summary : caSummary(json);
 							if (_ca.n > 1) {
 								_mh += ' <span class="tginfo-ca" title="' + caTip(_ca) + '">' + _ca.n + 'CA</span>';
-							}
-							if (_mimoTxt) {
-								_mh += ' <span class="tginfo-freq" style="cursor:help" title="' + _mimoTip + '">' + _mimoTxt + '</span>';
 							}
 							if (view.getAttribute('data-mh') !== _mh) {
 								view.innerHTML = _mh;
@@ -2867,7 +2862,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40243, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40300, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -2875,17 +2870,16 @@ simDialog: baseclass.extend({
 		                'netpri-pingstate', 'netpri-ssclash-', 'btninfo:' ], 30);
 		return Promise.all([
 			L.resolveDefault(uci.load('5gmodem')),
-			L.resolveDefault(fs.list('/sys/class/leds'), []),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'peek' ]), '{}'),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/listmodems.sh'), '[]'),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ 'mtk-package-needed' ]), '0')
 		]).then(function(res) {
 			var _lmPaths = [];
 			try {
-				_lmPaths = (JSON.parse(res[3] || '[]') || []).map(function(m) { return m.path; });
+				_lmPaths = (JSON.parse(res[2] || '[]') || []).map(function(m) { return m.path; });
 			} catch (e) {}
 			var _pk = {};
-			try { _pk = JSON.parse(res[2] || '{}') || {}; } catch (e) {}
+			try { _pk = JSON.parse(res[1] || '{}') || {}; } catch (e) {}
 			var _tabSel = '';
 			try { _tabSel = window.sessionStorage.getItem('5gm-tab') || ''; } catch (e) {}
 			if (_tabSel) {
@@ -2909,17 +2903,12 @@ simDialog: baseclass.extend({
 				isMM: function() { return ifaceProtoIsMM; },
 				setMM: function(v) { ifaceProtoIsMM = !!v; }
 			});
-			try {
-				var names = (res[1] || []).map(function(e) { return e.name; });
-				ledsAvail = [ 'white:signal1', 'white:signal2', 'white:signal3' ]
-					.every(function(n) { return names.indexOf(n) >= 0; });
-			} catch (e) {}
-			return [ String(res[2] || '{}'), '', null, '{}', String(res[4]).trim() === '1' ];
+			return [ String(res[1] || '{}'), '', null, '{}', String(res[3]).trim() === '1' ];
 		});
 	},
 
 	render: function(res) {
-		modemtabs.attach();
+		modemtabs.attach({ network: true });
 		var _netOnly = netOnlyOn();
 		document.body.classList.toggle('sc-netonly', _netOnly);
 		if (!_netOnly && noModemRemembered()) {
@@ -3101,7 +3090,7 @@ simDialog: baseclass.extend({
 
 			return E([], [
 
-			netpri.mount(),
+			netpri.mount(simpleLinks),
 
 			res[4] ? E('div', { 'class': 'cbi-section tginfo' }, [ bandsui.mtkPackagePrompt() ]) : '',
 
@@ -3163,7 +3152,7 @@ simDialog: baseclass.extend({
 				],
 
 				connection: [
-					E('div', { 'id': 'mode', 'class': 'tginfo-tech' }, [ '-' ]),
+					networkcard.radioBlock(E, E('span', { 'id': 'mode', 'class': 'tginfo-tech' }, [ '-' ])),
 					E('div', { 'class': 'tginfo-ip', 'id': 'modemipn', 'style': 'display:none' }, [
 						E('span', { 'class': 'tginfo-iplabel' }, 'IPv4:'),
 						E('span', { 'id': 'modemip' }, [ '' ]),
@@ -3573,7 +3562,9 @@ simDialog: baseclass.extend({
 
 		return m.render().then(function(node) {
 			try { netarrange.prepare(node); } catch (e) {}
-			if (!netOnlyOn()) { try { mobileview.prepare(node); } catch (e) {} }
+			var caSection = node.querySelector('#ca-comp');
+			if (caSection) { caSection.tgPaintLock = paintCaLock; }
+			if (!netOnlyOn()) { try { mobileview.prepare(node, sinrUnmeasured); } catch (e) {} }
 			window.setTimeout(initPowerBtn, 0);
 			window.setTimeout(buildSimpleUI, 0);
 			window.setTimeout(function() { try { netarrange.attach(); } catch (e) {} }, 0);

@@ -23,6 +23,62 @@ def example():
 
 
 class LinuxNetworkTest(unittest.TestCase):
+    def test_temperature_and_counter_history_is_per_modem(self):
+        with TemporaryDirectory() as tmp, patch("luci_adapter.monotonic") as clock:
+            clock.return_value = 100
+            ui = LuCIAdapter(Features(None, Path(tmp)))
+            self.addCleanup(ui.close)
+            modem = dict(example(), id="mm:1", temp=40.5, connection=dict(seconds=36, rx_bytes=10737418252, tx_bytes=0))
+            panel = dict(example(), id="panel", transport="hilink",
+                         luci=dict(mtemp="-3 &deg;C", rx="5.1 MiB", tx="0 B", s2band="B7", s2rsrp="-90"))
+            ui.update({"modems": [modem, panel]})
+            first = ui.signal_history.read(modem)[0]
+            second = ui.signal_history.read(panel)[0]
+            self.assertEqual(first[8:], [[], ["40.5", "10737418252B", "0B", "36"]])
+            self.assertEqual(second[8][0][0], 2)
+            self.assertEqual(second[9], ["-3", "5.1MiB", "0B", "-"])
+            clock.return_value += 5
+            modem["details"]["identity"]["iccid"] = "000000000000000"
+            modem["connection"] = {}
+            ui.update({"modems": [modem]})
+            self.assertEqual([r[9] for r in ui.signal_history.read(modem)], [["40.5", "-", "-", "-"]])
+            self.assertEqual(ui.signal_history.read(panel), [])
+
+    def test_pcc_and_scc_collected_before_any_browser_connects(self):
+        with TemporaryDirectory() as tmp, patch("luci_adapter.monotonic") as clock:
+            clock.return_value = 100
+            ui = LuCIAdapter(Features(None, Path(tmp)))
+            self.addCleanup(ui.close)
+            first = dict(example(), id="mm:1", band="B3", serving_cell={"pci":0, "earfcn":1300},
+                         luci=dict(s1band="B7 @ 10 MHz", s1rsrp="-90.5", s1pci=0, s1earfcn=3100,
+                                   s2band="B7", s2rsrp=-80, s2state="deactivated", s3band="B3",
+                                   s4band="n78", s4sinr=0, s4rssi=-70))
+            second = dict(example(), id="direct:2", transport="direct", control="qmi",
+                          metrics={"values":{"rsrp":-112}}, luci={"pband":"B20"})
+            def read(path):
+                return ui.exec(BIN + "5gmodem.sh", ["hist", "for=" + path])
+            ui.update({"modems": [first, second]})
+            clock.return_value = 105
+            ui.update({"modems": [second, first]})
+            self.assertEqual(read("mm_1")[0], [5, "-85","-","-","-","0","1300","B3",
+                [[1,"-90.5","-","-","-","0","3100","B7"],[4,"-","-","0","-70","-","-","n78"]]])
+            self.assertEqual([r[1] for r in read("direct_2")], ["-112", "-112"])
+            self.assertEqual(read("missing"), [])
+            clock.return_value = 701
+            self.assertEqual(len(read("mm_1")), 1)
+            first["details"]["identity"]["iccid"] = "000000000000000"
+            first["luci"] = dict(age="42")
+            ui.update({"modems": [first]})
+            self.assertEqual(read("mm_1"), [])
+            ui.update({"modems": [second]})
+            self.assertEqual(len(read("direct_2")), 1)
+            panel = dict(second, id="panel", transport="hilink", luci=dict(rsrp="-88", pband="B3"))
+            cached = {"panel": Mock(sample=panel, stamp=701)}
+            ui.update({"modems": [panel]}, panels=cached)
+            clock.return_value += 10
+            ui.update({"modems": [panel]}, panels=cached)
+            self.assertEqual([r[0] for r in read("panel")], [10])
+
     def test_at_requires_a_real_transport_for_the_selected_modem(self):
         with TemporaryDirectory() as tmp:
             ui = LuCIAdapter(Features(None, Path(tmp)))

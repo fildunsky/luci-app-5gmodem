@@ -418,11 +418,13 @@ return view.extend({
 	load: function() { return L.resolveDefault(modemtabs.refreshMenuTabs()); },
 
 	render: function() {
+		modemtabs.attachGlance();
 		/* header card in the Network-page layout */
 		var hd = {};
 		hd.ico = E('div', { 'class': 'tginfo-signal tg-btn-ico' });
 		hd.ico.innerHTML = svg('power', 36);
 		hd.main = E('div', { 'class': 'tginfo-op tg-btn-main' }, E('span', { 'class': 'tg-skel', 'style': 'width:14em' }));
+		hd.meter = E('progress', { 'class': 'tg-btn-count', 'aria-hidden': 'true', 'hidden': '' });
 		hd.add = E('div', { 'class': 'tg-btn-add' }, [ E('span', { 'class': 'tg-skel', 'style': 'width:7em;height:2em' }),
 			E('span', { 'class': 'tg-skel', 'style': 'width:7em;height:2em;margin-left:8px' }) ]);
 		var head = E('div', { 'class': 'cbi-section tg-pg-head tg-btn-head' }, [
@@ -431,7 +433,7 @@ return view.extend({
 				hd.ico,
 				E('div', { 'class': 'tginfo-status' }, [
 					E('div', { 'class': 'tginfo-reg' }, _('Physical buttons of this router model, available for assigning functions')),
-					hd.main,
+					hd.main, hd.meter,
 					E('div', { 'class': 'tginfo-loc' },
 						_('Assign actions to this router’s physical buttons. Click a button below to add and configure it.'))
 				]),
@@ -474,6 +476,9 @@ return view.extend({
 			function refreshAdd() {
 				var n = assignable.filter(function(b) { return shown[b.name]; }).length;
 				hd.main.textContent = _('%d of %d buttons configured').format(n, assignable.length);
+				hd.meter.max = assignable.length || 1;
+				hd.meter.value = n;
+				hd.meter.hidden = !assignable.length;
 				hd.ico.classList.toggle('off', n === 0);
 				hd.add.innerHTML = '';
 				var avail = assignable.filter(function(b) { return !shown[b.name]; });

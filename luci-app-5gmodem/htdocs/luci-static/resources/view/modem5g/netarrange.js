@@ -61,8 +61,9 @@ function nodes(k) {
 	add(st.strip[k]);
 	if (k === 'conn') {
 		add(h.querySelector('#modem-none-block'));
+		add(h.querySelector('.tg-db-head'));
 		add(st.el.conn);
-		add(h.querySelector('.tg-simple-toggle'));
+		add(h.querySelector('.tg-board'));
 	} else {
 		add(st.el[k]);
 	}
@@ -93,6 +94,7 @@ function paintHidden() {
 }
 
 function save() {
+	st.host.classList.remove('tg-db-default-order');
 	if (st.timer) { window.clearTimeout(st.timer); }
 	st.timer = window.setTimeout(function() {
 		st.timer = null;
@@ -233,10 +235,11 @@ function decorate(k) {
 }
 
 function setEdit(on) {
-	on = !!on && !document.body.classList.contains('sc-simple');
+	on = !!on && !document.body.classList.contains('sc-simple') && !document.documentElement.classList.contains('tg-modern');
 	if (st.drag) { onDragEnd(); }
 	st.edit = on;
 	st.host.classList.toggle('tg-arr-edit', on);
+	st.tools.classList.toggle('tg-arr-editing', on);
 	if (on) {
 		var d = st.tools.querySelector('.tg-arr-done');
 		if (d) { d.focus(); }
@@ -264,8 +267,13 @@ function toolBtn(cls, label, fn) {
 	}, label);
 }
 
+// Finish an open Classic editor before handing the same controls to the grid.
+window.addEventListener('tg-design-change', function() {
+	if (st && st.edit && document.documentElement.classList.contains('tg-modern')) { setEdit(false); }
+});
+
 return baseclass.extend({
-	API: 40243,
+	API: 40300,
 
 	prepare: function(root) {
 		var mib = root.querySelector('#modem-info-block');
@@ -285,6 +293,9 @@ return baseclass.extend({
 		var end = document.createComment('');
 		host.insertBefore(end, last ? last.nextSibling : null);
 		host.classList.add('tg-arr-host');
+		// The paired overview is for the default order only. A custom order
+		// always uses the same sequence in both layouts.
+		host.classList.toggle('tg-db-default-order', !opt('net_order'));
 		st = { host: host, el: el, end: end, strip: {}, eye: {}, full: savedOrder(), hidden: savedHidden(),
 			edit: false, drag: null, timer: null, tools: null, open: null };
 		placeAll();
@@ -293,7 +304,7 @@ return baseclass.extend({
 
 	attach: function() {
 		if (!st || !st.host.isConnected || st.tools) { return; }
-		var row = st.host.querySelector('.tg-simple-toggle');
+		var row = document.querySelector('.tg-view-context');
 		if (!row) { return; }
 		KEYS.forEach(decorate);
 		paintHidden();
@@ -310,12 +321,12 @@ return baseclass.extend({
 			toolBtn('tg-arr-reset', _('Reset order'), resetAll),
 			toolBtn('tg-arr-done', _('Done'), function() { setEdit(false); })
 		]);
-		row.insertBefore(st.tools, row.firstChild);
+		row.appendChild(st.tools);
 		st.host.addEventListener('click', function(ev) {
 			if (!st.edit) { return; }
 			var t = ev.target;
 			if (!t.closest || t.closest('.tg-arr-b')) { return; }
-			if (t.closest('.tg-arr-sec > h3') || t.closest('.tg-simple-toggle')) {
+			if (t.closest('.tg-arr-sec > h3')) {
 				ev.preventDefault();
 				ev.stopPropagation();
 			}

@@ -51,7 +51,7 @@
 .tg-set-title .tg-set-pillm { display: none; }
 
 /* foot row: two quiet cells, label / control / one muted line */
-.tg-set-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 28px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tg-set-line); font-size: 13px; }
+.tg-set-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 28px; margin-top: 12px; padding-top: 12px; font-size: 13px; }
 .tg-set-cell { display: grid; gap: 5px; align-content: start; min-width: 0; }
 .tg-set-cell select { width: 100%; max-width: 30em; min-width: 0; }
 .tg-set-lbl { color: var(--tg-muted); }
@@ -63,7 +63,7 @@
 .tg-set-apnrow { min-width: 0; overflow-wrap: anywhere; }
 
 /* release notes under the status block, above the foot row; long errors at the bottom */
-.tg-set-notes { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--tg-set-line); font-size: 13px; }
+.tg-set-notes { margin-top: 12px; padding-top: 10px; font-size: 13px; }
 .tg-set-notes > .tg-set-lbl { margin-bottom: 4px; font-weight: 600; }
 .tg-set-detail { margin: 12px 0 0; white-space: pre-wrap; font-size: 85%; max-width: 640px; }
 
@@ -147,7 +147,7 @@
 .tg-set-form .cbi-value[data-widget="CBI.ContainerValue"] { display: block !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }
 .tg-set-form .cbi-value[data-widget="CBI.ContainerValue"] > .cbi-section,
 .tg-set-form .cbi-value[data-widget="CBI.ContainerValue"] > .cbi-section > .cbi-section-node { margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
-.tg-set-form .cbi-value[data-widget="CBI.ContainerValue"] > .cbi-section > h3 { margin: 6px 0 14px !important; padding: 14px 0 0 !important; border-top: 1px solid var(--tg-set-line); font-size: 1em; font-weight: 600; background: none !important; }
+.tg-set-form .cbi-value[data-widget="CBI.ContainerValue"] > .cbi-section > h3 { margin: 6px 0 14px !important; padding: 14px 0 0 !important; font-size: 1em; font-weight: 600; background: none !important; }
 
 @media (max-width: 700px) {
   /* the pill moves to the title row, the right column has nothing left */

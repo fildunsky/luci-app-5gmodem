@@ -17,6 +17,7 @@ The metric profiles for Sierra Wireless modules. Almost everything comes from on
 | 413c:81b6 | Dell DW5811e Snapdragon X7 (= EM7455B, MDM9x30) | `413c81b6` → `_sierra_gobi_lte` |
 | 1199:9041 | EM7305 / MC7305 / EM7355 / MC7355 (MDM9x15) | `11999041` → `_sierra_gobi_lte` |
 | 1199:68a2 | MC7710 | `119968a2` (own simple parser) |
+| 1199:90e3 | EM9291 | `119990e3` → `119990d3` |
 | 1199:90d3 | EM9190 (X55) | `119990d3` |
 | 1199:9091 | EM7565 / EM7511 (MDM9x50) | `11999091` → `119990d3` |
 | 1199:c081 | EM7590 | `1199c081` → `11999091` |
@@ -95,6 +96,8 @@ A simple field-position parse of `at!gstatus?`. Earlier fixes:
 ## EM9190 / X55 layout (`119990d3`)
 
 `AT!GSTATUS?` returns everything at once: temperature, mode, PCC/SCC1..3 with width and channel, per-chain levels (Rx0..Rx3), TAC, Cell ID and an NR5G section. One awk pass produces `key value` pairs, replacing about thirty separate awk calls. Modem values are never `eval`'d.
+
+In 5G SA the NR5G section describes the primary carrier. Read the channel, downlink width, strongest reported sub-6 GHz RSSI and signal measurements from that section. When a channel is present, `AT!NRPCI?` supplies the NR PCI in place of the LTE neighbour query. A missing band leaves the carrier blank. In NSA, LTE remains the primary carrier.
 
 ### Truncated replies under ModemManager
 

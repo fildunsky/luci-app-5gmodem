@@ -11,14 +11,13 @@ function part(first, next) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 function page() {
-    const log = { style: {}, appendChild() {} }, power = { style: {} };
-    const calls = [], timers = [], reads = [], scopes = [];
-    let now = 0;
+    const power = { style: {} };
+    const calls = [], reads = [], scopes = [];
     const c = {
-        calls, reads, scopes, power, _docRun: false, _lastJson: null, pageModemPath: '1-1',
-        _: v => v, E: () => ({}), Date: { now: () => now },
-        document: { getElementById: key => ({ 'doctor-log': log, 'btn-power-reboot': power })[key] },
-        window: { setTimeout: fn => timers.push(fn), setInterval: fn => timers.push(fn), clearInterval() {},
+        calls, reads, scopes, power, _lastJson: null, pageModemPath: '1-1',
+        _: v => v, E: () => ({}), Date,
+        document: { getElementById: key => ({ 'btn-power-reboot': power })[key] },
+        window: { setTimeout() {},
             sessionStorage: { setItem() {} } },
         L: { env: {}, resolveDefault: promise => promise },
         fs: { exec: async (script, args) => { calls.push(args.join(' ')); return {stdout:'{}'}; },
@@ -27,37 +26,39 @@ function page() {
                 return new Promise(resolve => reads.push({resolve, args:args.join(' ')}));
             } },
         modemtabs: {}, bandsui: {}, mobileview: {}, loadMmIdx() {}, resetStickyForModem() {}, histDraw() {},
-        updateIpRows: row => scopes.push(row.iface || ''), clearModemBusy() {},
-        step: async () => { now += 121000; timers.shift()(); await settle(); }
+        updateIpRows: row => scopes.push(row.iface || ''), clearModemBusy() {}
     };
     vm.createContext(c);
     vm.runInContext(part('function forArgs(', 'function resetStickyForModem(')
+        + part('var _smsEnvAt', 'function finishAndroidSwitch(')
         + part('function switchModemInPlace(', 'function loadMmIdx(')
-        + part('var _powerRebootMode', 'function applyTTL(')
-        + part('function hasSessionAddress(', 'function dataSessionUp(')
-        + part('function doctorOk(', 'function applyMetrics('), c);
+        + part('var _powerRebootMode', 'function applyTTL('), c);
     return c;
 }
 async function main() {
-    for (const stage of [0,1,2,3]) {
-        const c = page(), btn = {};
-        c.runDoctor(btn);
-        for (let i=0; i<stage; i++) await c.step();
-        const before = c.calls.slice();
-        c.switchModemInPlace('2-1');
-        if (stage === 3) c.reads[0].resolve('{"method":"rebind"}');
-        else await c.step();
-        await settle();
-        assert.deepEqual(c.calls, before, 'stale repair stage ' + stage);
-        assert.equal(btn.disabled, false);
-        assert.deepEqual(c.scopes, ['']);
-    }
-    const c = page();
-    c.runDoctor({});
-    await c.step(); await c.step(); await c.step();
-    c.reads[0].resolve('{"method":"rebind"}');
+    const sms = page();
+    const env = {style:{}, dataset:{}, setAttribute() {}};
+    const byId = sms.document.getElementById;
+    sms.document.getElementById = key => key==='smsenv' ? env : byId(key);
+    sms.paintSmsEnvelope('3');
+    sms._smsEnvAt = -16000;
+    sms.updateSmsEnvelope();
+    assert.equal(sms.reads[0].args, 'newcount for=1-1');
+    sms.switchModemInPlace('2-1');
+    assert.equal(env.style.display, 'none');
+    sms.reads[0].resolve('12');
     await settle();
-    assert.deepEqual(c.calls, ['reconnect for=1-1', 'soft for=1-1', 'usbpower for=1-1']);
+    assert.equal(env.dataset.unread, undefined, 'late unread count cannot cross modems');
+    const c = page();
+    const reboot = '/usr/share/5gmodem/reboot_modem.sh';
+    const pending = c.execW(reboot, ['soft']);
+    c.switchModemInPlace('2-1');
+    c.switchModemInPlace('1-1');
+    await pending;
+    assert.deepEqual(c.calls, [], 'queued restart cancelled across A to B to A');
+    await c.execW(reboot, ['soft']);
+    assert.deepEqual(c.calls, ['soft for=1-1'], 'Pro restart still names its modem');
+    assert.deepEqual(c.scopes, ['', '']);
     const p = page();
     p.initPowerBtn();
     p.switchModemInPlace('2-1');
@@ -75,10 +76,6 @@ async function main() {
     await settle();
     assert.equal(p.power.style.display, '');
     assert.equal(p._powerRebootMode, 'usbpower');
-    p._lastJson = { registration:'1', ipaddr:'0.0.0.0' };
-    assert.equal(p.doctorOk(), false);
-    p._lastJson = { registration:'1', ipaddr6:'2001:db8::1' };
-    assert.equal(p.doctorOk(), true);
-    console.log('PASS: repair, power method and IP rows stay with the selected modem');
+    console.log('PASS: SMS, manual restart, power method and IP rows stay with the selected modem');
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

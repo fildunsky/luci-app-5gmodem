@@ -15,6 +15,10 @@ The per-modem metric profiles for Foxconn-made LTE/5G modules sold under Foxconn
 
 All T77W968 IDs run the same firmware (`T77W968.F1.0.0.5.2.GC.013`) with the same AT set (`at^temp?`, `at^ca_info?;^debug?`, `AT^VERSION?`). Before `0489e0b5` existed, a DW5821e-eSIM under 0489:e0b5 in MBIM mode showed dashes for name, firmware, TAC, band and temperature while working normally. Before `0489e0b4` existed, auto-setup also pushed that module into MBIM.
 
+## T99W640 / DW5934e over PCIe
+
+The native PCI ID is `105b:e11d`. The shared chipset ID `17cb:0309` requires an exact model match or the corresponding board and firmware signature before using this metrics reader. A matching PCI ID alone cannot provide a missing MHI control port. The shared ID grants no band or SIM control.
+
 ## T99W373 / MV32-W
 
 0489:e0f0 comes from the kernel table (`drivers/usb/serial/option.c`: "Foxconn T99W373 MBIM", `RSVD(3)`). Interface 3 is the data channel, AT appears on one of the remaining ttyUSB ports, and `option` binds by itself without our `new_id`. The same module also exists on PCIe (105b:e0d9) with the same AT set, so all metric logic lives in `modem/_foxconn_mv32_common` (see below). The MV31 family had no common file, and six copies drifted apart.

@@ -149,9 +149,16 @@ class PageSendsFor(unittest.TestCase):
                 if 'fs.exec(' in line and 'function execW' not in line and 'return p.then' not in line:
                     self.assertNotIn('bands.sh', line)
                     self.assertNotIn('reboot_modem.sh', line)
-        self.assertIn("forArgs([ 'haspower' ])", detail)
-        self.assertEqual(detail.count("forArgs([ 'hasusbpower' ])"), 2)
-        self.assertIn("execW('/usr/share/5gmodem/setopt.sh', [ 'reconnect' ])", detail)
+        # Only the manual restart controls probe power now. Every probe
+        # must still target the selected modem, including the USB fallback.
+        for action in ('haspower', 'hasusbpower'):
+            probes = [line for line in detail.splitlines() if f"'{action}'" in line]
+            self.assertTrue(probes, action)
+            for line in probes:
+                self.assertIn(f"forArgs([ '{action}' ])", line)
+        self.assertIn("execW('/usr/share/5gmodem/reboot_modem.sh', [ _powerRebootMode ])", detail)
+        self.assertIn("execW('/usr/share/5gmodem/reboot_modem.sh', [ hard ? 'hard' : 'soft' ])", detail)
+        self.assertNotIn("'/usr/share/5gmodem/setopt.sh', [ 'reconnect' ]", detail)
 
 
 if __name__ == '__main__':

@@ -115,7 +115,7 @@ def at_hints(catalog, helper):
     """Leave distribution/user assignments and reserved ports untouched."""
     ids = []
     for line in catalog.read_text().splitlines():
-        if line.startswith('usb/') and ' at_layout=' in line:
+        if line.startswith('usb/') and re.search(r'\sat_layout=', line):
             key, when, *_ = line.split()
             if when == '-' and re.fullmatch('usb/[0-9a-f]{8}', key):
                 ids.append(key[4:])

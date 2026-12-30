@@ -104,7 +104,8 @@ function main() {
 		fs.unlink(file);
 		respond(200, { ok: true });
 	}
-	let paths = write ? ['/api/native-gps','/api/native-bands','/api/bands','/api/radio','/api/at'] : ['/api/status','/api/sms','/api/sms/outgoing'];
+	let paths = write ? ['/api/native-gps','/api/native-bands','/api/bands','/api/radio','/api/at'] : ['/api/status','/api/history','/api/sms','/api/sms/outgoing'];
+	if (route == '/api/history' && s.id == null) respond(404, {});
 	if (route == '/api/native-gps' && substr(config.usb, 0, 4) != 'lan:') respond(404, {});
 	if (index(paths, route) < 0) respond(404, {});
 	// Legacy password-only sessions have no per-controller pairing.

@@ -70,6 +70,40 @@ _ensure_defaults() { :; }
 _move_defaults() { echo "$3 $2"; }
 '''
 
+    def test_card_reads_only_the_requested_cached_verdict(self):
+        src = (SHARE / 'netpri.sh').read_text()
+        cases = src[src.index('\n_netpri_health() {'):src.index('\nvisibility)')] + '\nesac\n'
+        cases = cases.replace('/tmp/5gmodem/health', '$HDIR')
+        stubs = r"""
+set -- verdict "$IFACE"
+netpri_hidden() { [ "$1" = hidden ]; }
+uci5g_sec_snapshot() { :; }
+uci5g_sec_get() { case "$1" in enabled) echo "$ON";; failover) echo 1;; esac; }
+uptime_s() { echo 1200; }
+_np_wlsnap() { :; }
+uplink_manual_blocked() { return 1; }
+"""
+
+        def query(iface, enabled='1'):
+            res = shell(stubs + cases, dict(PATH=os.environ['PATH'], HDIR=str(self.root),
+                                            IFACE=iface, ON=enabled))
+            self.assertEqual((res.returncode, res.stderr), (0, ''))
+            return json.loads(res.stdout)
+
+        for name in ['cell', 'wire', 'hidden']:
+            (self.root / name).write_text('up 0 2 45 100\n')
+        (self.root / '.access_cell').write_text('limited - 1200 wwan0 100 limited\n')
+        self.assertEqual(query('cell'), [dict(iface='cell', health='up', hms=45, limited=True)])
+        self.assertNotIn('limited', query('wire')[0])
+        self.assertEqual(query('cell', '0'), [dict(iface='cell')])
+        for name in ['hidden', 'absent', '../cell', '']:
+            self.assertEqual(query(name), [])
+        (self.root / 'cell').write_text('down 3 0 0 1150\n')
+        (self.root / 'cell.heal').write_text('1 1190 2\n')
+        row = query('cell')[0]
+        self.assertNotIn('limited', row)
+        self.assertEqual((row['health'], row['healstep'], row['healfor']), ('down', 1, 10))
+
     def cycle(self, cell='limited', wire='full', commands='', seconds=60, **kwargs):
         self.now += seconds
         env = dict(PATH=os.environ['PATH'], HDIR=str(self.root), LINKS='cell wire',

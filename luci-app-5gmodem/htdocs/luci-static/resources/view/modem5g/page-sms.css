@@ -40,7 +40,6 @@
 /* segmented switch */
 .tg-sms-seg { display: inline-flex; border: 1px solid rgba(128,128,128,.4); border-radius: 7px; overflow: hidden; flex-wrap: nowrap; max-width: 100%; vertical-align: middle; }
 .tg-sms-seg > button { font: inherit; font-size: 13px; line-height: 1.3; padding: 5px 11px; border: 0; margin: 0; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; border-radius: 0; }
-.tg-sms-seg > button + button { border-left: 1px solid rgba(128,128,128,.4); }
 .tg-sms-seg > button.on { background: var(--tg-accent); color: #fff; font-weight: 600; }
 .tg-sms-seg > button:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: -2px; }
 
@@ -62,19 +61,19 @@
 .tg-sms[data-screen="new"] .tg-sms-thsec { display: none !important; }
 
 /* list pane */
-.tg-sms .tg-sms-tool { display: flex; gap: 8px; align-items: center; padding: 12px 14px !important; border-bottom: 1px solid var(--tg-sms-line); }
+.tg-sms .tg-sms-tool { display: flex; gap: 8px; align-items: center; padding: 12px 14px !important; }
 .tg-sms-search { position: relative; flex: 1 1 140px; min-width: 0; }
 .tg-sms-search > span { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); color: var(--tg-muted); pointer-events: none; }
 .tg-sms .tg-sms-search input { width: 100% !important; min-width: 0 !important; padding-left: 28px !important; margin: 0 !important; box-sizing: border-box; }
 .tg-sms-tool .cbi-button.on, .tg-sms-thact .cbi-button.on { border-color: var(--tg-accent) !important; color: var(--tg-accent); }
-.tg-sms-selbar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--tg-sms-info-bg); border-bottom: 1px solid var(--tg-sms-line); flex-wrap: wrap; font-size: 13px; }
+.tg-sms-selbar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--tg-sms-info-bg); flex-wrap: wrap; font-size: 13px; }
 .tg-sms-selbar b { margin-right: auto; }
-.tg-sms-prog { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 12px; border-bottom: 1px solid var(--tg-sms-line); }
+.tg-sms-prog { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 12px; }
 .tg-sms-prog .tg-mbar { flex: 1 1 auto; width: auto; min-height: 0; }
 .tg-sms-prog .tg-mbar-t { height: 6px; }
 .tg-sms .tg-sms-delete-all { align-self: center; flex: none; margin: 10px !important; }
 .tg-sms-items { flex: 1 1 auto; overflow: auto; min-height: 0; }
-.tg-sms .tg-sms-item { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 2px 10px; padding: 11px 14px !important; border-bottom: 1px solid var(--tg-sms-line); border-left: 3px solid transparent; cursor: pointer; align-items: center; }
+.tg-sms .tg-sms-item { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 2px 10px; padding: 11px 14px !important; border-left: 3px solid transparent; cursor: pointer; align-items: center; }
 .tg-sms-item:hover { background: var(--tg-sms-hover); }
 .tg-sms-item:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: -2px; }
 .tg-sms-item.on { background: rgba(0,149,255,.15); }
@@ -112,7 +111,7 @@
 .tg-sms-card.new .h > span:first-child { font-weight: 750; }
 
 /* thread pane */
-.tg-sms .tg-sms-th { display: flex; align-items: center; gap: 10px; padding: 12px 16px !important; border-bottom: 1px solid var(--tg-sms-line); min-height: 40px; }
+.tg-sms .tg-sms-th { display: flex; align-items: center; gap: 10px; padding: 12px 16px !important; min-height: 40px; }
 .tg-sms-th .tg-sms-av { grid-row: auto; flex: none; }
 .tg-sms-who { min-width: 0; flex: 1 1 auto; }
 .tg-sms-who b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -135,7 +134,7 @@
 .tg-sms-bub-row .tg-sms-bub { min-width: 0; box-sizing: border-box; }
 .tg-sms-bub.sel { outline: 1px solid var(--tg-accent); background: var(--tg-sms-info-bg); }
 .tg-sms-thread-actions { flex: none; }
-.tg-sms-thread-actions > * { border-top: 1px solid var(--tg-sms-line); border-bottom: 0; }
+.tg-sms-thread-actions > * { border-bottom: 0; }
 .tg-sms-meta { display: flex; justify-content: flex-end; align-items: center; gap: 6px; font-size: 11px; opacity: .7; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tg-sms-parts { font-size: 10.5px; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; opacity: .85; }
 .tg-sms-outnote { align-self: flex-end; font-size: 11px; color: var(--tg-muted); }
@@ -147,7 +146,7 @@
 .tg-sms-bub.out a { color: inherit; }
 
 /* composer */
-.tg-sms-comp { border-top: 1px solid var(--tg-sms-line); padding: 10px 12px; display: grid; gap: 8px; }
+.tg-sms-comp { padding: 10px 12px; display: grid; gap: 8px; }
 .tg-sms-comp .wrap { position: relative; }
 .tg-sms .tg-sms-comp textarea { display: block; width: 100% !important; max-width: none !important; min-height: 40px; padding-right: 112px !important; box-sizing: border-box; resize: vertical; margin: 0 !important; }
 .tg-sms-cnt2 { position: absolute; right: 9px; bottom: 7px; font-size: 11.5px; color: var(--tg-muted); font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; text-align: right; line-height: 1.25; }
@@ -170,16 +169,17 @@
 .tg-sms-log { font-family: var(--tg-sms-mono); font-size: 12px; white-space: pre-wrap; padding: 8px 10px; border-radius: 8px; background: var(--tg-term-bg, #161c26); color: var(--tg-term-fg, #d6e0ea); margin: 0; max-height: 220px; overflow: auto; }
 
 /* new message */
-.tg-sms-to { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--tg-sms-line); }
+.tg-sms-to { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 12px; }
 .tg-sms-to label { color: var(--tg-muted); font-size: 13px; }
 .tg-sms .tg-sms-to input { width: 100% !important; min-width: 0 !important; margin: 0 !important; font-family: var(--tg-sms-mono); box-sizing: border-box; }
-.tg-sms-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--tg-sms-line); max-height: 96px; overflow: auto; }
+.tg-sms-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px; max-height: 96px; overflow: auto; }
 .tg-sms-chip { font: inherit; font-size: 12.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; line-height: 1.5; }
 .tg-sms-chip.on { border-color: var(--tg-accent); color: var(--tg-accent); font-weight: 600; }
 .tg-sms-newsec .tg-sms-body { justify-content: flex-end; }
 .tg-sms-newsec .tg-sms-back { display: inline-flex; }
 
-.tg-sms-fab { display: none !important; }
+.tg-sms-fab, html:not(.tg-modern) .tg-sms-compose,
+#view .tg-sms button[hidden] { display: none !important; }
 
 /* settings */
 .tg-sms-set h3.tg-sms-coll { display: flex; align-items: center; gap: .35em; cursor: pointer; user-select: none; margin-bottom: 0; }
@@ -215,6 +215,13 @@
   .tg-sms-to { grid-template-columns: minmax(0, 1fr) auto; }
   .tg-sms-to label { grid-column: 1 / -1; }
   .tg-sms-collsum { display: none; }
+  /* Keep the reply and selection bar above Proton's fixed bottom menu.
+     Leave the normal inset alone when the menu is switched off. */
+  html:not(.proton-no-bottom-nav):has(.proton-bottom-nav) .tg-sms {
+    --tg-sms-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    & :is(.tg-sms-comp, .tg-sms-thread-actions) { bottom: var(--tg-sms-bottom); }
+    &[data-screen="list"] .tg-sms-fab { bottom: calc(12px + var(--tg-sms-bottom)); }
+  }
   /* one screen at a time: list, conversation or new message */
   .tg-sms[data-screen="list"] .tg-sms-thsec,
   .tg-sms[data-screen="list"] .tg-sms-newsec { display: none !important; }

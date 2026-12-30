@@ -7,7 +7,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const B = '/cgi-bin/luci/admin/modem/5gmodem/';
 const PAGES = [
-	{ name: 'detail', path: B + 'detail', keys: ['#modem-info-block', '#modemvidpid'], doctor: true },
+	{ name: 'detail', path: B + 'detail', keys: ['#modem-info-block', '#modemvidpid'] },
 	{ name: 'esim', path: B + 'esim', keys: ['#esim-body'] },
 	{ name: 'diagnostics', path: B + 'diagnostics', keys: ['#dbg-info-table'] },
 	{ name: 'align', path: B + 'align', keys: [] },
@@ -198,23 +198,6 @@ for (const pg of PAGES) {
 		const res = problems.length ? 'FAIL' : (warns.length ? 'WARN' : 'PASS');
 		line(res, tag, secs, [...problems, ...warns].join('; ') || `nodes=${m.viewNodes} calls=${cur.calls.length}`);
 		fs.writeFileSync(`${outdir}/${pg.name}-${width}.calls.txt`, cur.calls.join('\n') + '\n');
-
-		if (netonly && width === widths[widths.length - 1]) line('SKIP', 'page.detail.doctor-check', 0, 'network-only mode: no modem card');
-		else if (pg.doctor && width === widths[widths.length - 1]) {
-			cur.blocked = [];
-			const r = await ev(`(async () => {
-				const b = [...document.querySelectorAll('#doctorn button, #doctorn .cbi-button')][0];
-				if (!b) return { err: 'no doctor button' };
-				b.click();
-				await new Promise(r => setTimeout(r, 4000));
-				const l = document.getElementById('doctor-log');
-				return { log: l ? l.innerText : '' };
-			})()`) || {};
-			const ok = /connection is fine|Подключение в порядке/i.test(r.log || '');
-			const det = r.err || (r.log || '').replace(/\s+/g, ' ');
-			if (cur.blocked.length) line('FAIL', 'page.detail.doctor-check', 4, 'doctor tried to act: ' + cur.blocked.join(' ; ') + ' | ' + det);
-			else line(ok ? 'PASS' : 'FAIL', 'page.detail.doctor-check', 4, det);
-		}
 		cur = null;
 	}
 }

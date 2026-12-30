@@ -22,6 +22,18 @@ class PairTest(unittest.TestCase):
         self.native.features.provider.web.device.return_value = SimpleNamespace(panel=self.panel)
 
     @patch('web_peer.Panel')
+    def test_history_does_not_mix_usb_and_wan_counters(self, panel):
+        api = panel.return_value
+        api.device = self.panel.number
+        sample = ['32', '512B', '256B', '40']
+        api.request.side_effect = [{}, dict(modem=dict(present=True, model='Fixture')),
+                                   dict(rows=[[10] + ['-']*7 + [[], sample.copy()]])]
+        client = RouterSession(self.native, self.panel, record=dict(
+            certificate='fixture', password='x'*32, id='0'*16))
+        rows = client.exec(BIN+'5gmodem.sh', ['hist'])
+        self.assertEqual(rows[0][9], ['32', '-', '-', '40'])
+
+    @patch('web_peer.Panel')
     def test_paired_uplink_identity_is_local_to_usb_interface(self, panel):
         state = dict(present=True, model='Fixture', operator='Fixture LTE')
         panel.return_value.device = self.panel.number
@@ -179,11 +191,13 @@ function mm(args, raw) {
         return json.loads(payload)
 
     def test_usb_only_auth_csrf_and_logout(self):
+        self.request('history', code=401)
         self.request('sms', code=401)
         self.request('session', code=403, HTTPS='off')
         self.request('login', {'login':'root','password':'y'*32}, 401)
         data = self.request('login', {'login':'root','password':self.password})
         self.assertTrue(self.request('session')['authenticated'])
+        self.request('history', code=404)
         self.request('bands', {'lte':'1'}, 403)
         self.request('at', {'command':'AT','_csrf':data['csrf']}, 409)
         self.request('sms/delete', {'_csrf':data['csrf']}, 404)
@@ -396,7 +410,11 @@ function mm(args, raw) {
         module = self.folder / 'usb-native.uc'
         module.write_text(module.read_text().replace('/proc/device-tree/model', 'board'))
         (self.folder / 'board').write_bytes(b'Test Router\x00')
-        script('5gmodem', '''echo '{"path":"ccci","iface_proto":"telstra","age":1,"backend":"fg360","ipaddr":"192.0.2.3","rx":"1.0 MiB","tx":"42 B","imei":"000000000000000","imsi":"invalid"}' ''')
+        script('5gmodem', '''if [ "$1 $2" = "hist for=ccci" ]; then
+echo '[[10,"-90","-","-","-","0","1200","B3",[[2,"-99","-","-","-","0","3100","B7"]]]]'
+exit 0
+fi
+echo '{"path":"ccci","iface_proto":"telstra","age":1,"backend":"fg360","ipaddr":"192.0.2.3","rx":"1.0 MiB","tx":"42 B","imei":"000000000000000","imsi":"invalid"}' ''')
         script('gps', '''test "$1 $2" = "caps for=ccci" || exit 1
 echo '{"supported":1}' ''')
         code = self.admin('issue')['code']
@@ -405,6 +423,8 @@ echo '{"supported":1}' ''')
         self.assertEqual(self.request('status')['lan_display'], {
             'board': 'Test Router', 'imei':'000000000000000', 'rx':'1.0 MiB',
             'tx':'42 B', 'thermal_family':'fg360'})
+        self.assertEqual(self.request('history')['rows'][0][8][0][:2], [2, '-99'])
+        self.request('history', dict(_csrf=csrf, path='other'), 404)
         self.assertEqual(self.request('native-gps', dict(_csrf=csrf, action='caps')), {'supported':1})
         self.request('native-gps', dict(_csrf=csrf, action='caps', path='other'), 409)
         self.request('native-gps', dict(_csrf=csrf, action='start'), 409)

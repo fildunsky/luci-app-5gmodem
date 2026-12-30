@@ -5,6 +5,49 @@
 html[data-mode=stick] .tg-stats-ctl, html[data-mode=linux] .tg-stats-ctl > :not(:first-child),
 #app .tg-stats-tiles > :first-child, #stats-charts > :has(#chart-ping) { display:none !important }
 body { margin:0; padding:0; background:var(--background-color); }
+
+/* Web ships Bootstrap for LuCI controls, but has its own New layout.
+   Scope the radii here so router themes and Classic keep their own corners. */
+html.tg-modern {
+  --db-round:15px;
+  --db-small:8px;
+  --db-field:var(--db-small);
+}
+@media (max-width:610px) {
+  html.tg-modern { --db-round:13px }
+}
+html.tg-modern .web-bar { border-radius:var(--db-round) }
+html.tg-modern .shell { max-width:1232px }
+html.tg-modern .web-setting-head { margin:0 0 var(--db-gap) }
+html.tg-modern .web-setting-head h2 {
+  color:var(--db-text); font-size:24px; font-weight:700; line-height:1.35; letter-spacing:-.025em }
+html.tg-modern .web-settings { column-gap:var(--db-gap); columns:2 390px }
+html.tg-modern .web-settings section {
+  padding:var(--db-card-pad); margin:0 0 var(--db-gap); color:var(--db-text);
+  border:1px solid var(--db-line); background:var(--db-sheet); box-shadow:var(--db-depth) }
+html.tg-modern .web-settings :is(.web-toggle,section > strong) {
+  font-size:16px; font-weight:650; letter-spacing:-.01em; line-height:1.35; overflow-wrap:anywhere }
+html.tg-modern .web-settings :is(.web-fields label,.web-ping) { flex-wrap:wrap; row-gap:6px; overflow-wrap:anywhere }
+html.tg-modern .web-settings small { color:var(--db-muted); opacity:1; overflow-wrap:anywhere }
+html.tg-modern .web-settings button:not(.tg-wl-rm) {
+  height:auto; min-height:36px; max-width:100%; overflow-wrap:anywhere; white-space:normal }
+html.tg-modern .web-settings button:not(.tg-wl-rm):hover { background:var(--db-subtle) }
+html.tg-modern #app #view .tg-stats .tg-stats-ctl { display:flex }
+html.tg-modern #app #view .tg-set:has(> .web-settings) { display:block }
+html.tg-modern #app #view .tg-set .web-look { margin-bottom:var(--db-gap) !important }
+@media (max-width:860px) {
+  html.tg-modern .web-setting-head h2 { font-size:20px }
+}
+@media (max-width:600px) {
+  html.tg-modern .web-settings .web-fields select { width:100%; max-width:100% }
+}
+html.tg-modern .web-settings :is(select, input:not([type=checkbox],[type=radio]), button:not(.tg-wl-rm)) {
+  border-radius:var(--db-field) }
+html.tg-modern :is(.tg-design, .tg-db-options) { --db-round:11px; --db-small:7px }
+html.tg-modern .tginfo-modesw .cbi-button[data-band] { --db-small:10px }
+html.tg-modern .tg-db-carrier { --db-round:10px }
+html.tg-modern :is(.tginfo-band, .tginfo-ca, .tg-proto-badge) { --db-small:6px }
+
 #gate { display:grid; min-height:100vh; min-height:100dvh; place-items:center; background:#f3f6f9; color:#192534 }
 #login { width:min(340px,88vw); padding:32px; border:1px solid #dfe6ed; box-shadow:0 12px 52px #1529420d; margin:0;
   background:#fff; border-radius:18px; box-sizing:border-box }
@@ -59,7 +102,7 @@ html[data-darkmode=true] #login img { outline-offset:-3px }
   #top { padding-top:10px; margin-bottom:12px }
   .web-bar { display:grid; grid-template-columns:1fr auto auto; padding:4px 8px; gap:3px }
   #top #brand { justify-self:start }
-  #top nav { grid-row:2; grid-column:1/-1; border-top:1px solid var(--bar-line); padding-top:4px }
+  #top nav { grid-row:2; grid-column:1/-1; padding-top:4px }
   #top nav a { padding-inline:7px }
 }
 @media (max-width:700px) {
@@ -146,7 +189,7 @@ html[data-darkmode=false] #app .alert-message button { color: #233d56; opacity: 
 .web-settings select.web-presets { width:100%; max-width:100% }
 .web-tele code { display:block; font-size:12px; margin-top:4px; white-space:normal; overflow-wrap:anywhere; color:inherit }
 .web-tele .web-fields .web-fields { margin-top:0; gap:9px }
-.web-tele details { border-top:1px solid #8796a848; padding-top:12px }
+.web-tele details { padding-top:12px }
 .web-tele summary { cursor:pointer; font-weight:600; font-size:14px }
 .web-tele details[open] summary { margin-bottom:10px }
 .web-tele input:not([type=checkbox]) { padding:7px; width:55%; border:1px solid #8796a877; border-radius:6px; background:transparent }

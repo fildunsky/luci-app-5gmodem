@@ -2491,8 +2491,20 @@ msgstr "Hiển thị trên đèn LED của vỏ máy"
 msgid "Reads the same snapshot as the pages - the modem is not polled separately. Applies immediately, no Save needed."
 msgstr "Đọc cùng ảnh chụp dữ liệu như các trang - modem không bị thăm dò riêng. Áp dụng ngay, không cần Lưu."
 
-msgid "Thresholds match the colours used on the Network page, so three LEDs and a green value mean the same thing"
-msgstr "Ngưỡng trùng với màu dùng trên trang Mạng, nên ba đèn LED và giá trị màu xanh lá có cùng ý nghĩa"
+msgid "The signal LEDs are already in use. Check the system LED settings and button assignments."
+msgstr "Đèn LED tín hiệu đang được sử dụng. Hãy kiểm tra cài đặt đèn LED của hệ thống và chức năng được gán cho các nút."
+
+msgid "More lit LEDs mean a stronger signal. All turn off when the modem loses registration."
+msgstr "Tín hiệu càng mạnh thì càng nhiều đèn LED sáng. Tất cả đèn sẽ tắt khi modem mất đăng ký mạng."
+
+msgid "Weak to strong signal — red, green."
+msgstr "Tín hiệu từ yếu đến mạnh — đỏ, xanh lá."
+
+msgid "Weak to strong signal — red, yellow, white."
+msgstr "Tín hiệu từ yếu đến mạnh — đỏ, vàng, trắng."
+
+msgid "Weak to strong signal — red, blue, green."
+msgstr "Tín hiệu từ yếu đến mạnh — đỏ, xanh dương, xanh lá."
 
 msgid "Speed test needs the curl package: install it with \"apk add curl\" (or \"opkg install curl\"). It is not bundled - libcurl is noticeable on routers with 8 MB of flash."
 msgstr "Kiểm tra tốc độ cần gói curl: cài bằng \"apk add curl\" (hoặc \"opkg install curl\"). Gói không được kèm sẵn - libcurl chiếm đáng kể trên router có 8 MB flash."
@@ -4513,41 +4525,11 @@ msgstr "Tín hiệu yếu — hãy thử đặt router gần cửa sổ hơn ho�
 msgid "Antenna alignment"
 msgstr "Căn chỉnh ăng-ten"
 
-msgid "Internet not working?"
-msgstr "Internet không hoạt động?"
-
-msgid "Check and fix"
-msgstr "Kiểm tra và sửa"
-
-msgid "Checking the connection…"
-msgstr "Đang kiểm tra kết nối…"
-
-msgid "The connection is fine"
-msgstr "Kết nối ổn định"
-
-msgid "If sites still do not open, check the SIM balance and tariff"
-msgstr "Nếu các trang web vẫn không mở được, hãy kiểm tra số dư và gói cước SIM"
-
 msgid "No connection"
 msgstr "Không có kết nối"
 
 msgid "Reconnecting…"
 msgstr "Đang kết nối lại…"
-
-msgid "Done — the internet is back"
-msgstr "Xong — Internet đã trở lại"
-
-msgid "Did not help"
-msgstr "Không giúp được"
-
-msgid "Restarting the modem…"
-msgstr "Đang khởi động lại modem…"
-
-msgid "Power-cycling the modem over USB…"
-msgstr "Đang ngắt nguồn và bật lại modem qua USB…"
-
-msgid "Automatic fixes did not help — check the SIM card, the antennas and the balance"
-msgstr "Sửa lỗi tự động không giúp được — hãy kiểm tra thẻ SIM, ăng-ten và số dư"
 
 msgid "Read eSIM (drops the connection briefly)"
 msgstr "Đọc eSIM (mất kết nối trong giây lát)"
@@ -5545,8 +5527,8 @@ msgstr "Trên điện thoại, trang Mạng có thanh tóm tắt, các tab và �
 msgid "SIM card and modem memory (MT)"
 msgstr "Thẻ SIM và bộ nhớ modem (MT)"
 
-msgid "While locked to one cell the modem usually stops carrier aggregation, so the speed may drop."
-msgstr "Khi khóa vào một cell, modem thường tắt gộp sóng (CA), nên tốc độ có thể giảm."
+msgid "Locking may disable carrier aggregation and reduce speed."
+msgstr "Khóa có thể tắt gộp sóng và làm giảm tốc độ."
 
 msgid "Internet priorities only"
 msgstr "Chỉ ưu tiên internet"
@@ -7484,8 +7466,8 @@ msgstr "Chế độ cầu nối (IP pass-through)"
 msgid "The modem gives the router the operator address instead of its own private one, so there is no double NAT. The setting is stored in the modem; the connection is re-established when it changes."
 msgstr "Modem cấp cho router địa chỉ của nhà mạng thay vì địa chỉ riêng của nó, nên không có NAT kép. Cài đặt được lưu trong modem; kết nối được thiết lập lại khi thay đổi."
 
-msgid "Any cell from the Neighbour cells table can be locked with the lock button in its row."
-msgstr "Có thể khóa bất kỳ cell nào trong bảng Cell lân cận bằng nút ổ khóa trên hàng của nó."
+msgid "Tap the lock icon in Neighbour cells."
+msgstr "Nhấn biểu tượng ổ khóa trong mục Cell lân cận."
 
 msgid "Locked to this cell. Click to unlock"
 msgstr "Đang khóa vào cell này. Nhấn để mở khóa"
@@ -7791,8 +7773,11 @@ msgstr "Kết quả đo từ ô lân cận có cùng PCI và EARFCN"
 msgid "Serving tower"
 msgstr "Trạm đang phục vụ"
 
-msgid "No default route"
-msgstr "Không có tuyến mặc định"
+msgid "Local network only"
+msgstr "Chỉ mạng nội bộ"
+
+msgid "This computer does not use this interface to access the Internet."
+msgstr "Máy tính này không sử dụng giao diện này để truy cập Internet."
 
 msgid "Map proxy"
 msgstr "Proxy bản đồ"
@@ -7956,8 +7941,11 @@ msgstr "Ưu tiên truy cập Internet đầy đủ khi áp dụng danh sách cho
 msgid "Keep using the restricted connection if no unrestricted connection is available."
 msgstr "Tiếp tục sử dụng kết nối bị hạn chế nếu không có kết nối nào không bị hạn chế."
 
-msgid "Limited internet access. An allowlist may be active."
-msgstr "Truy cập Internet bị hạn chế. Có thể danh sách cho phép đang được áp dụng."
+msgid "Access limited"
+msgstr "Truy cập hạn chế"
+
+msgid "An allowlist may be active"
+msgstr "Có thể danh sách cho phép đang được áp dụng"
 
 msgid "Delete all SMS"
 msgstr "Xóa tất cả SMS"
@@ -8195,3 +8183,138 @@ msgstr "1 giờ"
 
 msgid "24 h"
 msgstr "24 giờ"
+
+msgid "Add widget"
+msgstr "Thêm tiện ích"
+
+msgid "An active band is being removed. The connection may drop."
+msgstr "Bạn đang bỏ băng tần đang dùng. Kết nối có thể bị gián đoạn."
+
+msgid "Changes last until reload"
+msgstr "Thay đổi có hiệu lực đến khi tải lại trang"
+
+msgid "Classic"
+msgstr "Cổ điển"
+
+msgid "Connection time"
+msgstr "Thời gian kết nối"
+
+msgid "Customize"
+msgstr "Tùy chỉnh"
+
+msgid "Filled tiles show allowed bands"
+msgstr "Ô có màu là băng tần được phép"
+
+msgid "Interface style"
+msgstr "Kiểu giao diện"
+
+msgid "Maximum"
+msgstr "Tối đa"
+
+msgid "Minimum"
+msgstr "Tối thiểu"
+
+msgid "Move earlier"
+msgstr "Di chuyển về trước"
+
+msgid "Move later"
+msgstr "Di chuyển về sau"
+
+
+msgid "New layout"
+msgstr "Mới"
+
+msgid "On air"
+msgstr "Đang dùng"
+
+
+
+msgid "Remove widget"
+msgstr "Gỡ tiện ích"
+
+msgid "Samples"
+msgstr "Số mẫu"
+
+msgid "Signal history"
+msgstr "Lịch sử tín hiệu"
+
+msgid "Width"
+msgstr "Chiều rộng"
+
+msgid "Half height"
+msgstr "Nửa chiều cao"
+
+msgid "Average"
+msgstr "Trung bình"
+
+msgid "Free slots"
+msgstr "Còn trống"
+
+msgid "Loaded messages"
+msgstr "SMS đã tải"
+
+msgid "Message storage"
+msgstr "Bộ nhớ SMS"
+
+msgid "Receive level"
+msgstr "Mức thu"
+
+msgid "Last reading"
+msgstr "Lần đo gần nhất"
+
+msgid "Receive level spread"
+msgstr "Chênh lệch giữa các ăng-ten"
+
+msgid "Reference signal power"
+msgstr "Công suất tín hiệu tham chiếu"
+
+msgid "Router archive"
+msgstr "Kho lưu trên bộ định tuyến"
+
+msgid "Signal to noise and interference"
+msgstr "Tín hiệu / nhiễu và tạp âm"
+
+msgid "Unread only"
+msgstr "Chưa đọc"
+
+msgid "Compact modem card"
+msgstr "Thẻ modem thu gọn"
+
+msgid "Pro"
+msgstr "Pro"
+
+msgid "Download speed"
+msgstr "Tốc độ tải xuống"
+
+msgid "Upload speed"
+msgstr "Tốc độ tải lên"
+
+msgid "Days"
+msgstr "Ngày"
+
+msgid "Hours"
+msgstr "Giờ"
+
+msgid "Minutes"
+msgstr "Phút"
+
+msgid "Seconds"
+msgstr "Giây"
+
+msgid "Speed test mode"
+msgstr "Chế độ kiểm tra tốc độ"
+
+msgid "Full"
+msgstr "Đầy đủ"
+
+msgid "Quick"
+msgstr "Nhanh"
+
+msgid "Full runs for 15 seconds per direction by default and can use a lot of data. Quick downloads up to 25 MB and uploads up to 4 MB, with a 12-second limit per direction."
+msgstr "Theo mặc định, chế độ Đầy đủ đo mỗi chiều trong 15 giây và có thể tiêu tốn nhiều dữ liệu. Chế độ Nhanh tải xuống tối đa 25 MB và tải lên tối đa 4 MB, mỗi chiều tối đa 12 giây."
+
+msgid "Could not load the layout. Reload the page and try again."
+msgstr "Không tải được bố cục. Hãy tải lại trang và thử lại."
+
+msgid "Layout changed on another device. Cancel to load the latest version."
+msgstr "Bố cục đã thay đổi trên thiết bị khác. Chọn Hủy để tải bản mới nhất."

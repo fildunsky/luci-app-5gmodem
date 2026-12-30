@@ -16,9 +16,12 @@ assert.equal(power({ txpower: '12 dBm', gps_radio_limit: '1' }), '12 dBm');
 const antenna = { style: {}, getAttribute: () => '1' };
 const paintAnt = new Function('document', detail.slice(detail.indexOf('function fillAntPorts('),
     detail.indexOf('function active_select(')) + 'return fillAntPorts;')({ getElementById: () => antenna });
-paintAnt('-', '-', false, '', false);
-assert.equal(antenna.style.display, undefined);
-paintAnt('-', '-', false, '', true);
+// The shared receive-chain cache owns continuity. Never keep a table from a
+// previous cell when the current snapshot explicitly has no matching reading.
+paintAnt(null, '-', false, '', false);
+assert.equal(antenna.style.display, 'none');
+antenna.style.display = '';
+paintAnt(null, '-', false, '', true);
 assert.equal(antenna.style.display, 'none');
 
 const gps = fs.readFileSync(path.resolve(__dirname,

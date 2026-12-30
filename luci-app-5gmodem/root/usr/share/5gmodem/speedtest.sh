@@ -59,7 +59,7 @@ _spent() {
 _up_rates() {
 	awk 'NF>=5 {
 		want=$1+0; got=$2+0; t=$3-$4; c=$5+0
-		if (c<=0 || got<want || want<=0 || t<=0) next
+		if (c<200 || c>=300 || got<want || want<=0 || t<=0) next
 		printf "%.0f\n", got/t
 	}' "$1" 2>/dev/null
 }
@@ -102,7 +102,13 @@ start)
 	URL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_url)
 	[ -n "$URL" ] || URL="$URL_DEFAULT"
 	SECS=$(uci -q get 5gmodem.@5gmodem[0].speedtest_secs)
-	case "$SECS" in ''|*[!0-9]*) SECS=15 ;; esac
+	case "$SECS" in ''|0|*[!0-9]*) SECS=15 ;; esac
+	MODE=$(uci -q get 5gmodem.@5gmodem[0].speedtest_mode)
+	if [ "$MODE" = quick ]; then
+		SECS=12
+		DOWN_LIMIT=25000000
+		UP_LIMIT=4000000
+	fi
 	UPURL=$(uci -q get 5gmodem.@5gmodem[0].speedtest_up_url)
 	[ -n "$UPURL" ] || UPURL="$UPURL_DEFAULT"
 	IPURL=$(_url4)
@@ -115,7 +121,7 @@ start)
 	SERVICE=$(_service_name)
 
 	rm -f /tmp/5gmodem/st_stop /tmp/5gmodem/st_ip.* /tmp/5gmodem/st_cc.* /tmp/5gmodem/st_loc.* 2>/dev/null
-	_write "{\"running\":1,\"service\":\"$SERVICE\",\"live_down\":0}"
+	_write "{\"running\":1,\"service\":\"$SERVICE\",\"live_down\":0,\"secs\":$SECS}"
 
 	(
 		PROG="/tmp/5gmodem/st_prog.$$"
@@ -199,6 +205,22 @@ start)
 				[ -f /tmp/5gmodem/st_stop ] && break
 				_dl_left=$(( SECS - ($(cut -d. -f1 /proc/uptime) - _DL_T0) ))
 				[ "$_dl_left" -ge 2 ] || break
+				if [ "$MODE" = quick ]; then
+					# Some CDNs ignore Range. Bound the pipe even for a chunked
+					# 200 response, without storing the body in RAM or on flash.
+					case "$URL" in
+						'https://speed.cloudflare.com/__down?bytes=1000000000')
+							URL="https://speed.cloudflare.com/__down?bytes=$DOWN_LIMIT" ;;
+					esac
+					curl -A 5gmodem-speedtest --range "0-$((DOWN_LIMIT - 1))" \
+						--max-time "$_dl_left" --connect-timeout 8 \
+						-w '%{stderr}\nresult %{size_download} %{time_total} %{http_code}\n' \
+						"$URL" 2>>"$PROG" | head -c "$DOWN_LIMIT" >/dev/null
+					awk -v cap="$DOWN_LIMIT" '$1=="result" && $3>0 {
+						n=($2>cap ? cap : $2); printf "%.0f %s\n", n/$3, $4
+					}' "$PROG" >"$RESF"
+					break
+				fi
 				curl -A 5gmodem-speedtest -o /dev/null --max-time "$_dl_left" \
 					--connect-timeout 8 -w '%{speed_download} %{http_code}\n' \
 					"$URL" 2>>"$PROG" >>"$RESF"
@@ -249,7 +271,13 @@ start)
 			[ -n "$PUB" ] || PUB=$(cat "$GEOIP" 2>/dev/null)
 			[ -n "$CC" ]  || CC=$(cat "$GEOCC" 2>/dev/null)
 			[ -n "$IPLOC" ] || IPLOC=$(cat "$GEOLOC" 2>/dev/null)
-			_write "{\"running\":1,\"service\":\"$SERVICE\",\"live_down\":${LIVE:-0},\"secs\":$SECS,\"elapsed\":$(( _NOWT - _DL_T0 )),\"pub_ip\":\"${PUB}\",\"cc\":\"${CC}\"}"
+			_BYTES=""
+			if [ "$MODE" = quick ]; then
+				_pct=$(( ${_NOWB:-0} / (DOWN_LIMIT / 100) ))
+				[ "$_pct" -le 100 ] || _pct=100
+				_BYTES="\"byte_percent\":$_pct,"
+			fi
+			_write "{\"running\":1,\"service\":\"$SERVICE\",${_BYTES}\"live_down\":${LIVE:-0},\"secs\":$SECS,\"elapsed\":$(( _NOWT - _DL_T0 )),\"pub_ip\":\"${PUB}\",\"cc\":\"${CC}\"}"
 		done
 		wait "$CPID" 2>/dev/null
 		SPD=$(_num "$(awk '{v=$1+0; if (v>m) m=v} END{printf "%.0f", m+0}' "$RESF")")
@@ -257,6 +285,7 @@ start)
 		AVGD=$(awk "BEGIN{printf \"%.1f\", ($SPD*8)/1000000}")
 		AVGD=$(_num "$AVGD"); MAXD=$(_num "$MAXD")
 		DMBPS=$(_num "$(awk "BEGIN{printf \"%.1f\", ($MAXD>0)?$MAXD:$AVGD}")")
+		[ "$MODE" != quick ] || DMBPS="$AVGD"
 		rm -f "$PROG" "$RESF"
 
 		if [ -f /tmp/5gmodem/st_stop ]; then
@@ -278,6 +307,9 @@ start)
 				_up_now=$(cut -d. -f1 /proc/uptime)
 				_up_left=$(( SECS - (_up_now - _up_t0) ))
 				[ "$_up_left" -ge 2 ] || break
+				# Use the same buffered POST for servers that reject streaming
+				# uploads. In quick mode send a single request, even on failure.
+				[ "$MODE" != quick ] || _up_sz=$UP_LIMIT
 				set --
 				_up_i=0
 				while [ "$_up_i" -lt "$_up_n" ]; do
@@ -288,7 +320,8 @@ start)
 					--max-time "$_up_left" --connect-timeout 6 -H 'Expect:' \
 					--data-binary @- \
 					-w "$_up_sz"' %{size_upload} %{time_total} %{time_pretransfer} %{http_code}\n' \
-					"$@" 2>/dev/null >>"$URES"
+					"$@" 2>"$UPROG" >>"$URES"
+				[ "$MODE" != quick ] || break
 				_up_bps=$(_up_rates "$URES" | awk '{v=$1} END{printf "%.0f", v+0}')
 				case "$_up_bps" in
 					''|0|*[!0-9]*)
@@ -316,7 +349,17 @@ start)
 			[ -n "$PUB" ] || PUB=$(cat "$GEOIP" 2>/dev/null)
 			[ -n "$CC" ]  || CC=$(cat "$GEOCC" 2>/dev/null)
 			[ -n "$IPLOC" ] || IPLOC=$(cat "$GEOLOC" 2>/dev/null)
-			_write "{\"running\":1,\"service\":\"$SERVICE\",\"phase\":\"up\",\"down_mbps\":$DMBPS,\"live_up\":${LIVEU:-0},\"secs\":$SECS,\"elapsed\":$_up_el,\"pub_ip\":\"${PUB}\",\"cc\":\"${CC}\"}"
+			_BYTES=""
+			if [ "$MODE" = quick ]; then
+				_sent=$(_tobytes "$(tr '\r' '\n' < "$UPROG" | awk '/^[ ]*[0-9]/ {n=$6} END {print n}')")
+				_pct=$(( ${_sent:-0} / (UP_LIMIT / 100) ))
+				[ "$_pct" -le 100 ] || _pct=100
+				_BYTES="\"byte_percent\":$_pct,"
+				if [ "$_up_el" -gt 0 ] && [ "$LIVEU" = 0.0 ]; then
+					LIVEU=$(awk -v n="$_sent" -v t="$_up_el" 'BEGIN {printf "%.1f", n*8/1000000/t}')
+				fi
+			fi
+			_write "{\"running\":1,\"service\":\"$SERVICE\",${_BYTES}\"phase\":\"up\",\"down_mbps\":$DMBPS,\"live_up\":${LIVEU:-0},\"secs\":$SECS,\"elapsed\":$_up_el,\"pub_ip\":\"${PUB}\",\"cc\":\"${CC}\"}"
 		done
 		wait "$UPID" 2>/dev/null
 		MAXU=$(_num "$(_up_rates "$URES" | awk '{v=$1; if (v>m) m=v} END{printf "%.1f", (m*8)/1000000}')")
@@ -330,6 +373,11 @@ start)
 		[ -n "$CC" ]  || CC=$(cat "$GEOCC" 2>/dev/null)
 		[ -n "$IPLOC" ] || IPLOC=$(cat "$GEOLOC" 2>/dev/null)
 		rm -f "$GEOIP" "$GEOCC" "$GEOLOC"
+		if [ -f /tmp/5gmodem/st_stop ]; then
+			rm -f /tmp/5gmodem/st_stop
+			_write "{\"running\":0,\"ok\":0,\"cancelled\":1,\"service\":\"$SERVICE\",\"ts\":$(date +%s)}"
+			exit 0
+		fi
 		UMBPS=""
 		[ -z "$UERR" ] && UMBPS="$MAXU"
 
@@ -343,7 +391,7 @@ start)
 		esac
 	) >/dev/null 2>&1 </dev/null &
 
-	echo "{\"running\":1,\"service\":\"$SERVICE\"}"
+	echo "{\"running\":1,\"service\":\"$SERVICE\",\"secs\":$SECS}"
 	sleep 1
 	;;
 status)

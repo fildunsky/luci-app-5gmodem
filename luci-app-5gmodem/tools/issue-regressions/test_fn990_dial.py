@@ -193,7 +193,7 @@ MMEXCLARG=1
 const uci = {get: () => ''};
 for (const mode of ['mbim', 'qmi', '']) {
     const res = {5: ['mbim','mbimp','qmi','qmiraw','modemmanager'].map(name=>({name:name+'.js'})),
-                 7:'cdc_mbim', 8:'usb_dial='+mode};
+                 6:'cdc_mbim', 7:'usb_dial='+mode};
 ''' + block + '''
     console.log(Object.keys(protoAvail).filter(k=>protoAvail[k]).join(','));
 }'''], capture_output=True, text=True, check=True)

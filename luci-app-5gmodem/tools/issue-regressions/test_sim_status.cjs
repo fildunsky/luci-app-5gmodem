@@ -5,10 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const views = path.resolve(__dirname, '../../htdocs/luci-static/resources/view/modem5g');
 const js = name => fs.readFileSync(path.join(views, name + '.js'), 'utf8');
-const { withSimStatus } = new Function('baseclass', js('networkcard'))({ extend: obj => obj });
+const card = new Function('baseclass', js('networkcard'))({ extend: obj => obj });
+const { withSimStatus } = card;
 const page = js('5gdetail');
-const stage = new Function('_', page.slice(page.indexOf('function simProblem('), page.indexOf('function noAtStatusText(')) +
-    '\nreturn connStageText;')(s => s);
+const stage = new Function('_', 'networkcard', page.slice(page.indexOf('function simProblem('), page.indexOf('function noAtStatusText(')) +
+    '\nreturn connStageText;')(s => s, card);
 for (const registration of ['', '-', 0, '0', 2, '2', '3', '4', undefined]) {
     const raw = { sim_state: 'absent', registration, operator_name: 'stale', signal: 42, ipaddr: '-',
         conn_time: '1m', conn_time_sec: 60 };

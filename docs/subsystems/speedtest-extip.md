@@ -8,6 +8,19 @@ Verbs: `start` (returns `{"running":1,...}`), `status` (live/final JSON), `stop`
 
 Config (`5gmodem.@5gmodem[0]`): `speedtest_url` (URL or `internetometer`, default), `speedtest_up_url` (POST endpoint; empty means the same as `internetometer`, so the page and the test never disagree; any other URL is an explicit choice), `speedtest_secs` (per-phase cap, default 15).
 
+### Measurement modes
+
+LuCI and Web store the choice as `speedtest_mode`. Both select `full`
+by default, including after an upgrade. Each run takes a snapshot of the mode.
+
+- Full repeats short transfers for 15 seconds per direction. The OpenWrt
+  `speedtest_secs` override still applies. Usage scales with link speed.
+- Quick uses one request per direction, up to 25,000,000 bytes down and
+  4,000,000 bytes up, with a 12-second deadline per direction. OpenWrt sends
+  a range request and bounds the response pipe in case the server ignores
+  the range. Protocol overhead and bytes already in flight can add traffic.
+  Only completed uploads with a successful HTTP response count.
+
 ### Running in the background
 
 The test runs in a subshell with all fds redirected on the subshell itself; rpcd/cgi-io wait for EOF on the caller's pipes, and a foreground curl (or a redirect only on the inner command) hits the 30 s timeout as an "XHR error".
@@ -34,10 +47,10 @@ The test runs in a subshell with all fds redirected on the subshell itself; rpcd
 - Headline = max of per-second samples (link capacity), not curl's average, which ramp-up depresses; the best per-transfer average is the fallback. HTTP success counts if any transfer succeeded, so the last transfer cut by the time limit does not void earlier results.
 - `elapsed` (seconds since curl start) is published so the UI progress bar follows the backend, not the click time.
 
-### Upload phase
+### Full upload phase
 
 - A loop of buffered POSTs for the whole phase: one 8 MB POST finished in 1-2 s on 5+ MB/s uplinks and the max-of-samples caught only ramp-up ticks. Streaming alternatives do not work: chunked `-T` (PUT and POST) is cut with 403 by rt.ru at ~10 MB, an explicit Content-Length gets 403 immediately, Tele2 FTP is silent from cellular (CGNAT). Gaps between POSTs are absorbed by max sampling; the result is max(samples, best POST average).
-- The first POST is 2 MB, then 8 MB: HTTPS upload has no in-transfer progress, so the live value comes from completed POSTs, and with 8 MB on a slow uplink the first number arrived after 4-8 s.
+- Start at 256 KiB and target two seconds of data for subsequent POSTs, up to 8 MiB each. A short first request helps on slow uplinks.
 
 ### Public IP and country during the test
 
