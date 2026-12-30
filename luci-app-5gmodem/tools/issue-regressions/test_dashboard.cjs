@@ -266,13 +266,31 @@ async function test(expectedRadius) {
         <div class="tg-modem-pair"><div id="antenna-slot"></div></div>
         <div class="cbi-section tg5g" id="diagnostics"><h3 class="tg-modem-coll">Diagnostics</h3></div>
       </div>
-      <div class="tg-set"><ul class="cbi-tabmenu tg-set-tabs"><li><a>Internet connection monitoring</a></li></ul>
+      <div class="tg-set"><div class="cbi-map"><div class="cbi-section tg-pg-head tg-set-head" id="upd-card">
+        <div class="tginfo-general">Updates</div>
+        <div id="upd-notes" class="tg-set-notes" style="display:none"></div>
+        <div class="tg-set-foot">Download through</div>
+      </div></div><ul class="cbi-tabmenu tg-set-tabs"><li><a>Internet connection monitoring</a></li></ul>
         <div class="tg-modem-form tg-set-form"><div class="cbi-map"><section class="cbi-section tg-set-sec">
           <div class="cbi-section-descr">General</div><div class="cbi-value" data-widget="CBI.ContainerValue">
             <section class="cbi-section" id="nested">Embedded options</section>
           </div></section></div></div>
       </div>`;
     get('#view').append(forms);
+    {
+        const status = '#upd-card .tginfo-general', foot = '#upd-card .tg-set-foot', notes = get('#upd-notes');
+        const top = rect(foot).top;
+        check(top === rect(status).bottom, 'no gap before the update check');
+        renderNotes(btoa('- Update details\n- ' + 'long'.repeat(60)), '1.2.3');
+        const bounds = rect('#upd-notes'), panel = getComputedStyle(get(status)), middle = getComputedStyle(notes);
+        check(bounds.top === top && bounds.bottom === rect(foot).top, 'release notes join status and controls');
+        check(bounds.left === rect(status).left && bounds.right === rect(status).right &&
+            ['borderLeft','borderRight','paddingLeft','paddingRight','backgroundColor'].every(k => middle[k] === panel[k]),
+            'continuous update card frame and insets');
+        check(notes.scrollWidth <= notes.clientWidth && notes.querySelectorAll('.upd-notes > div').length === 2, 'release notes wrap inside card');
+        renderNotes('');
+        check(!notes.offsetHeight && rect(foot).top === top, 'empty notes restore the original card height');
+    }
     const gap = mobile ? 10 : 14;
     for (const selector of ['#profiles','#connection','#diagnostics','.tg-set-sec']) {
         const card = get(selector), style = getComputedStyle(card);
@@ -1569,6 +1587,9 @@ try {
         return head;
     }`;
     const detail = src('5gdetail.js');
+    const settings = src('5gsettings.js');
+    const notesCode = 'const byId=id=>document.getElementById(id);' +
+        settings.slice(settings.indexOf('function updNotesText('),settings.indexOf('function updNotesLang('));
     const netpri = src('netpri.js');
     const dragCode = 'let _npDrag;\n' + netpri.slice(netpri.indexOf('function _npCards('), netpri.indexOf('function visibilityCards('));
     const historyCode = 'let _lastJson, pageModemPath, metricsEpoch=1, histCalls=0, histReply, histTarget; const onBlockExpand={};'+
@@ -1616,7 +1637,7 @@ try {
         'localStorage.setItem("5gmodem.design.v1","new");const uci={get:()=>undefined,load:async()=>{}},L={resolveDefault:v=>v,env:{resource_version:"test42"},resource:()=> "data:text/css,"}, baseclass={extend:o=>o}, _=v=>v;'+
         'function E(tag,props,value){const n=document.createElement(tag);for(const [k,v] of Object.entries(props||{}))'+
         'if(k==="click")n.onclick=v;else n.setAttribute(k,v);if(Array.isArray(value))n.append(...value);else if(value)n.append(value);return n}'+
-        (data+'\n'+smsHeader+'\n'+dragCode+'\n'+historyCode).replace(/<\/script/gi,'<\\/script')+'\n('+test.toString()+')("RADIUS").then(()=>document.title="PASS",e=>document.title=e.message+" "+e.stack);</script>';
+        (data+'\n'+smsHeader+'\n'+dragCode+'\n'+historyCode+'\n'+notesCode).replace(/<\/script/gi,'<\\/script')+'\n('+test.toString()+')("RADIUS").then(()=>document.title="PASS",e=>document.title=e.message+" "+e.stack);</script>';
     // Bootstrap uses a plain wrapper and a rounded network card. A framed
     // theme may deliberately use a different (or zero) section radius.
     for (const [width,skin,expected,webTheme,height=840] of [

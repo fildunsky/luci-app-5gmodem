@@ -1991,6 +1991,12 @@ html.tg-modern #view .tg-btn {
 /* Keep the controls attached to their status, without an extra nested box. */
 html.tg-modern:not([data-mode="stick"]) #view .cbi-section.tg-pg-head:is(.tg-set-head,.tg-stats-head) {
   & > .tginfo-general { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
+  /* Optional release notes continue the same frame between status and controls. */
+  & > .tg-set-notes {
+    box-sizing: border-box; margin: 0; padding: var(--db-card-pad); padding-block: 0 4px;
+    border-inline: 1px solid var(--db-line); background: var(--db-sheet); overflow-wrap: anywhere;
+    & > .upd-notes { max-width: none; text-wrap: pretty; }
+  }
   & > :is(.tg-stats-ctl,.tg-set-foot) {
     box-sizing: border-box; margin: 0; padding: var(--db-card-pad); padding-block: 11px;
     border: 1px solid var(--db-line); border-top: 0; box-shadow: var(--db-depth);
@@ -2013,8 +2019,7 @@ html.tg-modern #view .tg-set {
   & .tg-set-foot { grid-template-columns: minmax(0,1fr); gap: 8px; }
   & .tg-set-inline > select { min-width: min(14em,100%); min-height: 34px; }
   & .tg-set-inline > .tg-set-lbl { color: var(--db-muted); white-space: normal; }
-  & .tg-set-head .tg-set-notes { padding: 12px; background: var(--db-sheet); }
-  & .tg-set-head .tg-set-notes, & .tg-set-head .tg-set-detail { overflow-wrap: anywhere; }
+  & .tg-set-head .tg-set-detail { overflow-wrap: anywhere; }
   @media(min-width:861px) {
     & .tg-set-head .tginfo-status {
       display: grid; grid-template-columns: minmax(0,1fr) fit-content(40%); column-gap: 16px;
