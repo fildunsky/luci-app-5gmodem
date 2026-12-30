@@ -14,6 +14,13 @@ var SIMPLE_KEY = '5gmodem.simple.v1';
 var simpleOverride = null;
 
 (function() {
+	// A package upgrade can leave LuCI's own resource version unchanged.
+	function styleURL(name) {
+		var sheet = L.resource('view/modem5g/' + name);
+		var version = (L.env && L.env.resource_version) || '';
+		return sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
+			encodeURIComponent(version + '-40301');
+	}
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-argon');
 	}
@@ -25,18 +32,14 @@ var simpleOverride = null;
 		l.id = 'tg-modem-css';
 		l.rel = 'stylesheet';
 		l.type = 'text/css';
-		l.href = L.resource('view/modem5g/modem.css');
+		l.href = styleURL('modem.css');
 		document.head.appendChild(l);
 	}
 	if (document.getElementById('tg-design-css')) { return; }
 	var layout = document.createElement('link');
 	layout.id = 'tg-design-css';
 	layout.rel = 'stylesheet';
-	// LuCI versions module URLs, but L.resource() may return an unversioned
-	// stylesheet. Keep its browser cache in sync with the loaded JS.
-	var sheet = L.resource('view/modem5g/page-design.css');
-	layout.href = sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
-		encodeURIComponent((L.env && L.env.resource_version) || '40300');
+	layout.href = styleURL('page-design.css');
 	document.head.appendChild(layout);
 	// Some LuCI themes use a dark palette without setting data-darkmode.
 	var body = document.body;
@@ -953,7 +956,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40300,
+	API: 40301,
 	templateSearch: templateSearch,
 
 	serialLabel: function(m) {

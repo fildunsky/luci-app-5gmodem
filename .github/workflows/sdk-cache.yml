@@ -7,11 +7,28 @@ on:
       - .github/scripts/fetch-sdk.sh
       - .github/workflows/sdk-cache.yml
       - .github/workflows/build.yml
+      - .github/actions/connectors/action.yml
+      - .github/scripts/*connectors.sh
+      - luci-app-5gmodem/src/qmi-connect.c
+      - luci-app-5gmodem/src/fg360-mipc.c
+      - luci-app-5gmodem/root/usr/share/5gmodem/hp-qmi-connect.sh
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  helpers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/connectors
+
   warm:
     name: ${{ matrix.ver }}
     runs-on: ubuntu-latest
@@ -19,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ver: [ 25.12.5, 24.10.8 ]
+        ver: [ 25.12.7, 24.10.8 ]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Find SDK

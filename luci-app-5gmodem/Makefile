@@ -23,7 +23,10 @@ LUCI_DEPENDS:=+sms-tool +comgt +kmod-usb-serial +kmod-usb-serial-option \
 	+coreutils-stty \
 	+mbim-utils
 LUCI_PKGARCH:=all
-PKG_VERSION:=4.3.0
+# CSSTidy in the 24.10 and 25.12 SDKs breaks nested selectors and media
+# queries. Keep the same stylesheets as the Web dashboard.
+LUCI_MINIFY_CSS:=0
+PKG_VERSION:=4.3.1
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 # The universal packages contain already stripped static connector binaries.

@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: 25.12.5
+          - version: 25.12.7
             label: 25.12.x (apk)
             slug: 25.12-apk
           - version: 24.10.8

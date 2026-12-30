@@ -25,8 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdk: x86_64-25.12.5
-            ver: 25.12.5
+          - sdk: x86_64-25.12.7
+            ver: 25.12.7
             label: 25.12.x (apk)
             slug: 25.12-apk
           - sdk: x86_64-24.10.8
@@ -56,8 +56,8 @@ jobs:
       - name: Check embedded icons
         run: python3 luci-app-5gmodem/tools/gen-icons.py --check
 
-      - name: Build bundled QMI socket connectors
-        run: sh .github/scripts/build-qmi-connectors.sh
+      - name: Prepare bundled modem helpers
+        uses: ./.github/actions/connectors
 
       - name: Build with OpenWrt SDK
         run: |

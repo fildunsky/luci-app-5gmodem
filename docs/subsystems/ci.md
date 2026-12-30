@@ -11,6 +11,13 @@ router's ELF architecture. Run `sh .github/scripts/build-qmi-connectors.sh`
 before the SDK build to make a universal package. Without that bundle a local
 SDK build compiles the connector for its target. Lite excludes the connectors.
 
+`sdk-cache.yml` warms the helper cache on master for both release jobs.
+`prepare-connectors.sh` verifies the build script, sources, selector and
+all generated files together before reusing them. A miss or mismatch
+rebuilds from source. After changing those inputs, compare the fresh
+fingerprints from two clean builds before updating `expected` in the
+script. Leaving the old fingerprint in place only disables reuse.
+
 In the matrix, `sdk` is the tag of the `openwrt/sdk` image and must exist (it becomes the image name); `label` and `slug` are only the job name and the artifact name.
 
 ## Independent MediaTek helper packages
@@ -32,7 +39,7 @@ a missing/corrupt package requires rebuilding both formats. Changes only under
 `dist` do not trigger a build; dispatch the workflow to validate or repair them.
 
 The helper job compiles static ARMv7 and AArch64 clients with
-`build-usock.sh`, then packages them with the 25.12.5 APK and 24.10.8 IPK SDKs.
+`build-usock.sh`, then packages them with the 25.12.7 APK and 24.10.8 IPK SDKs.
 `STRIP` is disabled because the clients run on the MediaTek device rather than
 the SDK target. Only after both builds succeed does the store job commit both
 packages and `manifest.json` together. It rebases on current master and verifies
@@ -45,6 +52,16 @@ their SHA-256 digests were verified against GitHub's release metadata.
 default is `luci-app-5gmodem`. All SDK jobs use `fetch-sdk.sh` to verify both
 cached and freshly downloaded archives against the same pinned SHA-256.
 
+The universal LuCI build keeps the feed metadata intact, builds the
+toolchain and LuCI host tools first, then uses `NO_DEPS=1` for the
+application target alone. Runtime packages such as modem drivers are
+installed by apk or opkg. When adding a build dependency, include it in
+the prerequisites in `fast-build.sh` and check both output formats.
+
+The application disables CSSTidy because the pinned versions rewrite
+nested CSS rules incorrectly. `check-luci-packages.sh` extracts Full
+and Lite to check their stylesheets, JavaScript and native helpers.
+
 ## Updating SDK versions
 
 Obtain `sha256sums` and `sha256sums.asc` from the target directory for each
@@ -53,6 +70,8 @@ key before copying the exact SDK filename and digest into `fetch-sdk.sh`.
 Update the matrices in the release, MTK, cache warmup and manual build
 workflows together. Unknown versions fail before any archive is downloaded.
 Pin each external action to the full commit of its reviewed release.
+Check the signing tool wrappers and shared libraries in `release-build.sh`
+against each new SDK. Test signing and verification with disposable keys.
 
 ## Pull requests
 

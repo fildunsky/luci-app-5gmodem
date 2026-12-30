@@ -36,11 +36,16 @@ printf '%s' "$BODY" > "$2"
                               cwd=self.root, env=env, text=True, capture_output=True, timeout=5)
 
     def test_all_build_matrices_have_pins_without_network(self):
-        versions = set()
+        versions = set(re.findall(r'(\d+\.\d+\.\d+)/x86/64\)', FETCH.read_text()))
         for path in WORKFLOWS.glob('*.yml'):
             workflow = path.read_text()
             if 'fetch-sdk.sh' in workflow:
-                versions.update(re.findall(r'\b\d{2}\.\d{2}\.\d+\b', workflow))
+                entries = re.findall(r'^\s*(?:- )?ver(?:sion)?: (.+)$', workflow, re.M)
+                matrix = re.findall(r'\d+\.\d+\.\d+', ' '.join(entries))
+                self.assertEqual(set(matrix), versions, path.name)
+                for image, archive in re.findall(
+                        r'- sdk: x86_64-([\d.]+)\s+ver: ([\d.]+)', workflow):
+                    self.assertEqual(image, archive, path.name)
                 self.assertNotIn('/sha256sums', workflow)
             for action in re.findall(r'uses: (actions/\S+)', workflow):
                 self.assertRegex(action, r'@[0-9a-f]{40}$')

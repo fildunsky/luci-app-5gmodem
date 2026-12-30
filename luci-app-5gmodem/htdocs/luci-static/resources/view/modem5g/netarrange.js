@@ -273,7 +273,7 @@ window.addEventListener('tg-design-change', function() {
 });
 
 return baseclass.extend({
-	API: 40300,
+	API: 40301,
 
 	prepare: function(root) {
 		var mib = root.querySelector('#modem-info-block');

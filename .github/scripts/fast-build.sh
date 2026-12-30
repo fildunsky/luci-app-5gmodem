@@ -1,5 +1,5 @@
 #!/bin/bash
-set -efo pipefail
+set -eo pipefail
 
 [ "$#" -gt 0 ] || set -- luci-app-5gmodem
 for pkg in "$@"; do
@@ -33,22 +33,22 @@ for pkg in "$@"; do
 done
 echo "::endgroup::"
 
-KEEP=" $* luci-base lua csstidy luasrcdiet ucode "
-echo "::group::prune dependencies (only build-time tools stay)"
-for d in package/feeds/*/*; do
-	[ -L "$d" ] || continue
-	case "$KEEP" in *" ${d##*/} "*) echo "keep $d" ;; *) rm -f "$d" ;; esac
-done
-rm -rf tmp
-echo "::endgroup::"
-
 echo "::group::defconfig"
 make defconfig >/dev/null
 grep -E "5gmodem|^CONFIG_ALL" .config || true
 echo "::endgroup::"
 
 for pkg in "$@"; do
-	make -j"$(nproc)" V=w "package/$pkg/compile"
+	if [ "$pkg" = luci-app-5gmodem ]; then
+		# Keep all runtime packages in the SDK metadata. Only the toolchain
+		# and LuCI host tools are needed to package our prebuilt helpers.
+		tools=(package/toolchain/compile package/luci-base/host/compile)
+		if [ -L package/feeds/base/lua ]; then tools+=(package/lua/host/compile); fi
+		make -j"$(nproc)" V=w "${tools[@]}"
+		make -j"$(nproc)" V=w NO_DEPS=1 "package/$pkg/compile"
+	else
+		make -j"$(nproc)" V=w "package/$pkg/compile"
+	fi
 done
 
 mkdir -p /artifacts

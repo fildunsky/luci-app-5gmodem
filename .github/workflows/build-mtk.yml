@@ -42,8 +42,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdk: x86_64-25.12.5
-            ver: 25.12.5
+          - sdk: x86_64-25.12.7
+            ver: 25.12.7
             ext: apk
           - sdk: x86_64-24.10.8
             ver: 24.10.8

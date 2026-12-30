@@ -223,7 +223,9 @@ async function test(expectedRadius) {
         check(radius('.tg-db-card') === '9px' && radius('.tg-db-switch button') === '2px', 'live theme radii');
     }
     check(!get('.tg-db-more') && visible('#phone'), 'one permanent modem summary');
-    check(get('#tg-design-css').href.endsWith('?v=test42'), 'style follows the LuCI cache version');
+    for (const id of ['#tg-design-css', '#tg-modem-css']) {
+        check(get(id).href.endsWith('?v=test42-'+modemtabs.API), 'style follows LuCI and package versions '+id);
+    }
     const rect=s=>get(s).getBoundingClientRect();
     const mobile=matchMedia('(max-width: 700px)').matches;
     const inbox = get('#smsenv');

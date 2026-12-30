@@ -10,9 +10,9 @@ case "$VER/$TGT" in
 	24.10.8/x86/64)
 		FILE=openwrt-sdk-24.10.8-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst
 		SUM=ac4a0405d2eea821b06f93c14ba13ffa90ad0457648903df7dde02570027ab21 ;;
-	25.12.5/x86/64)
-		FILE=openwrt-sdk-25.12.5-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
-		SUM=0c8df0151a1e88feb7c03d694d61f6a18d51872815b7c811d76e2b77504d5e9c ;;
+	25.12.7/x86/64)
+		FILE=openwrt-sdk-25.12.7-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+		SUM=361302a2b1b006e4391155ad604f14f394f6e2d7ce6e196a959c786158e5dde7 ;;
 	*) echo "::error::no verified SDK for $VER/$TGT"; exit 1 ;;
 esac
 echo "sdk_file=$FILE" >> "$GITHUB_OUTPUT"

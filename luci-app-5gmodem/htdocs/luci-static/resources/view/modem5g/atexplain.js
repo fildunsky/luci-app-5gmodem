@@ -331,7 +331,7 @@ function pCnum(L) {
 }
 
 function pAti(L) {
-	return L.some(function(l) { return /IMEI\s*:?\s*[0-9]{14}/i.test(l); })
+	return L.some(function(l) { return (/IMEI\s*:?\s*[0-9]{14}/i).test(l); })
 		? [ _('The reply also shows the IMEI') ] : [];
 }
 
@@ -829,7 +829,7 @@ function explain(cmd, stdout) {
 }
 
 return baseclass.extend({
-	API: 40300,
+	API: 40301,
 	explain: explain,
 	splitCmd: splitCmd,
 	fields: fields

@@ -1,0 +1,13 @@
+name: Prepare modem helpers
+description: Reuse verified universal binaries or build them with the pinned Zig toolchain
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          luci-app-5gmodem/src/qmi-connectors
+          luci-app-5gmodem/src/fg360-mipc.prebuilt
+        key: modem-helpers-${{ hashFiles('.github/scripts/*connectors.sh', 'luci-app-5gmodem/src/qmi-connect.c', 'luci-app-5gmodem/src/fg360-mipc.c', 'luci-app-5gmodem/root/usr/share/5gmodem/hp-qmi-connect.sh') }}
+    - shell: bash
+      run: bash .github/scripts/prepare-connectors.sh
