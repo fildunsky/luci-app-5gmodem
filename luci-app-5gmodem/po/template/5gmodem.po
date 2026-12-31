@@ -2583,6 +2583,30 @@ msgstr ""
 
 
 
+msgid "Size"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid "Reset"
+msgstr ""
+
+msgid "Widget style"
+msgstr ""
+
+msgid "Ring"
+msgstr ""
+
+msgid "Segments"
+msgstr ""
+
+msgid "Numbers"
+msgstr ""
+
+msgid "Line only"
+msgstr ""
+
 msgid "Remove widget"
 msgstr ""
 

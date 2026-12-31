@@ -8229,6 +8229,27 @@ msgstr "使用中"
 
 
 
+msgid "Size"
+msgstr "大小"
+
+msgid "Undo"
+msgstr "撤销"
+
+msgid "Widget style"
+msgstr "小组件样式"
+
+msgid "Ring"
+msgstr "圆环"
+
+msgid "Segments"
+msgstr "分段"
+
+msgid "Numbers"
+msgstr "数字"
+
+msgid "Line only"
+msgstr "仅折线"
+
 msgid "Remove widget"
 msgstr "移除小组件"
 

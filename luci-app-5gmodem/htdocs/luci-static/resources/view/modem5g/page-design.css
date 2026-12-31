@@ -322,14 +322,14 @@ html.tg-modern body:not(.sc-simple):not(.sc-netonly) .tg-arr-host:not(.tg-arr-ed
 }
 html.tg-modern .tg-db-surface [hidden] { display: none !important; }
 html.tg-modern .tg-db-surface { font-size: 14px; color: var(--db-text); font-variant-numeric: tabular-nums; }
-html.tg-modern .tg-db-toolbar, .tg-db-tools, .tg-db-line, .tg-db-read {
+html.tg-modern .tg-db-toolbar, .tg-db-line, .tg-db-read {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .tg-db-toolbar:not(:empty) { margin-bottom: 12px; }
 .tg-db-toolbar .tg-db-notice { flex: 1 0 100%; grid-column: 1/-1; overflow-wrap: anywhere; }
 .tg-board[aria-busy=true] .tg-db-toolbar { opacity: .65; }
 
-.tg-board .tg-db-toolbar > .tg-db-action, .tg-board .tg-db-tools > button {
+.tg-board .tg-db-toolbar > .tg-db-action {
   background: var(--db-sheet); color: var(--db-text); border: 1px solid var(--db-line);
 }
 .tg-board .tg-db-toolbar > .tg-db-primary { color: var(--db-on-fill); background: var(--db-fill); border-color: var(--db-fill); }
@@ -528,15 +528,90 @@ html.tg-modern #view .tg-db-chains #rxdiv-line {
 .tg-db-card[data-widget=ant][data-span="0.5"] .tg-db-column {
   width: 84%; max-width: 36px; height: auto; margin-block: 3px;
 }
-.tg-db-edit .tg-db-card { border-style: dashed; cursor: grab; }
-.tg-db-edit [inert] { pointer-events: none; }
-.tg-db-tools { padding-top: 10px; gap: 4px; margin-top: auto; }
-/* The same controls stay above long forms and tables, even when expanded. */
-.tg-db-edit .tg-db-card:has(> :is(.tg-db-block,.tg-db-trial,.tg-db-neighbors,.tg-db-carriers)) > .tg-db-tools {
-  order: -1; margin: 0; padding: 0 0 10px;
+/* One size badge on the edge of each preview, one editor for the whole grid. */
+.tg-db-edit .tg-db-card {
+  position: relative; margin-top: 21px; border-style: dashed; cursor: grab;
+  & > [inert] { pointer-events: none; }
+  &:active { cursor: grabbing; }
+  &:has(> .tg-db-handle[aria-expanded=true]) { outline: 2px solid var(--db-active); outline-offset: 1px; }
 }
-.tg-db-tools button.tg-db-action { width: 30px; padding: 3px; }
-.tg-db-tools .tg-db-options { margin-right: auto; }
+.tg-db-edit .tg-db-card > .tg-db-handle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  width: max-content; white-space: nowrap;
+  position: absolute; z-index: 1; left: 50%; translate: -50% 0; top: -21px;
+  background: var(--db-sheet); color: var(--db-text); border: 1px solid var(--db-line);
+  box-sizing: border-box; padding: 0 7px; height: 29px; min-height: 0; max-width: 100%;
+  font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums;
+  &::before {
+    content: ""; width: 8px; height: 12px; flex: none;
+    background: radial-gradient(circle, currentColor 1px, transparent 1.3px) 0 0/4px 4px; opacity: .55;
+  }
+  & svg { width: 15px; height: 15px; }
+}
+.tg-db-edit .tg-db-card:is(:hover,:focus-within,:has(> [aria-expanded=true])) > .tg-db-handle {
+  background: var(--db-tint); color: var(--db-active); border-color: var(--db-edge);
+}
+.tg-board .tg-db-toolbar > .tg-db-undo {
+  display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 38px; min-height: 36px;
+}
+.tg-board .tg-db-toolbar select { min-height: 36px; border-radius: var(--db-field); }
+.tg-board .tg-db-toolbar > button { min-height: 36px; }
+@media(min-width:701px) {
+  .tg-board .tg-db-toolbar > button:nth-last-of-type(2) { margin-left: auto; }
+}
+.tg-board:has(> .tg-db-tools)::after {
+  content: ""; display: block; grid-column: 1/-1; order: 20; height: var(--db-tools-room);
+}
+.tg-board .tg-db-tools {
+  position: fixed; inset: auto; box-sizing: border-box; width: min(364px,100vw - 20px);
+  max-width: none; max-height: calc(100dvh - 20px); overflow: auto; overscroll-behavior: contain;
+  padding: 14px; margin: 0; background: var(--db-sheet); color: var(--db-text);
+  border: 1px solid var(--db-line); border-radius: var(--db-round);
+  box-shadow: 0 8px 36px #07152126, 0 1px 5px #0715210d;
+  font: inherit; text-align: left;
+  & .tg-db-tool-head, & .tg-db-tool-actions { display: flex; align-items: center; gap: 8px; }
+  & .tg-db-tool-head strong { font-size: 16px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  & .tg-db-tool-label { display: block; color: var(--db-muted); font-size: 12px; margin: 10px 0 6px; font-weight: 600; }
+  & .tg-db-action {
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; padding: 5px; min-width: 38px; min-height: 38px;
+  }
+  & .tg-db-options {
+    display: grid; width: 100%; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 3px; padding: 3px;
+  }
+  & .tg-db-options button { min-width: 0; padding-inline: 2px; overflow-wrap: anywhere; }
+  & .tg-db-options button[aria-pressed=true] {
+    color: var(--db-active); border-color: var(--db-edge); background: var(--db-sheet); font-weight: 700;
+  }
+  & .tg-db-style button {
+    flex-direction: column; gap: 5px; height: 100%; min-height: 60px;
+    font-size: 12px; line-height: 1.2; text-align: center;
+    & svg { width: 23px; height: 23px; }
+  }
+  & .tg-db-tool-actions {
+    margin-top: 14px;
+    & .tg-db-action { border-color: var(--db-line); color: var(--db-text); }
+    & span { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--db-muted); white-space: nowrap; }
+    & button:last-child { padding-inline: 10px; margin-left: auto; gap: 6px; overflow-wrap: anywhere; }
+  }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .tg-board .tg-db-tools .tg-db-action { min-height: 44px; min-width: 44px; }
+  .tg-board .tg-db-tools .tg-db-options button { min-width: 0; }
+}
+@media (max-width: 700px) {
+  .tg-board .tg-db-tools { max-height: 65dvh; }
+}
+@media (max-width: 360px) {
+  .tg-board .tg-db-tools {
+    padding: 10px;
+    & .tg-db-style:has(> :nth-child(4)) {
+      grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-flow: row;
+      & button { min-height: 44px; flex-direction: row; }
+    }
+    & .tg-db-tool-actions { gap: 5px; }
+  }
+}
 
 /* These elements are the original band buttons. Keep hidden bands, read-only
    state, capability gates and the edit baseline under control of bandsui. */
@@ -601,18 +676,12 @@ html.tg-modern .tg-db-diff.tg-db-warn:not([hidden]) { color: var(--db-warning); 
   .tg-db-read svg { height: 27px; }
   .tg-db-card[data-span="0.5"] { grid-column: span 2; }
   html.tg-modern .tg-board .tg-db-toolbar:not(:empty) {
-    display: grid; grid-template-columns: minmax(0,1.35fr) repeat(2,minmax(0,1fr)); gap: 6px;
+    display: grid; grid-template-columns: 38px repeat(3,minmax(0,1fr)); gap: 6px;
     & select { grid-column: 1/-1; width: 100%; min-width: 0; min-height: 36px; }
     & button {
       padding: 6px 3px; white-space: normal; overflow-wrap: anywhere;
       min-height: 36px; height: auto; line-height: 1.25; min-width: 0; font-size: 12px;
     }
-  }
-  .tg-db-edit .tg-db-tools button { width: 34px; min-height: 36px; }
-  .tg-db-edit .tg-db-tools .tg-db-options button { flex: 1 1 26px; width: 32px; padding-inline: 1px; }
-  .tg-db-edit .tg-db-card[data-span="1"] > .tg-db-tools {
-    & .tg-db-options { width: 100%; }
-    & > button { flex: 1; }
   }
   html.tg-modern #view .tginfo .tginfo-modesw .cbi-button[data-band]:not(.tg-band-hidden) {
     min-width: 61px; font-size: 14px; margin-right: 4px;
@@ -1188,7 +1257,7 @@ html.tg-modern #view [data-blk=cell] .cbi-progressbar[data-tg-reading] > div { h
 html.tg-modern #view [data-blk=cell] .cbi-progressbar[data-tg-reading]::after {
   content: attr(data-tg-reading) !important; white-space: nowrap;
 }
-html.tg-modern:has(link[href*="proton2025"]) .tg-db-field:has(> .tg-db-meter) {
+html.tg-modern:has(link[href*="proton2025"]) .tg-db-field:has(> .tg-db-meter):not(.tg-db-card[data-style] .tg-db-field) {
   & > span:not(.tg-db-meter) { display: none; }
   & > .tg-db-meter {
     height: 20px; border-radius: 12px; position: relative; background: var(--db-line);
@@ -2216,7 +2285,7 @@ html.tg-modern #view > .cbi-page-actions .cbi-dropdown.cbi-button-apply:not([ope
     flex: 1 0 56px; width: 62%; max-width: 54px; height: auto; min-height: 56px; margin: 2px auto 0;
   }
   & .tg-db-value:has(> .tg-db-column) .tg-db-read { justify-content: center; }
-  &:not(:has(> .tg-db-mini-tools)) .tg-db-value:has(> .tg-db-column) .tg-db-line { justify-content: center; }
+  & .tg-db-value:has(> .tg-db-column) .tg-db-line { justify-content: center; }
   & .tg-db-value .tg-db-line > b { font-size: var(--db-check-caption); }
   & .tg-db-value .tg-db-line { gap: 4px; overflow-wrap: anywhere; }
   & .tg-db-value .tg-db-line > small, & .tg-db-caption { display: none; }
@@ -2225,28 +2294,58 @@ html.tg-modern #view > .cbi-page-actions .cbi-dropdown.cbi-button-apply:not([ope
   & .tg-db-read small { font-size: 11px; }
   & .tg-db-traffic .tg-db-read { grid-template-columns: minmax(0,1fr); gap: 2px; }
   & .tg-db-traffic .tg-db-read :is(strong,small) { font-size: 13px; }
-  &:has(> .tg-db-mini-tools) .tg-db-line { padding-right: 29px; box-sizing: border-box; }
-}
-.tg-db-mini-tools {
-  margin: 0; padding: 0; background: none; border: 0;
-  & > summary {
-    position: absolute; right: 4px; top: 4px; display: flex; justify-content: center;
-    align-items: center; gap: 4px; width: 32px; height: 28px; padding: 0;
-    font: 600 13px/1 system-ui,sans-serif; list-style: none; cursor: pointer;
-    background: var(--db-subtle); color: var(--db-active); border-radius: var(--db-small);
-  }
-  & > summary::-webkit-details-marker { display: none; }
-  & > summary::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
-  &[open] > summary::after { transform: rotate(180deg); }
-  & .tg-db-tools { margin-top: 8px; padding-top: 8px; }
-}
-:is(.tg-db-mini-tools, .tg-db-card[data-widget=ant][data-span="1"]) .tg-db-tools {
-  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px;
-  & .tg-db-options { display: flex; flex-wrap: wrap; grid-column: 1/-1; gap: 3px; margin: 0; }
-  & .tg-db-options button.tg-db-action { flex: 1 0 27px; }
-  & button.tg-db-action { width: 100%; min-width: 0; padding: 0; }
 }
 .tg-db-card[data-span="4"] .tg-db-traffic .tg-db-read svg { height: 38px; }
+
+/* Metric styles share the existing labels, live values and quality palette. */
+.tg-board .tg-db-card[data-style=ring] .tg-db-value .tg-db-read {
+  justify-content: center; align-items: center; margin-block: auto;
+  & .tg-db-dial {
+    position: relative; display: grid; justify-items: center; align-content: center;
+    container-type: inline-size; width: min(100%, 96px); aspect-ratio: 1;
+    font-variant-numeric: tabular-nums; isolation: isolate;
+    &::before {
+      content: ""; position: absolute; inset: 0; border-radius: 50%; z-index: -1;
+      background: conic-gradient(var(--db-signal,var(--db-active)) var(--reading,0%), var(--db-line) 0);
+      mask: radial-gradient(closest-side, transparent 87%, black 89%);
+    }
+    & strong { font-size: min(24cqi, 25px); line-height: 1.15; white-space: nowrap; }
+    & small { font-size: min(16cqi, 12px); line-height: 1.3; }
+  }
+}
+@container reading (min-width: 285px) {
+  .tg-board .tg-db-card[data-style=ring] .tg-db-value .tg-db-read:has(.tg-db-curve[d]:not([d=""])) {
+    display: grid; grid-template-columns: 96px minmax(0,1fr); gap: var(--db-gap);
+    & svg { width: 100%; margin: 0; }
+  }
+}
+.tg-board .tg-db-card[data-style=bars] {
+  & .tg-db-segments, & .tg-db-meter {
+    height: 12px; border-radius: 2px;
+    mask: repeating-linear-gradient(to right, black 0 calc(5% - 2px), transparent calc(5% - 2px) 5%);
+  }
+  & .tg-db-segments {
+    background: linear-gradient(to right, var(--db-signal,var(--db-active)) var(--reading,0%), var(--db-line) 0);
+  }
+  & .tg-db-column {
+    mask: repeating-linear-gradient(to top, black 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+  }
+  & .tg-db-column, & .tg-db-meter { background: var(--db-line); }
+  & .tg-db-column, & .tg-db-column > span, & .tg-db-meter > i { border-radius: 2px; }
+}
+.tg-board .tg-db-card[data-style=value] {
+  & :is(.tg-db-meter,.tg-db-column) { display: none; }
+  & .tg-db-ant > div { grid-template-rows: auto; }
+  & .tg-db-ant > div > b { font-size: clamp(14px, 5cqi, 24px); }
+  & .tg-db-value .tg-db-read { margin-block: auto; justify-content: center; }
+  & .tg-db-value .tg-db-read strong { font-size: clamp(17px, 19cqi, 44px); font-variant-numeric: tabular-nums; }
+  &[data-widget=time] .tg-db-value .tg-db-read strong { font-size: clamp(12px, 10cqi, 36px); }
+  & .tg-db-traffic .tg-db-read {
+    display: flex; align-items: center; justify-content: space-evenly; text-align: center;
+    & :is(strong,small) { font-size: clamp(13px, 10cqi, 25px); }
+  }
+}
+.tg-board .tg-db-card[data-style=line] .tg-db-area { display: none; }
 
 
 /* The controller stays mounted during a layout switch. Only its single set of
@@ -2261,8 +2360,11 @@ html.tg-modern #view .tg-db-modular {
   & .tg-db-stack {
     display: grid; min-width: 0; grid-template-rows: repeat(2,1fr); gap: 8px;
     /* A single short check needs no empty second row of its own. */
-    &:has(> :only-child) { grid-template-rows: minmax(min-content,calc(50% - 4px)); align-content: start; }
-    &:has(details[open]) { grid-template-rows: auto auto; }
+    &:has(> :only-child) { grid-template-rows: minmax(min-content,calc(50% - var(--half-gap,4px))); align-content: start; }
+  }
+  & .tg-db-edit .tg-db-stack {
+    margin-top: 21px; row-gap: 29px; --half-gap: 14.5px;
+    & > .tg-db-card { margin-top: 0; }
   }
   & .tg-db-card[data-span="0.5"] { align-self: stretch; }
   & .tg-db-card:has(> .tg-db-net) { container: net-card / inline-size; }
@@ -2271,11 +2373,9 @@ html.tg-modern #view .tg-db-modular {
   }
   & .tg-db-value:not(.tg-db-traffic) .tg-db-read { align-items: baseline; }
   & .tg-db-card > .tg-db-net { flex: 1; }
-  & .tg-db-card:has(> .tg-db-net) > .tg-db-tools { margin-top: auto; }
   & .tg-db-card:is([data-tile],[data-widget=speed]) {
     padding: 0; gap: 0; min-height: 0; align-self: stretch;
     & .netpri-row { flex: 1; }
-    & > .tg-db-tools { padding: 6px 9px 9px; }
   }
   & .tg-db-card[data-tile] {
     background: transparent; border: 0; box-shadow: none;
@@ -2869,11 +2969,6 @@ html.tg-modern #view .tg-db-strip {
     & > .tg-db-card[data-tile][data-span="1"] { flex-basis: 178px; }
     & > .tg-db-card[data-widget=speed][data-span="1"] { flex-basis: clamp(160px, 14%, 174px); }
   }
-}
-/* The width selector stays outside the hit area in a narrow preview. */
-html.tg-modern #view .tg-db-edit .tg-db-card:has(> .tg-db-mini-tools):has(> .tg-db-net) {
-  padding-top: 32px;
-  & .tg-db-mini-tools .tg-db-tools { padding: 6px; }
 }
 @media(max-width:700px) {
   html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn { min-height: 44px; }

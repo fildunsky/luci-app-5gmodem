@@ -154,6 +154,13 @@ _layout_lock = Lock()
 _LAYOUT_KEYS = set("route speed rsrp sinr rsrq rssi rscp ecio temp traffic time chart ant "
                    "carriers neighbors trial ttl reboot freq cell hist".split())
 _WIDE_KEYS = set("chart carriers neighbors trial ttl reboot freq cell hist".split())
+_READINGS = set("rsrp sinr rsrq rssi rscp ecio temp".split())
+_STYLES = {
+    "ring": _READINGS,
+    "bars": _READINGS | {"ant", "carriers"},
+    "value": _READINGS | {"ant", "carriers", "time", "traffic"},
+    "line": {"chart"},
+}
 
 
 def valid_layout(value):
@@ -165,7 +172,10 @@ def valid_layout(value):
     seen = set()
     visible = False
     for item in value.split(","):
-        key, _, size = item.partition("=")
+        key, _, spec = item.partition("=")
+        size, suffix, style = spec.partition("-")
+        if suffix and (size == "0" or key not in _STYLES.get(style, ())):
+            return False
         tile = re.fullmatch(r"(ping|services)-[a-z0-9]{1,48}", key)
         if key in seen or (not tile and key not in _LAYOUT_KEYS):
             return False

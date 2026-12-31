@@ -31,15 +31,39 @@ Save the Pro and simple layouts separately on the host. LuCI uses
 `/etc/5gmodem/widget-layouts`, included in upgrades that keep settings.
 Standalone Web uses `widget-layouts.json` in the server's data directory.
 Package updates leave these files in place. All browsers using the same
-host share the widget order, sizes and visibility. Pairing a router with
+host share the widget order, sizes, styles and visibility. Pairing a router with
 Web keeps the two hosts' settings independent.
 
 When New opens, import a valid legacy browser layout only if the host has
 never saved that mode. A reset to automatic layout counts as a save.
 Check the host again when the tab becomes visible. If someone saved the
 same mode during an edit, keep the preview and offer Cancel to load the
-latest layout. Save widget keys and selected sizes only. A zero size marks
-a hidden widget that would otherwise be added automatically.
+latest layout. Save the widget key, size and optional style. A zero size
+marks a hidden widget that would otherwise be added automatically.
+
+## Readout styles
+
+Auto keeps the original size-dependent design. A style belongs to one widget
+and stays selected when the widget moves or changes size. In Customize, select a card or its size button to open one editor. Keep the
+preview visible while editing size, style and position. On phones, use the
+same controls in a bottom sheet. Allow keyboard navigation, dismiss with
+Escape and keep Undo available until Save or Cancel.
+
+| Widget | Choices in addition to Auto |
+| --- | --- |
+| Signal and temperature | Ring, Segments, Numbers |
+| Antennas and carriers | Segments, Numbers |
+| Traffic and connection time | Numbers |
+| Signal chart | Line only |
+
+Use the existing quality thresholds for signal readings. Temperature uses
+a 0–100 °C scale. Keep the actual reading and unit visible even when the
+scale reaches its limit. Leave the track empty when no reading is available.
+
+The host accepts a suffix on a visible size only for styles supported by the
+widget. For example, `rsrp=4` uses Auto and `rsrp=4-ring` selects Ring.
+Keep the style lists in `dashboard.js`, `widget-layout.sh` and `luci_host.py`
+in sync. Existing layouts need no migration.
 
 Simple starts with enabled network cards and shows connection status in
 the modem summary. Offer traffic, connection time, temperature, antennas
@@ -168,7 +192,7 @@ For x8 and larger speed cards use the following breakpoints.
   Drop stale values on a modem change. Apply the same privacy selectors
   to every size and re-render.
 - In the editor make live actions inert. Save persists the layout.
-  Cancel restores the original order, sizes and visibility.
+  Cancel restores the original order, sizes, styles and visibility.
 - Check import, reset, invalid data and concurrent saves with
   `test_widget_layouts.py` and `desktop/linux/test_web.py`.
 - Run `test_modular_view.cjs` and `test_dashboard.cjs` in

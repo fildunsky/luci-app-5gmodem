@@ -8229,6 +8229,27 @@ msgstr "使用中"
 
 
 
+msgid "Size"
+msgstr "サイズ"
+
+msgid "Undo"
+msgstr "元に戻す"
+
+msgid "Widget style"
+msgstr "ウィジェットのスタイル"
+
+msgid "Ring"
+msgstr "リング"
+
+msgid "Segments"
+msgstr "セグメント"
+
+msgid "Numbers"
+msgstr "数値"
+
+msgid "Line only"
+msgstr "線のみ"
+
 msgid "Remove widget"
 msgstr "ウィジェットを削除"
 

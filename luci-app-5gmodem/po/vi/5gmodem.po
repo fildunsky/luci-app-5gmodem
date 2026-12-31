@@ -8229,6 +8229,27 @@ msgstr "Đang dùng"
 
 
 
+msgid "Size"
+msgstr "Kích thước"
+
+msgid "Undo"
+msgstr "Hoàn tác"
+
+msgid "Widget style"
+msgstr "Kiểu tiện ích"
+
+msgid "Ring"
+msgstr "Vòng tròn"
+
+msgid "Segments"
+msgstr "Phân đoạn"
+
+msgid "Numbers"
+msgstr "Chữ số"
+
+msgid "Line only"
+msgstr "Chỉ đường biểu diễn"
+
 msgid "Remove widget"
 msgstr "Gỡ tiện ích"
 

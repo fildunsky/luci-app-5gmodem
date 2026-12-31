@@ -8229,6 +8229,27 @@ msgstr "Sedang digunakan"
 
 
 
+msgid "Size"
+msgstr "Ukuran"
+
+msgid "Undo"
+msgstr "Urungkan"
+
+msgid "Widget style"
+msgstr "Gaya widget"
+
+msgid "Ring"
+msgstr "Cincin"
+
+msgid "Segments"
+msgstr "Segmen"
+
+msgid "Numbers"
+msgstr "Angka"
+
+msgid "Line only"
+msgstr "Hanya garis"
+
 msgid "Remove widget"
 msgstr "Hapus widget"
 

@@ -19,7 +19,7 @@ var simpleOverride = null;
 		var sheet = L.resource('view/modem5g/' + name);
 		var version = (L.env && L.env.resource_version) || '';
 		return sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
-			encodeURIComponent(version + '-40301');
+			encodeURIComponent(version + '-40302');
 	}
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-argon');
@@ -956,7 +956,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40301,
+	API: 40302,
 	templateSearch: templateSearch,
 
 	serialLabel: function(m) {

@@ -208,7 +208,8 @@ class BrowserTest(unittest.TestCase):
             left = site.session(site.create(FakePanel()))
             right = site.session(site.create(FakePanel()))
             self.assertEqual(call(left), {"pro": "0:auto", "simple": "0:auto"})
-            data = "route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2"
+            data = ("route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2-bars,"
+                    "rsrp=4-ring,rsrq=4-bars,rssi=8-value,carriers=8-value,chart=16-line")
             call(left, "pro", "0", data)
             self.assertEqual(call(right)["pro"], "1:" + data)
             self.assertTrue(call(right, "pro", "0", "temp=8")["conflict"])
@@ -221,6 +222,9 @@ class BrowserTest(unittest.TestCase):
             reopened = site.session(site.create(FakePanel()))
             self.assertEqual(call(reopened), saved)
             for value in ("route=1", "temp=1", "cell=12", "bad=2", "ping-example.test=2",
+                          "route=4-ring", "temp=2-", "rsrp=4-ring-bars", "chart=4-line",
+                          "rsrp=4-bogus", "time=8-bars", "ping-abc=1-ring", "rssi=2,temp=0-ring",
+                          "rsrp=4-ring,rsrp=2-value", "rsrp=4-half", "carriers=8-ring",
                           "traffic=2,traffic=4", "rsrp=2,", "trial=0", "abc" * 3000):
                 call(reopened, "pro", "1", value, valid=False)
             call(reopened, "../", "1", "auto", valid=False)

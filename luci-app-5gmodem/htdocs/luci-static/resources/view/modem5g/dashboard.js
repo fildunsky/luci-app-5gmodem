@@ -40,8 +40,15 @@ function tileKind(key) {
 }
 function widgetLabel(key) { return tileKind(key) ? st.tiles[key].label : catalog[key][0]; }
 function isNetwork(key) { return !!tileKind(key) || netKeys.indexOf(key) >= 0; }
-// Widths are stored in quarters. Only individual checks may add a third
-// field, "half", to share an eighth-width column with the next check.
+// Widths are stored in quarters. A third field is either a display style
+// or the existing "half" height marker, exclusive to individual checks.
+function styles(key) {
+	if (/^(rsrp|sinr|rsrq|rssi|rscp|ecio|temp)$/.test(key)) { return ['ring', 'bars', 'value']; }
+	if (key === 'ant' || key === 'carriers') { return ['bars', 'value']; }
+	if (key === 'time' || key === 'traffic') { return ['value']; }
+	if (key === 'chart') { return ['line']; }
+	return [];
+}
 function sizes(key) {
 	if (key === 'speed') { return [0.5, 1, 2, 3, 4]; }
 	if (tileKind(key)) { return [0.5, 1, 2, 4]; }
@@ -52,8 +59,10 @@ function valid(rows) {
 	var seen = {};
 	return Array.isArray(rows) && rows.length > 0 && rows.every(function(row) {
 		if (!Array.isArray(row) || typeof row[0] !== 'string' || seen[row[0]] ||
-		    (row.length !== 2 && !(row.length === 3 && row[1] === 0.5 && row[2] === 'half' && tileKind(row[0]))) ||
+		    (row.length !== 2 && row.length !== 3) ||
 		    (!Object.prototype.hasOwnProperty.call(catalog, row[0]) && !tileKind(row[0]))) { return false; }
+		if (row.length === 3 && !(row[2] === 'half' ? row[1] === 0.5 && tileKind(row[0]) :
+		    styles(row[0]).includes(row[2]))) { return false; }
 		seen[row[0]] = true;
 		return sizes(row[0]).indexOf(row[1]) >= 0;
 	});
@@ -65,6 +74,16 @@ function el(tag, cls, text) {
 	return n;
 }
 var marks = {
+	close: 'M6 6l12 12M6 18L18 6',
+	earlier: 'M20 12H4m7-7-7 7 7 7',
+	later: 'M4 12h16m-7-7 7 7-7 7',
+	hide: 'M3 3l18 18M6 6q-3 2-4 6 6 10 15 6M10 5Q17 4 22 12l-3 4M9 10a3 3 0 0 0 5 5',
+	undo: 'M9 5l-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2',
+	auto: 'M2 5h8v6H2zM14 5h8v6h-8zM2 15h20v4H2z',
+	ring: 'M12 3a9 9 0 1 1-9 9M3.55 8.9l.2-.5m1.9-2.8.4-.35m2.8-1.6.5-.15',
+	bars: 'M3 18v-4h3v4zM10.5 18V9h3v9zM18 18V4h3v14z',
+	value: 'M2 9l2-2v10M8 9q0-2 2-2c6 0 1 6-2 10h5M17 7h5l-4 4c6-1 5 8-1 6',
+	line: 'M2 17l6-9 6 5 8-10',
 	ping: 'M2 12h5l3-9 4 18 3-9h5',
 	speed: 'M4 19a10 10 0 1 1 16 0M12 14l5-6M12 13a1 1 0 1 1 0 2 1 1 0 0 1 0-2',
 	services: 'M3 5h18v5H3zM3 14h18v5H3zM6 7h1m-1 9h1',
@@ -312,19 +331,23 @@ function columnTrack() {
 function fillColumn(track, pct) {
 	track.firstChild.style.height = (pct == null ? 0 : Math.min(100, Math.max(2, pct))) + '%';
 }
-function metric(key, size) {
+function metric(key, size, style) {
 	var group = catalog[key], live = ['time', 'traffic', 'temp'].indexOf(key) < 0;
 	var card = live && pinned('chart') ? button('', function() { choose(key, 0); }, group[0] + ' · ' + _('Signal history')) : el('div');
 	card.className = 'tg-db-value';
 	var head = el('div', 'tg-db-line'), label = el('small'), number = el('strong'), unit = el('small', '', group[2]);
 	var bottom = el('div', 'tg-db-read');
-	var spark = size === 0.5 || key === 'time' ? null : graph(size);
+	var spark = size === 0.5 || key === 'time' || style === 'value' || (style && size === 1) ? null : graph(size);
 	var title = el('b', '', size === 0.5 && key === 'temp' ? _('Temperature') : group[0]);
 	if (title.textContent !== group[0]) { title.title = group[0]; }
 	head.append(title, label);
-	bottom.append(number, unit);
-	var upload, duration;
-	if (key === 'time' && size >= 2) {
+	var upload, duration, dial, bar;
+	if (style === 'ring') {
+		dial = el('div', 'tg-db-dial');
+		dial.append(number, unit);
+		bottom.appendChild(dial);
+	} else { bottom.append(number, unit); }
+	if (key === 'time' && size >= 2 && style !== 'value') {
 		duration = durationParts();
 		bottom.appendChild(duration);
 	}
@@ -337,23 +360,35 @@ function metric(key, size) {
 			bottom.replaceChildren(number, spark, unit, upload);
 		}
 	} else if (spark) { bottom.appendChild(spark); }
-	var column = size === 0.5 && (live || key === 'temp') ? columnTrack() : null;
+	var column = size === 0.5 && (live || key === 'temp') && (!style || style === 'bars') ? columnTrack() : null;
 	card.append(head, bottom);
 	if (column) { card.appendChild(column); }
+	if (style === 'bars' && !column) {
+		bar = el('div', 'tg-db-segments');
+		bar.setAttribute('aria-hidden', 'true');
+		card.appendChild(bar);
+	}
 	var hint = { rsrp: _('Reference signal power'), sinr: _('Signal to noise and interference'),
 		rsrq: _('Signal quality'), rssi: _('Receive level'), rscp: _('Signal level'), ecio: _('Signal quality') };
 	var stats;
-	if ((live || key === 'temp') && size >= 2) {
+	if ((live || key === 'temp') && size >= 2 && spark) {
 		stats = el('div', 'tg-db-stats');
 		card.appendChild(stats);
 	}
 	if (hint[key]) { card.appendChild(el('small', 'tg-db-caption', hint[key])); }
 	return { node: card, paint: function(c) {
 		var v = c.data[key];
+		if (dial || bar || column) {
+			// Share the radio's quality scale. Temperature uses degrees Celsius.
+			var pct = live ? mutil.qualPct(key, v, c.rat, c.data.rsrq) : st.temp;
+			if (column) { fillColumn(column, pct); }
+			else {
+				(dial || bar).style.setProperty('--reading', (pct == null ? 0 : Math.max(0, Math.min(100, pct))) + '%');
+			}
+		}
 		if (live) {
 			text(number, fmt(v)); unit.hidden = v == null;
 			text(label, updateColors(card, key, v, c));
-			if (column) { fillColumn(column, mutil.qualPct(key, v, c.rat, c.data.rsrq)); }
 			if (spark) {
 				var trace = c.traces && c.traces[key];
 				var series = trace ? trace.values : c.history[key];
@@ -363,8 +398,6 @@ function metric(key, size) {
 			card.disabled = v == null;
 		} else if (key === 'temp') {
 			text(number, fmt(st.temp)); unit.hidden = st.temp == null;
-			// A thermometer scale in degrees Celsius, not a radio quality score.
-			if (column) { fillColumn(column, st.temp == null ? null : st.temp); }
 			if (spark) {
 				var temperatures = deviceGraph(spark, 1);
 				if (stats) { readings(stats, temperatures); }
@@ -640,54 +673,180 @@ function antennaPanel(compact) {
 	} };
 }
 
+// The preview stays the size of the saved widget. Only the selected widget
+// has controls, in the top layer so even two stacked checks can use them.
+function sizeLabel(row) { return 'x' + (row[2] === 'half' ? 1 : row[1] * 4); }
+function remember() {
+	if (st.undo.length === 24) { st.undo.shift(); }
+	st.undo.push({ rows: copy(st.edit), seen: new Set(st.editorSeen) });
+}
 function move(i, dest) {
 	if (i < 0 || dest < 0 || i === dest || dest >= st.edit.length || i >= st.edit.length) { return; }
+	remember();
 	st.edit.splice(dest, 0, st.edit.splice(i, 1)[0]);
 	build();
-	// Keep the moved card in reach on touch screens and for keyboard users.
-	var panel = st.cards[dest].node.parentNode;
-	var target = panel.querySelector('.tg-db-mini-tools > summary') || panel.querySelector('.tg-db-tools > button:enabled');
+	if (!st.panel) { focusWidget(dest); }
+}
+function focusWidget(i) {
+	var target = st.cards[i] ? st.cards[i].node.parentNode.querySelector('.tg-db-handle') : st.tools.querySelector('select');
 	if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'nearest' }); }
 }
-function editTools(card, key, i, w) {
-	var tools = el('div', 'tg-db-tools'), size = el('div', 'tg-db-options');
-	var half = st.edit[i][2] === 'half';
-	function resize(width, short) {
-		st.edit[i] = short ? [key, width, 'half'] : [key, width];
+function closeTools() {
+	if (st && st.panel) { st.panel.close(); }
+}
+function showTools(row) {
+	closeTools();
+	var cur = st, key = row[0], title = widgetLabel(key), choices = styles(key);
+	var box = el('dialog', 'tg-db-tools'), head = el('div', 'tg-db-tool-head');
+	var sizesRow = el('div', 'tg-db-options'), styleRow = el('div', 'tg-db-options tg-db-style');
+	var actions = el('div', 'tg-db-tool-actions'), position = el('span'), trigger;
+	function action(id, label, fn, caption) {
+		var b = button(caption || '', fn, label);
+		b.prepend(icon(id));
+		return b;
+	}
+	function group(label, list) {
+		list.setAttribute('role', 'group');
+		list.setAttribute('aria-label', label);
+		box.append(el('b', 'tg-db-tool-label', label), list);
+	}
+	function close(restore) {
+		if (cur.panel && cur.panel.box === box) { cur.panel = null; }
+		if (trigger) { trigger.setAttribute('aria-expanded', 'false'); }
+		window.removeEventListener('resize', place);
+		cur.board.style.removeProperty('--db-tools-room');
+		box.remove();
+		if (restore && trigger && trigger.isConnected) { trigger.focus({ preventScroll: true }); }
+	}
+	function place() {
+		if (!trigger || !trigger.isConnected) { close(); return; }
+		var w = document.documentElement.clientWidth, h = window.innerHeight;
+		var bw = box.offsetWidth, bh = box.offsetHeight, mobile = w <= 700;
+		// Leave room to scroll even the very last card above the phone sheet.
+		cur.board.style.setProperty('--db-tools-room', (bh + 20) + 'px');
+		var rect = trigger.parentNode.getBoundingClientRect();
+		var left = rect.right + 12, top = rect.top - 20;
+		var beside = !mobile && (left + bw <= w - 10 || rect.left >= bw + 22);
+		if (mobile) { left = (w - bw) / 2; top = h - bh - 10; }
+		else if (beside) {
+			if (left + bw > w - 10) { left = rect.left - bw - 12; }
+		} else {
+			left = rect.left + (rect.width - bw) / 2;
+			top = rect.top > bh + 38 ? rect.top - bh - 34 : rect.bottom + 10;
+		}
+		top = Math.max(10, Math.min(top, h - bh - 10));
+		box.style.left = Math.round(Math.max(10, Math.min(left, w - bw - 10))) + 'px';
+		box.style.top = Math.round(top) + 'px';
+		// Keep the reading in view when changing size causes a grid reflow.
+		var limit = mobile || (!beside && top >= rect.top) ? top - 10 : h - 10;
+		var shift = Math.min(rect.bottom, rect.top + 250) - limit;
+		if (rect.top < 32 || shift > 0) { window.scrollBy(0, Math.min(rect.top - 32, shift > 0 ? shift : 0)); }
+	}
+	function refresh() {
+		var i = cur.edit ? cur.edit.indexOf(row) : -1;
+		if (i < 0 || !cur.cards[i]) { close(); return; }
+		trigger = cur.cards[i].node.parentNode.querySelector('.tg-db-handle');
+		trigger.setAttribute('aria-expanded', 'true');
+		position.textContent = (i + 1) + ' / ' + cur.edit.length;
+		earlier.disabled = !i;
+		later.disabled = i === cur.edit.length - 1;
+		Array.from(sizesRow.children).forEach(function(b) {
+			b.setAttribute('aria-pressed', String(b.textContent === sizeLabel(row)));
+		});
+		Array.from(styleRow.children).forEach(function(b) {
+			b.setAttribute('aria-pressed', String(b.value === (row[2] || '')));
+		});
+		place();
+	}
+	box.setAttribute('aria-label', title);
+	box.setAttribute('popover', 'auto');
+	head.append(el('strong', '', title), action('close', _('Close'), function() { close(true); }));
+	box.appendChild(head);
+	function width(n, half) {
+		var label = sizeLabel([key, n, half ? 'half' : '']);
+		sizesRow.appendChild(button(label, function() {
+			if (sizeLabel(row) === label) { return; }
+			remember();
+			row[1] = n;
+			if (half) { row[2] = 'half'; }
+			else if (row[2] === 'half') { row.pop(); }
+			build();
+		}, half ? label + ' · ' + _('Half height') : _('Width') + ' ' + label));
+	}
+	if (tileKind(key)) { width(0.5, true); }
+	sizes(key).forEach(function(n) { width(n, false); });
+	group(_('Size'), sizesRow);
+	if (choices.length) {
+		var names = { '': _('Auto'), ring: _('Ring'), bars: _('Segments'), value: _('Numbers'), line: _('Line only') };
+		[''].concat(choices).forEach(function(id) {
+			var b = button(names[id], function() {
+				if (id === (row[2] || '')) { return; }
+				remember();
+				if (id) { row[2] = id; } else { row.length = 2; }
+				build();
+			});
+			b.value = id;
+			b.prepend(icon(id || 'auto'));
+			styleRow.appendChild(b);
+		});
+		group(_('Widget style'), styleRow);
+	}
+	function shift(delta) {
+		var i = cur.edit.indexOf(row);
+		move(i, i + delta);
+		if (earlier.disabled || later.disabled) { (earlier.disabled ? later : earlier).focus({ preventScroll: true }); }
+	}
+	var earlier = action('earlier', _('Move earlier'), function() { shift(-1); });
+	var later = action('later', _('Move later'), function() { shift(1); });
+	position.setAttribute('aria-live', 'polite');
+	actions.append(earlier, position, later, action('hide', _('Remove widget'), function() {
+		var i = cur.edit.indexOf(row);
+		close();
+		remember();
+		cur.edit.splice(i, 1);
 		build();
+		focusWidget(Math.min(i, cur.edit.length - 1));
+	}, _('Hide')));
+	box.appendChild(actions);
+	cur.panel = { box: box, row: row, refresh: refresh, close: close };
+	cur.board.appendChild(box);
+	box.onkeydown = function(e) {
+		if (e.key === 'Escape') { e.preventDefault(); close(true); }
+	};
+	if (box.showPopover) {
+		box.showPopover();
+		box.onbeforetoggle = function(e) { if (e.newState === 'closed') { close(); } };
+	} else {
+		// Older WebViews have native dialogs but no Popover API.
+		box.showModal();
+		box.oncancel = function() { close(true); };
+		box.onclick = function(e) {
+			var r = box.getBoundingClientRect();
+			if (e.target === box && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) { close(true); }
+		};
 	}
-	// One unit is the shortest check. Existing layouts still store widths in quarters.
-	function sizeLabel(width, short) { return 'x' + (short ? 1 : width * 4); }
-	if (tileKind(key)) {
-		var compact = button(sizeLabel(0.5, true), function() { resize(0.5, true); },
-			_('Half height'), half);
-		compact.classList.add('tg-db-half-option');
-		size.appendChild(compact);
-	}
-	sizes(key).forEach(function(n) {
-		var label = sizeLabel(n, false);
-		size.appendChild(button(label, function() { resize(n, false); },
-			_('Width') + ' ' + label, n === w && !half));
-	});
-	var up = button('←', function() { move(i, i - 1); }, _('Move earlier'));
-	var down = button('→', function() { move(i, i + 1); }, _('Move later'));
-	up.disabled = !i; down.disabled = i === st.edit.length - 1;
-	tools.appendChild(size);
-	tools.append(up, down);
-	tools.appendChild(button('×', function() { st.edit.splice(i, 1); build(); }, _('Remove widget')));
-	// Compact previews have the same footprint as the saved card. Expand
-	// the original controls on demand instead of reserving a full toolbar.
-	if (w === 0.5) {
-		var menu = el('details', 'tg-db-mini-tools'), toggle = el('summary', '', sizeLabel(w, half));
-		toggle.title = _('Customize') + ' · ' + widgetLabel(key);
-		toggle.setAttribute('aria-label', toggle.title);
-		menu.setAttribute('name', 'tg-db-mini-tools');
-		menu.append(toggle, tools);
-		card.appendChild(menu);
-	} else { card.appendChild(tools); }
+	refresh();
+	window.addEventListener('resize', place);
+	sizesRow.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+}
+function editTools(card, key, i) {
+	var row = st.edit[i], handle = el('button', 'tg-db-action tg-db-handle', sizeLabel(row));
+	handle.type = 'button';
+	handle.title = _('Customize') + ' · ' + widgetLabel(key);
+	handle.setAttribute('aria-label', handle.title + ' · ' + sizeLabel(row));
+	handle.setAttribute('aria-haspopup', 'dialog');
+	handle.setAttribute('aria-expanded', 'false');
+	handle.appendChild(icon('widgets'));
+	card.appendChild(handle);
+	var wasOpen;
+	card.onpointerdown = function() { wasOpen = st.panel && st.panel.row === row; };
+	card.onclick = function(e) {
+		if ((e.detail && wasOpen) || (st.panel && st.panel.row === row)) { closeTools(); }
+		else { showTools(row); }
+	};
 	card.draggable = true;
 	card.ondragstart = function(e) {
-		if (e.target.closest('button')) { e.preventDefault(); return; }
+		closeTools();
 		st.drag = i;
 		e.dataTransfer.effectAllowed = 'move';
 		e.dataTransfer.setData('text/plain', key);
@@ -738,6 +897,7 @@ function heading(anchor) {
 	var edit = button(_('Customize'), function() {
 		st.notice = '';
 		st.previous = st.layout;
+		st.undo = [];
 		st.edit = copy(rowsForView());
 		st.editorSeen = new Set(autoKeys.filter(discovered));
 		st.selected = 0;
@@ -772,14 +932,27 @@ function controls() {
 		picker.disabled = picker.length <= 1;
 		picker.onchange = function() {
 			if (!picker.value) { return; }
-			if (picker.value === 'route') { st.edit.unshift(['route', catalog.route[1]]); }
+			remember();
+			var first = picker.value === 'route';
+			if (first) { st.edit.unshift(['route', catalog.route[1]]); }
 			else { st.edit.push([picker.value, tileKind(picker.value) ? 0.5 : catalog[picker.value][1]]); }
 			build();
+			focusWidget(first ? 0 : st.edit.length - 1);
 		};
+		var undo = button('', function() {
+			var last = st.undo.pop();
+			st.edit = last.rows;
+			st.editorSeen = last.seen;
+			build();
+			st.tools.querySelector('.tg-db-undo:enabled, .tg-db-primary').focus({ preventScroll: true });
+		}, _('Undo'));
+		undo.classList.add('tg-db-undo');
+		undo.appendChild(icon('undo'));
+		undo.disabled = !st.undo.length;
 		var save = button(_('Save'), saveLayout);
 		save.classList.add('tg-db-primary');
 		save.disabled = !st.edit.length;
-		st.tools.append(picker, button(_('Reset order'), function() { st.edit = automatic(); build(); }),
+		st.tools.append(picker, undo, button(_('Reset'), function() { remember(); st.edit = automatic(); build(); }),
 			button(_('Cancel'), function() {
 				st.edit = null;
 				build();
@@ -901,7 +1074,8 @@ function encodeLayout(rows, known) {
 	if (!rows) { return 'auto'; }
 	var seen = new Set(), items = rows.map(function(row) {
 		seen.add(row[0]);
-		return row[0] + '=' + (row[2] === 'half' ? 1 : row[1] * 4);
+		var width = row[2] === 'half' ? 1 : row[1] * 4;
+		return row[0] + '=' + width + (width !== 1 && row[2] ? '-' + row[2] : '');
 	});
 	known.forEach(function(k) {
 		if (!seen.has(k) && (tileKind(k) || autoKeys.includes(k))) { items.push(k + '=0'); seen.add(k); }
@@ -916,11 +1090,15 @@ function decodeLayout(value) {
 	if (code === 'auto') { return result; }
 	result.rows = [];
 	code.split(',').forEach(function(item) {
-		var m = /^([a-z0-9-]+)=(0|1|2|4|8|12|16)$/.exec(item);
+		var m = /^([a-z0-9-]+)=(0|1|2|4|8|12|16)(?:-([a-z]+))?$/.exec(item);
 		if (!m || result.known.includes(m[1]) || (!tileKind(m[1]) &&
 			!Object.prototype.hasOwnProperty.call(catalog, m[1]))) { throw Error(); }
+		if (m[3] && (m[2] === '0' || !styles(m[1]).includes(m[3]))) { throw Error(); }
 		result.known.push(m[1]);
-		if (m[2] !== '0') { result.rows.push(m[2] === '1' ? [m[1], 0.5, 'half'] : [m[1], +m[2] / 4]); }
+		if (m[2] === '0') { return; }
+		var row = m[2] === '1' ? [m[1], 0.5, 'half'] : [m[1], +m[2] / 4];
+		if (m[3]) { row.push(m[3]); }
+		result.rows.push(row);
 	});
 	if (!valid(result.rows)) { throw Error(); }
 	return result;
@@ -995,6 +1173,7 @@ function loadShared(force) {
 	});
 }
 function saveLayout() {
+	closeTools();
 	if (st.saving || !valid(st.edit)) { return; }
 	var cur = st, edit = cur.edit, mode = cur.simple ? 'simple' : 'pro';
 	var rows = JSON.stringify(edit) === JSON.stringify(automatic()) ? null : copy(edit);
@@ -1171,6 +1350,7 @@ function livePanel(key) {
 	return { node: panel, paint: function() { empty.hidden = enabled(key); } };
 }
 function build() {
+	if (!st.edit) { closeTools(); st.undo = null; }
 	restoreLive();
 	st.drag = null;
 	controls();
@@ -1213,6 +1393,7 @@ function build() {
 			var key = row[0], panel = el('section', 'tg-db-card');
 			panel.dataset.span = row[1];
 			panel.dataset.widget = tileKind(key) || key;
+			if (row[2] && row[2] !== 'half') { panel.dataset.style = row[2]; }
 			if (integrated && row === column[0]) {
 				var cell = stack || panel;
 				if (key === 'route') { routeCard = cell; }
@@ -1224,11 +1405,11 @@ function build() {
 			if (st.tiles[key]) { panel.dataset.tile = key; }
 			var view = isNetwork(key) ? networkPanel(key, targets, row[1]) :
 				key === 'chart' ? chart() : key === 'ant' ? antennaPanel(row[1] === 0.5) :
-				key === 'carriers' ? carrierPanel() : st.live[key] ? livePanel(key) : metric(key, row[1]);
+				key === 'carriers' ? carrierPanel() : st.live[key] ? livePanel(key) : metric(key, row[1], row[2]);
 			panel.appendChild(view.node);
 			if (st.edit) {
 				view.node.setAttribute('inert', '');
-				editTools(panel, key, st.cards.length, row[1]);
+				editTools(panel, key, st.cards.length);
 			}
 			if (key === 'route' && !slot) { panel.classList.add('tg-db-pinned'); }
 			if ((key === 'carriers' || key === 'ant' || key === 'neighbors' || key === 'trial') && !st.layout && !st.edit && !integrated) {
@@ -1267,6 +1448,7 @@ function build() {
 		});
 	}
 	paint();
+	if (st.panel) { st.panel.refresh(); }
 }
 function paint() {
 	if (!st || !st.rows.length) { return; }
@@ -1282,6 +1464,7 @@ function paint() {
 	}
 }
 function clear() {
+	closeTools();
 	if (!st) { return; }
 	restoreLive();
 	if (st.net) { st.net.tgModules.show(null); }
@@ -1544,6 +1727,7 @@ function watchBands(host) {
 
 
 function prepare(host, anchor, unmeasured) {
+	closeTools();
 	restoreLive();
 	if (st && st.observer) { st.observer.disconnect(); }
 	if (st && st.layoutObserver) { st.layoutObserver.disconnect(); }

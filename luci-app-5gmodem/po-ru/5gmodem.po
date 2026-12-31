@@ -8577,6 +8577,27 @@ msgstr "В эфире"
 
 
 
+msgid "Size"
+msgstr "Размер"
+
+msgid "Undo"
+msgstr "Отменить действие"
+
+msgid "Widget style"
+msgstr "Стиль виджета"
+
+msgid "Ring"
+msgstr "Кольцо"
+
+msgid "Segments"
+msgstr "Сегменты"
+
+msgid "Numbers"
+msgstr "Числа"
+
+msgid "Line only"
+msgstr "Только линия"
+
 msgid "Remove widget"
 msgstr "Убрать виджет"
 

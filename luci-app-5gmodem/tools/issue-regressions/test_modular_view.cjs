@@ -21,6 +21,17 @@ const valid=new Function('catalog',boardSource.slice(boardSource.indexOf('functi
     boardSource.indexOf('function el('))+'\nreturn valid;')({speed:[],rsrp:[]});
 assert.ok(valid(JSON.parse(JSON.stringify(checks))));
 assert.ok(!valid([short('speed')])&&!valid([short('rsrp')])&&!valid([['ping-a',1,'half']]));
+const codec=new Function('catalog',boardSource.slice(boardSource.indexOf('function tileKind('),boardSource.indexOf('function el('))+
+    boardSource.slice(boardSource.indexOf('function encodeLayout('),boardSource.indexOf('function requestLayouts('))+
+    'return {encodeLayout, decodeLayout}')({rsrp:['',1],time:['',1],temp:['',1],chart:['',2],carriers:['',2],ant:['',2]});
+for(const wire of ['rsrp=4,ping-a=1,temp=2', 'rsrp=2-ring,ant=8-bars,carriers=8-value,chart=16-line,time=4-value']){
+    const saved=codec.decodeLayout('7:'+wire);
+    assert.equal(codec.encodeLayout(saved.rows,saved.known),wire);
+}
+for(const bad of ['rsrp=0-ring,time=4','time=2-ring','chart=8-bars','temp=1-ring','rsrp=4-half',
+    'rsrp=2-ring,rsrp=4-bars','ping-a=1-line','rsrp=4-invalid','carriers=16-ring']){
+    assert.throws(()=>codec.decodeLayout('7:'+bad));
+}
 const fitted=new Function(boardSource.slice(boardSource.indexOf('function fittedSpans('),
     boardSource.indexOf('function netRows()'))+'\nreturn fittedSpans;')();
 const split=[['route',1],['ping',1],['speed',1],['carriers',2],['chart',4]];
@@ -173,7 +184,28 @@ async function run(){
     const edit=()=>get('.tg-db-switch button').click();
     const card=k=>get('[data-widget="'+k+'"]');
     const tool=name=>all('.tg-db-toolbar button').find(b=>b.textContent===name).click();
-    const size=(k,s)=>[...card(k).querySelectorAll('.tg-db-options button')].find(b=>b.textContent===s).click();
+    const openTools=widget=>{
+        const trigger=widget.querySelector('.tg-db-handle');
+        const text=document.createRange();
+        text.selectNodeContents(trigger.firstChild);
+        check(text.getClientRects().length<=1,'size stays on one line in the widget handle');
+        if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();
+        const tools=get('.tg-db-tools');
+        check(tools && all('.tg-db-tools').length===1 && trigger.getAttribute('aria-expanded')==='true','one active widget editor');
+        const rect=tools.getBoundingClientRect();
+        check(rect.width && rect.left>=0 && rect.right<=innerWidth+1 && rect.top>=0 && rect.bottom<=innerHeight+1 &&
+            tools.scrollWidth<=tools.clientWidth+1,'editor fits '+widget.dataset.widget);
+        return tools;
+    };
+    const widths=widget=>[...openTools(widget).querySelectorAll('.tg-db-options:not(.tg-db-style) button')];
+    const size=(k,s)=>widths(card(k)).find(b=>b.textContent===s).click();
+    const setStyle=(key,style)=>{
+        const choice=[...openTools(card(key)).querySelectorAll('.tg-db-style button')].find(o=>o.value===style);
+        check(choice && choice.textContent && choice.querySelector('svg'),'available style '+key+' '+style);
+        choice.click();
+        check(choice.getAttribute('aria-pressed')==='true' && choice.offsetWidth && (card(key).dataset.style||'')===style,
+            'style preview '+key+' '+style);
+    };
     const geometry=()=>{
         for(const grid of all('.tg-db-modular .tg-db-grid, .tg-db-modular .tg-db-strip')){
             const rect=grid.getBoundingClientRect(), gap=parseFloat(getComputedStyle(grid).columnGap);
@@ -307,7 +339,7 @@ async function run(){
     };
     checkReadings();
     if(innerWidth===1360 || innerWidth===1160){
-        edit();card('rsrp').querySelector('[title="Remove widget"]').click();
+        edit();openTools(card('rsrp')).querySelector('[title="Remove widget"]').click();
         checkReadings();tool('Cancel');checkReadings();
         const previous={...sample};
         Object.assign(sample,{path:'1-2',rscp:-83,ecio:-9});
@@ -355,7 +387,7 @@ async function run(){
         trial({...sample,earfcn:1900,pci:0});await flush();
         check(card('trial') && card('reboot').dataset.span==='4','late trial respects ongoing size edits');
         check(historyLast(),'late comparison stays above history while editing');
-        card('trial').querySelector('[title="Remove widget"]').click();
+        openTools(card('trial')).querySelector('[title="Remove widget"]').click();
         tick();
         check(!card('trial'),'a removed comparison stays removed during editing');
         tool('Cancel');
@@ -368,7 +400,7 @@ async function run(){
         for(const node of [cell,freq,history]){
             const k=node.dataset.blk;
             check(!get('.tg-db-toolbar select option[value="'+k+'"]'),'already on board '+k);
-            card(k).querySelector('[title="Remove widget"]').click();
+            openTools(card(k)).querySelector('[title="Remove widget"]').click();
             check(!card(k) && !node.offsetHeight,'hidden section has no second copy '+k);
             const picker=get('.tg-db-toolbar select');
             picker.value=k;picker.dispatchEvent(new Event('change'));
@@ -396,21 +428,21 @@ async function run(){
     check(!get('.tg-arr-open').offsetHeight && get('.tg-db-head').offsetHeight,'one visible editor in New');
     edit();
     if(innerWidth>=981&&!L.env.desktop&&innerWidth!==1210){
-        card('freq').querySelector('[title="Move earlier"]').click();
+        openTools(card('freq')).querySelector('[title="Move earlier"]').click();
         check(card('freq').getBoundingClientRect().bottom<=card('reboot').getBoundingClientRect().top,
             'wide widget stays ahead of narrower card after move');
-        card('freq').querySelector('[title="Move later"]').click();
+        openTools(card('freq')).querySelector('[title="Move later"]').click();
     }
     if(innerWidth<=700){
         const actions=all('.tg-db-toolbar > button');
-        check(actions.length===3 && actions.every(b=>b.offsetTop===actions[0].offsetTop && b.offsetHeight>=36),
+        check(actions.length===4 && actions.every(b=>b.offsetTop===actions[0].offsetTop && b.offsetHeight>=36),
             'mobile editor actions share one row');
         check(get('.tg-db-toolbar select').offsetWidth<=host.clientWidth,'picker fits mobile');
     }
     const previous=card('hist').previousElementSibling;
-    card('hist').querySelector('[title="Move earlier"]').click();
+    openTools(card('hist')).querySelector('[title="Move earlier"]').click();
     check(card('hist').nextElementSibling?.dataset.widget===previous.dataset.widget,'move history');
-    card('route').querySelector('[title="Move later"]').click();
+    openTools(card('route')).querySelector('[title="Move later"]').click();
     check(!card('route').classList.contains('tg-db-pinned') && card('route').previousElementSibling,'explicit priority move');
     geometry();
     tool('Cancel');
@@ -685,7 +717,7 @@ async function run(){
         antports:'0:-108:-10:-86 1:-116:-12:-89 2:-110:-11:-84 3:-106:-10:-79',rx:'123.45 GiB',tx:'10.3 GiB'});
     tick(); edit();
     const mini=['x2','x4','x8','x16'];
-    const labels=k=>[...card(k).querySelectorAll('.tg-db-options button')].map(b=>b.textContent).join();
+    const labels=k=>widths(card(k)).map(b=>b.textContent).join();
     check(labels('ping')==='x1,x2,x4,x8,x16'&&(!ns||labels('services')===labels('ping')),'small checks first');
     check(labels('speed')==='x2,x4,x8,x12,x16'&&labels('rsrp')===mini.join(),'same size scale for all cards');
     const metrics=['rsrp','sinr','rsrq','rssi','rscp','ecio','time','temp','traffic','ant'];
@@ -726,7 +758,7 @@ async function run(){
                         widget.querySelector('.tg-db-read').getBoundingClientRect().bottom<=10,'meter fills spare height '+key);
                     widget.style.minHeight='';
                 }
-                widget.querySelector('details.tg-db-mini-tools').open=true;
+                check(widget.querySelector('.tg-db-handle').textContent==='x2','compact handle '+label);
                 if(key==='ant'){
                     check(widget.querySelectorAll('.tg-db-column').length===4, 'four compact antenna bars '+label);
                     const details=widget.querySelector('.tg-db-rx-details');
@@ -752,16 +784,89 @@ async function run(){
             }
         }
     }
-    geometry();tool('Cancel');
+    // Cover each renderer at every width, including a long negative decimal.
+    const beforeStyle=hostLayouts.pro;
+    const undo=()=>get('.tg-db-undo').click();
+    const previousShape=all('.tg-db-handle').map(n=>n.getAttribute('aria-label')).join('|');
+    const unchanged=card('rsrp').offsetHeight;
+    card('rsrp').click();
+    check(card('rsrp').offsetHeight===unchanged && get('.tg-db-tools').contains(document.activeElement),'tap card without resizing');
+    setStyle('rsrp','ring');
+    get('.tg-db-tools [title="Remove widget"]').click();
+    check(!card('rsrp') && !get('.tg-db-tools'),'hide closes controls');
+    undo();
+    check(card('rsrp').dataset.style==='ring' && all('.tg-db-handle').map(n=>n.getAttribute('aria-label')).join('|')===previousShape,
+        'undo restores style, order and all sizes');
+    tool('Reset');undo();
+    check(card('rsrp').dataset.style==='ring','undo reset');
+    openTools(card('rsrp')).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(!get('.tg-db-tools') && document.activeElement===card('rsrp').querySelector('.tg-db-handle'),'Escape returns to the card');
+    undo();
+    check(!card('rsrp').dataset.style,'undo the style independently');
+    for (const key of ['rsrp','temp','ant','carriers','traffic','time','chart']) {
+        // Activate Proton's reading-inside-the-meter rules without loading an external theme.
+        const proton=document.createElement('link');
+        if(key==='carriers'){
+            proton.href='proton2025';
+            document.head.append(proton);
+            const meter=card(key).querySelector('.tg-db-meter');
+            check(meter.offsetWidth && !meter.previousElementSibling.offsetWidth &&
+                !['none','normal'].includes(getComputedStyle(meter,'::after').content),
+                'Proton shows carrier value inside default bar');
+        }
+        const presets=[...openTools(card(key)).querySelectorAll('.tg-db-style button')].map(o=>o.value).filter(Boolean);
+        for(const style of presets){
+            setStyle(key,style);
+            for(const span of matrix[key]){
+                size(key,span);
+                const widget=card(key), label=[key,style,span,innerWidth].join(' ');
+                if(span==='x2')check(widget.querySelector('.tg-db-handle').textContent==='x2','compact handle '+label);
+                check(widget.dataset.style===style && widget.firstElementChild.inert,'resize preserves style '+label);
+                const tools=openTools(widget), actions=[...tools.querySelectorAll('.tg-db-tool-actions button')];
+                check(actions.length===3 && actions.every(b=>b.offsetTop===actions[0].offsetTop),'actions on one row '+label);
+                for(const node of [widget,tools,...widget.querySelectorAll('.tg-db-value,.tg-db-read,.tg-db-dial'),
+                    ...tools.querySelectorAll('.tg-db-style,.tg-db-options,button')]){
+                    check(node.scrollWidth<=node.clientWidth+2,'styled overflow '+label+' '+node.className+' '+node.scrollWidth+'/'+node.clientWidth);
+                }
+                check([...tools.querySelectorAll('button')].every(b=>b.offsetWidth>=36 && b.offsetHeight>=36),'editor targets '+label);
+                if(style==='ring'){
+                    const dial=widget.querySelector('.tg-db-dial'), reading=dial.querySelector('strong');
+                    check(Math.abs(dial.offsetHeight-dial.offsetWidth)<2 && reading.offsetWidth<=dial.offsetWidth*.88 &&
+                        dial.style.getPropertyValue('--reading') && !widget.querySelector('.tg-db-column'),'legible ring '+label);
+                }
+                if(style==='bars')check(widget.querySelector('.tg-db-column,.tg-db-segments,.tg-db-meter'),'segmented meter '+label);
+                if(key==='carriers'){
+                    const meter=widget.querySelector('.tg-db-meter'), value=meter.previousElementSibling;
+                    check(value.offsetWidth && value.textContent===meter.dataset.tgReading,'visible carrier value '+label);
+                }
+                if(style==='value')check(!widget.querySelector('.tg-db-read svg,.tg-db-duration') &&
+                    !widget.querySelector('.tg-db-meter,.tg-db-column')?.offsetWidth,'numbers without gauges '+label);
+                if(style==='line')check(!widget.querySelector('.tg-db-area').getBoundingClientRect().width,'unfilled history '+label);
+            }
+        }
+        proton.remove();
+        setStyle(key,'');
+    }
+    for(const k of ['rsrp','rsrq','rssi','sinr','rscp','ecio'])setStyle(k,'ring');
+    tick();geometry();
+    const dial=k=>card(k).querySelector('.tg-db-dial');
+    check(dial('rsrp').querySelector('strong').textContent==='−112.5','decimal preserved inside ring');
+    sample.rsrp=null;tick();
+    check(dial('rsrp').textContent.startsWith('—') && dial('rsrp').querySelector('small').hidden &&
+        dial('rsrp').style.getPropertyValue('--reading')==='0%', 'missing reading clears gauge');
+    sample.rsrp=-83;tick();
+    check(dial('rsrp').style.getPropertyValue('--reading')===mutil.qualPct('rsrp',-83,'lte')+'%','use shared quality scale');
+    tool('Cancel');
+    check(hostLayouts.pro===beforeStyle && !card('rsrp').dataset.style,'cancel discards every style preview');
     Object.keys(sample).forEach(k=>{if(!(k in backup))delete sample[k]});
     Object.assign(sample,backup);tick();
     check(writes.length===0 && calls.filter(r=>r[1]==='ping').length===1,'sizing is local only');
-    edit();
     window.iconBackdrops=true;await window.loadWidgetFlags();
+    edit();
     const halfChecks=()=>{
         for(const key of all('[data-tile]').map(n=>n.dataset.tile)){
             const tile=get('[data-tile="'+key+'"]');
-            tile.querySelector('.tg-db-half-option').click();
+            widths(tile)[0].click();
         }
     };
     const checkTile=(tile,label)=>{
@@ -778,7 +883,7 @@ async function run(){
             check(Math.abs(r[edge]-title[edge])<1 && r.left>=btn.left-1 && r.right<=btn.right+1 && n.scrollWidth<=n.clientWidth+1,
                 'status under name '+label+' '+n.className+' '+r[edge]+' vs '+title[edge]);
         }
-        check(tile.querySelector('summary').textContent===label,'compact size in preview');
+        check(tile.querySelector('.tg-db-handle').textContent===label,'compact size in preview');
     };
     for(const key of ns?['ping','services']:['ping']){
         size(key,'x2');
@@ -788,16 +893,16 @@ async function run(){
     size('ping','x1');
     const single=card('ping').parentElement;
     single.style.height='224px';
-    check(single.children.length===1 && Math.abs(card('ping').offsetHeight-108)<=1,'lone check uses half a row');
+    check(single.children.length===1 && Math.abs(card('ping').offsetHeight*2+parseFloat(getComputedStyle(single).rowGap)-224)<=1,'lone check uses half a row');
     single.style.height='';
     halfChecks();geometry();pinned();
-    check(!get('[data-widget=speed] .tg-db-half-option'),'height only for checks');
+    check(!widths(card('speed')).some(b=>b.textContent==='x1'),'height only for checks');
     const order=all('[data-tile]').map(n=>n.dataset.tile);
     check(get('.tg-db-stack') && all('.tg-db-stack > [data-tile]').length===np+ns,'all compact checks present');
     for(const stack of all('.tg-db-stack')){
         check(stack.children.length<=2,'at most two checks');
         for(const child of stack.children){
-            check(child.querySelector('.tg-db-half-option').getAttribute('aria-pressed')==='true','half height selected');
+            check(widths(child)[0].getAttribute('aria-pressed')==='true','half height selected');
             checkTile(child,'x1');
             check(child.querySelector('.netpri-name').offsetHeight && child.querySelector('.netpri-svcdot').offsetWidth,'label and state remain visible');
         }
@@ -806,13 +911,15 @@ async function run(){
             check(a.left===b.left && a.right===b.right && a.bottom<b.top && Math.abs(a.height-b.height)<1,'two equal checks stacked');
         }
     }
-    get('.tg-db-stack details').open=true;geometry();
-    const arrows=all('.tg-db-stack .tg-db-tools > button');
+    const firstCheck=get('.tg-db-stack .tg-db-card');
+    const arrows=openTools(firstCheck).querySelectorAll('.tg-db-tool-actions button');
+    geometry();
     if(!arrows[1].disabled){
         arrows[1].click();geometry();
         const moved=all('[data-tile]').map(n=>n.dataset.tile);
         check(moved[1]===order[0]&&moved[0]===order[1],'move one check within a stack');
-        all('.tg-db-stack .tg-db-tools > button')[3].click();geometry();
+        check(arrows[0].isConnected,'same controls follow the moved widget');
+        arrows[0].click();geometry();
     }
     size('ping','x2');geometry();
     check(!card('ping').closest('.tg-db-stack') && order.join()===all('[data-tile]').map(n=>n.dataset.tile).join(),'restore single height in order');
@@ -896,7 +1003,7 @@ async function run(){
     hostLayouts.pro='48:hist=16,cell=16';
     document.dispatchEvent(new Event('visibilitychange'));await flush();
     check(card('hist').nextElementSibling===card('cell'),'saved history position wins');
-    edit();tool('Reset order');
+    edit();tool('Reset');
     check(historyLast(),'reset puts history last');
     tool('Cancel');
     check(card('hist').nextElementSibling===card('cell'),'cancel restores saved history position');
@@ -926,9 +1033,9 @@ async function run(){
     check(card('traffic') && !card('speed'),'cancel reloads latest layout');
     hostLayouts.pro=pro;
     document.dispatchEvent(new Event('visibilitychange'));await flush();
-    edit();card('freq').querySelector('[title="Remove widget"]').click();
-    card('reboot').querySelector('[title="Remove widget"]').click();
-    card('route').querySelector('[title="Move later"]').click();
+    edit();openTools(card('freq')).querySelector('[title="Remove widget"]').click();
+    openTools(card('reboot')).querySelector('[title="Remove widget"]').click();
+    openTools(card('route')).querySelector('[title="Move later"]').click();
     tool('Save');await flush();tick();
     check(!card('freq') && !freq.offsetHeight && !card('reboot') && !reboot.offsetHeight,'hidden widgets stay hidden');
     document.body.classList.add('sc-simple');await flush();tick();
@@ -958,22 +1065,24 @@ async function run(){
     noRestart();
     check(card('route') && card('speed') && card('temp'),'ignore only the obsolete simple restart widget');
     checkSensors();
-    edit();tool('Reset order');noRestart();
+    edit();tool('Reset');noRestart();
     for(const k of ['traffic','temp','time','ant','chart']){
         const picker=get('.tg-db-toolbar select');
         check(!picker.querySelector('[value="freq"],[value="ttl"],[value="trial"],[value="reboot"]'),'no advanced settings');
         picker.value=k;picker.dispatchEvent(new Event('change'));
         check(card(k),'optional simple widget '+k);
     }
-    size('speed','x16');size('traffic','x8');geometry();tool('Save');await flush();
+    size('speed','x16');size('traffic','x8');setStyle('temp','ring');geometry();tool('Save');await flush();
     const basic=hostLayouts.simple;
+    check(basic.includes('temp=4-ring') && dial('temp'),'simple style stored on the host');
     check(basic!=='0:auto' && hostLayouts.pro===pro && !localStorage.getItem('5gmodem.widgets.simple.v1'),'separate saved layouts');
     document.body.classList.remove('sc-simple');await flush();tick();
     check(card('speed').dataset.span==='0.5' && card('cell')?.contains(cell) && card('freq')?.contains(freq),'restore Pro');
     edit();size('speed','x4');
     document.body.classList.add('sc-simple');tick();await flush();
     check(!get('.tg-db-edit') && card('speed').dataset.span==='4' && card('traffic').dataset.span==='2','simple reload discards Pro preview');
-    edit();tool('Reset order');noRestart();check(!card('traffic') && !card('cell'),'reset only simple');tool('Cancel');
+    check(dial('temp') && card('temp').dataset.style==='ring', 'ring restored after switching modes');
+    edit();tool('Reset');noRestart();check(!card('traffic') && !card('cell'),'reset only simple');tool('Cancel');
     document.body.classList.remove('sc-simple');tick();await flush();
     check(card('speed').dataset.span==='0.5' && all('.netpri-st').length===1 && !writes.length && count===ticks.length,
         'switching layouts preserves actions without polling');

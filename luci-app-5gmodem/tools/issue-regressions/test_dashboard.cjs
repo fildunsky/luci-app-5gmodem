@@ -69,6 +69,16 @@ async function test(expectedRadius) {
     const get = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
     const check = (v, label) => { if (!v) throw new Error(label); };
     const visible = s => get(s).getClientRects().length > 0;
+    const openTools=widget=>{
+        const trigger=widget.querySelector('.tg-db-handle');
+        if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();
+        const tools=get('.tg-db-tools');
+        check(tools && all('.tg-db-tools').length===1 && trigger.getAttribute('aria-expanded')==='true','one active widget editor');
+        const rect=tools.getBoundingClientRect();
+        check(rect.width && rect.left>=0 && rect.right<=innerWidth+1 && rect.top>=0 && rect.bottom<=innerHeight+1 &&
+            tools.scrollWidth<=tools.clientWidth+1,'editor fits '+widget.dataset.widget);
+        return tools;
+    };
     const action = label => {
         const btn = all('.tg-db-switch button,.tg-board button').find(b => b.textContent === label);
         check(btn && !btn.disabled, 'missing ' + label);
@@ -905,7 +915,7 @@ async function test(expectedRadius) {
         check([...nb.querySelectorAll('.nb-row,.nb-lock button')].every(n=>n.scrollWidth<=n.clientWidth+1), 'neighbour rows fit');
         action('Customize');
         const panel = '[data-widget=neighbors]';
-        get(panel+' button[title="Width x8"]').click();
+        openTools(get(panel)).querySelector('button[title="Width x8"]').click();
         check(get(panel).dataset.span==='2' && get(panel+' #nb-comp')===nb, 'live neighbour table retained on resize');
         action('Cancel');
         radio({...fixture,s1pci:null,backend:'fg360',neighbors:[]});
@@ -1189,9 +1199,9 @@ async function test(expectedRadius) {
     check(!get('dialog,.tg-db-chart') && visible('.tg-db-value'), 'history shown only in its block by default');
     tick({path:'2-1',pband:'-',earfcn:'-',s1band:'-',s2band:'-',rsrp:-95,antports:''});
     action('Customize');
-    get('.tg-db-tools button[title="Width x8"]').click();
-    action('→');
-    get('.tg-db-tools [title="Remove widget"]').click();
+    openTools(get('[data-widget=rsrp]')).querySelector('[title="Width x8"]').click();
+    get('.tg-db-tools [title="Move later"]').click();
+    openTools(get('[data-widget=sinr]')).querySelector('[title="Remove widget"]').click();
     const picker = get('.tg-db-toolbar select');
     picker.value='sinr'; picker.dispatchEvent(new Event('change'));
     action('Save');await pause();
@@ -1266,7 +1276,7 @@ async function test(expectedRadius) {
     tick({s1band:'B8',s1rsrp:-101});
     check(!curve('.tg-db-chart'), 'different carrier');
     check(pinned.every(n=>n.isConnected) && all('.tg-db-chart').length===1, 'keep pinned cards mounted');
-    action('Customize');action('Reset order');action('Cancel');
+    action('Customize');action('Reset');action('Cancel');
     check(get('.tg-db-card').dataset.span==='2', 'cancel reset');
     check(host.scrollWidth<=host.clientWidth+1, 'responsive layout '+host.clientWidth+' vs '+host.scrollWidth);
     dashboard.reset();
@@ -1365,8 +1375,8 @@ async function test(expectedRadius) {
             host.classList.add('tg-db-default-order');
         }
         action('Customize');
-        const size=(key,width)=>get('[data-widget='+key+'] button[title="Width '+width+'"]').click();
-        check(get('[data-widget=ant] button[title="Width x2"]'), 'compact width for receive chains');
+        const size=(key,width)=>openTools(get('[data-widget='+key+']')).querySelector('button[title="Width '+width+'"]').click();
+        check(openTools(get('[data-widget=ant]')).querySelector('button[title="Width x2"]'), 'compact width for receive chains');
         size('rsrp','x16');
         const compact=['sinr','rsrq','rssi','temp','traffic'];
         const preview=key=>get('[data-widget='+key+']');
@@ -1374,35 +1384,34 @@ async function test(expectedRadius) {
         for(const k of compact) {
             size(k,'x2');
             const card=preview(k);
-            check(!card.querySelector('svg') && card.querySelector('.tg-db-read').textContent.trim() &&
-                !card.querySelector('details').open, 'compact preview without plots '+k);
+            check(!card.querySelector('.tg-db-read svg') && card.querySelector('.tg-db-read').textContent.trim() &&
+                card.querySelector('.tg-db-handle').textContent==='x2', 'compact preview without plots '+k);
             const track=card.querySelector('.tg-db-column');
             check(k==='traffic' ? !track : track && track.offsetHeight>track.offsetWidth &&
                 parseFloat(track.firstChild.style.height)>0, 'compact vertical reading '+k);
             check(card.scrollWidth<=card.clientWidth+1, 'compact preview fits '+k);
         }
         const edited=rect('[data-widget=sinr]');
-        check(edited.height<quarter.height && (wide ? edited.width<quarter.width*.55 :
+        check(edited.height<=quarter.height+32 && (wide ? edited.width<quarter.width*.55 :
             edited.width<rect('.tg-db-grid').width*.55), 'compact before saving '+edited.height+' vs '+quarter.height);
         const openMini=key=>{
             const card=preview(key);
-            card.querySelector('.tg-db-mini-tools > summary').click();
-            check(card.querySelector('.tg-db-mini-tools').open && card.scrollWidth<=card.clientWidth+1 &&
-                [...card.querySelectorAll('.tg-db-tools button')].every(b=>b.offsetWidth>0 &&
-                    b.getBoundingClientRect().right<=card.getBoundingClientRect().right+1),
+            const tools=openTools(card);
+            check(card.scrollWidth<=card.clientWidth+1 && [...tools.querySelectorAll('button')].every(b=>b.offsetWidth>0 &&
+                b.getBoundingClientRect().right<=tools.getBoundingClientRect().right+1),
                 'compact controls fit '+key);
         };
         openMini('traffic');
         size('traffic','x8');
-        check(preview('traffic').querySelectorAll('svg').length===2,'both traffic graphs restored in editor');
+        check(preview('traffic').querySelectorAll('.tg-db-read svg').length===2,'both traffic graphs restored in editor');
         size('traffic','x2');
         openMini('sinr');
         size('sinr','x4');
-        check(preview('sinr').querySelector('svg') && !preview('sinr').querySelector('summary'),
+        check(preview('sinr').querySelector('.tg-db-read svg') && !preview('sinr').querySelector('summary'),
             'larger editor preview restores trend and normal controls');
         size('sinr','x2');
         tick();
-        check(!preview('sinr').querySelector('svg') && !preview('traffic').querySelector('svg'),
+        check(!preview('sinr').querySelector('.tg-db-read svg') && !preview('traffic').querySelector('.tg-db-read svg'),
             'poll keeps compact preview graph-free');
         action('Save');await pause();
         tick();
@@ -1423,11 +1432,11 @@ async function test(expectedRadius) {
             'compact upload and download stay distinct');
         const panelBefore=rect('.netpri-mount');
         action('Customize');
-        check(get('[data-widget=sinr] button[title="Width x2"]').getAttribute('aria-pressed')==='true','compact control active');
+        check(openTools(get('[data-widget=sinr]')).querySelector('button[title="Width x2"]').getAttribute('aria-pressed')==='true','compact control active');
         openMini('sinr');
         size('sinr','x8');
         action('Cancel');
-        check(!preview('sinr').querySelector('svg') && preview('sinr').dataset.span==='0.5',
+        check(!preview('sinr').querySelector('.tg-db-read svg') && preview('sinr').dataset.span==='0.5',
             'cancel restores saved compact reading');
         action('Customize');
         if (wide) check(paired() && rect('.netpri-mount').width===panelBefore.width, 'saved layout keeps priorities in editor');
@@ -1456,12 +1465,12 @@ async function test(expectedRadius) {
         openMini('ant');
         size('ant','x16');
         check(all('.tg-db-ant > div > div').length===4 && antenna().dataset.span==='4', 'restored full-width antenna charts');
-        action('Reset order');
+        action('Reset');
         check(antenna().dataset.span==='2', 'reset to half-width antennas');
         action('Cancel');
         check(antenna().dataset.span==='0.5', 'cancel preserves compact size');
         if (wide) {
-            action('Customize');action('Reset order');action('Save');await pause();
+            action('Customize');action('Reset');action('Save');await pause();
             tick({path:'test-2',antports:'-',s1antports:'-'});
             check(!get('.tg-db-ant') && rect('[data-blk=reboot]').top>=rect('[data-widget=carriers]').bottom,'no RX measurements');
             if (!get('#app')) {
@@ -1477,7 +1486,7 @@ async function test(expectedRadius) {
         }
         if(wide) {
             action('Customize');
-            preview('carriers').querySelector('[title="Remove widget"]').click();
+            openTools(preview('carriers')).querySelector('[title="Remove widget"]').click();
             size('ant','x8');
             action('Save');await pause();
             tick(detailed);

@@ -36,7 +36,8 @@ class WidgetLayouts(unittest.TestCase):
         self.assertFalse((ROOT / "root/etc/5gmodem/widget-layouts").exists())
         self.assertEqual(self.call(), {"simple": "0:auto", "pro": "0:auto"})
         self.assertFalse(self.store.exists())
-        data = "route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2"
+        data = ("route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2-bars,"
+                "rsrp=4-ring,rsrq=4-bars,rssi=8-value,carriers=8-value,chart=16-line")
         self.call("pro", "0", data)
         self.call("simple", "0", "traffic=4")
         saved = self.call()
@@ -55,6 +56,9 @@ class WidgetLayouts(unittest.TestCase):
         self.assertEqual(sum(bool(r.get("conflict")) for r in result), 1)
         saved = self.store.read_bytes()
         for data in ("", "route=1", "speed=1", "ttl=4", "cell=12", "freq=0",
+                     "route=4-ring", "temp=2-", "rsrp=4-ring-bars", "chart=4-line",
+                     "rsrp=4-bogus", "time=8-bars", "ping-abc=1-ring", "rssi=2,temp=0-ring",
+                     "rsrp=4-ring,rsrp=2-value", "rsrp=4-half", "carriers=8-ring",
                      "ping-example.test=1", "temp=8,temp=4", "ant=3", "rsrp=2,",
                      "unknown=8", "chart=16\\ncell=16", "ping-" + "x" * 49 + "=1",
                      ",".join("ping-%d=2" % n for n in range(129))):

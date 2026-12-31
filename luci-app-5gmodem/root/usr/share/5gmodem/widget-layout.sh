@@ -1,6 +1,6 @@
 #!/bin/sh
-# One versioned line per view. Sizes are the UI units, 0 marks hidden
-# auto-discovered items. Never accept addresses, labels or arbitrary paths.
+# One versioned line per view. Optional styles follow the size (rsrp=4-ring).
+# Zero hides an auto-discovered item. Never accept labels or arbitrary paths.
 dir=/etc/5gmodem
 file=$dir/widget-layouts
 umask 077
@@ -15,6 +15,15 @@ validate_layout() {
 		for (i = 1; i <= NF; i++) {
 			if (split($i, a, "=") != 2 || seen[a[1]]++) exit 1
 			k = a[1]; n = a[2]
+			if (index(n, "-")) {
+				if (split(n, b, "-") != 2) exit 1
+				n = b[1]; style = b[2]
+				metric = k ~ /^(rsrp|sinr|rsrq|rssi|rscp|ecio|temp)$/
+				meter = metric || k == "ant" || k == "carriers"
+				if (n == 0 || !((style == "ring" && metric) ||
+				    (style == "bars" && meter) || (style == "line" && k == "chart") ||
+				    (style == "value" && (meter || k == "time" || k == "traffic")))) exit 1
+			}
 			t = k ~ /^(ping|services)-[a-z0-9]+$/ && length(k) <= (k ~ /^ping-/ ? 53 : 57)
 			if (!t && k !~ /^(route|speed|rsrp|sinr|rsrq|rssi|rscp|ecio|temp|traffic|time|chart|ant|carriers|neighbors|trial|ttl|reboot|freq|cell|hist)$/) exit 1
 			if (n !~ /^(0|1|2|4|8|12|16)$/ || (n == 1 && !t) || (n == 12 && k != "speed")) exit 1
