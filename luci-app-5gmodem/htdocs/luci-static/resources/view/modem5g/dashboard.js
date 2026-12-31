@@ -322,14 +322,24 @@ function durationParts() {
 	});
 	return parts;
 }
-function columnTrack() {
+// A cell is either lit or empty, even when the track resizes between samples.
+function fillSegments(track, pct, count) {
+	var lit = Math.round(Math.max(0, Math.min(100, pct || 0)) * count / 100);
+	if (!track.firstChild) {
+		for (var i = 0; i < count; i++) { track.appendChild(el('i', i < lit ? 'tg-db-lit' : '')); }
+	} else {
+		for (var j = 0; j < count; j++) { track.children[j].classList.toggle('tg-db-lit', j < lit); }
+	}
+}
+function columnTrack(style) {
 	var track = el('div', 'tg-db-column');
 	track.setAttribute('aria-hidden', 'true');
-	track.appendChild(el('span'));
+	if (style !== 'bars') { track.appendChild(el('span')); }
 	return track;
 }
-function fillColumn(track, pct) {
-	track.firstChild.style.height = (pct == null ? 0 : Math.min(100, Math.max(2, pct))) + '%';
+function fillColumn(track, pct, style) {
+	if (style === 'bars') { fillSegments(track, pct, 10); }
+	else { track.firstChild.style.height = (pct == null ? 0 : Math.min(100, Math.max(2, pct))) + '%'; }
 }
 function metric(key, size, style) {
 	var group = catalog[key], live = ['time', 'traffic', 'temp'].indexOf(key) < 0;
@@ -360,7 +370,7 @@ function metric(key, size, style) {
 			bottom.replaceChildren(number, spark, unit, upload);
 		}
 	} else if (spark) { bottom.appendChild(spark); }
-	var column = size === 0.5 && (live || key === 'temp') && (!style || style === 'bars') ? columnTrack() : null;
+	var column = size === 0.5 && (live || key === 'temp') && (!style || style === 'bars') ? columnTrack(style) : null;
 	card.append(head, bottom);
 	if (column) { card.appendChild(column); }
 	if (style === 'bars' && !column) {
@@ -381,10 +391,9 @@ function metric(key, size, style) {
 		if (dial || bar || column) {
 			// Share the radio's quality scale. Temperature uses degrees Celsius.
 			var pct = live ? mutil.qualPct(key, v, c.rat, c.data.rsrq) : st.temp;
-			if (column) { fillColumn(column, pct); }
-			else {
-				(dial || bar).style.setProperty('--reading', (pct == null ? 0 : Math.max(0, Math.min(100, pct))) + '%');
-			}
+			if (column) { fillColumn(column, pct, style); }
+			else if (bar) { fillSegments(bar, pct, 20); }
+			else { dial.style.setProperty('--reading', (pct == null ? 0 : Math.max(0, Math.min(100, pct))) + '%'); }
 		}
 		if (live) {
 			text(number, fmt(v)); unit.hidden = v == null;
@@ -467,15 +476,14 @@ function carrierField(label, value, privateValue) {
 	field.append(el('small', 'tg-db-field-label', label), el('span', privateValue ? 'tg-private-field' : '', value));
 	return field;
 }
-function carrierMeter(c, key) {
+function carrierMeter(c, key, style) {
 	var v = c.data[key], item = carrierField(catalog[key][0] + ', ' + catalog[key][2], fmt(v));
 	var track = el('span', 'tg-db-meter');
 	track.setAttribute('data-tg-reading', fmt(v));
 	updateColors(item, key, v, c);
-	if (v != null) {
-		var pct = mutil.qualPct(key, v, c.rat, c.data.rsrq);
-		if (pct != null) { track.appendChild(el('i')).style.width = pct + '%'; }
-	}
+	var pct = v == null ? null : mutil.qualPct(key, v, c.rat, c.data.rsrq);
+	if (style === 'bars') { fillSegments(track, pct, 20); }
+	else if (pct != null) { track.appendChild(el('i')).style.width = pct + '%'; }
 	item.appendChild(track);
 	return item;
 }
@@ -522,7 +530,7 @@ function radioDetails(c) {
 	}
 	return line;
 }
-function carrierPanel() {
+function carrierPanel(style) {
 	var box = el('div', 'tg-db-carriers'), title = el('div', 'tg-db-line'), head = el('b');
 	var list = el('div', 'tg-db-rows'), note = el('small', 'tg-db-cc-note'), sig;
 	title.appendChild(head);
@@ -575,7 +583,7 @@ function carrierPanel() {
 				el('span', 'tg-db-bw', c.width > 0 ? fmt(c.width) + ' MHz' : '—'),
 				carrierField(channelName(c), fmt(c.channel), true), carrierField('PCI', fmt(c.pci), true));
 			keys.forEach(function(k) {
-				var meter = carrierMeter(c, k);
+				var meter = carrierMeter(c, k, style);
 				if (c.info && (c.info.neighbor_metrics || []).includes(k)) {
 					meter.children[1].append('*');
 					meter.lastChild.dataset.tgReading += '*';
@@ -591,7 +599,7 @@ function carrierPanel() {
 		sig = next;
 	} };
 }
-function antennaPanel(compact) {
+function antennaPanel(compact, style) {
 	var panel = el('div', 'tg-db-chains'), head = el('div', 'tg-db-line'), title = el('b');
 	var choices = el('div', 'tg-db-options'), list = el('div', 'tg-db-ant'), delta = el('small', 'tg-db-delta');
 	var sig, options, details;
@@ -642,8 +650,8 @@ function antennaPanel(compact) {
 			var state = updateColors(branch, 'rsrp', n, c);
 			var portName = el('small', '', c.rx0 ? 'RX' + (+m[0] - 1) : 'RX ' + m[0]);
 			if (n != null) { values.push(n); }
-			var track = columnTrack();
-			fillColumn(track, n == null ? null : (n + 140) * 100 / 90);
+			var track = columnTrack(style);
+			fillColumn(track, n == null ? null : (n + 140) * 100 / 90, style);
 			branch.append(el('b', '', fmt(n)), track, portName);
 			var extra;
 			if (details && (m[2] || m[3])) {
@@ -1404,8 +1412,8 @@ function build() {
 			}
 			if (st.tiles[key]) { panel.dataset.tile = key; }
 			var view = isNetwork(key) ? networkPanel(key, targets, row[1]) :
-				key === 'chart' ? chart() : key === 'ant' ? antennaPanel(row[1] === 0.5) :
-				key === 'carriers' ? carrierPanel() : st.live[key] ? livePanel(key) : metric(key, row[1], row[2]);
+				key === 'chart' ? chart() : key === 'ant' ? antennaPanel(row[1] === 0.5, row[2]) :
+				key === 'carriers' ? carrierPanel(row[2]) : st.live[key] ? livePanel(key) : metric(key, row[1], row[2]);
 			panel.appendChild(view.node);
 			if (st.edit) {
 				view.node.setAttribute('inert', '');

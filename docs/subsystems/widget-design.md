@@ -59,6 +59,9 @@ Escape and keep Undo available until Save or Cancel.
 Use the existing quality thresholds for signal readings. Temperature uses
 a 0–100 °C scale. Keep the actual reading and unit visible even when the
 scale reaches its limit. Leave the track empty when no reading is available.
+In Segments, round the fill to the nearest whole cell. Horizontal tracks
+have 20 cells and fill from the left. Vertical tracks have 10 cells and
+fill from the bottom. Resizing must keep each cell entirely lit or empty.
 
 The host accepts a suffix on a visible size only for styles supported by the
 widget. For example, `rsrp=4` uses Auto and `rsrp=4-ring` selects Ring.

@@ -2320,18 +2320,13 @@ html.tg-modern #view > .cbi-page-actions .cbi-dropdown.cbi-button-apply:not([ope
   }
 }
 .tg-board .tg-db-card[data-style=bars] {
-  & .tg-db-segments, & .tg-db-meter {
-    height: 12px; border-radius: 2px;
-    mask: repeating-linear-gradient(to right, black 0 calc(5% - 2px), transparent calc(5% - 2px) 5%);
+  & :is(.tg-db-segments,.tg-db-meter,.tg-db-column) {
+    display: flex; align-items: stretch; background: none; border-radius: 0;
+    & > i { flex: 1 1 0; height: auto; border-radius: 1px; background: var(--db-line); transition: none; }
+    & > i.tg-db-lit { background: var(--db-signal,var(--db-active)); }
   }
-  & .tg-db-segments {
-    background: linear-gradient(to right, var(--db-signal,var(--db-active)) var(--reading,0%), var(--db-line) 0);
-  }
-  & .tg-db-column {
-    mask: repeating-linear-gradient(to top, black 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
-  }
-  & .tg-db-column, & .tg-db-meter { background: var(--db-line); }
-  & .tg-db-column, & .tg-db-column > span, & .tg-db-meter > i { border-radius: 2px; }
+  & .tg-db-segments, & .tg-db-meter { height: 12px; column-gap: min(2px,2%); }
+  & .tg-db-column { flex-direction: column-reverse; row-gap: 2px; }
 }
 .tg-board .tg-db-card[data-style=value] {
   & :is(.tg-db-meter,.tg-db-column) { display: none; }

@@ -803,6 +803,23 @@ async function run(){
     check(!get('.tg-db-tools') && document.activeElement===card('rsrp').querySelector('.tg-db-handle'),'Escape returns to the card');
     undo();
     check(!card('rsrp').dataset.style,'undo the style independently');
+    function checkSegments(track,pct,label) {
+        const vertical=track.matches('.tg-db-column'), count=vertical?10:20;
+        const cells=[...track.children], lit=Math.round(pct*count/100);
+        const box=track.getBoundingClientRect(), axis=vertical?'height':'width', cross=vertical?'width':'height';
+        check(cells.length===count && getComputedStyle(track).maskImage==='none','separate cells '+label);
+        const first=cells[0].getBoundingClientRect(), last=cells.at(-1).getBoundingClientRect();
+        check(Math.abs((vertical?first.bottom: first.left)-(vertical?box.bottom:box.left))<1 &&
+            Math.abs((vertical?last.top:last.right)-(vertical?box.top:box.right))<1,'track endpoints '+label);
+        for(const [i,cell] of cells.entries()){
+            const r=cell.getBoundingClientRect(), css=getComputedStyle(cell);
+            check(r[axis]>=1 && Math.abs(r[axis]-first[axis])<1 && Math.abs(r[cross]-box[cross])<1 &&
+                css.backgroundImage==='none','whole cell '+i+' '+label);
+            check(cell.classList.contains('tg-db-lit')===(i<lit),'fill order '+i+' '+label);
+        }
+        if(lit>0 && lit<count)check(getComputedStyle(cells[lit-1]).backgroundColor!==getComputedStyle(cells[lit]).backgroundColor,
+            'different active and empty colours '+label);
+    }
     for (const key of ['rsrp','temp','ant','carriers','traffic','time','chart']) {
         // Activate Proton's reading-inside-the-meter rules without loading an external theme.
         const proton=document.createElement('link');
@@ -834,7 +851,13 @@ async function run(){
                     check(Math.abs(dial.offsetHeight-dial.offsetWidth)<2 && reading.offsetWidth<=dial.offsetWidth*.88 &&
                         dial.style.getPropertyValue('--reading') && !widget.querySelector('.tg-db-column'),'legible ring '+label);
                 }
-                if(style==='bars')check(widget.querySelector('.tg-db-column,.tg-db-segments,.tg-db-meter'),'segmented meter '+label);
+                if(style==='bars'){
+                    const track=widget.querySelector('.tg-db-column,.tg-db-segments,.tg-db-meter');
+                    check(track,'segmented meter '+label);
+                    const pct=key==='temp'?Number(sample.mtemp):key==='ant'?100*(140-108)/90:
+                        mutil.qualPct('rsrp',sample.rsrp,'lte',sample.rsrq);
+                    checkSegments(track,pct,label);
+                }
                 if(key==='carriers'){
                     const meter=widget.querySelector('.tg-db-meter'), value=meter.previousElementSibling;
                     check(value.offsetWidth && value.textContent===meter.dataset.tgReading,'visible carrier value '+label);
@@ -847,6 +870,17 @@ async function run(){
         proton.remove();
         setStyle(key,'');
     }
+    setStyle('temp','bars');
+    for(const span of ['x2','x4']){
+        size('temp',span);
+        for(const value of [0,42.4,42.5,45,103,null]){
+            sample.mtemp=value;tick();
+            const widget=card('temp');
+            checkSegments(widget.querySelector('.tg-db-column,.tg-db-segments'),Math.min(value,100),'temperature '+value);
+            check(widget.querySelector('strong').textContent===(value==null?'—':String(value)),'unrounded temperature '+value);
+        }
+    }
+    sample.mtemp=backup.mtemp;tick();
     for(const k of ['rsrp','rsrq','rssi','sinr','rscp','ecio'])setStyle(k,'ring');
     tick();geometry();
     const dial=k=>card(k).querySelector('.tg-db-dial');
