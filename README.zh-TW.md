@@ -4,7 +4,9 @@
 
 在 OpenWrt、Linux 和 Windows 上管理數據機。
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![網路概覽，顯示兩台數據機、網路連線優先順序和訊號歷程](docs/screenshots/zh-TW/network.webp)
+
+*5gmodem Web 新版配置，展示同時連接兩台數據機的畫面。電話號碼、量測數據和簡訊內容均為模擬資料。* · [**所有螢幕截圖**](docs/screenshots/zh-TW/README.md)
 
 ## 在 OpenWrt 上安裝
 
@@ -111,8 +113,6 @@ Full 包含 ModemManager 和 QMI/MBIM 軟體包。Lite 適合儲存空間較小�
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## 適用於 Debian 的 OpenStick API
 
 [將 OpenWrt 路由器連線到 Debian 上網棒](desktop/linux/README.md#serve-an-openwrt-router-from-debian)。上網棒需執行 5gmodem Web，並由 ModemManager 管理一個數據機。Linux 預覽版以原始碼形式提供。
@@ -126,9 +126,7 @@ Full 包含 ModemManager 和 QMI/MBIM 軟體包。Lite 適合儲存空間較小�
 5gtop ru     # 俄文
 ```
 
-<img width="1656" height="1226" alt="截圖" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="截圖" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[5gtop 螢幕截圖](docs/screenshots/zh-TW/README.md#5gtop)
 
 ## eSIM / lpac
 

@@ -361,7 +361,7 @@ function SIMdata(data) {
 	rows.push(_('SIM ICCID'), sdata.iccid || '-');
 	rows.push(_('Modem IMEI'), sdata.imei || '-');
 	if (sdata.phone && /^\+?\d{4,15}$/.test(sdata.phone))
-		rows.push('MSISDN', mutil.formatPhone(sdata.phone));
+		rows.push('MSISDN', mutil.formatPhone(sdata.phone, sdata));
 	return ui.itemlist(E('span'), rows);
 }
 
@@ -2368,7 +2368,7 @@ function applyMetrics(json) {
 						}
 						updateSimIcon(_iconName, _simProb ? '' : _iconPlmn);
 						var _st = document.getElementById('simtip');
-						if (_st && !sameRender(_st, [ json.simslot, json.imsi,
+						if (_st && !sameRender(_st, [ json.simslot, json.imsi, json.home_mcc,
 						                             json.iccid, json.imei, json.phone ].join('|'))) {
 							_st.innerHTML = '';
 							_st.appendChild(SIMdata(json));
@@ -2384,7 +2384,7 @@ function applyMetrics(json) {
 							pv.setAttribute('data-imsi', _imsiNow);
 						}
 						if (_hasPhone) {
-							pv.textContent = mutil.formatPhone(json.phone);
+							pv.textContent = mutil.formatPhone(json.phone, json);
 							pv.style.display = '';
 							pv.setAttribute('data-hadata', '1');
 						} else if (json.backend === 'fg360' || json.sim_state === 'absent' || pv.getAttribute('data-hadata') !== '1') {

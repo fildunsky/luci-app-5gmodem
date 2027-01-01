@@ -4,7 +4,9 @@
 
 Приложение для работы с модемами в OpenWrt, Linux и Windows.
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![Сеть с двумя модемами, приоритетами интернета и историей сигнала](docs/screenshots/ru/network.webp)
+
+*Новый вид 5gmodem Web с двумя модемами. Номера телефонов, показания модемов и переписка вымышлены.* · [**Все скриншоты**](docs/screenshots/ru/README.md)
 
 ## Установка на OpenWrt
 
@@ -111,8 +113,6 @@ Full включает ModemManager и пакеты QMI/MBIM. Lite подходи
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## API OpenStick для Debian
 
 [Как подключить к роутеру с OpenWrt стик на Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) с одним модемом под управлением ModemManager. Для этого понадобится 5gmodem Web из исходников Linux-версии.
@@ -127,9 +127,7 @@ Full включает ModemManager и пакеты QMI/MBIM. Lite подходи
 5gtop ru     # русский
 ```
 
-<img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[Скриншоты 5gtop](docs/screenshots/ru/README.md#5gtop)
 
 ## eSIM / lpac
 

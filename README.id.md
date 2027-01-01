@@ -4,7 +4,9 @@
 
 Aplikasi untuk mengelola modem di OpenWrt, Linux dan Windows.
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![Jaringan dengan dua modem, prioritas internet dan riwayat sinyal](docs/screenshots/id/network.webp)
+
+*Tampilan baru 5gmodem Web dengan dua modem. Nomor telepon, hasil pengukuran dan pesan hanyalah contoh.* · [**Semua tangkapan layar**](docs/screenshots/id/README.md)
 
 ## Instalasi di OpenWrt
 
@@ -113,8 +115,6 @@ Fitur bergantung pada firmware dan mode koneksi. Modem USB HiLink tanpa port AT 
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## API OpenStick untuk Debian
 
 [Hubungkan router OpenWrt ke stik Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) yang menjalankan 5gmodem Web dengan satu modem yang dikelola ModemManager. Versi pratinjau Linux tersedia dalam bentuk kode sumber.
@@ -129,9 +129,7 @@ sama dengan halaman web, backend-nya sama — tanpa polling tambahan ke modem.
 5gtop ru     # Russian
 ```
 
-<img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[Tangkapan layar 5gtop](docs/screenshots/id/README.md#5gtop)
 
 ## eSIM / lpac
 

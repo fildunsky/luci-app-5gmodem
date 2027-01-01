@@ -185,7 +185,7 @@ function setup(desktop) {
         return append.call(this, node);
     };
     const sample={path:'1-1',age:2,modem:'Fixture',operator_name:'Beeline',mode:'LTE-A | B7',
-        signal:'81',registration:'1',iface_apn:'example.test',iface_pdptype:'ipv4v6',ipaddr6:'2001:db8:0:1:2345:6789:abcd:ef12',phone:'+000000000000',pband:'B7 @ 20 MHz',s1band:'B3 @ 15 MHz',mtemp:'41',conn_time_sec:420,
+        signal:'81',registration:'1',iface_apn:'example.test',iface_pdptype:'ipv4v6',ipaddr6:'2001:db8:0:1:2345:6789:abcd:ef12',phone:'+84000000000',pband:'B7 @ 20 MHz',s1band:'B3 @ 15 MHz',mtemp:'41',conn_time_sec:420,
         rsrp:-87,sinr:21,rssi:-65,rsrq:-9,s1rsrp:-92,s1rsrq:-11,s1sinr:17,s1rssi:-73,
         antports:'0:-86: 1:-87: 2:-90: 3:-92:',ipaddr:'192.0.2.3',rx:'120 MB',tx:'5 MB'};
     const links=['Mobile','Wi-Fi','WAN'].map((label,i)=>({label,iface:'net'+i,type:['modem','wifi','wan'][i],
@@ -2382,6 +2382,7 @@ async function run(){
     ipTrigger.click();
     document.documentElement.classList.remove('tg-private');
     check(!get('.tg-sum-modemip6').offsetHeight&&get('.tg-sum-phone').offsetHeight&&get('.tg-sum-apnline').offsetHeight,'secondary summary fields');
+    check(get('.tg-sum-phone').textContent===sample.phone,'secondary summary preserves international MSISDN');
     ipTrigger.click();
     check(get('.tg-sum-modemip6').offsetHeight && get('.tg-sum-modemip6').textContent===sample.ipaddr6,'IPv6 popup on secondary pages');
     ipTrigger.blur();

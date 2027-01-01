@@ -468,13 +468,7 @@ function sms_seen_sync(list) {
 }
 
 function sms_fmt_sender(s) {
-	if (!s || s.indexOf('#') >= 0) { return s; }
-	var digits = s.replace(/\D/g, '');
-	var n = '';
-	if (/^[78]\d{10}$/.test(digits)) { n = digits.slice(1); }
-	else if (/^\d{10}$/.test(digits)) { n = digits; }
-	else { return s; }
-	return '+7 (' + n.slice(0, 3) + ') ' + n.slice(3, 6) + '-' + n.slice(6, 8) + '-' + n.slice(8, 10);
+	return mutil.formatPhone(s);
 }
 
 function sms_android_read(parts) {
@@ -715,17 +709,20 @@ function sms_transport() {
 	return 'sms_tool' + (port ? ' · ' + port : '');
 }
 
-// Conversation key: numbers by their last ten digits (+7..., 8..., 7... are one person),
-// alphanumeric senders by name.
 function sms_is_number(s) {
 	s = String(s || '').trim();
 	return /^\+?[\d\s()-]+$/.test(s) && s.replace(/\D/g, '').length >= 3;
 }
+// Keep international prefixes in conversations and contact lookups. Only
+// the legacy +7/7/8 aliases can share a key with a ten-digit local number.
 function sms_dlg_key(s) {
 	s = String(s || '').trim();
 	if (sms_is_number(s)) {
 		var d = s.replace(/\D/g, '');
-		return 'n:' + (d.length >= 10 ? d.slice(-10) : d);
+		var intl = s[0] === '+';
+		if (!intl && /^00\d{9,}$/.test(d)) { intl = true; d = d.slice(2); }
+		if (/^7\d{10}$/.test(d) || (!intl && /^8\d{10}$/.test(d))) { return 'n:' + d.slice(1); }
+		return 'n:' + (intl || /^[1-9]\d{10,}$/.test(d) ? '+' : '') + d;
 	}
 	return 'a:' + s.toLowerCase();
 }

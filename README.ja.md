@@ -4,7 +4,9 @@
 
 OpenWrt、Linux、Windows でモデムを管理するアプリです。
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![モデム2台の接続状況、インターネットの優先順位、信号の履歴](docs/screenshots/ja/network.webp)
+
+*モデムを2台接続した 5gmodem Web の新しいレイアウトです。電話番号、測定値、メッセージは架空のものです。* · [**スクリーンショット一覧**](docs/screenshots/ja/README.md)
 
 ## OpenWrt へのインストール
 
@@ -109,8 +111,6 @@ Full には ModemManager と QMI/MBIM パッケージが含まれます。Lite �
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## Debian 向け OpenStick API
 
 [OpenWrt ルーターを Debian スティックに接続する方法](desktop/linux/README.md#serve-an-openwrt-router-from-debian)を紹介します。スティックでは 5gmodem Web を実行し、ModemManager でモデムを 1 台管理します。Linux プレビュー版はソースコードで提供しています。
@@ -124,9 +124,7 @@ Full には ModemManager と QMI/MBIM パッケージが含まれます。Lite �
 5gtop ru     # ロシア語
 ```
 
-<img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[5gtop のスクリーンショット](docs/screenshots/ja/README.md#5gtop)
 
 ## eSIM / lpac
 

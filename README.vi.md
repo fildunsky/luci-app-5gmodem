@@ -4,7 +4,9 @@
 
 Ứng dụng quản lý modem trên OpenWrt, Linux và Windows.
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![Tổng quan mạng với hai modem, thứ tự ưu tiên kết nối Internet và lịch sử tín hiệu](docs/screenshots/vi/network.webp)
+
+*Giao diện mới của 5gmodem Web với hai modem. Số điện thoại, số liệu đo và tin nhắn đều là dữ liệu mô phỏng.* · [**Tất cả ảnh chụp màn hình**](docs/screenshots/vi/README.md)
 
 ## Cài đặt trên OpenWrt
 
@@ -113,8 +115,6 @@ Tính năng phụ thuộc vào firmware và chế độ kết nối. Ứng dụn
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## API OpenStick cho Debian
 
 [Kết nối bộ định tuyến OpenWrt với USB chạy Debian](desktop/linux/README.md#serve-an-openwrt-router-from-debian) có 5gmodem Web và một modem do ModemManager quản lý. Bản xem trước cho Linux được cung cấp dưới dạng mã nguồn.
@@ -129,9 +129,7 @@ dữ liệu với các trang web, cùng backend — không thăm dò modem thêm
 5gtop ru     # Russian
 ```
 
-<img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[Ảnh chụp màn hình 5gtop](docs/screenshots/vi/README.md#5gtop)
 
 ## eSIM / lpac
 

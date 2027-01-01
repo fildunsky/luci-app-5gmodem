@@ -24,7 +24,7 @@ function page(proto, selected, stored, standalone) {
 	});
 	vm.runInContext(util.slice(util.indexOf('var MM_PROTOS'), util.indexOf('function pdpLabel')), ctx);
 	ctx.mutil = { isOpenStick: () => false, isMMProto: ctx.isMMProto };
-	vm.runInContext(sms.slice(sms.indexOf('function smsViaMM('), sms.indexOf('// Conversation key:')), ctx);
+	vm.runInContext(sms.slice(sms.indexOf('function smsViaMM('), sms.indexOf('function sms_is_number(')), ctx);
 	return ctx;
 }
 

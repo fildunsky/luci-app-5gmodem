@@ -780,7 +780,7 @@ function glanceValues(data, brand, links) {
 	}
 	if (!empty && !locked) {
 		if (mutil.cellVal(data.phone).length > 3) {
-			status.push(E('span', { 'class': 'tginfo-phone tg-sum-phone tg-private-field' }, mutil.formatPhone(data.phone)));
+			status.push(E('span', { 'class': 'tginfo-phone tg-sum-phone tg-private-field' }, mutil.formatPhone(data.phone, data)));
 		}
 		var secs = parseInt(data.conn_time_sec, 10), rx = mutil.cellVal(data.rx), tx = mutil.cellVal(data.tx);
 		if (secs >= 0 || rx || tx) {

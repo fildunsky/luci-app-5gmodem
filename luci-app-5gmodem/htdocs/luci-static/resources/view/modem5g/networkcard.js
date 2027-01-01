@@ -892,15 +892,20 @@ function operatorIcon(name, plmn) {
 	return null;
 }
 
-function formatPhone(raw) {
-    var s = String(raw || '').trim();
-    if (!s) { return s; }
-    var d = s.replace(/[^\d]/g, '');
-    if (d.length === 11 && d.charAt(0) === '8') { d = '7' + d.slice(1); }
-    if (d.length === 11 && d.charAt(0) === '7') {
-        return '+7 (' + d.slice(1, 4) + ') ' + d.slice(4, 7) + '-' + d.slice(7, 9) + '-' + d.slice(9, 11);
-    }
-    return s;
+function formatPhone(raw, sim) {
+	var s = String(raw || '').trim();
+	if (!/^\+?[\d\s()-]+$/.test(s)) { return s; }
+	var d = s.replace(/\D/g, '');
+	if (d.length !== 11) { return s; }
+	// A leading 8 may be a trunk prefix or part of a country code.
+	// Only the SIM's home network can disambiguate a national MSISDN in roaming.
+	if (d[0] === '8' && s[0] !== '+' && sim) {
+		var mcc = String(sim.home_mcc || '');
+		if (!/^\d{3}$/.test(mcc)) { mcc = String(sim.imsi || '').slice(0, 3); }
+		if (mcc === '250' || mcc === '401') { d = '7' + d.slice(1); }
+	}
+	if (d[0] !== '7') { return s; }
+	return '+7 (' + d.slice(1, 4) + ') ' + d.slice(4, 7) + '-' + d.slice(7, 9) + '-' + d.slice(9, 11);
 }
 
 function formatDuration(sec) {

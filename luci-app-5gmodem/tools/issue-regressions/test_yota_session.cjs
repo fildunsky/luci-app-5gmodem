@@ -72,7 +72,7 @@ assert.deepEqual(el.connst.stats, [120, '10 MiB', '2 MiB']);
 
 const popup = new Function('ui', 'E', '_', 'mutil',
     code('function SIMdata(', 'var _GLOSS') + 'return SIMdata;')(
-    {itemlist: (_, rows) => rows}, () => ({}), s => s, {formatPhone: s => s});
+    {itemlist: (_, rows) => rows}, () => ({}), s => s, card);
 const sim = {imei: '123456789012345', imsi: '000000000000001', iccid: '00000000000000000001', phone: '+00000000000'};
 assert.deepEqual(popup(sim), ['SIM IMSI', sim.imsi, 'SIM ICCID', sim.iccid, 'Modem IMEI', sim.imei, 'MSISDN', sim.phone]);
 assert.deepEqual(popup('{"phone":"-"}'), ['SIM IMSI', '-', 'SIM ICCID', '-', 'Modem IMEI', '-']);
@@ -92,6 +92,13 @@ refresh({...sim, phone: '', registration: '1'});
 assert.equal(el.simtip.rows.length, 6);
 refresh({...sim, registration: '1'});
 assert.equal(el.simtip.rows.at(-1), sim.phone);
+const national = {...sim, phone:'80000000000', registration:'1'};
+refresh(national);
+assert.equal(el.simtip.rows.at(-1), national.phone);
+refresh({...national, home_mcc:'250'});
+assert.equal(el.simtip.rows.at(-1), '+7 (000) 000-00-00');
+refresh({...national, home_mcc:'452'});
+assert.equal(el.simtip.rows.at(-1), national.phone);
 refresh({imei: sim.imei, registration: 'SIM not inserted'});
 assert.deepEqual(el.simtip.rows, ['SIM IMSI', '-', 'SIM ICCID', '-', 'Modem IMEI', sim.imei]);
 

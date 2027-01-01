@@ -4,7 +4,9 @@
 
 Manage modems on OpenWrt, Linux and Windows.
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![Network overview with two modems, Internet priorities and signal history](docs/screenshots/en/network.webp)
+
+*The New layout in 5gmodem Web with two modems. Phone numbers, readings and messages are simulated.* · [**More screenshots**](docs/screenshots/en/README.md)
 
 ## Installation
 
@@ -113,8 +115,6 @@ Features depend on firmware and connection mode. HiLink USB modems without AT po
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## OpenStick API for Debian
 
 [Connect an OpenWrt router to a Debian stick](desktop/linux/README.md#serve-an-openwrt-router-from-debian) running 5gmodem Web with one ModemManager modem. The Linux preview is available from source.
@@ -129,9 +129,7 @@ data as the web pages, same backend — no extra polling of the modem.
 5gtop ru     # Russian
 ```
 
-<img width="1656" height="1226" alt="Screenshot From 2026-07-19 23-36-52" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="Screenshot From 2026-07-19 23-37-41" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[5gtop screenshots](docs/screenshots/en/README.md#5gtop)
 
 ## eSIM / lpac
 

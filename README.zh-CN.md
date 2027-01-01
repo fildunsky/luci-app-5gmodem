@@ -4,7 +4,9 @@
 
 在 OpenWrt、Linux 和 Windows 上管理调制解调器。
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-39" src="https://github.com/user-attachments/assets/1adb9ca6-8f38-445c-8cb8-2a0f6b8005c9" />
+![网络概览，显示两台调制解调器、上网优先级和信号历史记录](docs/screenshots/zh-CN/network.webp)
+
+*5gmodem Web 新版布局，展示同时连接两台调制解调器的效果。电话号码、测量数据和短信内容均为模拟数据。* · [**全部截图**](docs/screenshots/zh-CN/README.md)
 
 ## 在 OpenWrt 上安装
 
@@ -111,8 +113,6 @@ Full 包含 ModemManager 和 QMI/MBIM 软件包。Lite 适合存储空间较小�
 - ZTE GW510-U
 - ZTE MF286 / MF286A / MF289F
 
-<img width="1960" height="1474" alt="Screenshot From 2026-07-30 07-02-52" src="https://github.com/user-attachments/assets/0bd100f7-780f-47e3-98a4-9729bf29ee8b" />
-
 ## 适用于 Debian 的 OpenStick API
 
 [将 OpenWrt 路由器连接到 Debian 上网棒](desktop/linux/README.md#serve-an-openwrt-router-from-debian)。上网棒需运行 5gmodem Web，并由 ModemManager 管理一个调制解调器。Linux 预览版以源代码形式提供。
@@ -126,9 +126,7 @@ Full 包含 ModemManager 和 QMI/MBIM 软件包。Lite 适合存储空间较小�
 5gtop ru     # 俄文
 ```
 
-<img width="1656" height="1226" alt="截图" src="https://github.com/user-attachments/assets/9fa44f0c-7eb9-4ca3-a2a3-9de962e94ee7" />
-
-<img width="1658" height="640" alt="截图" src="https://github.com/user-attachments/assets/f7cb2f47-384c-4767-accd-c87ad61e1dc1"/>
+[5gtop 截图](docs/screenshots/zh-CN/README.md#5gtop)
 
 ## eSIM / lpac
 
