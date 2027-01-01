@@ -6,7 +6,7 @@
 
 ![Tổng quan mạng với hai modem, thứ tự ưu tiên kết nối Internet và lịch sử tín hiệu](docs/screenshots/vi/network.webp)
 
-*Giao diện mới của 5gmodem Web với hai modem. Số điện thoại, số liệu đo và tin nhắn đều là dữ liệu mô phỏng.* · [**Tất cả ảnh chụp màn hình**](docs/screenshots/vi/README.md)
+*Giao diện mới của 5gmodem với hai modem trên LuCI (chủ đề Bootstrap). Số điện thoại, số liệu đo và tin nhắn đều là dữ liệu mô phỏng.* · [**Tất cả ảnh chụp màn hình**](docs/screenshots/vi/README.md)
 
 ## Cài đặt trên OpenWrt
 

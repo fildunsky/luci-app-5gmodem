@@ -2,7 +2,7 @@
 
 [← README](../../../README.zh-CN.md)
 
-*5gmodem Web 新版布局，展示同时连接两台调制解调器的效果。电话号码、测量数据和短信内容均为模拟数据。*
+*LuCI（Bootstrap 主题）中同时连接两台调制解调器时的 5gmodem 新版布局。电话号码、测量数据和短信内容均为模拟数据。*
 
 ![网络概览，显示两台调制解调器、上网优先级和信号历史记录](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![北京天安门广场的 GPS 定位示例和卫星数量](gps.webp)
 
-[地图 © OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)
+[地图 © Yandex](https://yandex.com/maps/?ll=116.39132%2C39.90350&z=16)
 
 ## 短信会话
 

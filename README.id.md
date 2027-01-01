@@ -6,7 +6,7 @@ Aplikasi untuk mengelola modem di OpenWrt, Linux dan Windows.
 
 ![Jaringan dengan dua modem, prioritas internet dan riwayat sinyal](docs/screenshots/id/network.webp)
 
-*Tampilan baru 5gmodem Web dengan dua modem. Nomor telepon, hasil pengukuran dan pesan hanyalah contoh.* · [**Semua tangkapan layar**](docs/screenshots/id/README.md)
+*Tampilan baru 5gmodem dengan dua modem di LuCI (tema Bootstrap). Nomor telepon, hasil pengukuran dan pesan hanyalah contoh.* · [**Semua tangkapan layar**](docs/screenshots/id/README.md)
 
 ## Instalasi di OpenWrt
 

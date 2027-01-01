@@ -2,7 +2,7 @@
 
 [← README](../../../README.vi.md)
 
-*Giao diện mới của 5gmodem Web với hai modem. Số điện thoại, số liệu đo và tin nhắn đều là dữ liệu mô phỏng.*
+*Giao diện mới của 5gmodem với hai modem trên LuCI (chủ đề Bootstrap). Số điện thoại, số liệu đo và tin nhắn đều là dữ liệu mô phỏng.*
 
 ![Tổng quan mạng với hai modem, thứ tự ưu tiên kết nối Internet và lịch sử tín hiệu](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![Vị trí GPS bên hồ Hoàn Kiếm, Hà Nội và số vệ tinh](gps.webp)
 
-[Bản đồ © cộng đồng đóng góp cho OpenStreetMap](https://www.openstreetmap.org/copyright)
+[Bản đồ © Yandex](https://yandex.com/maps/?ll=105.85343%2C21.03084&z=16)
 
 ## Hội thoại SMS
 

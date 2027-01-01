@@ -2,7 +2,7 @@
 
 [← README](../../../README.id.md)
 
-*Tampilan baru 5gmodem Web dengan dua modem. Nomor telepon, hasil pengukuran dan pesan hanyalah contoh.*
+*Tampilan baru 5gmodem dengan dua modem di LuCI (tema Bootstrap). Nomor telepon, hasil pengukuran dan pesan hanyalah contoh.*
 
 ![Jaringan dengan dua modem, prioritas internet dan riwayat sinyal](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![Posisi GPS di Monas, Jakarta, dan jumlah satelit](gps.webp)
 
-[Peta © kontributor OpenStreetMap](https://www.openstreetmap.org/copyright)
+[Peta © Yandex](https://yandex.com/maps/?ll=106.82716%2C-6.17539&z=16)
 
 ## Percakapan SMS
 

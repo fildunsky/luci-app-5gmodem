@@ -6,7 +6,7 @@
 
 ![網路概覽，顯示兩台數據機、網路連線優先順序和訊號歷程](docs/screenshots/zh-TW/network.webp)
 
-*5gmodem Web 新版配置，展示同時連接兩台數據機的畫面。電話號碼、量測數據和簡訊內容均為模擬資料。* · [**所有螢幕截圖**](docs/screenshots/zh-TW/README.md)
+*LuCI（Bootstrap 佈景主題）中同時連接兩台數據機時的 5gmodem 新版配置。電話號碼、量測數據和簡訊內容均為模擬資料。* · [**所有螢幕截圖**](docs/screenshots/zh-TW/README.md)
 
 ## 在 OpenWrt 上安裝
 

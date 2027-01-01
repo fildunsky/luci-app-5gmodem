@@ -6,7 +6,7 @@
 
 ![网络概览，显示两台调制解调器、上网优先级和信号历史记录](docs/screenshots/zh-CN/network.webp)
 
-*5gmodem Web 新版布局，展示同时连接两台调制解调器的效果。电话号码、测量数据和短信内容均为模拟数据。* · [**全部截图**](docs/screenshots/zh-CN/README.md)
+*LuCI（Bootstrap 主题）中同时连接两台调制解调器时的 5gmodem 新版布局。电话号码、测量数据和短信内容均为模拟数据。* · [**全部截图**](docs/screenshots/zh-CN/README.md)
 
 ## 在 OpenWrt 上安装
 

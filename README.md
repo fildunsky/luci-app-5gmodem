@@ -6,7 +6,7 @@ Manage modems on OpenWrt, Linux and Windows.
 
 ![Network overview with two modems, Internet priorities and signal history](docs/screenshots/en/network.webp)
 
-*The New layout in 5gmodem Web with two modems. Phone numbers, readings and messages are simulated.* · [**More screenshots**](docs/screenshots/en/README.md)
+*The New layout with two modems in LuCI using the Bootstrap theme. Phone numbers, readings and messages are simulated.* · [**More screenshots**](docs/screenshots/en/README.md)
 
 ## Installation
 

@@ -2,7 +2,7 @@
 
 [← README](../../../README.md)
 
-*The New layout in 5gmodem Web with two modems. Phone numbers, readings and messages are simulated.*
+*The New layout with two modems in LuCI using the Bootstrap theme. Phone numbers, readings and messages are simulated.*
 
 ![Network overview with two modems, Internet priorities and signal history](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![GPS location in Bryant Park, New York City, with satellite readings](gps.webp)
 
-[Map © OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+[Map © Yandex](https://yandex.com/maps/?ll=-73.98355%2C40.75360&z=16)
 
 ## SMS conversations
 

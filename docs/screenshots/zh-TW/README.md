@@ -2,7 +2,7 @@
 
 [← README](../../../README.zh-TW.md)
 
-*5gmodem Web 新版配置，展示同時連接兩台數據機的畫面。電話號碼、量測數據和簡訊內容均為模擬資料。*
+*LuCI（Bootstrap 佈景主題）中同時連接兩台數據機時的 5gmodem 新版配置。電話號碼、量測數據和簡訊內容均為模擬資料。*
 
 ![網路概覽，顯示兩台數據機、網路連線優先順序和訊號歷程](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![台北自由廣場的 GPS 定位範例與衛星數量](gps.webp)
 
-[地圖 © OpenStreetMap 貢獻者](https://www.openstreetmap.org/copyright)
+[地圖 © Yandex](https://yandex.com/maps/?ll=121.52048%2C25.03537&z=16)
 
 ## 簡訊對話
 

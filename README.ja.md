@@ -6,7 +6,7 @@ OpenWrt、Linux、Windows でモデムを管理するアプリです。
 
 ![モデム2台の接続状況、インターネットの優先順位、信号の履歴](docs/screenshots/ja/network.webp)
 
-*モデムを2台接続した 5gmodem Web の新しいレイアウトです。電話番号、測定値、メッセージは架空のものです。* · [**スクリーンショット一覧**](docs/screenshots/ja/README.md)
+*LuCI の Bootstrap テーマでモデムを2台接続したときの 5gmodem の新しいレイアウトです。電話番号、測定値、メッセージは架空のものです。* · [**スクリーンショット一覧**](docs/screenshots/ja/README.md)
 
 ## OpenWrt へのインストール
 

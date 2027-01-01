@@ -2,7 +2,7 @@
 
 [← README](../../../README.ja.md)
 
-*モデムを2台接続した 5gmodem Web の新しいレイアウトです。電話番号、測定値、メッセージは架空のものです。*
+*LuCI の Bootstrap テーマでモデムを2台接続したときの 5gmodem の新しいレイアウトです。電話番号、測定値、メッセージは架空のものです。*
 
 ![モデム2台の接続状況、インターネットの優先順位、信号の履歴](network.webp)
 
@@ -14,7 +14,7 @@
 
 ![東京駅丸の内駅前広場での GPS 測位例と衛星数](gps.webp)
 
-[地図 © OpenStreetMap の貢献者](https://www.openstreetmap.org/copyright)
+[地図 © Yandex](https://yandex.com/maps/?ll=139.76546%2C35.68120&z=16)
 
 ## SMS のやり取り
 
