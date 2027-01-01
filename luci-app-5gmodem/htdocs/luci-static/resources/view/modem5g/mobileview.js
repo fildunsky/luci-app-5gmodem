@@ -284,7 +284,8 @@ return baseclass.extend({
 	// Switching back from Classic should not wait for a poll or count the
 	// same sample twice in the mobile history.
 	redraw: function(json) {
-		if (!st || !st.host.isConnected || !json || json.error || Date.now() >= st.validUntil) { return; }
+		// A confirmed absence also has a New layout for the network widgets.
+		if (!st || !st.host.isConnected || !json || json.error === 'busy' || Date.now() >= st.validUntil) { return; }
 		try { dashboard.tick(json, st.traces); } catch (e) { dashboard.reset(); }
 	},
 

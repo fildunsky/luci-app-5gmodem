@@ -46,6 +46,13 @@ function tileKind(key) {
 }
 function widgetLabel(key) { return tileKind(key) ? st.tiles[key].label : catalog[key][0]; }
 function isNetwork(key) { return !!tileKind(key) || netKeys.indexOf(key) >= 0; }
+// These panels use the router's connection and ping data even without a SIM
+// or a modem. Only isNetwork() panels need a native netpri mount point.
+function worksWithoutModem(key) { return isNetwork(key) || key === 'checks' || key === 'timeline'; }
+function networkOnly() { return st.noModem || st.editNetwork; }
+function canRender() {
+	return st.board.isConnected && (st.rows.length || (st.noModem && docked()));
+}
 // A single set of capabilities drives the editor, preset preview, file
 // import and saved-layout codec on both hosts. Widths are in quarters.
 var meterStyles = ['ring','bars','value','smooth'];
@@ -1344,6 +1351,7 @@ function timelineWidget() {
 		drawStates(channel,'id'); drawStates(bands,'bands');
 		function series(mode) {
 			var trace = compareLines(mode)[0];
+			if (!trace) { return []; }
 			return trace.values.map(function(n,i) { return [trace.times[i],n]; })
 				.filter(function(p) { return p[0]>=start && p[0]<=end && Number.isFinite(p[1]); });
 		}
@@ -1359,11 +1367,11 @@ function collectPanels() {
 	if (!st.edit && !(st.layout && st.layout.some(function(r) {
 		return panelModes(r[0]).length || r[0] === 'timeline' || r[2] === 'range';
 	}))) { return; }
-	var inbox = document.getElementById('smsenv');
+	var inbox = st.radio && document.getElementById('smsenv');
 	var dot = st.host.querySelector('.tg-uplink.active .netpri-health');
 	var status = dot && (dot.classList.contains('limited') ? _('Limited access') :
 		dot.classList.contains('on') ? _('Connected') : dot.classList.contains('off') ? _('No internet on this link') : '');
-	var now = Date.now() / 1000 - Math.max(0,num(st.radio.age) || 0);
+	var now = Date.now() / 1000 - Math.max(0,num(st.radio && st.radio.age) || 0);
 	if (st.net && st.net.tgModules.linkState) {
 		var link = st.net.tgModules.linkState();
 		if (link) {
@@ -2018,6 +2026,8 @@ function totalWidth(rows) {
 function beginEditor() {
 	st.notice = '';
 	st.previous = st.layout;
+	// Keep the scope of this draft stable if a modem appears before Save.
+	st.editNetwork = st.noModem;
 	st.layoutEdited = false;
 	st.undo = [];
 	st.edit = copy(rowsForView());
@@ -2237,6 +2247,7 @@ function modemOptions() {
 	dialog.open(refresh, tint);
 }
 function nextGroup() {
+	if (networkOnly()) { return; }
 	return groupKeys.find(function(key) { return !st.edit.some(function(r) { return r[0] === key; }); });
 }
 function addable() {
@@ -2267,8 +2278,8 @@ function openGallery(trigger) {
 		var choice = button('',function() { addWidget(k); });
 		choice.dataset.add = k;
 		var label = el('span',tileKind(k) ? 'tg-private-field' : '',isGroup(k) ? _('Create group') : widgetLabel(k));
-		var key = k in c.data || k === 'temp' ? k : k === 'chart' || k === 'stack' ? available(c)[0] : null;
 		choice.appendChild(label);
+		var key = c && (k in c.data || k === 'temp' ? k : k === 'chart' || k === 'stack' ? available(c)[0] : null);
 		if (key) {
 			var reading = groupReading(key,c), svg = graph(1);
 			choice.append(el('b','',fmt(reading.value)+' '+fieldInfo(key)[1]));
@@ -2278,7 +2289,7 @@ function openGallery(trigger) {
 			['rsrp','sinr','rsrq','rssi'].forEach(function(f) { preview.appendChild(el('small','',fieldInfo(f)[0]+' '+fmt(c.data[f]))); });
 			choice.appendChild(preview);
 		} else {
-			var values = { time:st.time == null ? '—' : networkcard.formatDuration(st.time),traffic:st.rx,
+			var values = !c ? {} : { time:st.time == null ? '—' : networkcard.formatDuration(st.time),traffic:st.rx,
 				ant:(c.ports || '').split(/\s+/).filter(Boolean).map(function(r) { return fmt(num(r.split(':')[1])); }).join(' · '),
 				carriers:st.rows.map(function(r) { return r.band; }).filter(Boolean).join(' + '),cell:c.band,
 				rates:'↓ '+fmt(groupReading('down',c).value)+' '+_('Mbps') };
@@ -2378,7 +2389,9 @@ function layoutLibrary() {
 	file.onchange = function() { return importLayout(file.files[0]); };
 	var download = button(_('Export'), exportLayout);
 	download.disabled = !st.edit.length;
-	line.append(target, templates, button(_('Import'), function() { file.click(); }), download, file);
+	line.appendChild(target);
+	if (!networkOnly()) { line.appendChild(templates); }
+	line.append(button(_('Import'), function() { file.click(); }), download, file);
 	var gallery = button(_('Gallery'),function() { openGallery(gallery); });
 	var sets = button(_('My sets'),function() { openSets(sets); });
 	gallery.classList.add('tg-db-gallery-btn');
@@ -2394,7 +2407,7 @@ function layoutLibrary() {
 	return line;
 }
 function controls() {
-	modemHandle(st.edit && st.shared);
+	modemHandle(st.edit && st.shared && !networkOnly());
 	st.tools.textContent = '';
 	st.head.querySelectorAll('.tg-db-switch button').forEach(function(b) { b.disabled = !!st.edit; });
 	st.board.dataset.view = st.edit ? 'edit' : 'overview';
@@ -2441,6 +2454,7 @@ function controls() {
 	}
 }
 function enabled(key) {
+	if (networkOnly() && !worksWithoutModem(key)) { return false; }
 	if (st.simple && !isNetwork(key) && !simpleExtras.includes(key) && !isGroup(key)) { return false; }
 	if (key === 'neighbors') { return !!st.hasNeighbors; }
 	if (key === 'trial') { return !!(st.live.trial && st.live.trial.firstElementChild); }
@@ -2836,14 +2850,16 @@ function loadShared(force) {
 		cur.loaded = true;
 		if (st !== cur || cur.edit || !changed) { return; }
 		readTiles();
-		if (cur.rows.length && cur.board.isConnected) { build(); }
+		if (canRender()) { build(); }
 	});
 }
 function saveLayout() {
 	closeTools();
 	if (st.saving || !valid(st.edit)) { return; }
 	var cur = st, edit = cur.edit, mode = (cur.phone ? 'phone' : '') + (cur.simple ? 'simple' : 'pro');
-	var rows = (cur.phone ? cur.inherit : JSON.stringify(edit) === JSON.stringify(automatic())) ? null : copy(edit);
+	// Matching the network defaults says nothing about hidden modem widgets.
+	var reset = cur.phone ? cur.inherit : !(cur.editNetwork && cur.previous) && JSON.stringify(edit) === JSON.stringify(automatic());
+	var rows = reset ? null : copy(edit);
 	if (rows && cur.net) {
 		// Preserve disabled controls while editing on a different modem.
 		(cur.previous || ['route','speed'].map(defaultWidget)).forEach(function(row, i) {
@@ -2880,7 +2896,7 @@ function saveLayout() {
 		cur.board.removeAttribute('aria-busy');
 		if (st !== cur || (cur.edit && cur.edit !== edit)) { return; }
 		if (ok) { readTiles(); }
-		if (cur.rows.length && cur.board.isConnected) { build(); }
+		if (canRender()) { build(); }
 	});
 }
 function phoneScreen() { return window.innerWidth <= 700; }
@@ -2888,6 +2904,7 @@ function readTiles(phone) {
 	discardLook();
 	st.simple = !!st.net && document.body.classList.contains('sc-simple');
 	st.edit = null;
+	st.editNetwork = false;
 	st.known = null;
 	st.layout = null;
 	st.shape = null;
@@ -2916,6 +2933,7 @@ function autoLive(key) {
 	return !node || !node.classList.contains('tg-arr-off');
 }
 function discovered(key) {
+	if (networkOnly()) { return false; }
 	if (key === 'ant') { return !st.simple && hasAntennas(); }
 	if (key === 'carriers') { return !st.simple && st.rows.some(hasCarrier); }
 	return enabled(key);
@@ -2927,14 +2945,17 @@ function addAutomatic(rows, row) {
 	if (last >= 0 && rows[last][0] === 'hist') { rows.splice(last, 0, row); }
 	else { rows.push(row); }
 }
-function automatic() {
-	if (st.simple) { return netRows(); }
+function signalRows() {
 	var signal = available(st.rows[0]), tail = signal.length % 4;
-	var values = netRows().concat(signal.map(function(k, i) {
+	return signal.map(function(k, i) {
 		if (!st.net || i < signal.length - tail) { return [k, 1]; }
 		// Only stretch the final automatic row. Saved widths always win.
 		return [k, tail === 1 ? 4 : (tail === 2 || i === signal.length - 1 ? 2 : 1)];
-	}));
+	});
+}
+function automatic() {
+	if (st.simple || networkOnly()) { return netRows(); }
+	var values = netRows().concat(signalRows());
 	var chains = hasAntennas() && autoLive('ant');
 	if (st.net && chains) { values.push(['ant', catalog.ant[1]]); }
 	if (autoLive('carriers') && st.rows.some(hasCarrier)) { values.push(['carriers', st.net && chains ? 2 : 4]); }
@@ -2966,6 +2987,11 @@ function rowsForView() {
 		return enabled(row[0]);
 	});
 	if (!saved) { return automatic(); }
+	// A layout first saved without hardware has no radio discoveries yet.
+	// Learn the actual RAT's readings on connection, including 3G-only ones.
+	if (!st.simple && !networkOnly() && st.known && Array.from(st.known).every(worksWithoutModem)) {
+		saved = saved.concat(signalRows());
+	}
 	// Keep saved widths and only add controls that did not exist when the
 	// layout was saved. Explicit removals stay hidden across reloads.
 	if (st.net) {
@@ -3614,7 +3640,7 @@ function observeCards() {
 	if (st.cardObserver) { st.cardObserver.disconnect(); st.cardObserver = null; }
 	if (st.edit || !docked() || !window.IntersectionObserver) { return; }
 	var owner = st, views = new Map(), observer = new IntersectionObserver(function(entries) {
-		if (owner !== st || owner.cardObserver !== observer || !owner.rows.length) { return; }
+		if (owner !== st || owner.cardObserver !== observer || !canRender()) { return; }
 		entries.forEach(function(entry) {
 			var widget = views.get(entry.target);
 			if (!widget) { return; }
@@ -3648,7 +3674,7 @@ function paintWidget(widget, c) {
 	widget.paint(c); widget.drawn = true;
 }
 function paint() {
-	if (!st || !st.rows.length) { return; }
+	if (!st || !canRender()) { return; }
 	st.board.hidden = false;
 	syncEditor();
 	if (st.shape !== JSON.stringify(rowsForView())) { build(); return; }
@@ -3670,6 +3696,8 @@ function clear() {
 	st.host.classList.remove('tg-db-modular', 'tg-db-phone-preview', 'tg-db-mobile');
 	st.rows = [];
 	st.radio = null;
+	st.noModem = st.editNetwork = false;
+	st.edit = null;
 	st.readChains = networkcard.antennaCache();
 	st.head.hidden = true;
 	summaryLayout();
@@ -3705,10 +3733,26 @@ function tick(j, traces) {
 	// Classic owns the modem card with Pro both on and off. The layout
 	// change listener restores the original DOM when leaving New.
 	if (!st || !st.board.isConnected || !document.documentElement.classList.contains('tg-modern')) { return; }
-	if (!j || j.error || parseInt(j.age, 10) >= 30) {
+	var stale = parseInt(j && j.age, 10) >= 30;
+	if (st.net && j && !j.modem && String(j.onbus) !== '1' &&
+	    (j.error === 'Device not found' || j.error === 'no_modem' || (stale && !j.error))) {
+		// Clear radio state just once. Rebuilding on every empty poll would
+		// close the editor and remount active speed tests and ping controls.
+		if (!st.noModem) {
+			clear();
+			st.noModem = true;
+			readTiles();
+		}
+		if (!st.loaded) { loadShared(); }
+		if (docked()) { collectPanels(); paint(); }
+		return;
+	}
+	if (!j || j.error || stale) {
+		if (st.noModem && j && j.error === 'busy') { return; }
 		if (!j || j.error !== 'busy' || Date.now() - st.last > 30000) { clear(); }
 		return;
 	}
+	if (st.noModem) { st.noModem = false; st.shape = null; }
 	if (!st.loaded) { loadShared(); }
 	if (st.net && st.net.tgModules.ready && st.simple !== document.body.classList.contains('sc-simple')) { readTiles(); }
 	var identity = [j.path, j.modem, j.simslot, j.imsi, j.iccid, j.sim_state, j.cid, j.cid_dec, j.pci, j.earfcn].join('|');
@@ -4034,7 +4078,7 @@ function prepare(host, anchor, unmeasured, initialLayout) {
 	});
 	if (net) {
 		function sync() {
-			if (st.board !== board || !st.rows.length || !board.isConnected) { return; }
+			if (st.board !== board || !canRender()) { return; }
 			if (net.tgModules.ready && st.simple !== document.body.classList.contains('sc-simple')) { readTiles(); }
 			if (st.shape === null || !!docked() !== host.classList.contains('tg-db-modular')) {
 				st.edit = null;
@@ -4048,7 +4092,7 @@ function prepare(host, anchor, unmeasured, initialLayout) {
 			if (st.board !== board) { return; }
 			loadShared();
 			readTiles();
-			if (st.rows.length && board.isConnected) { st.edit = null; build(); }
+			if (canRender()) { build(); }
 		});
 		st.layoutObserver = new MutationObserver(sync);
 		[document.body, host, net].forEach(function(n) {
@@ -4067,7 +4111,7 @@ if (window.matchMedia) {
 			st.host.classList.toggle('tg-db-mobile', phoneScreen());
 			return;
 		}
-		if (st.rows.length && st.shared) { readTiles(); build(); }
+		if (canRender() && st.shared) { readTiles(); build(); }
 	}); }
 }
 document.addEventListener('visibilitychange', function() {

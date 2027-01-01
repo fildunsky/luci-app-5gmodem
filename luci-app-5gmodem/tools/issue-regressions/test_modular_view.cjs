@@ -549,6 +549,33 @@ async function run(){
         delete modem.dataset.modernRat;
     }
     netarrange.attach();
+    const absent=L.env.desktop?{error:'no_modem'}:{error:'Device not found',onbus:'0'};
+    const unplug=()=>mobileview.tick(absent);
+    const checkOffline=()=>{
+        check(get('.tg-db-switch button').offsetWidth && card('route') && card('ping') && card('speed'),
+            'network editor without a modem');
+        check(!card('rsrp') && !card('cell') && !card('freq') && !card('reboot') && !card('ttl') &&
+            !get('.tg-db-modem-open'),'no stale readings or modem actions');
+        check(all('.netpri-st').length===1 && all('[data-host]').length===np,'exactly one set of network controls');
+    };
+    // Both arrival orders: a missing modem can be reported before netpri is ready.
+    const startWithoutModem=innerWidth<=1100;
+    if(startWithoutModem){
+        if(innerWidth>=1000)await flush();
+        unplug();await flush();checkOffline();
+        if(location.hash==='#widgets')check(get('.tg-db-edit'),'open from settings without a modem');
+        else edit();
+        const offlineToolbar=get('.tg-db-toolbar select');
+        check(!offlineToolbar.querySelector('[value=rsrp]') && !get('.tg-db-create,.tg-db-templates'),
+            'no radio-only options without a modem');
+        tool('Gallery');
+        check(get('[data-add=checks]') && get('[data-add=timeline]'),'network history is independent of the modem');
+        get('[data-add=timeline]').click();
+        unplug();mobileview.tick({error:'busy'});unplug();
+        check(get('.tg-db-edit') && card('timeline') && card('timeline').querySelector('output').textContent,
+            'repeated absent and busy responses keep the live editor');
+        tool('Cancel');checkOffline();
+    }
     // A previous Classic phone tab must not suppress the unified board.
     tick();await flush();tick();
     check(layoutRPC.slice(beforeLayout).filter(args=>args.length===1).length===1,'reuse the initial layout read');
@@ -558,7 +585,7 @@ async function run(){
     }
     check(localStorage.getItem('5gm-mvtab')==='freq' && !get('.tg-mv-tabs').offsetHeight &&
         get('.tg-db-grid').offsetHeight,'saved phone tab does not hide the grid');
-    if(location.hash==='#widgets'){
+    if(location.hash==='#widgets' && !startWithoutModem){
         check(get('.tg-db-edit'),'customize from appearance when the heading uses display contents');
         tool('Cancel');
     }
@@ -2309,6 +2336,38 @@ async function run(){
     sample.registration='SIM not inserted';tick();
     check(!get('.tg-summary-mark'),'no stale watermark after SIM removal');
     sample.registration='1';tick();watermark();
+    {
+        const previous=JSON.stringify(hostLayouts), before=writes.length;
+        hostLayouts.pro='105:route=1,speed=1,rsrp=8-ring,cell=16,freq=8,hist=0';
+        hostLayouts.phonepro='105:auto';
+        document.dispatchEvent(new Event('visibilitychange'));await flush();tick();
+        check(card('rsrp')?.dataset.style==='ring','restore modem-specific test layout');
+        unplug();checkOffline();
+        edit();size('speed','x2');unplug();tool('Save');await flush();checkOffline();
+        check(hostLayouts.pro.includes('speed=2') && hostLayouts.pro.includes('rsrp=8-ring,cell=16,freq=8') &&
+            hostLayouts.pro.includes('hist=0'),'network edit retains unavailable widgets and explicit removals');
+        edit();tool('Reset');tool('Save');await flush();
+        check(hostLayouts.pro.includes('rsrp=8-ring') && hostLayouts.pro.includes('hist=0'),
+            'network defaults do not reset radio layout');
+        tick();
+        check(card('rsrp')?.dataset.style==='ring' && card('freq') && !card('hist'),'restore radio controls on reconnect');
+        hostLayouts.pro='110:auto';
+        unplug();document.dispatchEvent(new Event('visibilitychange'));await flush();
+        edit();size('speed','x2');tick();tool('Save');await flush();
+        check(card('rsrp') && card('freq') && card('speed')?.dataset.span==='0.5' &&
+            hostLayouts.pro.includes('speed=2') && card('speed').dataset.style!=='compact',
+            'first offline save keeps automatic radio discovery '+hostLayouts.pro);
+        unplug();
+        document.body.classList.add('sc-simple');await flush();checkOffline();
+        edit();tool('Cancel');
+        document.body.classList.remove('sc-simple');await flush();
+        get('.tg-design button:last-child').click();await flush();
+        check(!get('.tg-db-switch button').offsetWidth && mount.querySelector('.netpri-st'),'Classic retains its controls');
+        get('.tg-design button:first-child').click();mobileview.redraw(absent);await flush();checkOffline();
+        check(writes.length===before,'offline customization never changes network or speed test state');
+        Object.assign(hostLayouts,JSON.parse(previous));
+        document.dispatchEvent(new Event('visibilitychange'));await flush();tick();
+    }
     // The main editor still works if all network modules are turned off.
     const extraWrites=writes.length;
     mount.tgModules.keys.length=0;
