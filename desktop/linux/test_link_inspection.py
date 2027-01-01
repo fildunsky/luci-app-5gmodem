@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from features import Features
 from luci_adapter import LuCIAdapter
+from radio_common import sim_fields
 
 
 class LinkChecks(TestCase):
@@ -49,6 +50,13 @@ class LinkChecks(TestCase):
             self.assertEqual(sorted(r['rx'] for r in bundle['traffic'].values()),[300,1200])
             self.assertEqual(bundle['series']['rsrp.modem_2_s1'][-1],[420,-88])
             self.assertNotIn('rsrp.modem_2_s2',bundle['series'])
+            traffic = api.stats_call('traffic', [])
+            selected = sim_fields({'iccid': first}, {})
+            sim_key = selected['traffic_key']
+            self.assertNotIn(first, sim_key)
+            self.assertEqual(sum(r['rx'] for k,r in traffic.items() if k.startswith(sim_key + '|')), 1200)
+            self.assertNotEqual(sim_key, sim_fields(selected, {'identity': {'iccid': second}})['traffic_key'])
+            self.assertNotIn('traffic_key', sim_fields(selected, {}, 'absent'))
             self.assertEqual(sorted(p[1] for k,v in bundle['series'].items() if k.startswith('rate.') for p in v),[5,10,10])
             api.stats_call('reset',[])
             self.assertEqual(Features(None,tmp).monthly,{})

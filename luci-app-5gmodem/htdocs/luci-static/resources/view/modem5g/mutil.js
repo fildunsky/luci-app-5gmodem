@@ -369,13 +369,187 @@ function flagEmoji(cc) {
 	return String.fromCodePoint(0x1F1E6 + cc.charCodeAt(0) - 65, 0x1F1E6 + cc.charCodeAt(1) - 65);
 }
 
+// The command is selectable even on routers served over plain HTTP.
+function driverCommand(cmd) {
+	// Keep package names together on phones without adding line breaks to the clipboard.
+	var code = E('code');
+	cmd.split(' ').forEach(function(word, i) {
+		if (i) { code.appendChild(document.createTextNode(' ')); }
+		code.appendChild(word.indexOf('kmod-') === 0 ? E('span', {}, word) : document.createTextNode(word));
+	});
+	var mark = E('span', { 'aria-hidden': 'true' });
+	mark.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+	var label = E('span', { 'aria-live': 'polite' }, _('Copy command'));
+	var button = E('button', { 'type': 'button', 'class': 'cbi-button', 'title': _('Copy command') }, [ mark, label ]);
+	var reset;
+	function copied() {
+		label.textContent = _('Copied');
+		button.setAttribute('data-copied', '');
+		window.clearTimeout(reset);
+		reset = window.setTimeout(function() {
+			label.textContent = _('Copy command');
+			button.removeAttribute('data-copied');
+		}, 1800);
+	}
+	function select() {
+		var selection = window.getSelection(), range = document.createRange();
+		range.selectNodeContents(code);
+		selection.removeAllRanges();
+		selection.addRange(range);
+		try {
+			if (document.execCommand('copy')) { selection.removeAllRanges(); copied(); }
+		} catch (e) { /* Leave the command selected for manual copy. */ }
+	}
+	button.addEventListener('click', function(ev) {
+		ev.preventDefault();
+		if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(cmd).then(copied, select);
+		} else { select(); }
+	});
+	return E('div', { 'class': 'tg-code tg-modem-out tg-driver-command' }, [
+		E('div', { 'class': 'tg-code-lang' }, [
+			E('span', {}, 'sh'),
+			E('span', { 'class': 'tg-modem-outact' }, [ button ])
+		]),
+		E('pre', { 'class': 'tg-code-body', 'dir': 'ltr' }, [ code ])
+	]);
+}
+
+function driverHint(row) {
+	var title = row.missing ? _('Missing modem drivers') : _('Modem drivers did not bind');
+	var hint = E('details', {}, [
+		E('summary', {}, [ E('span', {}, title), E('small', {}, [ row.bus + ' ' + row.path + ' · ' + row.id ]) ])
+	]);
+	if (row.missing) {
+		if (/^(?:apk update && apk add|opkg update && opkg install)(?: kmod-[a-z0-9-]+)+$/.test(row.command)) {
+			hint.appendChild(E('div', {}, _('Run this command on the router over SSH.')));
+			hint.appendChild(driverCommand(row.command));
+			if (row.bus === 'USB') { hint.appendChild(E('div', {}, _('Reconnect the USB modem after installation.'))); }
+		} else {
+			hint.appendChild(E('code', {}, [ row.packages ]));
+		}
+	}
+	if (row.unbound) {
+		hint.appendChild(E('div', {}, [ _('Drivers are present but did not bind. Check the kernel log (dmesg).'), ' ', E('code', {}, [ row.unbound ]) ]));
+	}
+	return hint;
+}
+
+// Scope the result to this placeholder and selection. Do not start a report
+// or an extra timer. Leave an open hint intact on repeated metrics updates.
+function driverHints(fs, host, path, fallback) {
+	if (!host || L.env.desktop || L.env.standalone) { return; }
+	var state = host._driverCheck;
+	if (!state || state.path !== path) {
+		state = host._driverCheck = { path: path };
+		host.textContent = '';
+		if (fallback) { fallback.hidden = false; }
+	}
+	if (path === null || state.pending || Date.now() < state.next) { return; }
+	state.pending = true;
+	return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/collect.sh', [ 'drivers' ]), '[]').then(function(raw) {
+		if (host._driverCheck !== state) { return; }
+		state.pending = false;
+		state.next = Date.now() + 30000;
+		if (raw === state.raw) { return; }
+		state.raw = raw;
+		host.textContent = '';
+		var rows;
+		try { rows = JSON.parse(raw); } catch (e) {}
+		if (Array.isArray(rows)) {
+			rows.forEach(function(row) {
+				if (!row || (path && path !== row.path) || !/^[0-9a-f:.-]+$/.test(row.path) ||
+				    !/^[0-9a-f]{4}:[0-9a-f]{4}$/.test(row.id) || !/^(USB|PCIe)$/.test(row.bus) ||
+				    !(row.missing || row.unbound)) { return; }
+				host.appendChild(driverHint(row));
+			});
+		}
+		if (fallback) { fallback.hidden = !!host.firstChild; }
+	});
+}
+
+// The optional third record is shared by simple and Pro on this host.
+var lookPending;
+// Stable flag positions shared by the Network card and the other pages.
+var summaryFields = ['phone', 'apn', 'ip', 'temp', 'distance', 'rank', 'clock', 'traffic', 'speed', 'logo'];
+// The original 'auto' record selects the default continuous meter.
+function meterOptions() {
+	return [['auto', _('Smooth')], ['bars', _('Segments')], ['ring', _('Ring')], ['value', _('Numbers')]];
+}
+function applyLook(value) {
+	var m = /^(0|[1-9][0-9]{0,8}):(soft|full|none)-(auto|bars|ring|value)(?:-(auto|blue|green|purple|rose)-([0-3][0-9a-f]{2}))?$/.exec(value || '0:soft-auto');
+	if (!m) { throw Error(); }
+	var root = document.documentElement;
+	var hidden = parseInt(m[5], 16) || 0;
+	root.dataset.tgTint = m[2];
+	root.dataset.tgPalette = m[4] || 'auto';
+	root.dataset.tgOmit = summaryFields.filter(function(k, i) { return hidden & (1 << i); }).join(' ');
+	if (root.dataset.tgMeter !== m[3]) {
+		root.dataset.tgMeter = m[3];
+		document.querySelectorAll('.tg-reading-meter, [data-blk=cell] td').forEach(networkcard.refreshCellScale);
+	}
+	return { revision: m[1], tint: m[2], meter: m[3], color: m[4] || 'auto', hidden: hidden,
+		extra: m[4] ? '-' + m[4] + '-' + m[5] : '' };
+}
+function loadLook(fs, args) {
+	if (!args && lookPending) { return lookPending; }
+	var read = fs.exec('/usr/share/5gmodem/setopt.sh', ['widgets'].concat(args || [])).then(function(r) {
+		if (r.code !== 0) { throw Error(); }
+		var result = JSON.parse(r.stdout);
+		if (result.conflict || !result.pro || !result.simple) { throw Error(); }
+		return applyLook(result.look);
+	});
+	lookPending = read;
+	function done() { if (lookPending === read) { lookPending = null; } }
+	read.then(done, done);
+	return read;
+}
+
+// Only the Statistics page and the optional SIM limit widget read the plan.
+function quotaOption(key) {
+	// Avoid putting a raw SIM identifier in a configuration option name.
+	var a = 2166136261, b = 5381;
+	for (var i = 0; i < key.length; i++) {
+		a = Math.imul(a ^ key.charCodeAt(i), 16777619);
+		b = Math.imul(b, 33) ^ key.charCodeAt(i);
+	}
+	return 'quota_' + (a >>> 0).toString(16) + '_' + (b >>> 0).toString(16);
+}
+
+function cycleStart(now, first) {
+	return new Date(now.getFullYear(), now.getMonth() - (now.getDate() < first ? 1 : 0), first);
+}
+
+function cycleBytes(data, key, now, first) {
+	var start = cycleStart(now, first);
+	return Object.keys(data).reduce(function(sum, item) {
+		var parts = item.split('|'), y = parts[1] && parts[1].split('-');
+		if (parts[0] !== key || !y || y.length !== 2) { return sum; }
+		var v = data[item], month = new Date(+y[0], +y[1] - 1, 1);
+		if (month > now) { return sum; }
+		if (month >= start) { return sum + Number(v.rx) + Number(v.tx); }
+		return sum + Object.keys(v.days || {}).reduce(function(total, d) {
+			var date = new Date(+y[0], +y[1] - 1, +d);
+			return total + (date >= start && date <= now ? Number(v.days[d]) : 0);
+		}, 0);
+	}, 0);
+}
+
 return baseclass.extend({
+	quotaOption: quotaOption,
+	cycleStart: cycleStart,
+	cycleBytes: cycleBytes,
+	summaryFields: summaryFields,
+	applyLook: applyLook,
+	meterOptions: meterOptions,
+	loadLook: loadLook,
+	driverHints: driverHints,
 	isOpenStick: function(uci, section) {
 		return uci.get('5gmodem', section, 'vidpid') === '18d1:d001' &&
 			uci.get('5gmodem', section, 'product') === 'HandsomeMod Device';
 	},
 	icon: function(p) { return icons.url(p); },
-	API: 40302,
+	API: 40303,
 	signalSvg: networkcard.signalSvg,
 	signalSet: networkcard.signalSet,
 	QUAL_T: networkcard.QUAL_T,
@@ -387,6 +561,10 @@ return baseclass.extend({
 	qualLevel: networkcard.qualLevel,
 	qualRssiCap: networkcard.qualRssiCap,
 	qualPct: networkcard.qualPct,
+	trialScale: networkcard.trialScale,
+	readingScale: networkcard.readingScale,
+	tileMeter: networkcard.tileMeter,
+	refreshCellScale: networkcard.refreshCellScale,
 	bandRegion: bandRegion,
 	flagEmoji: flagEmoji,
 	ratLabel: ratLabel,

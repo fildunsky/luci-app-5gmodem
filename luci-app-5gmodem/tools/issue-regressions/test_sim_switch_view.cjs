@@ -17,6 +17,17 @@ vm.createContext(context);
 vm.runInContext('String.prototype.format = function(value) { return this.replace("%s", value); };', context);
 vm.runInContext(source.slice(source.indexOf('function finishAndroidSwitch('), source.indexOf('var slotsInflight =')), context);
 async function main() {
+  const hints = new Map();
+  context.window = {sessionStorage: {getItem: k => hints.get(k), setItem: (k,v) => hints.set(k,v), removeItem: k => hints.delete(k)}};
+  assert.equal(context.slotRowHint(), false);
+  context.slotRowHint(true);
+  assert.equal(context.slotRowHint(), true);
+  assert.deepEqual([...hints.values()], ['1-1']);
+  context.pageModemPath='1-2';
+  assert.equal(context.slotRowHint(), false);
+  context.pageModemPath='1-1';
+  context.slotRowHint(false);
+  assert.equal(context.slotRowHint(), false);
   const event = { preventDefault() {} };
   context.renderSimSlots({ type: 'android', active: '2', writable: true, slots: [ { id: '1', label: 'SIM 1', present: '1' }, { id: '2', label: 'SIM 2', present: '1' } ] });
   assert.ok(box.children.every(button => !Object.hasOwn(button.attributes, 'disabled')));

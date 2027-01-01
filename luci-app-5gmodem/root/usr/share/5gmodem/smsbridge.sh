@@ -863,8 +863,9 @@ _send_one() {
 	# busy port: the queue waits for the next run instead of spending an attempt
 	if [ "$_so_pdurc" = 5 ]; then
 		[ "$4" = slow ] && return 5
-		_so_pdurc=1
+		return 1
 	fi
+	[ -z "$_sp_no_fallback" ] && [ "${SMS_PDU_CMD:-CMGS}" = CMGS ] || return "$_so_pdurc"
 	_sms_tdtech "$_so_port" && return "$_so_pdurc"
 	if ! "$RES/smspdu.sh" needucs2 "$_so_txt"; then
 		_sms_run "$_so_tat" $(_smstool_at) -d "$_so_port" send "$_so_to" "$_so_txt" 2>/dev/null
@@ -962,7 +963,7 @@ _q_send_one() {
 	fi
 	if [ "$_qs_tries" -ge "$SMSQ_MAX_TRIES" ] \
 	   || { [ "$_qs_born" -gt 0 ] && [ "$_qs_now" -gt 0 ] && [ $((_qs_now - _qs_born)) -gt "$SMSQ_MAX_AGE" ]; }; then
-		logger -t 5gmodem "smsbridge: message for \"$_qs_to\" never went out after $_qs_tries attempts - dropping it from the queue"
+		logger -t 5gmodem "smsbridge: message was not confirmed after $_qs_tries attempts - dropping it from the queue"
 		rm -f "$_qs_f"
 		return 2
 	fi
@@ -976,14 +977,8 @@ _q_send_one() {
 
 	_send_one "$_qs_port" "$_qs_to" "$_qs_txt" slow
 	_qs_rc=$?
-	if [ "$_qs_rc" = 4 ]; then
-		mv "$_qs_f" "${_qs_f%.sms}.unknown"
-		logger -t 5gmodem "smsbridge: queued SMS result is unknown; automatic retries stopped, saved as ${_qs_f%.sms}.unknown"
-		return 4
-	fi
-	[ "$_qs_rc" = 5 ] && return 3
-
-	if [ "${_qs_port#mm:}" = "$_qs_port" ] && [ "$_qs_rc" != 0 ] && [ "$(uci -q get "$CFG.sms.send_inhibit_mm")" = "1" ] \
+	if [ "${_qs_port#mm:}" = "$_qs_port" ] && [ "$_qs_rc" != 0 ] && [ "$_qs_rc" != 4 ] && [ "$_qs_rc" != 5 ] \
+	   && [ "$(uci -q get "$CFG.sms.send_inhibit_mm")" = "1" ] \
 	   && _port_is_mm "$_qs_port" && command -v mmcli >/dev/null 2>&1; then
 		_qs_uid=$(mmcli -L 2>/dev/null | sed -n "s|.*/Modem/\([0-9]*\).*|\1|p" | head -1)
 		[ -n "$_qs_uid" ] && _qs_uid=$(mmcli -m "$_qs_uid" 2>/dev/null \
@@ -1003,17 +998,80 @@ _q_send_one() {
 			logger -t 5gmodem "smsbridge: modem returned to ModemManager (send $([ "$_qs_rc" = 0 ] && echo succeeded || echo failed))"
 		fi
 	fi
-	( exit "$_qs_rc" )
-	if [ $? = 0 ]; then
+	if [ "$_qs_rc" = 4 ]; then
+		mv "$_qs_f" "${_qs_f%.sms}.unknown"
+		logger -t 5gmodem "smsbridge: queued SMS result is unknown; automatic retries stopped, saved as ${_qs_f%.sms}.unknown"
+		return 4
+	fi
+	[ "$_qs_rc" = 5 ] && return 3
+
+	if [ "$_qs_rc" = 0 ]; then
 		rm -f "$_qs_f"
-		logger -t 5gmodem "smsbridge: queued message for \"$_qs_to\" sent (attempt $((_qs_tries + 1)))"
+		logger -t 5gmodem "smsbridge: queued message sent (attempt $((_qs_tries + 1)))"
 		return 0
 	fi
 	sed -i "s/^tries=.*/tries=$((_qs_tries + 1))/" "$_qs_f" 2>/dev/null
 	return 1
 }
 
+# The prompt is not newline terminated. Read it on the same descriptor as
+# CMGS, accepting only a leading '>' and skipping command echoes and URCs.
+# 1 = explicit failure, 2 = no conclusive reply before the deadline.
+_sms_pdu_wait() {
+	local stage="$1" limit="$2" now end left rest line ch cr
+	_sp_stage=$stage
+	_sp_ans='no confirmation'
+	cr=$(printf '\r')
+	read -r now rest </proc/uptime || return 2
+	end=$(( ${now%%.*} + limit ))
+	while read -r now rest </proc/uptime; do
+		left=$((end - ${now%%.*}))
+		[ "$left" -gt 0 ] || return 2
+		if [ "$stage" = prompt ]; then
+			IFS= read -r -n 1 -t "$left" ch <&3 || return 2
+			case "$ch" in
+				'>') case "$line" in ''|' ') return 0 ;; esac
+				     line="$line$ch"; continue ;;
+				''|"$cr") ;;
+				*) line="$line$ch"; [ "${#line}" -le 1024 ] || return 2; continue ;;
+			esac
+		else
+			IFS= read -r -t "$left" line <&3 || return 2
+			line=${line%%"$cr"*}
+		fi
+		case "$line" in
+			OK) [ "$stage" = mode ] && return 0 ;;
+			"+$_sp_cmd:"*)
+				if [ "$stage" = submit ] && printf '%s\n' "$line" | grep -Eq "^\\+$_sp_cmd: *[0-9]+(,| *$)"; then
+					# Consume the trailing OK before the next part sets CMGF.
+					# Some ports only return the message reference.
+					IFS= read -r -t 1 rest <&3 || :
+					return 0
+				fi ;;
+			ERROR) _sp_ans=ERROR; return 1 ;;
+			'+CMS ERROR:'*|'+CME ERROR:'*)
+				# Never log arbitrary input from a shared serial port.
+				_sp_ans=${line%%:*}
+				if printf '%s\n' "$line" | grep -Eq '^\+CM[ES] ERROR: *[0-9]{1,4}$'; then _sp_ans=$line; fi
+				return 1 ;;
+		esac
+		line=""
+	done
+	return 2
+}
+
+_sms_pdu_cause() {
+	_sms_run 8 $(_smstool_at) -d "$1" at 'AT+CEER' 2>/dev/null | tr -d '\r' | awk '
+		/^[+]CEER: *[^ ]/ {
+			sub(/^[+]CEER: */, "+CEER: ")
+			if (length($0) <= 120 && $0 !~ /[0-9][0-9][0-9][0-9][0-9]/ &&
+			    $0 ~ /^[+]CEER: [a-zA-Z0-9 ,._"()\/-]+$/) print
+			exit
+		}'
+}
+
 _send_pdu() {
+	_sp_no_fallback=""
 	_sp_port="$1"
 	[ -n "$_sp_port" ] && [ -c "$_sp_port" ] || { echo "no port" >&2; return 2; }
 
@@ -1043,37 +1101,36 @@ _send_pdu() {
 			continue
 		fi
 		stty -F "$_sp_port" raw -echo 2>/dev/null || stty -F "$_sp_port" -echo 2>/dev/null
-		_sp_ans=""
+		_sp_ans="cannot open port"; _sp_stage=open; _sp_rc=1
 		if command exec 3<>"$_sp_port" 2>/dev/null; then
-			printf 'AT+CMGF=0\r' >&3
-			sleep 1
-			printf 'AT+%s=%s\r' "$_sp_cmd" "$_sp_len" >&3
-			sleep 2
-			printf '%s\032' "$_sp_pdu" >&3
-			while read -t 25 -r _sp_l <&3; do
-				_sp_l=$(printf '%s' "$_sp_l" | tr -d '\r')
-				[ -n "$_sp_l" ] || continue
-				_sp_ans="$_sp_l"
-				case "$_sp_l" in
-					"+$_sp_cmd:"*) _sp_ans="OK:$_sp_l"; break ;;
-					*"+CMS ERROR"*|*"+CME ERROR"*|ERROR) break ;;
-				esac
-			done
+			if printf 'AT+CMGF=0\r' >&3 && _sms_pdu_wait mode 5 &&
+			   printf 'AT+%s=%s\r' "$_sp_cmd" "$_sp_len" >&3 && _sms_pdu_wait prompt 8; then
+				# A missing reference after Ctrl-Z is not evidence that the
+				# message failed. Stop here rather than sending a duplicate.
+				_sp_stage=submit; _sp_rc=4
+				if printf '%s\032' "$_sp_pdu" >&3; then
+					_sms_pdu_wait submit 25
+					case "$?" in
+						0) _sp_rc=0; _sp_sent=$((_sp_sent + 1)) ;;
+						1) _sp_rc=1 ;;
+					esac
+				fi
+			fi
+			[ "$_sp_rc" = 0 ] || printf '\033' >&3
 			exec 3>&-
 		fi
-		case "$_sp_ans" in
-			OK:*) _sp_sent=$((_sp_sent + 1)) ;;
-			*) _sp_rc=1
-			   # earlier parts of a long message already went out: the result is "unknown" (4), so
-			   # nobody resends the whole text and the recipient gets no duplicates
-			   [ "$_sp_sent" -gt 0 ] && _sp_rc=4
-			   # see docs/subsystems/sms.md#pdu-send-dialog
-			   printf '\033' > "$_sp_port" 2>/dev/null
-			   _sp_ceer=$(_sms_run 8 $(_smstool) -d "$_sp_port" at "AT+CEER" 2>/dev/null \
-				| tr -d '\r' | grep -iE "CEER|ERROR" | head -1)
-			   logger -t 5gmodem "smsbridge: a PDU part did not go out ($_sp_cmd, number \"$2\", len=$_sp_len): ${_sp_ans:-no answer}${_sp_ceer:+ | $_sp_ceer}"
-			   _SP_LASTERR="${_sp_ans:-no answer from modem}" ;;
-		esac
+		if [ "$_sp_rc" != 0 ]; then
+			_sp_ceer=""
+			case "$_sp_ans" in
+				ERROR|'+CMS ERROR'*|'+CME ERROR'*) _sp_ceer=$(_sms_pdu_cause "$_sp_port") ;;
+			esac
+			logger -t 5gmodem "smsbridge: $_sp_cmd not confirmed (port=${_sp_port##*/}, stage=$_sp_stage, len=$_sp_len): $_sp_ans${_sp_ceer:+ | $_sp_ceer}"
+			_SP_LASTERR="$_sp_stage: $_sp_ans"
+			[ "$_sp_sent" -gt 0 ] && _sp_rc=4
+			# The GSM-7 fallback also needs a prompt. Only allow it after
+			# an explicit rejection of a complete submission.
+			[ "$_sp_stage" = submit ] || _sp_no_fallback=1
+		fi
 	done <<PARTS_EOF
 $_sp_parts
 PARTS_EOF

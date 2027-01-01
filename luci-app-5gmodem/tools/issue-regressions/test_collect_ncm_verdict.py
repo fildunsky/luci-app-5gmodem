@@ -1,11 +1,10 @@
-import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from test_runtime_audit import function, shell
+from test_runtime_audit import SHARE, function, shell
 
-FUNCTIONS = ('huawei_ncm_module', 'vendor_ncm_ifaces', 'usbcomp_verdict', '_sum_verdict')
+FUNCTIONS = ('vendor_ncm_ifaces', 'usbcomp_verdict', '_sum_verdict')
 
 
 class Sysfs:
@@ -54,18 +53,22 @@ class Sysfs:
 
     def run(self, command):
         body = '\n'.join(function(name, 'collect.sh') for name in FUNCTIONS)
+        (self.res / 'notmodem.sh').write_text('is_not_modem() { return 1; }')
+        body = ((SHARE / 'drivers.sh').read_text() + '\n' + body)
         body = (body.replace('/sys/bus/usb/devices', str(self.usb))
-                .replace('/sys/module/huawei_cdc_ncm', str(self.root / 'nomod'))
-                .replace('/sys/bus/usb/drivers/huawei_cdc_ncm', str(self.root / 'nodrv'))
-                .replace('/lib/modules/*/huawei_cdc_ncm.ko*', str(self.root / 'modules/*/huawei_cdc_ncm.ko*')))
+                .replace('/sys/', str(self.root / 'sys') + '/')
+                .replace('/lib/modules', str(self.root / 'modules')))
         source = f'''
 RES={self.res}
+uname() {{ echo 6.12.112; }}
+apk() {{ return 1; }}
 uci() {{ :; }}
 ubus() {{ :; }}
 ip() {{ :; }}
 sleep() {{ :; }}
 jsonfilter() {{ case "$*" in *model*) echo 'TD Tech MT5700M-CN' ;; *) echo 1-8 ;; esac; }}
 {body}
+DRIVER_ROWS=$(driver_scan)
 {command}
 '''
         result = shell(source)
@@ -90,16 +93,17 @@ class CollectNcmVerdict(unittest.TestCase):
         output = self.check()
         self.assertIn('CAUSE FOUND', output)
         self.assertIn('interface 0 (vendor NCM, class ff/02/16): no driver', output)
-        self.assertIn('huawei_cdc_ncm, is NOT installed', output)
+        self.assertIn('huawei_cdc_ncm is NOT installed', output)
         self.assertIn('apk add kmod-usb-net-huawei-cdc-ncm', output)
-        self.assertIn('opkg install kmod-usb-net-huawei-cdc-ncm', output)
+        self.assertNotIn('opkg install kmod-usb-net-huawei-cdc-ncm', output)
         self.assertNotIn('Switch the modem to a', output)
 
-    def test_installed_module_that_did_not_bind_points_to_rescue_instead(self):
+    def test_installed_module_that_did_not_bind_points_to_kernel_log(self):
         output = self.check(module=True)
         self.assertIn('CAUSE FOUND', output)
         self.assertIn('is installed, so it did not bind', output)
-        self.assertIn('usbports.sh rescue', output)
+        self.assertIn('dmesg', output)
+        self.assertNotIn('apk add', output)
         self.assertNotIn('NOT installed', output)
         self.assertNotIn('Switch the modem to a', output)
 
@@ -112,17 +116,18 @@ class CollectNcmVerdict(unittest.TestCase):
         output = self.check(vendor_ncm=False)
         self.assertNotIn('CAUSE FOUND', output)
         self.assertNotIn('huawei_cdc_ncm', output)
-        self.assertIn('Switch the modem to a', output)
+        self.assertNotIn('Switch the modem to a', output)
+        self.assertIn('Check driver messages', output)
 
     def test_modem_with_a_network_device_is_not_flagged(self):
         output = self.check(net=True)
-        self.assertIn('no - every modem with an AT port has its data channel', output)
+        self.assertIn('no - no AT port without a data channel was found', output)
         self.assertNotIn('huawei_cdc_ncm', output)
 
     def test_summary_at_the_top_of_the_report_names_the_missing_module(self):
         output = self.check(run='_sum_verdict')
         self.assertIn('NO DATA CHANNEL: 1-8', output)
-        self.assertIn('module huawei_cdc_ncm is not installed', output)
+        self.assertIn('Missing modem drivers: huawei_cdc_ncm', output)
         self.assertIn('apk add kmod-usb-net-huawei-cdc-ncm', output)
 
     def test_summary_keeps_the_generic_text_when_the_module_exists_or_there_is_no_vendor_ncm(self):

@@ -2714,3 +2714,282 @@ msgstr ""
 
 msgid "Weak to strong signal — red, blue, green."
 msgstr ""
+
+msgid "Copy command"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+msgid "Missing modem drivers"
+msgstr ""
+
+msgid "Modem drivers did not bind"
+msgstr ""
+
+msgid "Run this command on the router over SSH."
+msgstr ""
+
+msgid "Reconnect the USB modem after installation."
+msgstr ""
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr ""
+
+msgid "Modem card background"
+msgstr ""
+
+msgid "No color"
+msgstr ""
+
+msgid "Soft"
+msgstr ""
+
+msgid "Vivid"
+msgstr ""
+
+msgid "Meter style"
+msgstr ""
+
+msgid "Smooth"
+msgstr ""
+
+msgid "Could not save appearance settings"
+msgstr ""
+
+msgid "Could not load appearance settings"
+msgstr ""
+
+msgid "Auto-rotate"
+msgstr ""
+
+msgid "Compact"
+msgstr ""
+
+msgid "Compare readings"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Discard unsaved layout changes?"
+msgstr ""
+
+msgid "Display"
+msgstr ""
+
+msgid "Events"
+msgstr ""
+
+msgid "Export"
+msgstr ""
+
+msgid "Fixed scale"
+msgstr ""
+
+msgid "Height"
+msgstr ""
+
+msgid "Hide when unavailable"
+msgstr ""
+
+msgid "Import"
+msgstr ""
+
+msgid "Invalid or incompatible layout"
+msgstr ""
+
+msgid "Layout"
+msgstr ""
+
+msgid "Main layout"
+msgstr ""
+
+msgid "Monitoring"
+msgstr ""
+
+msgid "Multiple modems"
+msgstr ""
+
+msgid "Phone layout"
+msgstr ""
+
+msgid "RSRP by antenna"
+msgstr ""
+
+msgid "RSRP by carrier"
+msgstr ""
+
+msgid "Radio engineering"
+msgstr ""
+
+msgid "Resize widget"
+msgstr ""
+
+msgid "Smart stack"
+msgstr ""
+
+msgid "Standard"
+msgstr ""
+
+msgid "Tall"
+msgstr ""
+
+msgid "Temperatures"
+msgstr ""
+
+msgid "Templates"
+msgstr ""
+
+msgid "Unread SMS"
+msgstr ""
+
+msgid "Use main layout"
+msgstr ""
+
+msgid "Chart"
+msgstr ""
+
+msgid "Current speed"
+msgstr ""
+
+msgid "Day"
+msgstr ""
+
+msgid "Histogram"
+msgstr ""
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr ""
+
+msgid "Reference"
+msgstr ""
+
+msgid "Rings"
+msgstr ""
+
+msgid "Scale"
+msgstr ""
+
+msgid "Scales"
+msgstr ""
+
+msgid "Set reference"
+msgstr ""
+
+msgid "Band"
+msgstr ""
+
+msgid "Fields"
+msgstr ""
+
+msgid "Selected bands"
+msgstr ""
+
+msgid "Blue"
+msgstr ""
+
+msgid "Purple"
+msgstr ""
+
+msgid "Green"
+msgstr ""
+
+msgid "Rose"
+msgstr ""
+
+msgid "Distance"
+msgstr ""
+
+msgid "Operator logo"
+msgstr ""
+
+msgid "Options"
+msgstr ""
+
+msgid "Expanded to fill the row"
+msgstr ""
+
+msgid "Expanded into free space"
+msgstr ""
+
+msgid "Full row on this screen"
+msgstr ""
+
+msgid "Filter bands by network generation"
+msgstr ""
+
+msgid "Reset restrictions"
+msgstr ""
+
+msgid "Meter style for Auto widgets"
+msgstr ""
+
+msgid "By status"
+msgstr ""
+
+msgid "Connection timeline"
+msgstr ""
+
+msgid "Create group"
+msgstr ""
+
+msgid "Delete saved set?"
+msgstr ""
+
+msgid "Field"
+msgstr ""
+
+msgid "Focus"
+msgstr ""
+
+msgid "Gallery"
+msgstr ""
+
+msgid "Grid"
+msgstr ""
+
+msgid "Group"
+msgstr ""
+
+msgid "Latency"
+msgstr ""
+
+msgid "Limit"
+msgstr ""
+
+msgid "Min–max · 10 min"
+msgstr ""
+
+msgid "My sets"
+msgstr ""
+
+msgid "No reply"
+msgstr ""
+
+msgid "No sample"
+msgstr ""
+
+msgid "Now"
+msgstr ""
+
+msgid "Pair"
+msgstr ""
+
+msgid "Ping history"
+msgstr ""
+
+msgid "Range"
+msgstr ""
+
+msgid "Replace saved set?"
+msgstr ""
+
+msgid "Replies"
+msgstr ""
+
+msgid "Row"
+msgstr ""
+
+msgid "Set name"
+msgstr ""

@@ -243,6 +243,7 @@ function paintMetric(E, _, pg, metrics, key) {
 	if (!pg || !pg.firstElementChild) { return; }
 	var pf = pg.querySelector('.tg-mbar-fill') || pg.firstElementChild;
 	var tv = pg.querySelector('.tg-mbar-v');
+	var td = pg.closest && pg.closest('td');
 	if (!tv) { pg.style.width = '100%'; }
 
 	var vn = parseFloat(rawVal);
@@ -252,6 +253,7 @@ function paintMetric(E, _, pg, metrics, key) {
 		pg.setAttribute('data-tg-reading', '—');
 		pg.setAttribute('title', '—');
 		if (tv) { tv.textContent = '—'; }
+		if (td) { cellScale(td, null); }
 		return;
 	}
 
@@ -259,6 +261,7 @@ function paintMetric(E, _, pg, metrics, key) {
 	if (pc == null) { pc = 0; }
 	pf.style.width = Math.max(4, pc) + '%';
 	pf.style.background = (lvl == null) ? 'rgba(128,128,128,.45)' : QUAL_GRAD[lvl];
+	if (td) { cellScale(td, pc, QUAL_COLOR[lvl], 20); }
 	var vt = vn + (unit ? (' ' + unit) : '');
 	// Privacy mode removes tooltips. The signal reading is public and must
 	// remain legible even when the theme uses the title as a bar label.
@@ -273,6 +276,80 @@ function paintMetric(E, _, pg, metrics, key) {
 	}
 }
 
+// A cell is either lit or empty, even when the track resizes between samples.
+function fillSegments(track, pct, count) {
+	var lit = Math.round(Math.max(0, Math.min(100, pct || 0)) * count / 100);
+	if (!track.firstChild) {
+		for (var i = 0; i < count; i++) { track.appendChild(track.ownerDocument.createElement('i')); }
+	}
+	for (var j = 0; j < count; j++) { track.children[j].classList.toggle('tg-db-lit', j < lit); }
+}
+// Live tables move between Classic and widgets. Retain the native reading
+// and reuse its thresholds when a different style is selected in the editor.
+function refreshCellScale(td) {
+	if (!td._tgScale) { return; }
+	var current = td.querySelector('.tg-cell-scale');
+	var panel = td.closest('.tg-db-card, .tg-db-inline');
+	// A live table can be painted before its card has resolved Auto. An
+	// explicit smooth choice is distinct from an absent data-style.
+	var style = (panel && panel.dataset.style) || td.ownerDocument.documentElement.dataset.tgMeter;
+	if (!['bars','ring','value'].includes(style)) {
+		if (current) { current.remove(); }
+		return;
+	}
+	if (!current) {
+		current = td.ownerDocument.createElement('span');
+		current.setAttribute('aria-hidden', 'true');
+		td.appendChild(current);
+	}
+	if (current.dataset.meter !== style) {
+		current.dataset.meter = style;
+		current.className = 'tg-cell-scale' + (style === 'bars' ? ' tg-db-segments' : style === 'ring' ? ' tg-db-orbit' : '');
+		current.replaceChildren();
+	}
+	current.style.setProperty('--db-signal', td._tgScale.color || 'var(--db-active)');
+	if (style === 'bars') { fillSegments(current, td._tgScale.pct, td._tgScale.count); }
+	if (style === 'ring') { current.style.setProperty('--reading', Math.max(0,Math.min(100,td._tgScale.pct)) + '%'); }
+}
+function cellScale(td, pct, color, count) {
+	if (pct == null) {
+		if (td._tgScale) {
+			var scale = td.querySelector('.tg-cell-scale');
+			if (scale) { scale.remove(); }
+			td._tgScale = null;
+		}
+		return;
+	}
+	td._tgScale = { pct: pct, color: color, count: count || 10 };
+	refreshCellScale(td);
+}
+// Secondary pages can paint before the server's appearance record arrives.
+// Retain the reading, not the minimum width of the smooth CSS fill.
+function readingScale(host, pct, color) {
+	host.classList.add('tg-reading-meter');
+	cellScale(host, pct, color, 20);
+}
+function tileMeter(tile, pct, level, minimum) {
+	var present = pct != null && isFinite(pct);
+	tile.bar.style.visibility = present ? '' : 'hidden';
+	if (present) {
+		tile.fill.style.width = Math.max(minimum || 3, Math.min(100, pct)) + '%';
+		tile.fill.style.background = QUAL_GRAD[level] || QUAL_COLOR[level] || '';
+	}
+	readingScale(tile.bar, present ? pct : null, QUAL_COLOR[level]);
+}
+function trialScale(td, key, value) {
+	var level = qualLevel(key, value, 'lte');
+	if (level == null) { return; }
+	var pct = qualPct(key, value, 'lte');
+	td._tgScale = { pct: pct, color: QUAL_COLOR[level], count: 10 };
+	var track = td.ownerDocument.createElement('span');
+	track.className = 'tg-trial-meter';
+	track.style.setProperty('--db-signal', QUAL_COLOR[level]);
+	track.style.setProperty('--tg-trial-pct', pct + '%');
+	track.setAttribute('aria-hidden', 'true');
+	td.appendChild(track);
+}
 function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 	var has = (v != null && v !== '' && v !== '-');
 	var txt = has ? String(text != null ? text : v) : '-';
@@ -280,6 +357,7 @@ function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 	var color = level == null ? null : QUAL_COLOR[level];
 	var width = level == null ? null : qualPct(key, v, rat, cap);
 	var pc = width == null ? null : Math.max(4, width);
+	var neighbor = td.closest && td.hasAttribute('data-m');
 
 	if (proton) {
 		if (pc != null) {
@@ -294,9 +372,11 @@ function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 			var pf = pb.firstElementChild;
 			pf.style.width = pc + '%';
 			pf.style.background = QUAL_GRAD[level] || color;
+			if (neighbor) { cellScale(td, width, color); }
 			return;
 		}
 		td.textContent = txt;
+		if (neighbor) { td._tgScale = null; }
 		return;
 	}
 
@@ -315,6 +395,7 @@ function paintMetricCell(E, td, key, v, text, rat, cap, proton) {
 	} else if (bar) {
 		bar.parentNode.removeChild(bar);
 	}
+	if (neighbor) { cellScale(td, width, color); }
 }
 
 var CARRIER_METRICS = [ 'rsrp', 'rsrq', 'rssi', 'sinr' ];
@@ -1085,6 +1166,11 @@ return baseclass.extend({
 	qualLevel: qualLevel,
 	qualRssiCap: qualRssiCap,
 	qualPct: qualPct,
+	fillSegments: fillSegments,
+	refreshCellScale: refreshCellScale,
+	trialScale: trialScale,
+	readingScale: readingScale,
+	tileMeter: tileMeter,
 	qualLabel: qualLabel,
 	mobileTechnology: mobileTechnology,
 	mobileLevelClass: mobileLevelClass,

@@ -208,28 +208,79 @@ class BrowserTest(unittest.TestCase):
             left = site.session(site.create(FakePanel()))
             right = site.session(site.create(FakePanel()))
             self.assertEqual(call(left), {"pro": "0:auto", "simple": "0:auto"})
-            data = ("route=4,ping-abc=1,services-x=1,speed=12,trial=0,cell=16,ant=2-bars,"
-                    "rsrp=4-ring,rsrq=4-bars,rssi=8-value,carriers=8-value,chart=16-line")
+            data = ("route=4-b2,ping-abc=2-histogram-h1-b1,services-x=1-b0,speed=12-b2,trial=0,cell=16,ant=2-bars,quota=4-pace,rates=4-plotfixed,sinr=8-delta,"
+                    "rsrp=4-ring,rsrq=4-bars,rssi=8-value,carriers=2-value,chart=4-line,ttl=2,hist=4,stack=4-cycle,compare=2-rates")
             call(left, "pro", "0", data)
             self.assertEqual(call(right)["pro"], "1:" + data)
             self.assertTrue(call(right, "pro", "0", "temp=8")["conflict"])
             call(right, "simple", "0", "traffic=4")
             saved = {"pro": "1:" + data, "simple": "1:traffic=4"}
             self.assertEqual(call(left), saved)
+            layout = "group1=8-fabcd-h2,checks=4-delay,group4=4-rhi,ant=8-range-fit,timeline=16,stack=4-smart"
+            record = "Тест".encode().hex() + ":" + layout
+            self.assertEqual(call(left, "sets", "pro", "1", "0", record)["sets"]["1"], "1:" + record)
+            self.assertEqual(call(right, "sets", "pro")["sets"]["1"], "1:" + record)
+            self.assertEqual(call(right, "sets", "simple"), {"sets": {}})
+            self.assertTrue(call(right, "sets", "pro", "1", "0", record)["conflict"])
+            self.assertEqual(call(right, "sets", "pro", "1", "1", "none:auto")["sets"]["1"], "2:none:auto")
+            for bad in ("group1=8", "group1=8-gabcc", "group1=2-rab", "group4=4-raz",
+                        "group5=4-rab", "rsrp=4-fabcd", "checks=4-cycle", "timeline=4"):
+                call(left, "pro", "1", bad, valid=False)
+                call(right, "sets", "simple", "3", "0", "aa:" + bad, valid=False)
+            self.assertEqual(call(right), saved)
             file = directory / "widget-layouts.json"
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
             site = website()
             reopened = site.session(site.create(FakePanel()))
             self.assertEqual(call(reopened), saved)
-            for value in ("route=1", "temp=1", "cell=12", "bad=2", "ping-example.test=2",
-                          "route=4-ring", "temp=2-", "rsrp=4-ring-bars", "chart=4-line",
+            for rev, style in enumerate(('ring', 'value', 'bars', 'smooth')):
+                layout = (f'cell=8-{style}-m000040,neighbors=16-{style},trial=4-{style},'
+                          f'ant=8-{style}-fit,carriers=2-{style}')
+                record = 'aa:' + layout
+                call(reopened, 'sets', 'pro', '2', str(rev), record)
+                self.assertEqual(call(left, 'sets', 'pro')['sets']['2'], f'{rev+1}:{record}')
+            for value in ("route=2", "temp=4-delta", "ping-a=1-histogram", "services-b=2-histogram", "rates=4-pace", "quota=4-fixed", "temp=1", "trial=8-delta", "cell=16-range", "neighbors=8-delta", "route=1-bars", "cell=12", "bad=2", "ping-example.test=2",
+                          "route=4-ring", "temp=2-", "rsrp=4-ring-bars", "chart=1-line", "chart=4-wide", "route=8-wide",
                           "rsrp=4-bogus", "time=8-bars", "ping-abc=1-ring", "rssi=2,temp=0-ring",
-                          "rsrp=4-ring,rsrp=2-value", "rsrp=4-half", "carriers=8-ring",
+                          "rsrp=4-ring,rsrp=2-value", "rsrp=4-half", "carriers=8-delta",
                           "traffic=2,traffic=4", "rsrp=2,", "trial=0", "abc" * 3000):
                 call(reopened, "pro", "1", value, valid=False)
             call(reopened, "../", "1", "auto", valid=False)
             self.assertEqual(call(reopened), saved)
             self.assertEqual(call(reopened, "pro", "1", "auto")["pro"], "2:auto")
+            call(left, "look", "0", "full-value")
+            self.assertTrue(call(right, "look", "0", "none-auto")["conflict"])
+            call(reopened, "look", "1", "soft-line", valid=False)
+            layout = "route=1,speed=1,trial=8-bars,neighbors=16-smooth,rsrp=4-smooth,cell=8-bars"
+            call(reopened, "pro", "2", layout)
+            current = {"pro": "3:" + layout, "simple": "1:traffic=4", "look": "1:full-value"}
+            self.assertEqual(call(right), current)
+            phone = ("route=4-wide-b2,hist=2,ttl=4,chart=2-line,rsrp=4-ring-h3,ant=2-h1-fit,carriers=4-fit,stack=16-cycle,compare=8-cellsfixed-h2,"
+                     "trial=2-bars,neighbors=4-smooth,cell=2-m000040,reboot=4,freq=2")
+            call(left, "phonepro", "0", phone)
+            call(right, "phonesimple", "0", "stack=8-session,compare=16-latency")
+            current.update(phonepro="1:" + phone, phonesimple="1:stack=8-session,compare=16-latency")
+            self.assertEqual(call(reopened), current)
+            self.assertTrue(call(right, "phonepro", "0", "auto")["conflict"])
+            for bad in ("route=1-h3-b0", "speed=1-b4", "speed=1-b2-b2", "rsrp=4-b2",
+                        "services-7=0-b2,route=4", "ping-a=2-b2-h1", "compare=1-rates", "stack=8-bars", "compare=16-temps", "ant=0-fit,temp=8",
+                        "route=4-fit", "traffic=8-h4", "carriers=8-h2-h3", "rsrp=4-h1-ring", "stack=8-"):
+                call(left, "phonepro", "1", bad, valid=False)
+            self.assertEqual(call(left), current)
+            self.assertEqual(call(right, "phonepro", "1", "auto")["phonepro"], "2:auto")
+            group = "cell=8-bars-h2-m000040,freq=16"
+            look = "full-ring-purple-3ff"
+            saved = call(left, "pro", "3", group, "1", look)
+            self.assertEqual(saved["pro"], "4:" + group)
+            self.assertEqual(saved["look"], "2:" + look)
+            self.assertTrue(call(right, "simple", "1", "auto", "1", look)["conflict"])
+            self.assertTrue(call(right, "pro", "3", group, "2", "none-auto")["conflict"])
+            for bad in ("cell=8-mffffff", "freq=8-m000100", "cell=0-m000001,freq=8",
+                        "cell=8-m00001", "cell=8-m111111-h1", "cell=8-m1234567"):
+                call(left, "pro", "4", bad, valid=False)
+            for bad in ("soft-bars-red-099", "full-bars-rose-400", "soft-bars-rose-001-x", "none-auto-rose-"):
+                call(left, "pro", "4", group, "2", bad, valid=False)
+            self.assertEqual(call(reopened), saved)
 
     @patch("web.russian_catalog", return_value={})
     def test_at_favorites_persist_across_sessions_and_updates(self, _):

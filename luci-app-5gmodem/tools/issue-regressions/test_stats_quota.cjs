@@ -33,9 +33,13 @@ function E(tag, attrs, children = []) {
         }
     };
 }
-const panel = new Function('_', 'E', '_state', 'uci', 'mainSid', 'ui', 'uciCommit', 'paintTraffic', 'fmtBytes',
-    src.slice(src.indexOf('function cycleBytes('), src.indexOf('function trafficTable(')) +
-    '\nreturn usagePanel;')(x => x, E, {series: {}}, uci, () => 'main', ui,
+const util = fs.readFileSync(path.resolve(__dirname,
+    '../../htdocs/luci-static/resources/view/modem5g/mutil.js'), 'utf8');
+const plan = new Function(util.slice(util.indexOf('function quotaOption('),util.indexOf('return baseclass.extend('))+
+    'return {cycleBytes,quotaOption};')();
+const panel = new Function('mutil', '_', 'E', '_state', 'uci', 'mainSid', 'ui', 'uciCommit', 'paintTraffic', 'fmtBytes',
+    src.slice(src.indexOf('function rateSummary('), src.indexOf('function trafficTable(')) +
+    '\nreturn usagePanel;')(plan, x => x, E, {series: {}}, uci, () => 'main', ui,
         () => { commits++; }, force => { assert.ok(force); refreshes++; }, String);
 const simA = 'sim-000000000000000', simB = 'sim-111111111111111';
 function open(key, label) {

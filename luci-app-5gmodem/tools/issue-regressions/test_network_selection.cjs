@@ -31,6 +31,7 @@ function page() {
     vm.createContext(c);
     vm.runInContext(part('function forArgs(', 'function resetStickyForModem(')
         + part('var _smsEnvAt', 'function finishAndroidSwitch(')
+        + part('function clearDriverHints(', 'function buildNoModemBlock(')
         + part('function switchModemInPlace(', 'function loadMmIdx(')
         + part('var _powerRebootMode', 'function applyTTL('), c);
     return c;
@@ -38,13 +39,17 @@ function page() {
 async function main() {
     const sms = page();
     const env = {style:{}, dataset:{}, setAttribute() {}};
+    const hint = { path: '1-1' };
+    const empty = { querySelector: () => hint };
+    sms.mutil = { driverHints: (fs, host, path) => { host.path = path; } };
     const byId = sms.document.getElementById;
-    sms.document.getElementById = key => key==='smsenv' ? env : byId(key);
+    sms.document.getElementById = key => key==='smsenv' ? env : key==='modem-none-text' ? empty : byId(key);
     sms.paintSmsEnvelope('3');
     sms._smsEnvAt = -16000;
     sms.updateSmsEnvelope();
     assert.equal(sms.reads[0].args, 'newcount for=1-1');
     sms.switchModemInPlace('2-1');
+    assert.equal(hint.path, null, 'discard driver hints before receiving new metrics');
     assert.equal(env.style.display, 'none');
     sms.reads[0].resolve('12');
     await settle();

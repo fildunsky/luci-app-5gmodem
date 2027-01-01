@@ -100,12 +100,28 @@ analysed a week-old report (audit 2026-09-12). `+CME ERROR` codes are decoded vi
 
 The report used to start with a package list; people could not tell what was wrong and forwarded
 the whole dump. The top now has router, firmware, package version, modem, operator, interface and
-one verdict. Rule: only cheap already-available sources (uci, ubus, sysfs, watchdog state files),
-no AT command and no port access. Order of checks: no modem on the bus (or a modem-like USB device
-with a vendor interface and no driver), no data channel (more important than "no address": advice
-about APN is wrong when the protocol has nothing to attach to - issue #16), interface `pending` (it
-waits up to 20 s and says the report caught a dial in progress), protocol handler not installed
-(`proto_pkg` maps proto to package), no address, no default route, watchdog says down, DNS broken.
+a short verdict. It uses UCI, ubus, sysfs and watchdog state files without opening modem ports.
+After the driver check it covers the data channel, pending connections (up to 20 seconds),
+the protocol handler, address, default route, watchdog and DNS.
+
+### Modem driver hints on OpenWrt
+
+Both Lite and Full use `drivers.sh`. The report and `collect.sh drivers` share a read-only scan.
+The latter returns JSON for the Network page's empty state and the existing Diagnostics section
+on the Modem page. It does not start a report, load modules, query AT ports or run a package manager.
+Network limits repeat scans to once every 30 seconds while the empty state is visible. The Modem page
+checks all attached devices, even when the selected modem works. Web skips these OpenWrt checks.
+
+The scanner keeps findings separate by physical bus path. It reads active USB interface descriptors
+and checks specific layouts from the catalog and kernel driver tables for vendor protocols.
+It only suggests MHI channel drivers after the controller exposes the corresponding channels.
+An unidentified vendor interface alone cannot establish QMI support.
+
+The driver check covers registered bus drivers, loaded modules, built-ins and module files under
+`/lib/modules/$(uname -r)`. A module that exists but has no binding points to the kernel log.
+Missing modules yield a command for the package manager available on the router. If neither
+manager is available the report lists package names. Installation requires a matching kernel feed.
+See `test_driver_hints.py` and `test_modular_view.cjs`.
 
 ### Secrets
 
@@ -364,11 +380,9 @@ usb-serial itself (`fastboot_rescue`, at most once a minute, 3 attempts).
   `listmodems.sh` is skipped.
 - Output is printed line by line (`printf '%s\n' "$var"`), never unquoted: word splitting put the
   path and vid:pid on different lines (audit 2026-09-12).
-- AT ports present, no cdc-wdm and no net device. Three causes:
-  1. Composition without a data channel. Quectel `AT+QCFG="usbnet"`: 0 (NDIS/QMI) and 2 (MBIM)
-     carry a channel, 1 (ECM) and 3 (RNDIS) do not; nothing changes, not even the port list, until
-     `AT+CFUN=1,1` or a power cycle. SimCom `AT+CUSBPIDSWITCH?` must be 9001
-     (`AT+CUSBPIDSWITCH=9001,1,1`). Other vendors: check `AT+CLAC`.
+- AT ports present, no cdc-wdm and no net device. Possible causes include
+  1. An unbound data driver or a layout without a data channel. Check active interfaces and
+     the vendor documentation before suggesting composition changes. ECM and RNDIS carry data.
   2. Greedy usb-serial: the data interface is vendor class `ff` like the ports, and a dynamic
      `new_id` hands it to usb-serial after a re-enumeration (issue #16, T99W175 05c6:9025 on
      BPI-R4 Lite: cdc-wdm0 up at 08:30:51, after re-enumeration at 08:31:38 all five ff interfaces
@@ -382,10 +396,8 @@ usb-serial itself (`fastboot_rescue`, at most once a minute, 3 attempts).
      an install made in between had interface 0 with no driver, `modprobe: failed to find a module
      named huawei_cdc_ncm` in the log and the old advice "switch to a composition with QMI, MBIM or
      NCM", which was wrong. `vendor_ncm_ifaces` finds such interfaces (no driver, or held by a serial
-     driver); `huawei_ncm_module` checks `/sys/module`, `/sys/bus/usb/drivers` and `/lib/modules/*`
-     without loading anything. Missing module: the verdict and the summary at the top of the report
-     name `apk add` / `opkg install kmod-usb-net-huawei-cdc-ncm`. Module present: the verdict points to
-     `usbports.sh rescue` and dmesg. Covered by `test_collect_ncm_verdict.py` on a fake sysfs.
+     driver). The shared driver check distinguishes missing `kmod-usb-net-huawei-cdc-ncm`
+     from a binding problem. See `test_collect_ncm_verdict.py` for both cases.
 - ECM/RNDIS modules have a net device without cdc-wdm (profile 2c7c:6005); that is normal.
 - AT port binding (05c6:9025/90d5/90d6 need manual `new_id`): the same composition written into
   `new_id` of two different drivers makes the kernel hand out interfaces at random and every ttyUSB

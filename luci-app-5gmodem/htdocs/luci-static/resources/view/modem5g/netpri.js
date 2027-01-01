@@ -139,7 +139,20 @@ function stServiceLabel(s) {
 	return s || _('Speed test');
 }
 
-function stCardInner(modular) {
+function speedGlyph(running) {
+	return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">' +
+		(running ? '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>' :
+			'<path d="M4.6 19a10 10 0 1 1 14.8 0M12 14l5-6M6 13H5m14 0h-1M12 6V5"/><circle cx="12" cy="14" r="1"/>') + '</svg>';
+}
+function speedMark(port) {
+	if (port.tgBackdrop === 'num') { return rankEl(port.tgIndex, null, 'num'); }
+	if ((port.tgBackdrop || _netpriRank) !== 'icon') { return null; }
+	var gauge = E('span', { 'class': 'netpri-rank netpri-rank-bg tg-speed-gauge', 'aria-hidden': 'true' });
+	gauge.innerHTML = speedGlyph(false);
+	return gauge;
+}
+
+function stCardInner(modular, port) {
 	var content = [
 		E('span', { 'class': 'netpri-sub' }, [ stServiceLabel(_st.service) ]),
 		E('span', { 'class': 'netpri-name netpri-st-speed' }, stSpeedContent(modular)),
@@ -155,9 +168,7 @@ function stCardInner(modular) {
 		var running = _st.phase === 'running';
 		var badge = E('span', { 'class': 'tg-speed-icon' + (running ? ' running' : ''),
 			'aria-hidden': 'true' });
-		badge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">' +
-			(running ? '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>' :
-				'<path d="M4.6 19a10 10 0 1 1 14.8 0M12 14l5-6M6 13H5m14 0h-1M12 6V5"/><circle cx="12" cy="14" r="1"/>') + '</svg>';
+		badge.innerHTML = speedGlyph(running);
 		// All phases share one title slot, including on narrow, translated cards.
 		var stop = E('span', { 'class': 'tg-speed-stop' }, _('Stop'));
 		var error = E('span', { 'class': 'tg-speed-error' }, _('Test failed'));
@@ -170,6 +181,8 @@ function stCardInner(modular) {
 			pair.dataset.unit = _('Mbps');
 		});
 		content.push(E('span', { 'class': 'tg-speed-meter', 'aria-hidden': 'true' }));
+		var mark = port && speedMark(port);
+		if (mark) { content.push(mark); }
 	}
 	return content;
 }
@@ -179,21 +192,22 @@ function speedHint() {
 		_('Speed test') + ' · ' + (_st.quick ? _('Quick') : _('Full'));
 }
 
-function stCard(modular) {
+function stCard(modular, port) {
 	return E('button', {
 		'type': 'button',
 		'class': 'btn cbi-button netpri-btn netpri-st',
 		'data-wkey': 'speed',
 		'data-tooltip': speedHint(),
 		'click': runSpeedtest
-	}, stCardInner(modular));
+	}, stCardInner(modular, port));
 }
 
 function patchStCard() {
 	document.querySelectorAll('.netpri-st').forEach(function(card) {
 		card.setAttribute('data-tooltip', speedHint());
 		while (card.firstChild) { card.removeChild(card.firstChild); }
-		stCardInner(card.closest && card.closest('.tg-db-net')).forEach(function(n) { card.appendChild(n); });
+		var port = card.closest && card.closest('.tg-db-port');
+		stCardInner(!!port, port).forEach(function(n) { card.appendChild(n); });
 	});
 }
 
@@ -227,7 +241,7 @@ function stTrace(card) {
 }
 function refreshStCard() {
 	var key = _st.phase + (_st.upPhase ? ':up' : '');
-	var full = key + '|' + (_st.ip || '');
+	var full = key + '|' + (_st.ip || '') + '|' + (_st.service || '');
 	if (full !== _renderedKey) {
 		if (key !== _renderedPhase) {
 			if (_liveRaf) { window.cancelAnimationFrame(_liveRaf); _liveRaf = null; }
@@ -551,7 +565,7 @@ function panelUrl(kind, st) {
 	var scheme = st.scheme === 'https' ? 'https' : 'http';
 	return scheme + '://' + host + ':' + port + (st.path || defaults.path);
 }
-function ssClashBtn(kind, modular) {
+function ssClashBtn(kind, modular, port) {
 	var st = _ssc[kind];
 	var br = PANEL_BRAND[kind] || PANEL_BRAND.go;
 	var host = window.location.hostname;
@@ -573,7 +587,7 @@ function ssClashBtn(kind, modular) {
 		'data-tooltip': _('Open the %s admin panel in a new tab').format(br.name),
 		'click': function() { window.open(url, '_blank', 'noopener'); }
 	}, [
-		svcRankEl(ic),
+		svcRankEl(ic, port),
 		E('span', { 'class': 'netpri-sub' }, modular ? [
 			E('span', { 'class': 'tg-svc-state' }, sscState(st)), st.version ? ' · ' + st.version : ''
 		] : String(st.version || br.name)),
@@ -616,7 +630,7 @@ function _pTip(st, info) {
 	return !(st && st.done) ? _('Click to ping %s').format(info.name)
 		: (st.ok ? _('%s is reachable').format(info.name) : _('No connection to %s').format(info.name));
 }
-function pingCard(w) {
+function pingCard(w, port) {
 	var host = String(w.host || 'youtube.com').trim();
 	var info = workbench.pingInfo(host);
 	var st = _pingState[host];
@@ -628,7 +642,7 @@ function pingCard(w) {
 		'data-tooltip': _('Click to measure ping to %s over the active uplink').format(info.name),
 		'click': function(ev) { ev.preventDefault(); pingOnce(host); }
 	}, [
-		svcRankEl(pic),
+		svcRankEl(pic, port),
 		E('span', { 'class': 'netpri-sub' }, _('Status')),
 		E('span', { 'class': 'netpri-name' }, [ dot, pic, E('span', { 'class': info.custom ? 'tg-private-field' : '' }, [ info.name ]) ]),
 		E('span', { 'class': 'netpri-ip' }, _pMs(st))
@@ -694,7 +708,7 @@ function pingDots(host, on) {
 function pingOnce(host) {
 	host = String(host).trim();
 	if (document.hidden || _pingBusy[host]) { return Promise.resolve(); }
-	var generation = _pingGeneration;
+	var generation = _pingGeneration, tap = _pingTap;
 	_pingBusy[host] = true;
 	var sel = '.netpri-status[data-host="' + _npCssEsc(host) + '"]';
 	return pingExec(host).then(function(out) {
@@ -722,14 +736,22 @@ function pingOnce(host) {
 		var prev = (_pingState[host] && _pingState[host].ok && _pingState[host].ms != null)
 			? _pingState[host].ms : 0;
 		var trace = (_pingState[host] && _pingState[host].trace) || [];
+		var stamps = (_pingState[host] && _pingState[host].stamps) || [];
 		if (j.ok && j.ms != null && isFinite(j.ms) && +j.ms >= 0) {
 			trace.push(+j.ms);
-			if (trace.length > 30) { trace.shift(); }
+			stamps.push(Date.now() / 1000);
+			if (trace.length > 30) { trace.shift(); stamps.shift(); }
 		}
-		_pingState[host] = { done: true, ok: !!j.ok, ms: (j.ms != null ? j.ms : null), trace: trace,
+		_pingState[host] = { done: true, ok: !!j.ok, ms: (j.ms != null ? j.ms : null), trace: trace, stamps: stamps,
 		                     why: j.why || null, ip: j.ip || null };
 		document.querySelectorAll(sel).forEach(function(c) { c.classList.remove('ping-busy'); });
 		updatePingCard(host);
+		// Record only finished checks, never RPC errors, busy or stale replies.
+		// Leave the successful-sample trace and its reset on failover intact.
+		if (tap && tap === _pingTap && (j.ok === 0 || j.ok === false ||
+		    (j.ok && j.ms != null && isFinite(j.ms) && +j.ms >= 0))) {
+			tap(host, j.ok ? +j.ms : -1, j.sample, j.age);
+		}
 		document.querySelectorAll(sel + ' .netpri-svcdot').forEach(function(d) {
 			d.classList.remove('ping-flash');
 			void d.offsetWidth;
@@ -739,6 +761,7 @@ function pingOnce(host) {
 		if (j.ok && j.ms != null && prev) { animatePingMs(host, prev, j.ms); }
 	});
 }
+var _pingTap;
 var _npExtipSub = null;
 var _npPolls = [];
 function _npPollAdd(fn, n) {
@@ -762,6 +785,7 @@ function pingUplink(active) {
 	if (active) { Object.keys(_pingPolls).forEach(pingOnce); }
 }
 function _npPollsStop() {
+	_pingTap = null;
 	_npPolls.forEach(function(fn) { poll.remove(fn); });
 	_npPolls = [];
 	resetPings();
@@ -796,8 +820,10 @@ function isDarkUI(el) {
 	return (0.2126 * (+m[1]) + 0.7152 * (+m[2]) + 0.0722 * (+m[3])) > 128;
 }
 
-function svcRankEl(icon) {
-	if (_netpriRank !== 'icon') { return ''; }
+function svcRankEl(icon, port) {
+	var mode = port && port.tgBackdrop;
+	if (mode === 'num') { return rankEl(port.tgIndex, null, 'num'); }
+	if ((mode || _netpriRank) !== 'icon') { return ''; }
 	if (!icon || typeof icon.cloneNode !== 'function') { return ''; }
 	return E('span', { 'class': 'netpri-rank netpri-rank-bg', 'aria-hidden': 'true' },
 		[ icon.cloneNode(true) ]);
@@ -828,7 +854,7 @@ function _sBottom(r) {
 	if (r.ip) { return r.ip; }
 	return r.running ? _('running') : _('stopped');
 }
-function svcCard(service) {
+function svcCard(service, port) {
 	var r = _svcState[service];
 	var k = SVC_KNOWN[service];
 	var panel = L.env.desktop && _svcToKind[service];
@@ -852,7 +878,7 @@ function svcCard(service) {
 	}
 	var sic = svcIcon(service);
 	return E('button', attrs, [
-		svcRankEl(sic),
+		svcRankEl(sic, port),
 		E('span', { 'class': 'netpri-sub' + (r && r.version ? '' : ' tg-svc-duplicate') }, [ String(_sTop(r)) ]),
 		E('span', { 'class': 'netpri-name' }, [ dot, sic, E('span', {}, [ svcName(service) ]) ]),
 		E('span', { 'class': 'netpri-ip' }, [ String(_sBottom(r)) ])
@@ -1332,6 +1358,7 @@ function _npEnableReorder(row, commit, attr) {
 		card.addEventListener('dragstart', function(ev) { ev.preventDefault(); });
 		card.addEventListener('pointerdown', function(ev) {
 			if (ev.button !== 0) { return; }
+			if (card.hasAttribute('data-priority') && ev.target.closest('.netpri-ip')) { return; }
 			if (_npDrag && !ev.isPrimary && _npDrag.pid !== ev.pointerId) { return; }
 			if (_npDrag) { _npTeardown(); }
 			_npDrag = { card: card, row: row, startX: ev.clientX, startY: ev.clientY, next: card.nextSibling,
@@ -1465,6 +1492,8 @@ function buildBar(list, redraw, targets) {
 		return (b.ip ? 1 : 0) - (a.ip ? 1 : 0);
 	});
 	var noRoutes = 0;
+	var compact = targets && targets.route && targets.route.tgCompact;
+	var rankMode = targets && targets.route && targets.route.tgBackdrop;
 	var btns = _sorted.map(function(o, _rank) {
 		var isA = (o.iface === active);
 		var isGone = (o.health === 'gone');
@@ -1473,12 +1502,20 @@ function buildBar(list, redraw, targets) {
 		var noRoute = L.env.desktop && !o.has_route;
 		return E('button', {
 			'class': 'btn cbi-button netpri-btn tg-uplink' + (isGone ? ' netpri-slot netpri-gone' : (isOrphan ? ' netpri-slot' : (isA ? ' active' : ''))),
+			'data-priority': compact ? String(_rank + 1) : null,
 			'data-iface': readOnly ? null : o.iface,
 			'aria-disabled': readOnly ? 'true' : null,
 			'data-tooltip': noRoute ? localOnlyHint() : isOrphan
 				? _('This Wi-Fi uplink is not in the wan firewall zone - click to add it and make it usable')
 				: (o.iface + (o.metric != null ? (' · metric ' + o.metric) : '')),
 			'click': function(ev) {
+				// On touch the dot reveals the existing, privacy-aware address.
+				// Only the interface name or card body can change priority.
+				if (compact && ev.target.closest('.netpri-ip')) {
+					ev.stopPropagation();
+					ev.currentTarget.classList.toggle('tg-show-address');
+					return;
+				}
 				if (readOnly) { return; }
 				var ifc = ev.currentTarget.getAttribute('data-iface');
 				if (isOrphan) {
@@ -1511,7 +1548,7 @@ function buildBar(list, redraw, targets) {
 		}, (function() {
 			if (isGone) {
 				return [
-					rankEl(_rank, o),
+					rankEl(_rank, o, rankMode),
 					E('span', { 'class': 'netpri-sub' + (o.sub_alias ? ' tg-private-field' : '') }, [ o.sub || o.iface ]),
 					E('span', { 'class': 'netpri-name' }, [ o.iface ]),
 					E('span', { 'class': 'netpri-ip empty' }, '***.***.***.***'),
@@ -1559,7 +1596,7 @@ function buildBar(list, redraw, targets) {
 				];
 			}
 			return [
-			rankEl(_rank, o),
+			rankEl(_rank, o, rankMode),
 			E('span', { 'class': 'netpri-sub' + (o.sub_alias && !isOrphan ? ' tg-private-field' : '') },
 				[ isOrphan ? _('not in wan zone — click to fix') : (o.sub || o.iface) ]),
 			nameEl(o),
@@ -1586,15 +1623,25 @@ function buildBar(list, redraw, targets) {
 		})());
 	});
 	var right = [];
-	if (_widgets.status) { _pingWidgets.forEach(function(w) { right.push(pingCard(w)); }); }
-	if (_widgets.services) {
-		effectiveSvcs().forEach(function(svc) {
-			var _sk = sscKindForSvc(svc);
-			if (_sk) { right.push(ssClashBtn(_sk, !!targets)); }
-			else { right.push(svcCard(svc)); }
+	// Number visible checks in dashboard order. Uplinks always keep their
+	// own priority order regardless of where a check is placed.
+	var ports = { ping: [], services: [] }, nextIndex = 0;
+	if (targets) {
+		Object.keys(targets).forEach(function(k) {
+			var port = targets[k], tile = port.tgTile;
+			if (k !== 'route') { port.tgIndex = nextIndex++; }
+			if (tile) { ports[tile.kind][tile.index] = port; }
 		});
 	}
-	if (_widgets.speedtest) { right.push(stCard(!!targets)); }
+	if (_widgets.status) { _pingWidgets.forEach(function(w, i) { right.push(pingCard(w, ports.ping[i])); }); }
+	if (_widgets.services) {
+		effectiveSvcs().forEach(function(svc, i) {
+			var _sk = sscKindForSvc(svc);
+			if (_sk) { right.push(ssClashBtn(_sk, !!targets, ports.services[i])); }
+			else { right.push(svcCard(svc, ports.services[i])); }
+		});
+	}
+	if (_widgets.speedtest) { right.push(stCard(!!targets, targets && targets.speed)); }
 	if (!targets && _widgetOrder.length) {
 		right.sort(function(a, b) {
 			var ia = _widgetOrder.indexOf(a.getAttribute('data-wkey'));
@@ -1768,7 +1815,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40302,
+	API: 40303,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
@@ -1800,6 +1847,47 @@ return baseclass.extend({
 		// layout change, without restarting probes or writing route metrics.
 		wrap.tgModules = {
 			keys: [], tiles: [],
+			// New layout only. The caller owns a bounded buffer for the selected
+			// modem. Changing the owner also invalidates its outstanding checks.
+			watchChecks: function(append) {
+				_pingTap = append && function(host, ms, stamp, age) {
+					_pingWidgets.forEach(function(w,i) { if (w.host === host) { append(i,ms,stamp,age); } });
+				};
+			},
+			// A single read for both widgets. Match by target even if the user
+			// rearranged the cards since the last background measurement.
+			connectionHistory: function() {
+				return fs.exec_direct('/usr/share/5gmodem/stats.sh', ['connections']).then(function(out) {
+					var data = JSON.parse(out), checks = [];
+					if (!Number.isFinite(data.now) || !Array.isArray(data.pings)) { return null; }
+					if (_widgets.status) {
+						data.pings.forEach(function(p) {
+							_pingWidgets.forEach(function(w,i) {
+								if (w.host === p[0]) { checks.push([i,p[2],p[1],data.now-p[1]]); }
+							});
+						});
+					}
+					return {now:data.now,links:data.links,checks:checks};
+				});
+			},
+			linkType: function(id) {
+				var link = _npLast.find(function(row) { return row.iface === id; });
+				return link && link.type;
+			},
+			linkState: function() {
+				if (!_npLast || !_npLast._ok || _pingUplink === undefined ||
+				    Date.now() - _npLast._readAt > 30000) { return null; }
+				var link = _npLast.find(function(o) { return o.iface === _pingUplink; });
+				return { id:_pingUplink, type:link && link.type, health:link ?
+					(link.health === 'up' && link.limited ? 'limited' : link.health) : (_pingUplink ? '' : 'down') };
+			},
+			pingSamples: function() {
+				return this.tiles.filter(function(tile) { return tile.kind === 'ping'; }).map(function(tile) {
+					var entry = _pingWidgets[tile.index], state = entry && _pingState[entry.host];
+					return { label: tile.label, times: state && state.stamps || [], values: state && state.trace || [],
+						current: state && state.ok && state.ms != null ? +state.ms : null };
+				});
+			},
 			show: function(next) {
 				if (targets === next) { return; }
 				if (_npDrag) { _npEnd({ type: 'pointercancel', pointerId: _npDrag.pid }); }

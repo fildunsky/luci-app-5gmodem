@@ -339,21 +339,6 @@ function prettyTrafficLabel(label) {
 }
 
 // Monthly traffic as cards (one per SIM or interface and month), newest month first.
-function cycleBytes(data, key, now, first) {
-	var start = new Date(now.getFullYear(), now.getMonth() - (now.getDate() < first ? 1 : 0), first);
-	return Object.keys(data).reduce(function(sum, item) {
-		var parts = item.split('|'), y = parts[1] && parts[1].split('-');
-		if (parts[0] !== key || !y || y.length !== 2) { return sum; }
-		var v = data[item], month = new Date(+y[0], +y[1] - 1, 1);
-		if (month > now) { return sum; }
-		if (month >= start) { return sum + Number(v.rx) + Number(v.tx); }
-		return sum + Object.keys(v.days || {}).reduce(function(total, d) {
-			var date = new Date(+y[0], +y[1] - 1, +d);
-			return total + (date >= start && date <= now ? Number(v.days[d]) : 0);
-		}, 0);
-	}, 0);
-}
-
 function rateSummary(points, seconds) {
 	if (!points || !points.length) { return ''; }
 	var last = Math.max.apply(null, points.map(function(p) { return p[0]; }));
@@ -436,18 +421,12 @@ function usagePanel(key, data) {
 	}
 	var sid = mainSid();
 	if (/^sim-[a-f0-9]{15,22}$/.test(key) && sid) {
-		// Avoid putting a raw SIM identifier in a configuration option name.
-		var a = 2166136261, b = 5381;
-		for (var i = 0; i < key.length; i++) {
-			a = Math.imul(a ^ key.charCodeAt(i), 16777619);
-			b = Math.imul(b, 33) ^ key.charCodeAt(i);
-		}
-		var option = 'quota_' + (a >>> 0).toString(16) + '_' + (b >>> 0).toString(16);
+		var option = mutil.quotaOption(key);
 		var fields = String(uci.get('5gmodem', sid, option) || '0 1 80').split(' ');
 		var enabled = +fields[0] > 0;
 		var info = null;
 		if (enabled) {
-			var used = cycleBytes(data, key, new Date(), +fields[1]), pct = used / (+fields[0] * 1e9) * 100;
+			var used = mutil.cycleBytes(data, key, new Date(), +fields[1]), pct = used / (+fields[0] * 1e9) * 100;
 			// Plans use decimal GB. Match the numerator to the quota and percentage.
 			var amount = (used && used < 10000000) ? fmtBytes(used) : String(+(used / 1e9).toFixed(2)) + ' ' + _('GB');
 			info = E('span', {}, [ (pct >= +fields[2] ? '⚠ ' : '') + amount + ' / ' +
@@ -599,8 +578,6 @@ function paintHead() {
 	if (_ui.pathWrap) { _ui.pathWrap.style.display = lst.persist ? '' : 'none'; }
 }
 
-var QG = function(l) { return (mutil.QUAL_GRAD || [])[l] || (mutil.QUAL_COLOR || [])[l] || ''; };
-
 function setTile(t, val, unit, foot, pct, lvl) {
 	var none = (val === null || val === undefined || val === '');
 	t.now.textContent = none ? '-' : String(val);
@@ -608,14 +585,7 @@ function setTile(t, val, unit, foot, pct, lvl) {
 	t.val.classList.toggle('dash', none);
 	t.foot.textContent = none ? '' : (foot || '');
 	t.footRow.style.display = (!none && foot) ? '' : 'none';
-	if (t.bar) {
-		if (none || pct == null) { t.bar.style.visibility = 'hidden'; }
-		else {
-			t.bar.style.visibility = '';
-			t.fill.style.width = Math.max(3, Math.min(100, pct)) + '%';
-			t.fill.style.background = QG(lvl);
-		}
-	}
+	if (t.bar) { mutil.tileMeter(t, none ? null : pct, lvl); }
 }
 
 function firstWithPoints(list) {
@@ -902,7 +872,7 @@ function tileEl(name, foot, bar) {
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

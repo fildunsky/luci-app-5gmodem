@@ -131,6 +131,10 @@ class LinkHistory:
     @staticmethod
     def routes():
         # No nmcli, DBus, external DNS or ICMP on the polling thread.
+        if os.name == 'nt':
+            from windows_backend import priorities
+            return {row['iface']: (4 if '4' in row['metrics'] else 6, not row['split'], row['metric'])
+                    for row in priorities() if row['has_route']}
         candidates = {}
         for line in Path('/proc/net/route').read_text().splitlines()[1:]:
             f = line.split()

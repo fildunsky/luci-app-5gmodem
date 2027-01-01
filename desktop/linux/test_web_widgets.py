@@ -166,6 +166,73 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(api.exec(BIN+"extip.sh", ["get", "usb0"]), {})
         inner.peer_location.assert_called_once_with("usb0")
 
+    def test_background_history_uses_saved_layouts_and_actual_results(self):
+        w = self.widgets
+        layout = self.base / 'widget-layouts.json'
+        cfg = dict(w.config, pings=[dict(host='test.invalid', mode='30'), dict(host='manual.invalid', mode='click')])
+        w.settings(cfg)
+        with patch.object(w.links, 'sample'), patch('web_widgets.monotonic', return_value=800) as now, \
+                patch('web_widgets._default_routes', return_value=((), ())), \
+                patch('web_widgets.ping', return_value={'ok':1,'ms':12}) as probe:
+            w.background(layout)
+            layout.write_text(json.dumps({'pro':'1:time=4', 'phonepro':'2:auto'}))
+            w.background(layout)
+            probe.assert_not_called()
+            layout.write_text(json.dumps({'pro':'1:time=4', 'phonepro':'2:timeline=16'}))
+
+            def finish():
+                with w.lock:
+                    workers = list(w.pending.values())
+                for worker in workers:
+                    worker.join(1)
+
+            w.background(layout)
+            finish()
+            w.background(layout)
+            self.assertEqual(w.check('test.invalid')['sample'], 800)
+            self.assertEqual(w.check('test.invalid')['ms'], 12)
+            probe.assert_called_once_with('test.invalid')
+            now.return_value = 830
+            w.background(layout)
+            self.assertEqual(probe.call_count, 1, 'visible page owns the next probe')
+            now.return_value = 840
+            probe.return_value = {'ok':0, 'ms':None}
+            w.background(layout)
+            finish()
+            self.assertEqual(probe.call_count, 2)
+            rows = Dashboard(Mock(),w).exec(BIN+'stats.sh',['connections'])
+            self.assertEqual(rows['pings'], [('test.invalid',800,12),('test.invalid',840,-1)])
+            now.return_value = 1400
+            self.assertEqual(w.connections()['pings'], [('test.invalid',840,-1)])
+            w.settings(dict(cfg,widget_status='0'))
+            w.background(layout)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(w.connections()['pings'], [])
+
+    def test_first_visit_after_eleven_minutes_without_a_browser(self):
+        from luci_host import widget_layouts
+        layout = self.base / 'widget-layouts.json'
+        widget_layouts(layout, ['pro', '0', 'timeline=16,checks=8'])
+        w = Widgets(self.state, False)
+        hosts = [('slow.invalid', '60'), ('quick.invalid', '30'), ('manual.invalid', 'click')]
+        w.settings(dict(w.config, pings=[dict(host=h, mode=m) for h, m in hosts]))
+        with patch('web_widgets.monotonic') as clock, patch('uplink_health.monotonic') as link_clock, \
+                patch('web_widgets.ping', return_value={'ok': 1, 'ms': 12}), \
+                patch('web_widgets._default_routes', return_value=((), ())), patch.object(w.links, 'routes') as routes:
+            for now in range(1000, 1661, 10):
+                clock.return_value = link_clock.return_value = now
+                routes.return_value = {'uplinka' if now < 1420 else 'uplinkb': (4, 100)}
+                w.links.sample([])
+                w.background(layout)
+                with w.lock:
+                    workers = list(w.pending.values())
+                for worker in workers:
+                    worker.join(1)
+            data = Dashboard(None, w).exec(BIN + 'stats.sh', ['connections'])
+        self.assertCountEqual(data['pings'], [(h, t, 12) for h, period in hosts[:2]
+                                              for t in range(1660, 1060, -int(period))])
+        self.assertEqual([r[0] for r in data['links']['events']], [1000, 1420])
+
     def test_ping_cache_coalesces(self):
         ready, done = Event(), Event()
         host = self.widgets.config['pings'][0]['host']

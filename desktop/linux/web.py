@@ -88,6 +88,8 @@ class DesktopBackend:
                 return out
 
         self.adapter = BrowserAdapter(self.features)
+        self.widgets.links = self.adapter.links
+        self.widgets.link_settings = lambda: self.adapter.config["main"]
         self.adapter.config["main"]["show_ttl"] = "0"
         self.stop = Event()
         self.thread = Thread(target=self.poll, daemon=True)
@@ -737,6 +739,10 @@ class WebServer(ThreadingHTTPServer):
             self.host.export()
         except REQUEST_ERRORS:
             self.host.telemetry.publish(None)
+        try:
+            self.host.widgets.background(self.host.layout_path)
+        except REQUEST_ERRORS:
+            pass
         # systemd restarts the service after USB address changes.
         if self.interface and str(ipv4(self.interface).ip) != self.host.address:
             raise OSError("Interface address changed")

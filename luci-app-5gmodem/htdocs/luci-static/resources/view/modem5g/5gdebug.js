@@ -267,7 +267,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1077,7 +1077,10 @@ return view.extend({
 				])
 			]);
 		};
+		var driverHints = E('div', { 'class': 'tg-driver-hints' });
+		if (mutil.driverHints) { mutil.driverHints(fs, driverHints, ''); }
 		var diagBlk = collapsible('mdiag', _('Diagnostics'), [
+			driverHints,
 			E('div', { 'class': 'tg-modem-report' }, [
 				icon('file', 22),
 				E('div', {}, [ E('b', {}, _('Diagnostic report')), E('span', {}, collectDesc) ]),

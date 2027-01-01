@@ -238,6 +238,7 @@ jsonfilter() { read -r line && [ "$line" = groups ] && printf 'GLOBAL\nА / B\n'
     def test_previous_uplink_probe_is_not_published(self):
         branch = (SHARE / 'netpri.sh').read_text().split('\nping)\n', 1)[1].split('\n\t_TG_CIDR_PKG=', 1)[0]
         branch = branch.replace('/tmp/5gmodem', str(self.root)).replace('/usr/share/5gmodem/netpri.sh', str(self.root / 'fake.sh'))
+        branch = branch.replace('/usr/share/5gmodem/check-history.sh', str(SHARE / 'check-history.sh'))
         (self.root / 'fake.sh').write_text('''#!/bin/sh
 [ "$SWITCH" != yes ] || echo 'mobile eth2' > "$DIR/uplink.primary"
 echo '{"ok":1,"ms":79}'
@@ -248,6 +249,12 @@ echo '{"ok":1,"ms":79}'
             self.assertTrue(result)
             cache = self.root / 'ping/example.invalid.json'
             self.assertEqual(cache.exists(), change == 'no')
+            history = self.root / 'ping/recent'
+            self.assertEqual(history.exists(), change == 'no')
+            if change == 'no':
+                self.assertEqual(history.read_text().split()[1:], ['example.invalid', '79'])
+                self.run_ash('set -- ping example.invalid\n' + branch)
+                self.assertEqual(len(history.read_text().splitlines()), 1)
             self.assertFalse((self.root / 'ping/example.invalid.lock').exists())
 
     def test_inflight_at_recovery_checks_the_same_link_and_context(self):

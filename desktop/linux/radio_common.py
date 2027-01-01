@@ -1,5 +1,6 @@
 """Shared radio measurements and SIM identity for Linux modem adapters."""
 from functools import lru_cache
+from hashlib import sha256
 from subprocess import DEVNULL, SubprocessError, run
 from pathlib import Path
 import re
@@ -159,6 +160,14 @@ def sim_brand(imsi, home=None, *, spn=None, gid=None, apn=None):
     return None, None
 
 
+def sim_traffic_key(value):
+    """Match the local Web traffic store without exposing a SIM number as a layout key."""
+    value = str(value or "")
+    if re.fullmatch(r"[0-9]{15,22}", value):
+        return "sim-" + sha256(value.encode()).hexdigest()[:20]
+    return None
+
+
 def sim_fields(row, details, state=None):
     """Unify provider details and native LuCI fields for the selected modem only."""
     identity = details.get("identity") or {}
@@ -170,4 +179,8 @@ def sim_fields(row, details, state=None):
         value = identity.get(key) or details.get(key)
         if isinstance(value, str) and value.strip() not in ("", "-"):
             row[key] = value.strip()
+    row.pop("traffic_key", None)
+    traffic_key = sim_traffic_key(row.get("iccid"))
+    if traffic_key:
+        row["traffic_key"] = traffic_key
     return row

@@ -8,7 +8,9 @@ function load(name, start, end, result) {
 const priority = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/netpri.js'), 'utf8');
 assert.doesNotMatch(priority, /linkInspection|Link diagnostics|link-inspect/);
 assert.match(priority, /healthModal\(redraw\)/);
-const [cycle, rates] = load('5gstats','cycleBytes','usagePanel','[cycleBytes,rateSummary]');
+const util = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/mutil.js'), 'utf8');
+const cycle = new Function(util.slice(util.indexOf('function cycleStart('),util.indexOf('return baseclass.extend('))+'return cycleBytes;')();
+const rates = load('5gstats','rateSummary','usagePanel','rateSummary');
 const data = {'a|2025-12':{rx:500,tx:200,days:{10:200,15:500}},'a|2026-01':{rx:30,tx:10,days:{3:40}},'b|2026-01':{rx:1000,tx:500}};
 assert.equal(cycle(data,'a',new Date(2026,0,10),15),540);
 assert.equal(cycle(data,'a',new Date(2026,0,15),15),0);

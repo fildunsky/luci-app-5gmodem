@@ -359,7 +359,9 @@ _collect_traffic() {
 }
 _flush() { :; }
 '''
-            source = source.replace('case "$1" in\ntick)', overrides + '\ncase "$1" in\ntick)')
+            dispatch = '\ncase "$1" in\n'
+            self.assertEqual(source.count(dispatch), 1)
+            source = source.replace(dispatch, '\n' + overrides + dispatch)
             script = temp / 'stats.sh'
             script.write_text(source)
             args = ['busybox', 'ash', str(script), 'tick']

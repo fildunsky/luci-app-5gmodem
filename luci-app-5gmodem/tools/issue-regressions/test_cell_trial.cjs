@@ -10,6 +10,15 @@ const sample = { earfcn: 1900, pci: 0, neighbors: [
 ] };
 assert.deepEqual(targets(sample, false), ['1900:0', '1900:503']);
 assert.deepEqual(targets(sample, true), ['1900:-', '3400:-']);
+const source = {earfcn:1900,pci:0,pband:'B3 @ 20 MHz',rsrp:-87,
+    neighbors:[{earfcn:1900,pci:1,band:'B3',rsrp:-101},{earfcn:6300,pci:2,band:'B20',rsrp:'-'}]};
+const byCell={}, byFrequency={}, late={};
+assert.deepEqual(targets(source, false, byCell), ['1900:0','1900:1','6300:2']);
+assert.deepEqual(byCell, {'1900:0':'B3 · -87 dBm','1900:1':'B3 · -101 dBm','6300:2':'B20'});
+targets(source,true,byFrequency);
+assert.deepEqual(byFrequency,{'1900:-':'B3','6300:-':'B20'});
+targets({...source,age:40},false,late);
+assert.equal(late['1900:0'],'B3');
 assert.equal(rows(['1900 0 yes 1900 0 -89 2.4 50 - - 100', 'bad', '<b> 0 yes 1900 0 -89 2.4 50 - - 100']).length, 1);
 
 assert.ok(allowed({celllock: 'off', readonly: 1}));

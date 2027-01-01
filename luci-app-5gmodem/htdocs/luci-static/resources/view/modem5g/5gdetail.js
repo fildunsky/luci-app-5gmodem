@@ -18,6 +18,7 @@
 'require view.modem5g.fresh as fresh';
 'require view.modem5g.netarrange as netarrange';
 'require view.modem5g.mobileview as mobileview';
+'require view.modem5g.dashboard as dashboard';
 
 /*
 	Copyright 2021-2025 Rafał Wabik - IceG - From eko.one.pl forum
@@ -255,6 +256,18 @@ function renderSimSlots(st, cb) {
 	box.style.display = '';
 }
 
+// This tab only needs to remember which port last had a second slot.
+// Never restore a button, SIM identity or active slot from that hint.
+function slotRowHint(multiple) {
+	try {
+		var key = '5gm-slot-row';
+		var known = !!pageModemPath && window.sessionStorage.getItem(key) === pageModemPath;
+		if (multiple === undefined) { return known; }
+		if (multiple && pageModemPath && !known) { window.sessionStorage.setItem(key, pageModemPath); }
+		if (!multiple && known) { window.sessionStorage.removeItem(key); }
+	} catch (e) { /* Storage is optional. */ }
+	return false;
+}
 var slotsInflight = false;
 function loadSimSlots(cb) {
 	if (slotsInflight) { if (cb) { cb(null); } return; }
@@ -263,8 +276,11 @@ function loadSimSlots(cb) {
 	if (pageModemPath) { args.push('for=' + pageModemPath); }
 	L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/simslot.sh', args), '').then(forPage(function(out) {
 		slotsInflight = false;
+		var box = document.getElementById('simslotn');
+		if (box) { box.classList.remove('tg-slot-pending'); }
 		var status;
 		try { status = JSON.parse(out) || {}; } catch (e) { if (cb) { cb(null); } return; }
+		if (Array.isArray(status.slots) && status.slots.length) { slotRowHint(status.slots.length > 1); }
 		renderSimSlots(status, cb);
 	}, function() { if (cb) { cb(null); } })).catch(function() {
 		slotsInflight = false;
@@ -898,6 +914,7 @@ function switchModemInPlace(path) {
 	pageModemPath = String(path);
 	var epoch = ++metricsEpoch;
 	pendingMetrics = null;
+	clearDriverHints();
 	_histSeedAt = 0;
 	try { window.sessionStorage.setItem('5gm-tab', pageModemPath); } catch (e) {}
 	ifaceProtoIsMM = false;
@@ -1100,13 +1117,14 @@ function histSparks(rows) {
 				values.push(p[i + 1]);
 				x.push(p[0]);
 			}
-			var span = x[x.length - 1] - x[0];
+			var times = x, span = x[x.length - 1] - x[0];
 			if (span > 0) {
 				// Background samples may be much further apart than live ones.
 				var first = x[0];
 				x = x.map(function(t) { return (t - first) * 100 / span; });
 			}
 			series[m[0]] = { values: values, x: x };
+			if (m[0] === 'rsrp') { series[m[0]].times = times; }
 		});
 	});
 	return traces;
@@ -1995,6 +2013,13 @@ function checkOperatorName(t) {
     return r;
 }
 
+function clearDriverHints() {
+	var box = document.getElementById('modem-none-text');
+	if (box && mutil.driverHints) {
+		mutil.driverHints(fs, box.querySelector('.tg-driver-hints'), null, box.firstElementChild);
+	}
+}
+
 function buildNoModemBlock() {
 	return E('div', { 'class': 'cbi-section tginfo', 'id': 'modem-none-block' }, [
 		E('h3', { 'style': 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; display:flow-root;' }, _('Modem')),
@@ -2003,7 +2028,8 @@ function buildNoModemBlock() {
 				_('No modem connected'),
 				E('div', { 'style': 'font-size:85%; opacity:.75; margin-top:.4em; font-weight:normal' },
 					_('Plug the modem into USB — setup is automatic'))
-			])
+			]),
+			E('div', { 'class': 'tg-driver-hints' })
 		])
 	]);
 }
@@ -2225,11 +2251,18 @@ function applyMetrics(json) {
 								_ns.textContent = '';
 								_ns.appendChild(E('a', { href: L.url('admin/modem/5gmodem/diagnostics') }, _('Sign in to the USB modem')));
 							} else if (_onbus && json.tether) { tetherAdminLink(_ns, json); }
+							if (mutil.driverHints) {
+								var hintPath = _onbus ? (json.path || pageModemPath || '') : '';
+								mutil.driverHints(fs, _nt.querySelector('.tg-driver-hints'), json.tether ? null : hintPath, _ns);
+							}
 						}
 						if (_none) { _none.style.display = ''; }
 						return;
 					}
-					if (_none) { _none.style.display = 'none'; }
+					if (_none && _none.style.display !== 'none') {
+						_none.style.display = 'none';
+						clearDriverHints();
+					}
 					if (_mib) { _mib.style.display = ''; }
 					var _remote = (json.backend === 'router');
 					if (_cell) { _cell.style.display = _remote && !json.radio_metrics ? 'none' : ''; }
@@ -2641,13 +2674,12 @@ function applyMetrics(json) {
 							var row = document.getElementById(key === 'rscp' ? 'rscpn' : 'ection');
 							if (!row) { return; }
 							row.style.display = value && value !== '-' ? '' : 'none';
-							if (row.style.display === 'none') { return; }
 						} else {
-							if (key !== 'csq' && value == null) { return; }
-							var hide = key === 'csq' ? value == null || value === '' || value === '-' : value === '-';
+							var hide = value == null || value === '' || value === '-';
 							view.style.visibility = hide ? 'hidden' : 'visible';
-							if (hide) { return; }
 						}
+						// Clear a missing reading and its segments together, including
+						// rows that can reappear when a standalone widget is removed.
 						networkcard.paintMetric(E, _, view, metrics, key);
 					});
 
@@ -2862,17 +2894,22 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview, dashboard ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
 		mutil.lsSweep([ 'bands5g2-', 'bands5g-', '5gmodem.esim.active', '5gmodem.ussd.supported',
 		                'netpri-pingstate', 'netpri-ssclash-', 'btninfo:' ], 30);
+		var config = L.resolveDefault(uci.load('5gmodem'));
 		return Promise.all([
-			L.resolveDefault(uci.load('5gmodem')),
+			config,
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', [ 'peek' ]), '{}'),
 			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/listmodems.sh'), '[]'),
-			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ 'mtk-package-needed' ]), '0')
+			L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/bands.sh', [ 'mtk-package-needed' ]), '0'),
+			config.then(function() {
+				if (!netOnlyOn() && dashboard.preloadLayout) { return dashboard.preloadLayout(); }
+			}),
+			modemtabs.stylesReady
 		]).then(function(res) {
 			var _lmPaths = [];
 			try {
@@ -2903,7 +2940,7 @@ simDialog: baseclass.extend({
 				isMM: function() { return ifaceProtoIsMM; },
 				setMM: function(v) { ifaceProtoIsMM = !!v; }
 			});
-			return [ String(res[1] || '{}'), '', null, '{}', String(res[3]).trim() === '1' ];
+			return [ String(res[1] || '{}'), '', null, '{}', String(res[3]).trim() === '1', res[4] ];
 		});
 	},
 
@@ -3072,10 +3109,6 @@ simDialog: baseclass.extend({
 				}
 		}
 
-		if (!_netOnly && initjson && (initjson.modem || initjson.signal)) {
-			window.setTimeout(function() { applyMetrics(initjson); }, 0);
-		}
-
 		extip.init().then(function(fl) {
 			if (fl.enabled) { extip.subscribe(applyExtIp); }
 		});
@@ -3174,7 +3207,7 @@ simDialog: baseclass.extend({
 							_env.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path></svg>';
 							return _env;
 						})(),
-						E('div', { 'class': 'tginfo-simslot', 'id': 'simslotn', 'style': 'display:none' }, [ '' ]),
+						E('div', { 'class': 'tginfo-simslot' + (slotRowHint() ? ' tg-slot-pending' : ''), 'id': 'simslotn', 'style': 'display:none' }, [ '' ]),
 					]),
 					E('div', { 'class': 'tginfo-envrow' + (tempsOpen() ? ' tg-topen' : '') }, [
 						E('div', { 'class': 'tginfo-temp tginfo-batt', 'id': 'battn', 'style': 'display:none' }, []),
@@ -3490,6 +3523,7 @@ simDialog: baseclass.extend({
 						' ',
 						E('button', {
 							'class': 'btn cbi-button',
+							'id': 'bands-reset',
 							'data-tooltip': _('Enable all supported bands'),
 							'click': ui.createHandlerFn(this, function() { return bandsui.resetBands(); })
 						}, _('All bands'))
@@ -3537,7 +3571,9 @@ simDialog: baseclass.extend({
 
 			showTtl ? collapsibleSection('ttl', _('TTL fixing'), [
 				(function() {
-					var mkin = function(id, ph) { return E('input', { 'id': id, 'class': 'cbi-input-text', 'type': 'text', 'inputmode': 'numeric', 'maxlength': '3', 'style': 'width:3.5em;text-align:center', 'placeholder': ph, 'value': ttlv(id) }); };
+					var mkin = function(id, ph) { return E('input', { 'id': id,
+						'aria-label': (id.indexOf('ttl4') === 0 ? 'IPv4 TTL ' : 'IPv6 Hop Limit ') + (id.endsWith('in') ? '↓' : '↑'),
+						'class': 'cbi-input-text', 'type': 'text', 'inputmode': 'numeric', 'maxlength': '3', 'style': 'width:3.5em;text-align:center', 'placeholder': ph, 'value': ttlv(id) }); };
 					return E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:.35em .9em;padding:.2em 0' }, [
 						E('span', { 'style': 'display:inline-flex;align-items:center;gap:.35em' }, [
 							E('span', { 'style': 'opacity:.8' }, _('TTL IPv4 (in / out)')),
@@ -3564,7 +3600,19 @@ simDialog: baseclass.extend({
 			try { netarrange.prepare(node); } catch (e) {}
 			var caSection = node.querySelector('#ca-comp');
 			if (caSection) { caSection.tgPaintLock = paintCaLock; }
-			if (!netOnlyOn()) { try { mobileview.prepare(node, sinrUnmeasured); } catch (e) {} }
+			if (!netOnlyOn()) {
+				try { mobileview.prepare(node, sinrUnmeasured, res[5]); } catch (e) {}
+				if (initjson && (initjson.modem || initjson.signal)) {
+					// LuCI attaches the form after render returns. Paint its cached
+					// RAT before the first frame, unless a newer reading won the race.
+					var initialEpoch = metricsEpoch, previous = _lastJson, initialCard = node.querySelector('#modem-info-block');
+					window.requestAnimationFrame(function() {
+						if (initialEpoch === metricsEpoch && previous === _lastJson && initialCard && initialCard.isConnected) {
+							applyMetrics(initjson);
+						}
+					});
+				}
+			}
 			window.setTimeout(initPowerBtn, 0);
 			window.setTimeout(buildSimpleUI, 0);
 			window.setTimeout(function() { try { netarrange.attach(); } catch (e) {} }, 0);

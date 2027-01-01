@@ -2615,7 +2615,7 @@ msgid "%d min"
 msgstr "%d мин"
 
 msgid "Select all"
-msgstr "Выделить все"
+msgstr "Выбрать все"
 
 msgid "selected: %d"
 msgstr "выделено: %d"
@@ -8687,3 +8687,282 @@ msgstr "Не удалось загрузить раскладку. Обнови�
 
 msgid "Layout changed on another device. Cancel to load the latest version."
 msgstr "Раскладку изменили на другом устройстве. Нажмите «Отмена», чтобы загрузить новую версию."
+
+msgid "Copy command"
+msgstr "Скопировать команду"
+
+msgid "Copied"
+msgstr "Скопировано"
+
+msgid "Missing modem drivers"
+msgstr "Не хватает драйверов модема"
+
+msgid "Modem drivers did not bind"
+msgstr "Драйверы не распознали модем"
+
+msgid "Run this command on the router over SSH."
+msgstr "Выполните команду на роутере по SSH."
+
+msgid "Reconnect the USB modem after installation."
+msgstr "Затем переподключите USB-модем."
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr "Драйверы установлены, но не подключились к интерфейсу. Проверьте журнал ядра (dmesg)."
+
+msgid "Modem card background"
+msgstr "Фон карточки модема"
+
+msgid "No color"
+msgstr "Без цвета"
+
+msgid "Soft"
+msgstr "Мягкий"
+
+msgid "Vivid"
+msgstr "Насыщенный"
+
+msgid "Meter style"
+msgstr "Стиль шкал"
+
+msgid "Smooth"
+msgstr "Сплошные"
+
+msgid "Could not save appearance settings"
+msgstr "Не удалось сохранить оформление"
+
+msgid "Could not load appearance settings"
+msgstr "Не удалось загрузить оформление"
+
+msgid "Auto-rotate"
+msgstr "Автосмена"
+
+msgid "Compact"
+msgstr "Компактная"
+
+msgid "Compare readings"
+msgstr "Сравнение показателей"
+
+msgid "Connected"
+msgstr "Подключено"
+
+msgid "Discard unsaved layout changes?"
+msgstr "Отменить несохранённые изменения раскладки?"
+
+msgid "Display"
+msgstr "Показывать"
+
+msgid "Events"
+msgstr "События"
+
+msgid "Export"
+msgstr "Экспорт"
+
+msgid "Fixed scale"
+msgstr "Фиксированная шкала"
+
+msgid "Height"
+msgstr "Высота"
+
+msgid "Hide when unavailable"
+msgstr "Скрывать без данных"
+
+msgid "Import"
+msgstr "Импорт"
+
+msgid "Invalid or incompatible layout"
+msgstr "Некорректная или несовместимая раскладка"
+
+msgid "Layout"
+msgstr "Раскладка"
+
+msgid "Main layout"
+msgstr "Основная"
+
+msgid "Monitoring"
+msgstr "Мониторинг"
+
+msgid "Multiple modems"
+msgstr "Несколько модемов"
+
+msgid "Phone layout"
+msgstr "Телефон"
+
+msgid "RSRP by antenna"
+msgstr "RSRP антенн"
+
+msgid "RSRP by carrier"
+msgstr "RSRP несущих"
+
+msgid "Radio engineering"
+msgstr "Радиоинженер"
+
+msgid "Resize widget"
+msgstr "Изменить размер виджета"
+
+msgid "Smart stack"
+msgstr "Умная стопка"
+
+msgid "Standard"
+msgstr "Обычная"
+
+msgid "Tall"
+msgstr "Высокая"
+
+msgid "Temperatures"
+msgstr "Температуры"
+
+msgid "Templates"
+msgstr "Шаблоны"
+
+msgid "Unread SMS"
+msgstr "Новые SMS"
+
+msgid "Use main layout"
+msgstr "Как на ПК"
+
+msgid "Chart"
+msgstr "График"
+
+msgid "Current speed"
+msgstr "Текущая скорость"
+
+msgid "Day"
+msgstr "День"
+
+msgid "Histogram"
+msgstr "Столбцы"
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr "Шкала от 10 Мбит/с"
+
+msgid "Reference"
+msgstr "Ориентир"
+
+msgid "Rings"
+msgstr "Кольца"
+
+msgid "Scale"
+msgstr "Шкала"
+
+msgid "Scales"
+msgstr "Шкалы"
+
+msgid "Set reference"
+msgstr "Запомнить"
+
+msgid "Band"
+msgstr "Диапазон"
+
+msgid "Fields"
+msgstr "Поля"
+
+msgid "Selected bands"
+msgstr "Выбрано"
+
+msgid "Blue"
+msgstr "Синий"
+
+msgid "Purple"
+msgstr "Фиолетовый"
+
+msgid "Green"
+msgstr "Зелёный"
+
+msgid "Rose"
+msgstr "Розовый"
+
+msgid "Distance"
+msgstr "Расстояние"
+
+msgid "Operator logo"
+msgstr "Логотип оператора"
+
+msgid "Options"
+msgstr "Параметры"
+
+msgid "Expanded to fill the row"
+msgstr "Растянуто на весь ряд"
+
+msgid "Expanded into free space"
+msgstr "Занимает свободное место в ряду"
+
+msgid "Full row on this screen"
+msgstr "На этом экране занимает весь ряд"
+
+msgid "Filter bands by network generation"
+msgstr "Показать диапазоны выбранного поколения сети"
+
+msgid "Reset restrictions"
+msgstr "Сбросить ограничения"
+
+msgid "Meter style for Auto widgets"
+msgstr "Стиль шкал в режиме «Авто»"
+
+msgid "By status"
+msgstr "По состоянию"
+
+msgid "Connection timeline"
+msgstr "События сети"
+
+msgid "Create group"
+msgstr "Создать группу"
+
+msgid "Delete saved set?"
+msgstr "Удалить набор?"
+
+msgid "Field"
+msgstr "Поле"
+
+msgid "Focus"
+msgstr "Акцент"
+
+msgid "Gallery"
+msgstr "Галерея"
+
+msgid "Grid"
+msgstr "Сетка"
+
+msgid "Group"
+msgstr "Группа"
+
+msgid "Latency"
+msgstr "Задержка"
+
+msgid "Limit"
+msgstr "Лимит"
+
+msgid "Min–max · 10 min"
+msgstr "Мин–макс · 10 мин"
+
+msgid "My sets"
+msgstr "Мои наборы"
+
+msgid "No reply"
+msgstr "Нет ответа"
+
+msgid "No sample"
+msgstr "Нет замера"
+
+msgid "Now"
+msgstr "Сейчас"
+
+msgid "Pair"
+msgstr "Пара"
+
+msgid "Ping history"
+msgstr "История пинга"
+
+msgid "Range"
+msgstr "Разброс"
+
+msgid "Replace saved set?"
+msgstr "Заменить сохранённый набор?"
+
+msgid "Replies"
+msgstr "Ответы"
+
+msgid "Row"
+msgstr "Ряд"
+
+msgid "Set name"
+msgstr "Название набора"

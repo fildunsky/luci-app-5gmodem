@@ -221,9 +221,9 @@ function clearSig() {
 }
 
 return baseclass.extend({
-	API: 40302,
+	API: 40303,
 
-	prepare: function(root, unmeasured) {
+	prepare: function(root, unmeasured, initialLayout) {
 		st = null;
 		document.body.classList.toggle('tg-mv', enabled());
 		if (!enabled()) { return; }
@@ -271,7 +271,7 @@ return baseclass.extend({
 			if (mq.addEventListener) { mq.addEventListener('change', onMq); } else if (mq.addListener) { mq.addListener(onMq); }
 		}
 		setTab(st.tab);
-		try { dashboard.prepare(host, mib, unmeasured); } catch (e) {}
+		try { dashboard.prepare(host, mib, unmeasured, initialLayout); } catch (e) {}
 		tagChildren();
 	},
 

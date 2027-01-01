@@ -8,7 +8,10 @@ const { pathToFileURL } = require('node:url');
 const views = path.resolve(__dirname, '../../htdocs/luci-static/resources/view/modem5g');
 const src = file => fs.readFileSync(path.join(views, file), 'utf8');
 const board = src('dashboard.js');
-assert.deepEqual(board.match(/fs\.exec.*$/gm), ["fs.exec(settingsBin, ['widgets'].concat(args || [])).then(function(r) {"]);
+assert.deepEqual(board.match(/fs\.exec.*$/gm).sort(), [
+    "fs.exec(settingsBin, ['widgets'].concat(args || [])).then(function(r) {",
+    "fs.exec_direct('/usr/share/5gmodem/stats.sh', ['traffic']).then(function(out) {"
+]);
 assert.match(board, /settingsBin = '\/usr\/share\/5gmodem\/setopt\.sh'/);
 assert.doesNotMatch(board, /\b(localStorage\.setItem|poll\.add|setInterval|fetch\(|rpc\.|innerHTML)/);
 assert.match(src('5gsettings.js'), /view\/modem5g\/dashboard\.js/);
@@ -621,10 +624,60 @@ async function test(expectedRadius) {
     document.body.classList.remove('tg-mv');
     check(!visible('#modemip6n') && visible('.tginfo-dist') && !visible('.tg-air-carrier .tginfo-freq'), 'compact carrier metadata');
     checkCarriers(340);
-    check(visible('#bands-lte') && !visible('#bands-3g'), 'default radio family');
+    check(visible('#bands-lte') && visible('#bands-3g') && visible('#bands-nr-sa'), 'all supported masks are visible by default');
+    const familyButton=id=>get(id).closest('tr').querySelector('.tg-db-family button');
+    check(rect('#bands-lte button').height<=50 && rect('#bands-lte').width<=rect('[data-blk=freq] table').width+1,
+        'compact rows keep band tiles in the grid');
+    const b3draft=get('#bands-lte button[data-band="3"]'), b7draft=get('#bands-lte button[data-band="7"]');
+    const originalApply=get('#bandsactn button.cbi-button-action'), reset=get('#bands-reset');
+    const bandTab=id=>get('.tg-db-bandnav [aria-controls="'+id+'"]');
+    const showAll=get('.tg-db-bandnav button:first-child'), activeFilter=()=>get('.tg-db-bandnav button[aria-pressed=true]');
+    const tabs=()=>all('.tg-db-bandnav button').filter(n=>n.offsetWidth);
+    const order=()=>tabs().map(n=>n.querySelector('span')?.textContent||n.textContent).join();
+    const untouched=()=>!nativeWrites;
+    let nativeWrites=0;
+    for(const n of [reset,originalApply])n.addEventListener('click',()=>nativeWrites++);
+    check(order()==='All,3G,4G,5G NSA,5G SA' && activeFilter()===showAll &&
+        showAll.parentNode.getAttribute('role')==='group','All starts a single ordered filter');
+    check(reset.textContent==='Reset restrictions' && familyButton('#bands-lte').textContent==='Select all' &&
+        familyButton('#bands-nr').title.includes('5G NSA'),'distinct global, generation and filter labels');
+    check(tabs().every(b=>b.offsetHeight>=34 && b.getBoundingClientRect().right<=rect('.tg-db-bandnav').right+1),
+        'generation filters fit a phone');
+    const gsm=get('#bands-2g'), gsmRow=gsm.closest('tr');
+    gsmRow.style.display='';
+    gsm.innerHTML='<button data-band="8">GSM 900</button>';
+    await Promise.resolve();
+    check(order()==='All,2G,3G,4G,5G NSA,5G SA','late 2G precedes all higher generations');
+    gsmRow.style.display='none';gsm.replaceChildren();await Promise.resolve();
+    b3draft.click();
+    check(visible('.tg-db-cancel-bands') && !familyButton('#bands-lte').disabled &&
+        get('#bands-lte').closest('tr').querySelector('.tg-db-family b').textContent==='4G · 1/2','per-row pending count');
+    familyButton('#bands-nr').click();
+    check(!b3draft.classList.contains('cbi-button-action') && get('#bands-nr button').classList.contains('cbi-button-action') &&
+        !get('#bands-nr-sa button').classList.contains('cbi-button-action'), 'selection targets NSA only');
+    get('.tg-db-cancel-bands').click();
+    check(!visible('.tg-db-cancel-bands') && b3draft.classList.contains('cbi-button-action') &&
+        !get('#bands-nr button').classList.contains('cbi-button-action') && b7draft===get('#bands-lte button[data-band="7"]') &&
+        originalApply===get('#bandsactn button.cbi-button-action'),'cancel restores the current native draft with no replacement');
+    get('#bands-nr button').disabled=true;
+    familyButton('#bands-nr').click();
+    check(!get('#bands-nr button').classList.contains('cbi-button-action') && familyButton('#bands-nr').hidden,
+        'read-only band controls cannot be changed');
+    get('#bands-nr button').disabled=false;
+    bandTab('bands-lte').click();
+    check(visible('#bands-lte') && !visible('#bands-3g'), 'explicit LTE filter');
     const lteLabel=get('#bands-lte').previousElementSibling;
-    check(!lteLabel.getClientRects().length && getComputedStyle(get('#bands-lte')).display==='grid',
-        'selected family gets full width');
+    check(lteLabel.getClientRects().length && familyButton('#bands-lte').offsetWidth &&
+        getComputedStyle(get('#bands-lte')).display==='grid','selected family keeps its action above a full-width grid');
+    b3draft.click();
+    showAll.click();
+    check(!b3draft.classList.contains('cbi-button-action') && activeFilter()===showAll && untouched(),
+        'All shows every group without selecting or applying bands');
+    bandTab('bands-lte').click();
+    familyButton('#bands-lte').click();
+    check(b3draft.classList.contains('cbi-button-action') && !get('#bands-3g button').classList.contains('cbi-button-action') &&
+        !get('#bands-nr button').classList.contains('cbi-button-action') && untouched(),
+        'filtered select all changes only the current generation draft');
     check(Math.abs(rect('[data-band="3"]').top - rect('[data-band="7"]').top)<1,
         'mobile band buttons share a row in LuCI tables');
     // Proton animates all properties. A default 3px outline can briefly
@@ -662,19 +715,18 @@ async function test(expectedRadius) {
         check(before.x===after.x && before.y===after.y && before.width===after.width && before.height===after.height,
             'band hit area stays put');
     }
-    const lteTab = get('.tg-db-bandnav button:first-child');
-    const nrTab=get('.tg-db-bandnav button:nth-child(3)'),saTab=get('.tg-db-bandnav button:nth-child(4)');
+    const lteTab=bandTab('bands-lte'), nrTab=bandTab('bands-nr'), saTab=bandTab('bands-nr-sa');
     check(visible('#celllockn') && !visible('#mode5gn') && !visible('#celllock5gn') && !visible('#caenn'),
         'LTE hides NR and respects capability flags');
     check(rect('#modeswn').bottom<=rect('.tg-db-bandnav').top && rect('#bandsactn').bottom<=rect('#celllockn').top,
         'global mode then band selector and actions then locks');
-    get('.tg-db-bandnav button:last-child').click();
+    showAll.click();
     check(visible('#bands-3g') && lteLabel.getClientRects().length && getComputedStyle(get('#bands-lte')).display==='grid' &&
         visible('#celllockn') && visible('#mode5gn') && visible('#celllock5gn') && !visible('#caenn'),
         'All retains each band row label and the tile layout');
     lteTab.click();
     check(!all('.tg-db-bandnav button').some(b=>b.hidden && b.getClientRects().length), 'unsupported tabs hidden');
-    get('.tg-db-bandnav button:nth-child(2)').click();
+    bandTab('bands-3g').click();
     check(visible('#bands-3g') && !visible('#bands-lte') && !visible('#celllockn') &&
         !visible('#mode5gn') && !visible('#celllock5gn') && visible('#modeswn'), '3G hides both LTE and 5G controls');
     nrTab.click();
@@ -1129,6 +1181,13 @@ async function test(expectedRadius) {
             'count at top left and dot at top right');
         return [s.top,s.right,s.height,b.offsetWidth,b.offsetHeight].join('/');
     };
+    // Rebuilding and scrolling widgets must leave the late band loader connected.
+    const extraBand=band7.cloneNode(true);
+    extraBand.removeAttribute('data-air');
+    band7.parentNode.append(extraBand);
+    await Promise.resolve();
+    check(extraBand.dataset.air==='2','decorate late band controls after dashboard rebuilds');
+    extraBand.remove();
     check(band7.dataset.air==='2' && airStyle(band7).content.includes('×2'), 'two carriers of one band');
     check(band3.dataset.air==='1' && !airStyle(band3).content.includes('×'), 'inactive carrier ignored');
     const anchor=marker(band7);
@@ -1174,11 +1233,16 @@ async function test(expectedRadius) {
     document.body.classList.remove('sc-simple');
     tick();
     check(strip.offsetHeight === 10 && getComputedStyle(strip).flexBasis === '120px', 'classic horizontal geometry');
-    check(lteLabel.getClientRects().length, 'classic restores band labels');
+    check(lteLabel.getClientRects().length && !familyButton('#bands-lte').offsetWidth, 'classic restores band labels');
+    check(reset===get('#bands-reset') && reset.textContent==='All bands' && untouched(),'same native action, Classic label and no writes');
+    reset.click();
+    check(nativeWrites===1,'reset still uses its original handler once');
     check(visible('#phone') && visible('#bands-3g') && !visible('.tg-db-bandnav') && !visible('.tg-db-navrow') &&
         visible('#mode5gn') && visible('#celllockn') && visible('#celllock5gn'), 'classic fields');
+    const bandStyle=getComputedStyle(band7);
     check(document.documentElement.classList.contains('tg-design-changing') &&
-        getComputedStyle(band7).transitionDuration==='0s','no per-control layout tween');
+        (bandStyle.transitionDuration==='0s' || bandStyle.transitionProperty.split(', ').every(k=>
+            /^(?:color|background-color|border-color|border-radius|box-shadow)$/.test(k))),'no per-control layout tween');
     check(!get('[data-band="7"]').classList.contains('cbi-button-action'), 'no reset');
     check(layoutHost.pro==='0:auto' && !localStorage.getItem('5gmodem.widgets.v1'), 'no unsolicited saves');
     get('.tg-design button:first-child').click();
@@ -1193,7 +1257,8 @@ async function test(expectedRadius) {
     get('.tg-design button:last-child').click();
     get('.tg-design button:first-child').click();tick();
     window.matchMedia=originalMatch;
-    check(!fades().length && !band7.classList.contains('cbi-button-action'), 'reduced motion, same band draft');
+    check(!fades().length && !document.documentElement.classList.contains('tg-design-morph') &&
+        !band7.classList.contains('cbi-button-action'), 'reduced motion, same band draft');
     check(get('.tg-db-provider #smsenv')===inbox && all('#smsenv').length===1 && inbox.getAttribute('href')==='#inbox','same inbox link after layout switch');
     check(visible('.tg-db-diff') && visible('.netpri-btn') && visible('.netpri-status'),'priorities');
     check(!get('dialog,.tg-db-chart') && visible('.tg-db-value'), 'history shown only in its block by default');
@@ -1641,7 +1706,7 @@ try {
         '<button class="btn cbi-button cbi-button-action">Lock to current cell</button><div style="opacity:.65">Tap the lock icon in Neighbour cells. Locking may disable carrier aggregation and reduce speed.</div></td></tr>'+
         '<tr id="celllock5gn"><td>5G cell lock</td><td class="td tginfo-modesw"><button class="btn cbi-button">Lock to current 5G cell</button></td></tr>'+
         '<tr class="tr" id="bandsactn"><td class="td left" width="33%"></td><td class="td left tginfo-modesw">'+
-        '<button class="btn cbi-button cbi-button-action">Apply</button> <button class="btn cbi-button">All bands</button></td></tr></table></div></div></div></div></div>'+
+        '<button class="btn cbi-button cbi-button-action">Apply</button> <button id="bands-reset" class="btn cbi-button">All bands</button></td></tr></table></div></div></div></div></div>'+
         '<script>window.onerror=msg=>document.title=String(msg);</script><script>'+
         'localStorage.setItem("5gmodem.design.v1","new");const uci={get:()=>undefined,load:async()=>{}},L={resolveDefault:v=>v,env:{resource_version:"test42"},resource:()=> "data:text/css,"}, baseclass={extend:o=>o}, _=v=>v;'+
         'function E(tag,props,value){const n=document.createElement(tag);for(const [k,v] of Object.entries(props||{}))'+

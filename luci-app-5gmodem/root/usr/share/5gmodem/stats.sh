@@ -646,6 +646,15 @@ mkdir -p "$DIR" 2>/dev/null
 _ST_HIDDEN=$(uci -q get "$CFG.health.hidden_uplinks")
 
 case "$1" in
+connections)
+	. "$RES/check-history.sh"
+	_now=$(uptime_s)
+	printf '{"now":%s,"links":' "$_now"
+	if _enabled; then _link_history_json; else printf 'null'; fi
+	printf ',"pings":['
+	_check_history "$_now"
+	printf ']}\n'
+	;;
 tick)
 	_tick
 	;;
@@ -710,6 +719,7 @@ forget)
 	echo '{"result":"ok"}'
 	;;
 reset)
+	rm -f /tmp/5gmodem/ping/recent
 	_rs_c=$(_pdir_want)
 	if [ "$_rs_c" != "$PDIR_DEF" ] && [ -d "$_rs_c" ]; then
 		rm -f "$_rs_c"/traffic.* "$_rs_c"/ping.* "$_rs_c"/signal.* "$_rs_c"/temp.* \

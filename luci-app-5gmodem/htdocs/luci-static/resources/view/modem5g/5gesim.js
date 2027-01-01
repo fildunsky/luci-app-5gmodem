@@ -270,7 +270,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -286,8 +286,11 @@ return view.extend({
 	},
 
 	render: function(res) {
-		modemtabs.attach();
 		var st = res[0] || {}, slot = res[1] || {};
+		modemtabs.attach({ reserve: !st.available || !st.active, path: desktopPath });
+		function probe() {
+			return modemtabs.afterGlance(function() { return esimExec([ 'status-probe' ]); });
+		}
 
 		var body = E('div', { 'id': 'esim-body', 'class': 'tg-esim-col' });
 		var self = this;
@@ -295,15 +298,16 @@ return view.extend({
 
 		if (st.available == null) {
 			setHead({ icls: 'off', op: '', main: _('Checking eSIM support…'), loc: '', pillText: '', refresh: false });
-			body.appendChild(E('p', { 'class': 'spinning', 'id': 'esim-probing' },
-				_('Checking eSIM support…')));
-			esimExec([ 'status-probe' ]).then(function(st2) {
+			HD.main.setAttribute('role', 'status');
+			HD.main.classList.add('spinning');
+			probe().then(function(st2) {
+				HD.main.classList.remove('spinning');
 				self._fillBody(body, st2 || {}, slot);
 			});
 		} else {
 			self._fillBody(body, st, slot);
 			if (!st.available || !st.active) {
-				esimExec([ 'status-probe' ]).then(function(st2) {
+				probe().then(function(st2) {
 					if (st2 && st2.available != null &&
 					    (!!st2.available !== !!st.available || !!st2.active !== !!st.active)) {
 						self._fillBody(body, st2, slot);

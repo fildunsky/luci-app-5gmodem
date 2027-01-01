@@ -100,6 +100,8 @@ function _bandMoreOpen(id) {
 function bandFilter(id) {
 	var cont = document.getElementById(id);
 	if (!cont) { return; }
+	// Bulk draft edits can include supported bands hidden by the region filter.
+	cont.tgRefreshBandFilter = function() { if (cont.isConnected) { bandFilter(id); } };
 	var chip = cont.querySelector('.tg-bandmore');
 	var btns = Array.prototype.slice.call(cont.querySelectorAll('button[data-band]'));
 	btns.forEach(function(b) {
@@ -1388,14 +1390,25 @@ function pollTick(firstDevice) {
 
 var trialPage = '', trialAt = 0, trialBusy = false, trialForm = null;
 
-function trialTargets(json, frequencyOnly) {
+function trialTargets(json, frequencyOnly, details) {
 	var values = [];
 	[ json ].concat(Array.isArray(json.neighbors) ? json.neighbors : []).forEach(function(c) {
 		if (!c || /^n[0-9]+$/i.test(c.band || '') || (c.rat && !/^(lte|4g)$/i.test(c.rat)) ||
 		    !/^(0|[1-9]\d{0,4})$/.test(String(c.earfcn))) { return; }
 		if (!frequencyOnly && (!/^\d{1,3}$/.test(String(c.pci)) || +c.pci > 503)) { return; }
 		var id = c.earfcn + ':' + (frequencyOnly ? '-' : +c.pci);
-		if (values.indexOf(id) < 0) { values.push(id); }
+		if (values.indexOf(id) >= 0) { return; }
+		values.push(id);
+		if (details) {
+			var band = /^B(\d{1,3})\b/i.exec(String(c === json ? json.pband : c.band));
+			var label = band ? ['B' + band[1]] : [];
+			// A frequency can describe several PCIs. Don't attribute a single
+			// cell's reading to an entire frequency or use stale measurements.
+			if (!frequencyOnly && !(+json.age > 30) && +c.rsrp < 0 && +c.rsrp >= -156) {
+				label.push(+c.rsrp + ' dBm');
+			}
+			details[id] = label.join(' · ');
+		}
 	});
 	return values;
 }
@@ -1460,10 +1473,10 @@ function trialTick(json) {
 	if (peerTrial && peerTrial.flags && peerTrial.flags.active) { trialBusy = true; }
 	if (!trialWritable && !trialBusy) { box.textContent = ''; trialForm = null; return; }
 	if (Date.now() < trialAt) { return; }
-	var targets = trialTargets(json, earfcnOnly);
+	var details = {}, targets = trialTargets(json, earfcnOnly, details);
 	if (!trialForm) {
 		var choice = E('div', { 'class': 'trial-buttons' });
-		var report = E('div', { 'style': 'overflow-x:auto' });
+		var report = E('div', { 'class': 'trial-report', 'style': 'overflow-x:auto' });
 		function action(text, kind) {
 			return E('button', { type: 'button', 'class': 'btn cbi-button ' + kind }, text);
 		}
@@ -1485,8 +1498,8 @@ function trialTick(json) {
 		function selectedCells() {
 			return Array.prototype.map.call(choice.querySelectorAll('button[aria-pressed="true"]'), function(n) { return n.value; });
 		}
-		function row(label, buttons, flag) {
-			return E('tr', { 'class': flag ? 'tr trial-flag' : 'tr' }, [
+		function row(label, buttons, flag, kind) {
+			return E('tr', { 'class': 'tr ' + (kind || (flag ? 'trial-flag' : 'trial-extra')) }, [
 				E('td', { 'class': 'td left', width: '33%' }, label),
 				E('td', { 'class': 'td left tginfo-modesw' }, buttons)
 			]);
@@ -1502,8 +1515,8 @@ function trialTick(json) {
 		var sync = new ui.Checkbox('0', { id: 'trial-band' });
 		var speed = new ui.Checkbox('0', { id: 'trial-speed' });
 		var fields = [
-			row(earfcnOnly ? 'EARFCN' : 'EARFCN / PCI', [ choice ]),
-			row(_('Mode'), [ mode.render() ])
+			row(earfcnOnly ? 'EARFCN' : 'EARFCN / PCI', [ choice ], false, 'trial-picks'),
+			row(_('Mode'), [ mode.render() ], false, 'trial-method')
 		];
 		if (supportsBoth) { fields.push(row(_('Lock frequency') + ' · EARFCN', [ frequency.render() ], true)); }
 		if (trialMask) { fields.push(row(_('Limit LTE to the target band'), [ sync.render() ], true)); }
@@ -1550,9 +1563,14 @@ function trialTick(json) {
 			};
 			fields.push(row(_('Connection check'), [ guarded ]));
 		}
-		fields.push(row('', [ start, stop ]));
+		fields.push(row('', [ start, stop ], false, 'trial-actions'));
+		var options = action(_('Options'), 'trial-options');
+		options.setAttribute('aria-expanded', 'false');
+		options.onclick = function() {
+			options.setAttribute('aria-expanded', String(options.getAttribute('aria-expanded') !== 'true'));
+		};
 		var form = trialForm = E('div', { 'class': 'cell-trial-form' }, [
-			E('h4', {}, _('Compare LTE cells')),
+			E('h4', {}, [ _('Compare LTE cells'), options ]),
 			E('table', { 'class': 'table' }, fields),
 			report
 		]);
@@ -1602,17 +1620,21 @@ function trialTick(json) {
 				} catch (e) {}
 				if (!rows.length) { return; }
 				var table = E('table', { 'style': 'white-space:nowrap;width:100%' });
+				var headings = [ _('Time'), _('Target'), _('Serving cell'), 'RSRP', 'SINR', 'ms', '↓ Mbps', '↑ Mbps' ];
 				function add(values) {
-					table.appendChild(E('tr', {}, values.map(function(value) {
-						return E('td', { 'style': 'padding:.25em' }, [ String(value) ]);
+					table.appendChild(E('tr', {}, values.map(function(value, col) {
+						var td = E('td', { 'style': 'padding:.25em', 'data-column': headings[col] }, [ String(value) ]);
+						if (col === 3 || col === 4) { mutil.trialScale(td, col === 3 ? 'rsrp' : 'sinr', value); }
+						return td;
 					})));
 				}
-				add([ _('Time'), _('Target'), _('Serving cell'), 'RSRP', 'SINR', 'ms', '↓ Mbps', '↑ Mbps' ]);
+				add(headings);
 				rows.forEach(function(v) {
 					add([ new Date(+v[10]*1000).toLocaleString(), v[0] + '/' + v[1],
 						(v[2] === 'yes' ? '✓ ' : '× ') + v[3] + '/' + v[4] ].concat(v.slice(5, 10)));
 				});
 				report.appendChild(table);
+				table.querySelectorAll('td').forEach(mutil.refreshCellScale);
 			});
 		}
 		start.onclick = function() {
@@ -1632,7 +1654,7 @@ function trialTick(json) {
 		stop.onclick = function() { request([ 'stop' ]); };
 		start.disabled = true;
 		stop.style.display = 'none';
-		form.poll = function(items) {
+		form.poll = function(items, current) {
 			if (!trialBusy && choice.dataset.targets !== items.join(',')) {
 				var checked = selectedCells();
 				choice.textContent = ''; choice.dataset.targets = items.join(',');
@@ -1643,10 +1665,14 @@ function trialTick(json) {
 				});
 				updateStart();
 			}
+			Array.prototype.forEach.call(choice.children, function(b) {
+				var info = current[b.value] || '';
+				if (b.getAttribute('data-trial-info') !== info) { b.setAttribute('data-trial-info', info); }
+			});
 			request([ 'status' ]);
 		};
 	}
-	trialForm.poll(targets);
+	trialForm.poll(targets, details);
 }
 
 function hwTick(json) {
@@ -1677,7 +1703,7 @@ function ungate() {
 function setOther(list) { bandsOther = list || []; }
 
 return baseclass.extend({
-	API: 40302,
+	API: 40303,
 	mtkPackagePrompt: mtkPackagePrompt,
 	init: function(c) { ctx = c; },
 	loadBands: function() { return loadBands(); },

@@ -843,7 +843,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1093,11 +1093,14 @@ return view.extend({
 			storageCount.value.textContent = used == null ? '—' : known ? used + ' / ' + total : String(used);
 			freeSlots.textContent = known ? _('Free slots') + ' ' + (total - used) : '';
 			meter.hidden = !known;
+			var fill;
 			if (known) {
 				meter.value = 100 * used / total;
-				meter.style.setProperty('--sms-fill', meter.value >= 90 ? 'var(--tg-sms-bad)' :
-					meter.value >= 70 ? 'var(--tg-sms-warn)' : 'var(--tg-sms-ok)');
+				fill = meter.value >= 90 ? 'var(--tg-sms-bad)' :
+					meter.value >= 70 ? 'var(--tg-sms-warn)' : 'var(--tg-sms-ok)';
+				meter.style.setProperty('--sms-fill', fill);
 			}
+			mutil.readingScale(storageCount.card, known ? meter.value : null, fill);
 		}
 		var head = E('div', { 'class': 'cbi-section tg-pg-head tg-sms-head tg-sms-hidem' }, [
 			E('h3', { 'class': 'tg-pg-title tg-sms-title' }, [

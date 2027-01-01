@@ -1,4 +1,5 @@
 """One set of web network tools per Linux host, shared by every modem adapter."""
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from time import monotonic
 
 from service_cards import DEFAULT_CARD_BACKGROUND, SERVICES, presets, service_status
 from web_net import ipv4
+from uplink_health import LinkHistory
 from web_probes import (CHOICES as PROBE_CHOICES, ERRORS, COUNTRY, YANDEX, LIMIT, UPLOAD,
                         TRANSFER_SECONDS, FULL_SECONDS, external, ipv6_routes, ping, probes, transfer)
 
@@ -77,6 +79,10 @@ class Widgets:
         self.ip_epochs = {}
         self.ping_routes = None
         self.ping_epoch = 0
+        self.ping_log = deque(maxlen=420)
+        self.ping_ui = {}
+        self.links = LinkHistory()
+        self.link_settings = lambda: {}
         self.order = ''
         defaults = {'align_enabled': '0', 'services': [], 'widget_services': '0',
                     'netpri_rank': DEFAULT_CARD_BACKGROUND, 'speedtest_mode': 'full'}
@@ -109,6 +115,9 @@ class Widgets:
                 self.config = config
                 self.cache.clear()
                 self.generation += 1
+                keep = {p['host'] for p in config['pings']} if config['widget_status'] == '1' else set()
+                self.ping_log = deque((p for p in self.ping_log if p[0] in keep), maxlen=420)
+                self.ping_ui = {h: t for h, t in self.ping_ui.items() if h in keep}
             return dict(config=self.config, choices=CHOICES, stick=self.stick,
                         presets=presets(), services={key: spec[0] for key, spec in SERVICES.items()})
 
@@ -153,6 +162,7 @@ class Widgets:
             self.ip_owners = owners
             if changed:
                 self._expire_links(changed | {None})
+                self.ping_epoch += 1
 
     def _current(self, key):
         if key[0] == 'ping':
@@ -181,6 +191,13 @@ class Widgets:
                         with self.lock:
                             self.pending.pop(key, None)
                             if self.generation == gen and self._current(key):
+                                if key[0] == 'ping' and result:
+                                    ms = result.get('ms') if result.get('ok') else -1
+                                    if (result.get('ok') in (0, 1) and isinstance(ms, (float, int))
+                                            and (ms >= 0 or not result['ok'])):
+                                        stamp = int(monotonic())
+                                        result = dict(result, sample=stamp)
+                                        self.ping_log.append((key[1], stamp, ms))
                                 self.cache[key] = monotonic() + (ttl if result else min(60, ttl)), result
                 self.pending[key] = Thread(target=run, daemon=True)
                 self.pending[key].start()
@@ -234,20 +251,76 @@ class Widgets:
                 return data if expires > monotonic() else {}
         return self.cached(key, int(cfg['extip_ttl']), lambda: external(cfg, interface), {}, wait=1)
 
-    def check(self, host):
-        if self.config['widget_status'] != '1' or not any(p['host'] == host for p in self.config['pings']):
-            raise ValueError('Host not configured')
+    def check(self, host, *, background=False):
         try:
             routes = _default_routes()
         except OSError:
             routes = None
         with self.lock:
+            target = next((p for p in self.config['pings'] if p['host'] == host), None)
+            if self.config['widget_status'] != '1' or not target:
+                raise ValueError('Host not configured')
+            if background:
+                if target['mode'] == 'click' or self.busy or routes is None:
+                    return
+                period = max(30, int(target['mode']))
+                if monotonic() - self.ping_ui.get(host, -1000) <= period + 5:
+                    return
+            else:
+                self.ping_ui[host] = monotonic()
             signature = (routes, self.ip_epochs.get(None, 0))
             if self.ping_routes != signature:
                 self.ping_routes = signature
                 self.ping_epoch += 1
             key = ('ping', host, self.ping_epoch)
-        return self.cached(key, 3, lambda: ping(host), {'pending': 1, 'busy': 1})
+        def measure():
+            result = ping(host)
+            # A handover can happen even while no tab is polling the route.
+            if routes is not None and _default_routes() != routes:
+                return {}
+            return result
+        result = self.cached(key, 15 if background else 3, measure, {'pending': 1, 'busy': 1})
+        if 'sample' in result:
+            return dict(result, age=max(0, int(monotonic()) - result['sample']))
+        return result
+
+    def background(self, layout):
+        """One low-priority pass per server, independent of sessions and modems."""
+        cfg = self.config
+        targets = [p for p in cfg['pings'] if p['mode'] != 'click'] if cfg['widget_status'] == '1' else []
+        if not targets and not self.stick:
+            return
+        try:
+            saved = json.loads(layout.read_bytes())
+        except (OSError, ValueError):
+            return
+        if not isinstance(saved, dict) or not any(
+                re.search(r'[:,](?:timeline|checks)=[1-9]', str(saved.get(k, '')))
+                for k in ('pro', 'simple', 'phonepro', 'phonesimple')):
+            return
+        if self.stick:
+            self.links.sample([])
+        with self.lock:
+            if self.busy:
+                return
+            now = monotonic()
+            last = {host: stamp for host, stamp, _ in self.ping_log}
+            inflight = {key[1] for key in self.pending if key[0] == 'ping'}
+            due = [p['host'] for p in targets if p['host'] not in inflight
+                   and now - max(last.get(p['host'], -1000), self.ping_ui.get(p['host'], -1000) + 5)
+                   >= max(30, int(p['mode']))]
+        for host in sorted(due, key=lambda h: last.get(h, -1000))[:max(0, 3-len(inflight))]:
+            self.check(host, background=True)
+
+    def connections(self):
+        main = self.link_settings()
+        links = self.links.snapshot(main.get('desktop_hidden', [])) if main.get('show_stats') != '0' else None
+        with self.lock:
+            now = int(monotonic())
+            while self.ping_log and self.ping_log[0][1] <= now - 600:
+                self.ping_log.popleft()
+            pings = [p for p in self.ping_log if 0 <= now - p[1] < 600]
+        return dict(now=now, links=links, pings=pings)
 
     def speed(self, action):
         with self.lock:
@@ -333,6 +406,8 @@ class Dashboard:
     def exec(self, command, args, overrides=None):
         args = args or []
         verb = args[0] if args else ''
+        if command == BIN + 'stats.sh' and args == ['connections']:
+            return self.widgets.connections()
         if command == BIN + 'collect.sh' and args[:2] == ['linux', 'report']:
             cfg = self.widgets.config
             settings = dict(show_netpri=cfg['widget_netpri'] == '1', show_ping=cfg['widget_status'] == '1',
@@ -366,6 +441,10 @@ class Dashboard:
                 return self.widgets.location(iface)
             return {}
         row = self.inner.exec(command, args, overrides)
+        if command == BIN + 'stats.sh' and verb == 'reset':
+            with self.widgets.lock:
+                self.widgets.ping_log.clear()
+                self.widgets.ping_epoch += 1
         if self.widgets.stick and command == BIN + '5gmodem.sh' and verb == 'cached':
             self.widgets.stick_sample = (row, monotonic())
         if self.widgets.stick and command == BIN + 'gps.sh' and verb in ('status', 'off'):

@@ -8339,3 +8339,282 @@ msgstr "レイアウトを読み込めませんでした。ページを再読み
 
 msgid "Layout changed on another device. Cancel to load the latest version."
 msgstr "別の端末でレイアウトが変更されました。「キャンセル」を押すと最新版を読み込めます。"
+
+msgid "Copy command"
+msgstr "コマンドをコピー"
+
+msgid "Copied"
+msgstr "コピーしました"
+
+msgid "Missing modem drivers"
+msgstr "モデムのドライバーが不足しています"
+
+msgid "Modem drivers did not bind"
+msgstr "モデムにドライバーが割り当てられていません"
+
+msgid "Run this command on the router over SSH."
+msgstr "SSH でルーターに接続し、このコマンドを実行してください。"
+
+msgid "Reconnect the USB modem after installation."
+msgstr "インストール後、USB モデムを接続し直してください。"
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr "ドライバーはありますが、インターフェースに割り当てられていません。カーネルログ (dmesg) を確認してください。"
+
+msgid "Modem card background"
+msgstr "モデムカードの背景"
+
+msgid "No color"
+msgstr "色なし"
+
+msgid "Soft"
+msgstr "淡い"
+
+msgid "Vivid"
+msgstr "鮮やか"
+
+msgid "Meter style"
+msgstr "ゲージのスタイル"
+
+msgid "Smooth"
+msgstr "連続"
+
+msgid "Could not save appearance settings"
+msgstr "表示設定を保存できませんでした"
+
+msgid "Could not load appearance settings"
+msgstr "表示設定を読み込めませんでした"
+
+msgid "Auto-rotate"
+msgstr "自動切り替え"
+
+msgid "Compact"
+msgstr "コンパクト"
+
+msgid "Compare readings"
+msgstr "測定値の比較"
+
+msgid "Connected"
+msgstr "接続中"
+
+msgid "Discard unsaved layout changes?"
+msgstr "未保存のレイアウト変更を破棄しますか？"
+
+msgid "Display"
+msgstr "表示"
+
+msgid "Events"
+msgstr "イベント"
+
+msgid "Export"
+msgstr "エクスポート"
+
+msgid "Fixed scale"
+msgstr "目盛りを固定"
+
+msgid "Height"
+msgstr "高さ"
+
+msgid "Hide when unavailable"
+msgstr "データがない時に非表示"
+
+msgid "Import"
+msgstr "インポート"
+
+msgid "Invalid or incompatible layout"
+msgstr "レイアウトが無効か非対応です"
+
+msgid "Layout"
+msgstr "レイアウト"
+
+msgid "Main layout"
+msgstr "メイン"
+
+msgid "Monitoring"
+msgstr "モニタリング"
+
+msgid "Multiple modems"
+msgstr "複数のモデム"
+
+msgid "Phone layout"
+msgstr "スマートフォン"
+
+msgid "RSRP by antenna"
+msgstr "アンテナ別 RSRP"
+
+msgid "RSRP by carrier"
+msgstr "搬送波別 RSRP"
+
+msgid "Radio engineering"
+msgstr "無線解析"
+
+msgid "Resize widget"
+msgstr "サイズ変更"
+
+msgid "Smart stack"
+msgstr "スマートスタック"
+
+msgid "Standard"
+msgstr "標準"
+
+msgid "Tall"
+msgstr "大"
+
+msgid "Temperatures"
+msgstr "温度"
+
+msgid "Templates"
+msgstr "テンプレート"
+
+msgid "Unread SMS"
+msgstr "未読 SMS"
+
+msgid "Use main layout"
+msgstr "メインに合わせる"
+
+msgid "Chart"
+msgstr "グラフ"
+
+msgid "Current speed"
+msgstr "現在の速度"
+
+msgid "Day"
+msgstr "日"
+
+msgid "Histogram"
+msgstr "棒グラフ"
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr "目盛りの上限を 10 Mbps 以上にする"
+
+msgid "Reference"
+msgstr "基準値"
+
+msgid "Rings"
+msgstr "リング"
+
+msgid "Scale"
+msgstr "目盛り"
+
+msgid "Scales"
+msgstr "バー"
+
+msgid "Set reference"
+msgstr "基準値を設定"
+
+msgid "Band"
+msgstr "バンド"
+
+msgid "Fields"
+msgstr "表示項目"
+
+msgid "Selected bands"
+msgstr "選択中のバンド"
+
+msgid "Blue"
+msgstr "青"
+
+msgid "Purple"
+msgstr "紫"
+
+msgid "Green"
+msgstr "緑"
+
+msgid "Rose"
+msgstr "ローズ"
+
+msgid "Distance"
+msgstr "距離"
+
+msgid "Operator logo"
+msgstr "通信事業者のロゴ"
+
+msgid "Options"
+msgstr "オプション"
+
+msgid "Expanded to fill the row"
+msgstr "行全体に自動拡張"
+
+msgid "Expanded into free space"
+msgstr "空きスペースに自動拡張"
+
+msgid "Full row on this screen"
+msgstr "この画面では行全体を使用"
+
+msgid "Filter bands by network generation"
+msgstr "通信世代でバンドを絞り込む"
+
+msgid "Reset restrictions"
+msgstr "制限を解除"
+
+msgid "Meter style for Auto widgets"
+msgstr "「自動」のウィジェットのメーター表示"
+
+msgid "By status"
+msgstr "状態に応じて"
+
+msgid "Connection timeline"
+msgstr "接続タイムライン"
+
+msgid "Create group"
+msgstr "グループを作成"
+
+msgid "Delete saved set?"
+msgstr "保存したセットを削除しますか？"
+
+msgid "Field"
+msgstr "項目"
+
+msgid "Focus"
+msgstr "強調"
+
+msgid "Gallery"
+msgstr "ギャラリー"
+
+msgid "Grid"
+msgstr "グリッド"
+
+msgid "Group"
+msgstr "グループ"
+
+msgid "Latency"
+msgstr "遅延"
+
+msgid "Limit"
+msgstr "上限"
+
+msgid "Min–max · 10 min"
+msgstr "最小～最大 · 10分"
+
+msgid "My sets"
+msgstr "マイセット"
+
+msgid "No reply"
+msgstr "応答なし"
+
+msgid "No sample"
+msgstr "未計測"
+
+msgid "Now"
+msgstr "現在"
+
+msgid "Pair"
+msgstr "ペア"
+
+msgid "Ping history"
+msgstr "Ping 履歴"
+
+msgid "Range"
+msgstr "変動範囲"
+
+msgid "Replace saved set?"
+msgstr "保存したセットを置き換えますか？"
+
+msgid "Replies"
+msgstr "応答"
+
+msgid "Row"
+msgstr "行"
+
+msgid "Set name"
+msgstr "セット名"

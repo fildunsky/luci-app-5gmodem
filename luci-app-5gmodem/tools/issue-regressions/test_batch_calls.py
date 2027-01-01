@@ -76,7 +76,9 @@ class StatsBundle(unittest.TestCase):
         source = (SHARE / 'stats.sh').read_text()
         source = source.replace('/tmp/5gmodem', str(temp))
         source = source.replace('. "$RES/lib.sh" 2>/dev/null', 'uci() { return 1; }')
-        source = source.replace('case "$1" in\ntick)', overrides + '\ncase "$1" in\ntick)')
+        dispatch = '\ncase "$1" in\n'
+        self.assertEqual(source.count(dispatch), 1)
+        source = source.replace(dispatch, '\n' + overrides + dispatch)
         script = temp / 'stats.sh'
         script.write_text(source)
         d = temp / 'stats'

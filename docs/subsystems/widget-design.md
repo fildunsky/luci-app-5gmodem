@@ -43,7 +43,20 @@ marks a hidden widget that would otherwise be added automatically.
 
 ## Readout styles
 
-Auto keeps the original size-dependent design. A style belongs to one widget
+In New, Appearance controls the modem card tint and default meter style for both
+modes. Store them in the optional third record on OpenWrt or the `look` field
+on Web, with an independent revision. A missing record defaults to `soft-auto`.
+The gradient follows the radio technology. The lamp and verdict still show
+connectivity, including restricted access.
+
+Use the same four choices in Customize and Appearance. The stored values
+are `auto` (continuous), `bars` (segments), `ring` and `value` (numbers).
+Preview a change in Customize before saving. Undo and Cancel restore the
+previous preference. Changing only this setting keeps the layout revision
+and the inherited phone layout. Preserve the card tint, palette and fields.
+
+Auto inherits the meter preference where supported. Other widgets retain
+their size-dependent design. An explicit style belongs to one widget
 and stays selected when the widget moves or changes size. In Customize, select a card or its size button to open one editor. Keep the
 preview visible while editing size, style and position. On phones, use the
 same controls in a bottom sheet. Allow keyboard navigation, dismiss with
@@ -51,16 +64,44 @@ Escape and keep Undo available until Save or Cancel.
 
 | Widget | Choices in addition to Auto |
 | --- | --- |
-| Signal and temperature | Ring, Segments, Numbers |
-| Antennas and carriers | Segments, Numbers |
+| Signal | Ring, Segments, Numbers, Smooth, Reference |
+| Temperature | Ring, Segments, Numbers, Smooth |
+| Ping | Histogram |
+| SIM traffic limit | Rings or a scale with a billing day marker |
+| Current speed | Scales or chart, optionally keep at least 10 Mbps in view |
+| Antennas | Ring, Segments, Numbers, Smooth, Range |
+| Carriers, Cell / Signal Information, neighbour cells and LTE comparison | Ring, Segments, Numbers, Smooth |
 | Traffic and connection time | Numbers |
 | Signal chart | Line only |
+
+Reference stores a serving-cell reading in page memory. Compare in dB and
+discard the reference on a modem, SIM, cell or radio technology change.
+Keep measurements and SIM identifiers out of layout records and exports.
+Histogram uses the existing per-target ping samples. Its dotted line marks
+the average and its highlighted columns mark the peak. A compact histogram
+uses the existing short height with an independent style, such as
+`ping-abc=2-histogram-h1`.
+
+Current speed and SIM traffic limit are optional in both modes. Reuse
+Traffic counter deltas for both directions on one scale. Stop at a counter
+reset. Read only the selected SIM's plan from Statistics, including the
+billing day. The outer ring shows usage and the inner ring shows the day
+of the cycle. Read monthly totals at most once per minute while displayed,
+only with a configured limit. Discard pending results on a SIM change.
+Neither widget changes connectivity or starts a speed test.
+
+The cell widget controls CSQ and all serving-cell readings without a separate
+tile. For example, `cell=8-ring,neighbors=16-value` shows CSQ with a ring and neighbouring
+cell measurements as numbers. Auto follows the host preference on each poll.
+Statistics, antenna alignment, GPS and SMS storage also follow the host
+preference. Timers and progress indicators for running actions keep their
+existing behaviour.
 
 Use the existing quality thresholds for signal readings. Temperature uses
 a 0–100 °C scale. Keep the actual reading and unit visible even when the
 scale reaches its limit. Leave the track empty when no reading is available.
 In Segments, round the fill to the nearest whole cell. Horizontal tracks
-have 20 cells and fill from the left. Vertical tracks have 10 cells and
+have 20 cells (10 in narrow table columns) and fill from the left. Vertical tracks have 10 cells and
 fill from the bottom. Resizing must keep each cell entirely lit or empty.
 
 The host accepts a suffix on a visible size only for styles supported by the
@@ -69,7 +110,7 @@ Keep the style lists in `dashboard.js`, `widget-layout.sh` and `luci_host.py`
 in sync. Existing layouts need no migration.
 
 Simple starts with enabled network cards and shows connection status in
-the modem summary. Offer traffic, connection time, temperature, antennas
+the modem summary. Offer traffic, the SIM limit, current speed, connection time, temperature, antennas
 and a signal graph as additions. Keep restart controls, band selection,
 cell locks, detailed radio readings and TTL in Pro.
 
@@ -78,6 +119,12 @@ cell locks, detailed radio readings and TTL in Pro.
 The desktop grid has four columns, each split into two tracks. Keep the
 leading network controls above the modem. Place priorities on the left
 and compact checks on the right, with spare space between the groups.
+Start priorities, pings, services and the speed test at x1 in both modes.
+Use x1 for newly added destinations and after a reset. Keep explicit
+sizes from earlier layouts. At x2, each uplink takes 132–150 px on desktop
+plus room for a local-only status. The group retains its original storage
+code `route=4`. At x4, `route=4-wide` reserves up to 186 px per uplink.
+The x2 speed test takes 160–174 px outside the thin strip.
 An x2 ping uses 100–118 px and an x2 service uses 120–134 px. Adding or
 removing a connection changes the width of the priorities group. The
 checks keep their sizes and wrap in display order. Wider widgets retain
@@ -86,26 +133,60 @@ give priorities a full row.
 
 Below the modem, fill each row in the user's order and distribute spare
 tracks before starting the next row. Expand regular cards first.
-Preview and display use the same widths. Like
-[GridStack](https://gridstackjs.com/doc/html/classes/GridStack.html#save),
-keep a single layout across screen widths. Saving on a phone preserves the
-chosen sizes even when the screen temporarily requires wider cards.
+The main layout applies at every width by default. At up to 700 px a saved
+phone layout takes precedence. Edit either layout from either screen.
+On desktop, preview phone tracks at up to 390 px. Use main layout restores
+inheritance on Save. Each of the four combinations of screen and Pro mode
+has an independent revision. OpenWrt stores optional phone records after
+the appearance line. Web uses the same keys in the host JSON file.
 
-On desktop, if an x8 table, band control, comparison or history card
-starts a row, place the next three or four eligible x4 cards beside it
-in two rows. With three, the last fills the lower half of that space.
-Leave priorities and antennas out of these groups. Keep the user's
-sequence even when a later card could fill an earlier gap. Below the
-desktop breakpoint, put the smaller cards below the wide section.
+Dragging a card onto another swaps the two positions. Earlier and Later
+move one position. Drag the bottom corner to preview a new width and
+height in a single undo step. Height specifies a minimum. Readings
+stretch to the bottom of their row even with a saved height. For forms,
+antenna controls, carriers and native tables the content sets the height.
+Offer only horizontal resizing there. Allow an old custom height to be
+cleared. An optional suffix `-h1`, `-h2` or `-h3` follows
+the style. The compact x1 format already carries its height. An optional
+`-fit` on antennas or carriers hides the card until readings or additional
+carriers are available. Keep the card accessible during editing.
+
+Templates and imported files replace the draft only. Export the visible
+layout as JSON with schema `5gmodem-layout/1`. Rebind checks by position
+within each kind on import. Do not export target names or measurements.
+
+When all leading network controls use x1, show each interface, check
+and speed test in one 44 px high row. An x2 speed test can share the
+same row at a wider size. Wrap whole cards on narrow screens.
+With a wide speed test and x1 priorities and checks, align two uplinks
+with the pairs of checks. Let x12 take the remaining width. Keep x16
+on its own line.
+
+On desktop, stack consecutive shorter controls and readings beside an
+x8 table. For a run of x8 modem controls, use the rendered height of
+the original content to choose pairs or groups of three or four. A tall
+form can span up to three shorter rows. Use a full row for a remaining
+card or a pair with very different heights. A resize observer adjusts
+these groups when data arrives. Preserve the order, saved sizes, native
+elements and the separate strip above the modem. At tablet and phone
+widths, x8 forms each take a full row.
+
+The saved width is the starting size. In the editor, indicate when the grid
+expands a card to fill space or gives it the whole row on a narrow screen.
+Keep the chosen arrangement inside the card even when its outer width grows.
 
 | Choice | Desktop tracks | Information to show |
 | --- | ---: | --- |
-| x1 | 1 | Half height for pings and services. |
+| x1 | 1 or 2 | Compact priorities, pings, services and speed test. Keep both rates visible during a run. |
 | x2 | 1 | Identity and value. Omit history and decorative icons if space runs out. |
 | x4 | 2 | Identity, value and short status. Wrap long addresses. |
 | x8 | 4 | Group related values and show available history. |
 | x12 | 6 | Separate the measurements into labelled groups when space permits. |
 | x16 | 8 | Extend graphs and distribute groups across the row. |
+
+In compact priorities, keep the order number, link name and health indicator.
+Hover over or tap the indicator to see the address with the usual privacy
+masking. Keep selection and reordering on the rest of the card.
 
 Use the content to determine height. Align adjacent cards to their grid
 cells. Editing previews the actual layout with the same breakpoints.
@@ -113,33 +194,90 @@ Preserve focus and existing actions when the user changes width.
 
 Align ping readings, service status and addresses under the name. Crop
 the large background icon at the left edge, keeping the lettering clear.
-Pair adjacent x1 checks in display order,
+Outside the short row, pair adjacent x1 checks in display order,
 top to bottom. Allocate one column per pair when fitting the grid.
 Keep each destination independently editable and preserve enough height
 for wrapped labels and service controls.
 
 ### Available sizes
 
+The table describes the main layout. Use x1, x2, x4 and x8 for network
+controls when editing the separate phone layout. Keep a previously
+saved extra size available until the user chooses a new one. The
+layout reader still accepts earlier widths. When a widget fills an
+incomplete row, its chosen size controls type, spacing and chart scale.
+
 | Widget | Sizes | Use of additional space |
 | --- | --- | --- |
-| Priorities | x4, x8, x16 | At 490 px of usable width, lay out the existing connections in columns of at least 230 px. Retain the same order, drop slots and selection rules. |
+| Priorities | x1, x2, x4, x8, x16 | At 490 px of usable width, lay out the existing connections in columns of at least 230 px. Retain the same order, drop slots and selection rules. |
 | Ping | x1, x2, x4, x8, x16 | Keep the current latency visible. At half or full size, draw the recent successful samples when space permits. From 490 px show their minimum, mean and maximum. |
-| Service | x1, x2, x4, x8, x16 | Put status and address below the name on narrow cards. Keep the existing profile selector and panel action. |
-| Speed test | x2, x4, x8, x12, x16 | See the example below. |
-| Signal and temperature | x2, x4, x8, x16 | At x2 fill the space below the reading with a vertical meter. Keep number and unit together. Add a trend from x4 and a summary from x8. Use only samples for the selected device. |
+| Service | x1, x2, x4, x8 | Put status and address below the name on narrow cards. Keep the existing profile selector and panel action. |
+| Speed test | x1, x2, x4, x8, x12, x16 | See the example below. |
+| Signal and temperature | x2, x4, x8, x16 | At x2 fill the space below the reading with a vertical meter. In Numbers mode centre the unit below the larger value. Add a trend from x4 and a summary from x8. Use only samples for the selected device. |
+| SIM traffic limit | x2, x4, x8 | Show usage and billing period progress. Link to the Statistics page for configuration. |
+| Current speed | x2, x4, x8, x16 | Share the range between directions. Show green download and blue upload arrows. |
 | Traffic | x2, x4, x8, x16 | Show totals in both directions. Each graph represents rates derived from adjacent counter samples. From 300 px arrange directions side by side. |
 | Connection time | x2, x4, x8, x16 | Use a compact timer. At half or full size with at least 300 px, separate days, hours, minutes and seconds. |
+| Smart stack | x2, x4, x8, x16 | At x2 show one reading on the current page. At x4 show up to three. Expand to see every reading. Swipe or use the arrow buttons for signal, carriers, temperatures, session and recent events. Optional rotation advances on a visible poll after ten seconds. |
+| Compare readings | x2, x4, x8, x16 | At x2 show one series and a count of the others. At x4 show the shared plot with up to three labelled values. Expand for the full chart. Use a shared time axis and scale for carrier or antenna RSRP, traffic rates or pings. Fixed scales use −140 to −40 dBm, 0 to 100 Mbps or 0 to 200 ms. The legend retains the measured value. |
 | Antennas | x2, x4, x8, x16 | Keep antenna selection and receive diversity with the receiver readings. Use vertical meters at every size. On x2 put extra branch measurements behind a disclosure. |
-| Neighbour cells | x8, x16 | Switch from labelled groups to aligned columns at 760 px. Keep the existing lock controls. |
-| Compare LTE cells | x8, x16 | Keep the current selection, running job and result table when moving or resizing the widget. |
-| TTL and restart | x8, x16 | Pair visible controls in the default order. Give a lone control the remaining space. Keep TTL on OpenWrt only. |
-| Frequency management, cell information and full history | x8, x16 | Include these in the Pro grid. Put the editor controls above long forms and tables. |
-| Carriers and history | x8, x16 | Repeat field names under 760 px of carrier width. Keep carrier selection, history controls and sample count accessible. |
+| Cell information | x2, x4, x8, x16 | Show the selected carrier, band and width. At x4 add available channel and PCI with the existing visibility and privacy rules. |
+| Neighbour cells | x2, x4, x8, x16 | Show the count and strongest RSRP. Add band names at x4. Keep locking in the full table. |
+| Compare LTE cells | x2, x4, x8, x16 | Show selected and available targets, progress and the running stop action. Add target details at x4. |
+| Frequency management | x2, x4, x8, x16 | Show the selection count and generations. Add individual counts at x4. |
+| Restart modem | x2, x4, x8, x16 | At x2 show a shortcut and at x4 list available restart methods. At x8 put icons above labels. At x16 place them beside labels. |
+| TTL | x2, x4, x8, x16 | Show incoming and outgoing overrides for IPv4 and IPv6. Empty fields use the system default. Keep TTL on OpenWrt only. |
+| Carriers | x2, x4, x8, x16 | Count active carriers only. Show band names and RSRP. Add total bandwidth and a second signal reading at x4. Expand for all carriers and controls. |
+| History and signal chart | x2, x4, x8, x16 | Show the selected carrier and current value. At x4 add the recent trend. Preserve independent carrier and metric selections. |
+
+### Cell and modem controls
+
+At x2 and x4 a summary opens the original control in a full row.
+Close returns the card to its requested size. This temporary expansion
+does not save a layout, submit a command, discard a draft or recreate a
+control. The editor keeps these previews inert. On phones the size handle sits
+inside each preview so the gap between rows remains 10 px.
+
+* Move cell information as one group. Fields controls visibility inside that
+  group. The optional six-digit mask after `-m` uses the stable order in
+  `cellKeys`. A set bit hides a field. Switching PCC/SCC changes only this
+  group. A missing carrier falls back to PCC.
+* Put All and the available generations in one filter, in ascending order.
+  Filters affect visibility only. Select all edits one generation's draft,
+  including when filtered. Keep Cancel, Apply, warnings, access checks and
+  separate SA and NSA masks. Reset restrictions invokes the existing All
+  bands action immediately. Classic keeps its original label.
+* Keep the selected cells, mode and active stop action in view. Options
+  exposes the remaining controls, including rollback. Checked options stay
+  visible. Each result groups its actual serving cell with its measurements.
+* The TTL and restart tiles use the existing inputs and commands. An empty
+  TTL input disables the override. Keep the device defaults as placeholders.
 
 ## Shared appearance
 
 Use the variables at the top of `page-design.css`. Change them there when
 adjusting a whole group of widgets.
+
+In Customize, open the editor on the modem summary itself. Use the same
+popover and mobile controls as other widgets. The summary stays fixed and
+shares its appearance across every page of the New layout. In Vivid mode
+use light green and blue readings and solid SIM buttons with a distinct
+selected state. Keep the theme's borders, spacing and text styles.
+
+For priorities, each ping, each service and the speed test, Auto follows
+the shared card background preference. A widget can instead store its
+own choice at the end of its layout entry. Use `-b0` for no background,
+`-b1` for numbers and `-b2` for icons. Number uplinks in priority order
+and other network widgets in visible order. Use the same blurred speedometer for all
+speed test providers. Crop the left third of the icon at the card edge.
+Keep the provider name and stop control in the foreground.
+
+Choose the network colour or a fixed palette, background intensity and
+visible readings. These preferences belong to the shared appearance record.
+The optional palette and three hexadecimal digits encode the hidden fields
+in `summaryFields` order. Preserve this suffix when changing meter style.
+When saving both appearance and layout, check both revisions before writing
+either. Appearance-only edits leave automatic layouts intact.
 
 | Role | CSS variables | Rule |
 | --- | --- | --- |
@@ -185,6 +323,41 @@ For x8 and larger speed cards use the following breakpoints.
 | 405–509 px | Name and address on the left, paired rates on the right, available traces below. |
 | 510 px and up | Use the centre for available traces. Keep the paired rates on half-width cards. |
 | 650 px and up, x12 or full | Give each direction its own caption, value, unit and available trace. |
+
+## Groups, history and saved sets
+
+- The gallery previews available widgets in the draft. A group has two or
+  four distinct fields. Row, Grid and Focus share one plot. Selecting a
+  field changes the plot. A carrier selection applies to radio fields only.
+- Keep field codes stable. Codes a through k represent RSRP, SINR, RSRQ,
+  RSSI, temperature, CSQ, download, upload, first ping, RSCP and Ec/Io.
+  The prefix selects row (r), grid (g) or focus (f). A pair uses r.
+- The connection timeline aligns the uplink, carriers, primary RSRP,
+  download rate and a selected ping target on a ten-minute time axis.
+  Read the existing link transitions and completed checks once on entry
+  and on resume. Convert host uptime to page time. Keep gaps, skip stale
+  replies and count each cached result once. Each ping cell spans 30
+  seconds. A missed reply takes precedence over a later success within
+  that interval. No measurement is a separate state.
+- Only a saved layout containing Ping history or Connection timeline
+  enables background checks for configured automatic ping targets.
+  Sessionwatch on OpenWrt and the Web server reuse the existing probe
+  cache and skip recent UI requests. Run at most three checks per pass,
+  no more often than every 30 seconds per target. Manual probes stay
+  manual. Keep the last ten minutes in RAM, up to 420 results per host
+  system. No per-modem or per-tab workers are needed.
+- In Auto mode, compound radio widgets use the shared meter preference.
+  Tables retain their numeric labels. Use small rings beside them, and
+  retain the larger dials for individual readings. A per-widget override
+  always takes precedence. Leave plots, timelines and action progress
+  independent of the meter preference.
+- The antenna range uses actual sample timestamps. Reading the same
+  cached value twice must never extend its lifetime.
+- The status stack prioritizes thermal warnings, connectivity issues and
+  SIM quota alerts. Manual selection temporarily takes precedence.
+- Each mode has four named slots on the host. A snapshot saves a copy of
+  the draft. Preview and Undo affect the editor only. Apply changes to the
+  active layout with Save. Keep a revision even for deleted slots.
 
 ## State and verification
 

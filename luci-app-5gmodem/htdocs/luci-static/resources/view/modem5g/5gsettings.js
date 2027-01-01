@@ -1080,7 +1080,7 @@ function widgetAnimator(curRank) {
 	return anim;
 }
 
-// Browser-only preferences. These actions must never trigger a UCI save.
+// Privacy stays in the browser. Card preferences use the host layout store independently of UCI.
 function appearanceActions(section) {
 	var host = section && section.querySelector('.cbi-section-node');
 	if (!host || host.querySelector('.tg-appearance-actions')) { return; }
@@ -1094,6 +1094,41 @@ function appearanceActions(section) {
 			_('Network') + ' · ' + _('Customize'))
 	]));
 	paintAppearance(privacy);
+	var saved;
+	var group = E('div', { 'class': 'tg-look-options' });
+	function option(label, values) {
+		var field = E('select', { 'class': 'cbi-input-select', 'change': save }, values.map(function(pair) {
+			return E('option', { 'value': pair[0] }, pair[1]);
+		}));
+		field.disabled = true;
+		group.appendChild(E('label', {}, [ E('span', {}, label), field ]));
+		return field;
+	}
+	var tint = option(_('Modem card background'), [['none', _('No color')], ['soft', _('Soft')], ['full', _('Vivid')]]);
+	var meter = option(_('Meter style for Auto widgets'), mutil.meterOptions());
+	var notice = E('span', { 'role': 'status' });
+	function show(value) {
+		saved = value;
+		tint.value = saved.tint;
+		meter.value = saved.meter;
+		tint.disabled = meter.disabled = false;
+	}
+	function refresh() {
+		mutil.loadLook(fs).then(show, function() { notice.textContent = _('Could not load appearance settings'); });
+	}
+	function save() {
+		if (!saved || tint.disabled) { return; }
+		tint.disabled = meter.disabled = true;
+		notice.textContent = '';
+		mutil.loadLook(fs, ['look', saved.revision, tint.value + '-' + meter.value + saved.extra]).then(show, function() {
+			notice.textContent = _('Could not save appearance settings');
+			show(saved);
+			refresh();
+		});
+	}
+	group.appendChild(notice);
+	host.querySelector('.tg-appearance-actions').after(group);
+	refresh();
 }
 function paintAppearance(privacy) {
 	if (privacy) {
@@ -1128,7 +1163,7 @@ if (L.env && L.env.standalone && typeof L.env.renderWebSettings === 'function') 
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40302, [ extip, healthform, modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40303, [ extip, healthform, modemtabs, mutil, usbpairs ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

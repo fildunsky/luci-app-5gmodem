@@ -885,7 +885,7 @@ html:not(.tg-modern) .netpribar .tg-uplink .netpri-ip > span:not(.netpri-health)
   font-weight: 800;
   line-height: 1.5;
   vertical-align: middle;
-  cursor: help;
+  cursor: default;
 }
 h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
 @supports (text-box: trim-both cap alphabetic) {
@@ -932,7 +932,7 @@ h4 .tginfo-ca { margin-left: .6em; font-size: .75em; }
   font-size: .8em;
   line-height: 1.25;
   vertical-align: middle;
-  cursor: help;
+  cursor: default;
 }
 .tginfo-info .tginfo-ip {
   font-variant-numeric: tabular-nums;
@@ -1214,6 +1214,20 @@ body.sc-simple .tginfo-info .has-ext .tginfo-extsep {
   white-space: pre;
   overflow-x: auto;
 }
+
+/* Shared terminal for diagnostic output and read-only driver commands. */
+.tg-code.tg-modem-out { max-width: none; margin: 0; }
+.tg-modem-out .tg-code-lang { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #b6c2d2; }
+.tg-modem-outact { display: inline-flex; gap: 6px; }
+.tg-modem-outact .cbi-button {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin: 0 !important; padding: 3px 8px !important; font-size: 11.5px !important;
+  min-height: 0 !important; height: auto !important; line-height: 1.4 !important;
+  color: var(--tg-term-fg) !important; background: rgba(255,255,255,.06) !important;
+  border: 1px solid rgba(255,255,255,.16) !important;
+}
+.tg-modem-outact .cbi-button:is(:hover, :focus-visible) { background: rgba(255,255,255,.14) !important; }
+.tg-modem-out .tg-code-body { max-height: 460px; overflow: auto; margin: 0; }
 
 .tg-diag-table .td {
   vertical-align: top;
@@ -1730,9 +1744,9 @@ pre.atcommand-output.has-output::after {
 	border-radius: 8px;
 	min-height: 72px;
 	display: flex; align-items: center; justify-content: center;
-	color: rgba(130,130,140,.85);
 	font-weight: 600;
 }
+.tgm-nomodem > span { color: rgba(130,130,140,.85); }
 
 .tgm-nomodem.tgm-nomodem-note {
 	font-weight: 400;
@@ -1742,6 +1756,54 @@ pre.atcommand-output.has-output::after {
 	text-wrap: pretty;
 }
 .tgm-nomodem.tgm-nomodem-note > span { max-width: 68ch; }
+.tgm-nomodem > span[hidden], .tg-driver-hints:empty { display: none !important; }
+.tg-driver-hints {
+	box-sizing: border-box;
+	min-width: 0;
+	width: 100%;
+	font-size: 13px;
+	font-weight: 400;
+	text-align: start;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.tgm-nomodem:not(.tgm-nomodem-note) > .tg-driver-hints { padding: 12px 16px; }
+.tg-driver-hints:not(:empty) + .tg-modem-report { margin-top: .8em; }
+.tg-driver-hints summary {
+	display: flex; align-items: center; gap: 2px 10px; flex-wrap: wrap;
+	cursor: pointer; font-weight: 600; font-size: 14px; list-style: none;
+}
+.tg-driver-hints summary::-webkit-details-marker { display: none; }
+.tg-driver-hints summary > span { display: flex; align-items: center; gap: 8px; }
+.tg-driver-hints summary > span::before {
+	content: ''; flex: none; width: 6px; height: 6px;
+	border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.tg-driver-hints details[open] summary > span::before { transform: translateY(-2px) rotate(45deg); }
+.tg-driver-hints small { font-size: 12px; color: var(--tg-muted); font-weight: 400; }
+.tg-driver-hints details + details, .tg-driver-hints details[open] > div { margin-top: .6em; }
+.tg-driver-hints code { white-space: normal; user-select: all; overflow-wrap: anywhere; min-width: 0; }
+.tg-driver-command .tg-code-body {
+	display: flex;
+	gap: .75ch;
+	white-space: pre-wrap;
+	border: 0;
+	border-radius: 0;
+}
+.tg-driver-command .tg-code-body::before { content: '$'; color: #9dc6ff; user-select: none; }
+.tg-driver-command code { font: inherit; color: inherit; background: none; padding: 0; border: 0; white-space: pre-wrap; }
+.tg-driver-command code > span { display: inline-block; vertical-align: top; max-width: 100%; }
+.tg-driver-command .cbi-button { font-family: var(--font-family, system-ui, sans-serif); }
+.tg-driver-command .cbi-button svg { display: block; }
+.tg-driver-command .cbi-button[data-copied] { color: #8de3ba !important; }
+@media (max-width: 700px) {
+	.tg-driver-command .cbi-button {
+		min-height: 36px !important; width: 36px; padding: 0 !important; justify-content: center;
+	}
+	.tg-driver-command .cbi-button [aria-live] {
+		position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+	}
+}
 
 .esim-modal{width:100%;box-sizing:border-box;}
 .esim-dlrow{display:flex;align-items:center;gap:14px;text-align:left;padding:6px 0 2px;}
@@ -2008,7 +2070,7 @@ pre.atcommand-output.has-output::after {
   .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) .td.tginfo-modesw > .btn {
     margin: 0;
   }
-  .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) .td.tginfo-modesw:not([id^="bands-"]):not(#modesw-btns) > .btn {
+  .tginfo table.table:not(#ca-table):not(#nb-table):not(#antports-table) .td.tginfo-modesw:not([id^="bands-"]):not(#modesw-btns) > .btn:not(.tg-db-reboot *) {
     flex: 1 1 42%;
     padding: .45em .9em !important;
     line-height: 1.4 !important;

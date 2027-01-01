@@ -1469,6 +1469,10 @@ ping)
 		_pg_k=$(printf '%s' "$_pg_h" | tr -c 'A-Za-z0-9.-' '_')
 		_pg_f="$_pg_d/$_pg_k.json"; _pg_l="$_pg_d/$_pg_k.lock"
 		mkdir -p "$_pg_d" 2>/dev/null
+		if [ "$3" != background ]; then
+			read -r _pg_up _ < /proc/uptime
+			printf '%s\n' "${_pg_up%%.*}" > "$_pg_d/$_pg_k.ui"
+		fi
 		# a lock left by a killed probe (busybox "-mmin +1" means two minutes or more)
 		[ -d "$_pg_l" ] && [ -n "$(find "$_pg_l" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$_pg_l" 2>/dev/null
 		# a result younger than 15 s is the answer: the page re-asks every second while "busy", and
@@ -1489,12 +1493,21 @@ ping)
 					flock 5 || exit 1
 					_pg_now=""
 					[ ! -f /tmp/5gmodem/uplink.primary ] || read -r _pg_now < /tmp/5gmodem/uplink.primary
-					[ "$_pg_link" = "$_pg_now" ] && [ -s "$_pg_f.tmp" ] && mv -f "$_pg_f.tmp" "$_pg_f"
+					[ "$_pg_link" = "$_pg_now" ] && read -r _pg_reply < "$_pg_f.tmp" || exit 1
+					read -r _pg_up _ < /proc/uptime
+					_pg_up=${_pg_up%%.*}
+					printf '%s,"sample":%s}\n' "${_pg_reply%?}" "$_pg_up" > "$_pg_f.tmp" &&
+						mv -f "$_pg_f.tmp" "$_pg_f" || exit 1
+					if [ -r /usr/share/5gmodem/check-history.sh ]; then
+						. /usr/share/5gmodem/check-history.sh
+						_check_record "$_pg_d" "$_pg_up" "$_pg_h" "$_pg_reply"
+					fi
 				) || rm -f "$_pg_f.tmp"
 				rmdir "$_pg_l" 2>/dev/null
 			) </dev/null >/dev/null 2>&1 &
 		fi
 		_pg_b=""; [ -d "$_pg_l" ] && _pg_b=',"busy":1'
+		[ -z "$_pg_fresh" ] || _pg_b="$_pg_b,\"age\":$_pg_a"
 		if [ -s "$_pg_f" ]; then
 			sed -n "1s/}[[:space:]]*\$/$_pg_b}/p" "$_pg_f"
 		else

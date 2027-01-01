@@ -261,7 +261,7 @@ function createGPSClock(now) {
 
 return view.extend({
 	load: function() {
-		return fresh.check(40302, [ modemtabs, mutil ]).then(function() {
+		return fresh.check(40303, [ modemtabs, mutil ]).then(function() {
 			return L.resolveDefault(uci.load('5gmodem'));
 		});
 	},
@@ -515,12 +515,6 @@ return view.extend({
 				t.foot.textContent = foot;
 				t.footRow.style.display = foot ? '' : 'none';
 			}
-		};
-		var setBar = function(t, pct, fill) {
-			if (pct === null) { t.bar.style.visibility = 'hidden'; return; }
-			t.bar.style.visibility = '';
-			t.fill.style.width = Math.max(3, Math.min(100, pct)) + '%';
-			t.fill.style.background = fill;
 		};
 
 		/* ---------- receiver ---------- */
@@ -993,10 +987,10 @@ return view.extend({
 			arrow.style.display = crs !== null ? '' : 'none';
 			if (crs !== null) { arrow.style.transform = 'rotate(' + crs + 'deg)'; }
 			setTile(tl.sats, (off || su === null) ? null : su, iv !== null ? '/ ' + iv : '');
-			setBar(tl.sats, (off || su === null || !(+iv > 0)) ? null : 100 * su / iv, mutil.QUAL_GRAD[fixed ? 3 : 1] || '');
+			mutil.tileMeter(tl.sats, (off || su === null || !(+iv > 0)) ? null : 100 * su / iv, fixed ? 3 : 1);
 			var h = fixed ? num(j.hdop, 1) : null, lvl = h !== null ? hdopLevel(+h) : null;
 			setTile(tl.hdop, h, lvl !== null ? [ _('Poor'), _('Fair'), _('Good'), _('Excellent') ][lvl] : '');
-			setBar(tl.hdop, h === null ? null : 100 * (1 - Math.log(Math.max(+h, 1)) / Math.log(20)), mutil.QUAL_GRAD[lvl] || '');
+			mutil.tileMeter(tl.hdop, h === null ? null : 100 * (1 - Math.log(Math.max(+h, 1)) / Math.log(20)), lvl);
 			gpsClock.sample(off?null:j.utc);
 			paintClock();
 

@@ -81,7 +81,8 @@ mbim_verdict() {
 	if [ ! -f /lib/netifd/proto/mbim.sh ]; then
 		echo "PROBLEM: the mbim protocol handler is NOT INSTALLED (/lib/netifd/proto/mbim.sh is missing)."
 		echo "  netifd cannot dial at all: the interface shows proto 'none' and NO_DEVICE."
-		echo "  WHAT TO DO: install the umbim package (opkg install umbim / apk add umbim), then ifup $_mv_if"
+		echo "  WHAT TO DO: install the umbim package, then ifup $_mv_if"
+		driver_install "$(driver_pm)" umbim
 		return
 	fi
 	_mv_dev=$(uci -q get "network.$_mv_if.device")
@@ -1036,13 +1037,14 @@ stick_verdict() {
 		if "$RES/listmodems.sh" 2>/dev/null | grep -q "\"path\":\"$_sv_p\""; then
 			continue
 		fi
+		_sv_storage=
 		for _sv_i in "$_sv_d":*; do
-			[ -f "$_sv_i/bInterfaceClass" ] || continue
-			case "$(cat "$_sv_i/bInterfaceClass" 2>/dev/null)" in
-				08) _sv_found="$_sv_found
-   $(basename "$_sv_d")  $_sv_v:$(cat "$_sv_d/idProduct" 2>/dev/null)" ;;
-			esac
+			read -r _sv_class 2>/dev/null < "$_sv_i/bInterfaceClass" || continue
+			[ "$_sv_class" = 08 ] || { _sv_storage=; break; }
+			_sv_storage=1
 		done
+		[ -z "$_sv_storage" ] || _sv_found="$_sv_found
+   $_sv_p  $_sv_v:$(cat "$_sv_d/idProduct" 2>/dev/null)"
 	done
 	if [ -z "$_sv_found" ]; then
 		echo "no - no modem is stuck in mass-storage mode"
@@ -1052,17 +1054,11 @@ stick_verdict() {
 	printf '%s\n' "$_sv_found" | sed '/^[[:space:]]*$/d'
 	echo "  usb_modeswitch is supposed to switch it. Check:"
 	echo "    /etc/init.d/usbmode enable; /etc/init.d/usbmode start"
-	echo "  and that usb-modeswitch, kmod-usb-net-cdc-ether,"
-	echo "  kmod-usb-serial-option."
-}
-
-huawei_ncm_module() {
-	[ -d /sys/module/huawei_cdc_ncm ] && return 0
-	[ -d /sys/bus/usb/drivers/huawei_cdc_ncm ] && return 0
-	ls /lib/modules/*/huawei_cdc_ncm.ko* >/dev/null 2>&1
+	echo "  Check usb-modeswitch and the USB mode database for this ID."
 }
 
 vendor_ncm_ifaces() {
+	case "$2" in 12d1:*|3466:3301) ;; *) return ;; esac
 	for _vn_if in "$1":*; do
 		[ -f "$_vn_if/bInterfaceClass" ] || continue
 		[ "$(cat "$_vn_if/bInterfaceClass" 2>/dev/null):$(cat "$_vn_if/bInterfaceSubClass" 2>/dev/null):$(cat "$_vn_if/bInterfaceProtocol" 2>/dev/null)" = ff:02:16 ] || continue
@@ -1082,11 +1078,6 @@ usbcomp_verdict() {
 	echo ""
 	echo "----- AT port present, data channel missing? (verdict) -----"
 	_uc_found=""
-	_uc_stolen=""
-	_uc_free=""
-	_uc_vids=""
-	_uc_newid=""
-	_uc_ncm=""
 	for _uc_p in $("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[*].path' 2>/dev/null); do
 		case "$_uc_p" in *-*) ;; *) continue ;; esac
 		_uc_d="/sys/bus/usb/devices/$_uc_p"
@@ -1105,104 +1096,39 @@ usbcomp_verdict() {
 		done
 		[ -n "$_uc_tty" ] || continue
 		[ -z "$_uc_wdm" ] && [ -z "$_uc_net" ] || continue
-		_uc_found="$_uc_found
-   $_uc_p  $_uc_v:$_uc_i"
-		_uc_vids="$_uc_vids $_uc_v"
-		_uc_nx=$(vendor_ncm_ifaces "$_uc_d" | sed "s/^/   $_uc_p  $_uc_v:$_uc_i  /")
-		[ -z "$_uc_nx" ] || _uc_ncm="$_uc_ncm
-$_uc_nx"
-		for _uc_if in "$_uc_d":*; do
-			[ -f "$_uc_if/bInterfaceClass" ] || continue
-			[ -e "$_uc_if/driver" ] && continue
-			[ "$(cat "$_uc_if/bInterfaceClass")" = "ff" ] || continue
-			[ "$(cat "$_uc_if/bNumEndpoints" 2>/dev/null)" = "03" ] || continue
-			_uc_free="$_uc_free
-   $_uc_p  $_uc_v:$_uc_i  interface ${_uc_if##*.} (vendor class, 3 endpoints) has no driver"
-			_uc_newid="$_uc_v $_uc_i"
-		done
+		_uc_found=1
+		echo "$_uc_p  $_uc_v:$_uc_i  AT port present, no cdc-wdm or network device."
+		_uc_nx=$(vendor_ncm_ifaces "$_uc_d" "$_uc_v:$_uc_i")
+		if [ -n "$_uc_nx" ]; then
+			echo "  CAUSE FOUND: vendor NCM has no network driver."
+			echo "$_uc_nx"
+			if driver_present huawei_cdc_ncm; then
+				echo "  huawei_cdc_ncm is installed, so it did not bind. Check dmesg for ncm and option."
+			else
+				echo "  The driver huawei_cdc_ncm is NOT installed. Install kmod-usb-net-huawei-cdc-ncm."
+				driver_install "$(driver_pm)" kmod-usb-net-huawei-cdc-ncm
+			fi
+			continue
+		fi
+		if printf '%s\n' "$DRIVER_ROWS" | awk -F'|' -v p="$_uc_p" -v id="$_uc_v:$_uc_i" '$1 == p && $2 == id { found=1 } END { exit !found }'; then
+			echo "  See the driver checks for USB $_uc_p in the verdict above."
+			continue
+		fi
 		_uc_num=$("$RES/usbports.sh" dataif "$_uc_v" "$_uc_i" 2>/dev/null)
-		[ -n "$_uc_num" ] || continue
-		for _uc_if in "$_uc_d":*."$_uc_num"; do
-			[ -f "$_uc_if/bInterfaceNumber" ] || continue
-			_uc_drv=$(basename "$(readlink -f "$_uc_if/driver" 2>/dev/null)" 2>/dev/null)
-			case "$_uc_drv" in
-				option1|usb_serial_generic|usbserial_generic|generic|option)
-					_uc_stolen="$_uc_stolen
-   $_uc_p  $_uc_v:$_uc_i  interface $_uc_num held by driver $_uc_drv" ;;
-			esac
-		done
+		if [ -n "$_uc_num" ]; then
+			for _uc_if in "$_uc_d":*."$_uc_num"; do
+				_uc_drv=$(readlink "$_uc_if/driver" 2>/dev/null)
+				case "${_uc_drv##*/}" in
+					option1|usb_serial_generic|usbserial_generic|generic|option)
+						echo "  Data interface $_uc_num held by serial driver ${_uc_drv##*/}." ;;
+				esac
+			done
+		fi
+		echo "  Check driver messages in dmesg and the USB layout documented for this model."
 	done
 	if [ -z "$_uc_found" ]; then
-		echo "no - every modem with an AT port has its data channel"
-		return
+		echo "no - no AT port without a data channel was found"
 	fi
-	echo "YES, the modem has ttyUSB ports but neither cdc-wdm nor a network device:"
-	printf '%s\n' "$_uc_found" | sed '/^[[:space:]]*$/d'
-	if [ -n "$_uc_ncm" ]; then
-		echo ""
-		echo "CAUSE FOUND: the composition DOES have a data channel - a vendor NCM"
-		echo "interface (class ff/02/16, the Huawei kind) - but no network driver has it:"
-		printf '%s\n' "$_uc_ncm" | sed '/^[[:space:]]*$/d'
-		if huawei_ncm_module; then
-			echo "  The driver huawei_cdc_ncm is installed, so it did not bind by itself."
-			echo "  Check by hand:  /usr/share/5gmodem/usbports.sh rescue"
-			echo "  then look at:   dmesg | grep -i -E 'ncm|option'"
-		else
-			echo "  The driver for it, huawei_cdc_ncm, is NOT installed on this system, so"
-			echo "  there is nothing to take the interface. The modem itself is fine and"
-			echo "  needs no other USB composition. Install the driver and replug the modem"
-			echo "  (or reboot):"
-			echo "    apk add kmod-usb-net-huawei-cdc-ncm        (OpenWrt 25.x)"
-			echo "    opkg install kmod-usb-net-huawei-cdc-ncm   (OpenWrt 24.10 and older)"
-			echo "  luci-app-5gmodem 3.9.34 and later depends on this package."
-		fi
-		return
-	fi
-	if [ -n "$_uc_stolen" ]; then
-		echo ""
-		echo "CAUSE FOUND: the composition DOES have a data channel, but its interface"
-		echo "was taken by the serial-port driver: it is handed the whole vendor class"
-		echo "and cannot tell the channel from an ordinary port:"
-		printf '%s\n' "$_uc_stolen" | sed '/^[[:space:]]*$/d'
-		echo "  This happens after the modem re-enumerates while its ports are bound"
-		echo "  dynamically (new_id). We never touch a device whose channel is alive,"
-		echo "  but the same new_id line is often kept in rc.local by hand, and the"
-		echo "  kernel cannot take it back - usb-serial has no remove_id."
-		echo "  CURED WITHOUT A REBOOT: the app returns the interface to its native"
-		echo "  driver by itself, every time the device appears on the bus."
-		echo "  Check by hand:  /usr/share/5gmodem/usbports.sh rescue"
-		echo "  If your rc.local carries a port-binding line, better remove it:"
-		echo "  the app sets the ports up on its own."
-		return
-	fi
-	if [ -n "$_uc_free" ]; then
-		echo ""
-		echo "An interface that looks like a data channel is left without a driver:"
-		printf '%s\n' "$_uc_free" | sed '/^[[:space:]]*$/d'
-		echo "  The kernel does not know this vid:pid. Check by hand, until reboot:"
-		echo "    echo \"$_uc_newid\" > /sys/bus/usb/drivers/qmi_wwan/new_id"
-		echo "  If cdc-wdm appears but QMI does not answer, the modem itself does not"
-		echo "  route data to USB (e.g. firmware set up for PCIe) - see its dmesg."
-		return
-	fi
-	case "$_uc_vids" in
-		*2c7c*|*1e0e*) ;;
-		*)
-			echo "  The USB composition carries no data channel. Switch the modem to a"
-			echo "  composition with QMI, MBIM or NCM (a vendor AT command, then power-cycle"
-			echo "  the modem). Which commands exist depends on the vendor and the firmware;"
-			echo "  do not guess - check AT+CLAC or the modem's documentation."
-			return
-			;;
-	esac
-	echo "  The USB composition carries no data channel. The cure is a vendor command"
-	echo "  in the AT console, after which the modem must be POWER-CYCLED:"
-	echo "    Quectel: AT+QCFG=\"usbnet\"      -> a composition WITH a data channel is needed:"
-	echo "             0 (NDIS/QMI) and 2 (MBIM) both carry one, 1 (ECM) and 3 (RNDIS) do not."
-	echo "             Set it with AT+QCFG=\"usbnet\",0 (or ,2), then AT+CFUN=1,1 or a power-cycle:"
-	echo "             until the module restarts nothing changes at all, not even the port list."
-	echo "    SimCom:  AT+CUSBPIDSWITCH?      -> must be 9001, otherwise"
-	echo "             AT+CUSBPIDSWITCH=9001,1,1"
 }
 
 radio_verdict() {
@@ -1606,6 +1532,7 @@ collect() {
 }
 
 _sum_verdict() {
+	[ -z "$DRIVER_ROWS" ] || driver_render text "$DRIVER_ROWS"
 	_sv_if=$(uci -q get 5gmodem.@5gmodem[0].network)
 	_sv_ip=""
 	[ -n "$_sv_if" ] && _sv_ip=$(ubus call "network.interface.$_sv_if" status 2>/dev/null \
@@ -1628,12 +1555,13 @@ _sum_verdict() {
 	_sv_def=$(ip -4 route show default 2>/dev/null | head -1)
 	_sv_mod=$("$RES/listmodems.sh" 2>/dev/null | jsonfilter -e '@[0].model' 2>/dev/null)
 	if [ -z "$_sv_mod" ]; then
+		[ -z "$DRIVER_ROWS" ] || return 0
 		_sv_raw=""
 		for _sv_d in /sys/bus/usb/devices/*; do
 			[ -f "$_sv_d/idVendor" ] || continue
 			[ "$(cat "$_sv_d/bDeviceClass" 2>/dev/null)" = "09" ] && continue
 			_sv_ff=""; _sv_drv=""
-			for _sv_i in "$_sv_d"/"${_sv_d##*/}":*; do
+			for _sv_i in "$_sv_d":*; do
 				[ -f "$_sv_i/bInterfaceClass" ] || continue
 				[ "$(cat "$_sv_i/bInterfaceClass")" = "ff" ] && _sv_ff=1
 				[ -e "$_sv_i/driver" ] || continue
@@ -1643,15 +1571,13 @@ _sum_verdict() {
 				esac
 			done
 			[ -n "$_sv_ff" ] && [ -z "$_sv_drv" ] || continue
-			_sv_raw="$_sv_raw $(cat "$_sv_d/idVendor"):$(cat "$_sv_d/idProduct") $(cat "$_sv_d/product" 2>/dev/null)
+			_sv_raw="$_sv_raw $(cat "$_sv_d/idVendor"):$(cat "$_sv_d/idProduct")
 "
 		done
 		if [ -n "$_sv_raw" ]; then
-			echo "A MODEM-LIKE DEVICE IS ON THE USB BUS, BUT NO DRIVER HAS TAKEN IT:"
+			echo "Unidentified USB device with an unbound vendor interface:"
 			printf '%s' "$_sv_raw" | sed '/^$/d; s/^ */    /'
-			echo "  It has no AT port and no control channel (cdc-wdm/net), so the app"
-			echo "  cannot see it. Usually the modem is in a debug/unknown USB composition;"
-			echo "  switch it back to its normal mode. See 'USB devices' below."
+			echo "  No reliable driver match. Check the USB descriptors and kernel log below."
 			return
 		fi
 		echo "NO MODEM FOUND on the USB bus. Check the power and the connection;"
@@ -1666,19 +1592,6 @@ _sum_verdict() {
 			ls /sys/bus/usb/devices/"$_sv_p":*/usbmisc/cdc-wdm* >/dev/null 2>&1 && continue
 			_sv_bad="$_sv_bad $_sv_p"
 		done
-		if [ -n "$_sv_bad" ] && ! huawei_ncm_module; then
-			_sv_nm=""
-			for _sv_p in $_sv_bad; do
-				[ -z "$(vendor_ncm_ifaces "/sys/bus/usb/devices/$_sv_p")" ] || _sv_nm=1
-			done
-			if [ -n "$_sv_nm" ]; then
-				echo "The modem has NO DATA CHANNEL:$_sv_bad - its vendor NCM interface has no"
-				echo "driver: the kernel module huawei_cdc_ncm is not installed. Install it and"
-				echo "replug the modem:  apk add kmod-usb-net-huawei-cdc-ncm"
-				echo "(opkg install ... on OpenWrt 24.10 and older). See 'AT port present, data channel missing'."
-				return
-			fi
-		fi
 		if [ -n "$_sv_bad" ]; then
 			echo "The modem has NO DATA CHANNEL:$_sv_bad - neither cdc-wdm nor a network"
 			echo "device. There will be no address until the channel comes back: there is"
@@ -1779,13 +1692,15 @@ report() {
 	echo "Interface: $(uci -q get 5gmodem.@5gmodem[0].network) ($_ss_pr)"
 	echo ""
 	echo "VERDICT:"
+	. "$RES/drivers.sh"
+	DRIVER_ROWS=$(driver_scan)
 	_sum_verdict | sed 's/^/  /'
 	echo ""
 	echo "Below is the detailed diagnostic dump. It is meant for the developer:"
 	echo "if everything works, there is no need to read it."
 
 	collect "system"
-	run 5  "Installed packages" sh -c "(apk list -I 2>/dev/null || opkg list-installed 2>/dev/null) | grep -iE '5gmodem|sms-tool|modemmanager|lpac|ca-bundle|libcurl|qmi-utils|mbim-utils|libmbim|libqmi|umbim|uqmi|comgt'"
+	run 5  "Installed packages" sh -c "(apk list -I 2>/dev/null || opkg list-installed 2>/dev/null) | grep -iE '5gmodem|sms-tool|modemmanager|lpac|ca-bundle|libcurl|qmi-utils|mbim-utils|libmbim|libqmi|umbim|uqmi|comgt|^kmod-(usb|mhi|mtk-t7xx|wwan)'"
 	run 5  "Firmware" cat /etc/openwrt_release
 	run 5  "Board model" sh -c "cat /tmp/sysinfo/model 2>/dev/null; cat /proc/device-tree/model 2>/dev/null"
 	run 5  "Uptime / memory" sh -c "uptime; free"
@@ -2056,7 +1971,8 @@ report() {
 		case "$_w" in
 			*"GNU Wget"*) echo "wget: $_w - suitable for downloading a profile" ;;
 			*) echo "wget: busybox (no --method/--body-file) - the bridge will use curl"
-			   echo "  for the most reliable profile download: apk add wget-ssl" ;;
+			   echo "  for the most reliable profile download, install wget-ssl."
+			   driver_install "$(driver_pm)" wget-ssl ;;
 		esac
 		if command -v curl >/dev/null 2>&1; then
 			echo "curl: $(curl --version 2>/dev/null | head -1)"
@@ -2273,6 +2189,11 @@ _ready() {
 umask 077
 DIR=/tmp/5gmodem/reports
 case "$1" in
+drivers)
+	. "$RES/drivers.sh"
+	driver_render json "$(driver_scan)"
+	exit $?
+	;;
 run)
 	ANON=""
 	case "$2" in anon) ANON=1 ;; full|"") ;; *) exit 1 ;; esac
@@ -2328,7 +2249,7 @@ status|download)
 	fi
 	;;
 *)
-	echo "usage: collect.sh start anon|full, status|download ID anon|full, run [anon]" >&2
+	echo "usage: collect.sh drivers, start anon|full, status|download ID anon|full, run [anon]" >&2
 	exit 1
 	;;
 esac

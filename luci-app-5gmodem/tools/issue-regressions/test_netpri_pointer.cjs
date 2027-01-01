@@ -122,18 +122,19 @@ assert.equal(choose([missing, {iface:'v6', has_route:true, metric:20}]), 'v6');
 
 // A late reply from the old primary must not replace a fresh result.
 (async () => {
-    const timers = [], probes = [], updates = [];
+    const timers = [], probes = [], updates = [], beats = [];
     const select = new Function('document', 'window', 'pingExec', 'updatePingCard',
         'var _pingState={}, _pingTimer={}, _pingAnim={}, _pingBusy={}, _pingRetry={},' +
         ' _pingGeneration=0, _pingUplink, _pingPolls={"test.invalid":true};' +
         'function _npCssEsc(v) { return v; }' +
         source.slice(source.indexOf('function pingOnce('), source.indexOf('var _npExtipSub')) +
         source.slice(source.indexOf('function resetPings('), source.indexOf('function _npPollsStop(')) +
-        'return {pingUplink, pingOnce, state:()=>_pingState};')(
+        'return {pingUplink, pingOnce, watch:cb=>{_pingTap=cb;}, state:()=>_pingState};')(
         {hidden:false, querySelectorAll:()=>[]},
         {clearTimeout:id=>timers.push(id)},
         host=>new Promise(resolve=>probes.push({host,resolve})), host=>updates.push(host));
     select.pingUplink('wifi');
+    select.watch((host,ms)=>beats.push(ms));
     const old = select.pingOnce('manual.invalid');
     select.pingUplink('mobile');
     select.pingUplink('mobile');
@@ -147,4 +148,15 @@ assert.equal(choose([missing, {iface:'v6', has_route:true, metric:20}]), 'v6');
     select.pingUplink(null);
     assert.deepEqual(select.state(), {});
     assert.equal(probes.length, 2);
+    const error=select.pingOnce('test.invalid');
+    probes[2].resolve('{"ok":0}');
+    await error;
+    const malformed=select.pingOnce('test.invalid');
+    probes[3].resolve('');
+    await malformed;
+    const stale=select.pingOnce('test.invalid');
+    select.watch(()=>{throw Error('wrong modem')});
+    probes[4].resolve('{"ok":1,"ms":8}');
+    await stale;
+    assert.deepEqual(beats,[32,-1],'separate outages, cancelled RPCs and stale SIM replies');
 })().catch(err=>{ console.error(err); process.exitCode = 1; });

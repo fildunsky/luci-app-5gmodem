@@ -8339,3 +8339,282 @@ msgstr "Không tải được bố cục. Hãy tải lại trang và thử lại
 
 msgid "Layout changed on another device. Cancel to load the latest version."
 msgstr "Bố cục đã thay đổi trên thiết bị khác. Chọn Hủy để tải bản mới nhất."
+
+msgid "Copy command"
+msgstr "Sao chép lệnh"
+
+msgid "Copied"
+msgstr "Đã sao chép"
+
+msgid "Missing modem drivers"
+msgstr "Thiếu trình điều khiển modem"
+
+msgid "Modem drivers did not bind"
+msgstr "Trình điều khiển chưa gắn với modem"
+
+msgid "Run this command on the router over SSH."
+msgstr "Chạy lệnh này trên bộ định tuyến qua SSH."
+
+msgid "Reconnect the USB modem after installation."
+msgstr "Sau khi cài đặt, hãy kết nối lại modem USB."
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr "Trình điều khiển đã có nhưng chưa gắn với giao diện. Hãy xem nhật ký nhân (dmesg)."
+
+msgid "Modem card background"
+msgstr "Nền thẻ modem"
+
+msgid "No color"
+msgstr "Không màu"
+
+msgid "Soft"
+msgstr "Nhẹ"
+
+msgid "Vivid"
+msgstr "Đậm"
+
+msgid "Meter style"
+msgstr "Kiểu thanh đo"
+
+msgid "Smooth"
+msgstr "Liền"
+
+msgid "Could not save appearance settings"
+msgstr "Không thể lưu cài đặt giao diện"
+
+msgid "Could not load appearance settings"
+msgstr "Không thể tải cài đặt giao diện"
+
+msgid "Auto-rotate"
+msgstr "Tự chuyển"
+
+msgid "Compact"
+msgstr "Gọn"
+
+msgid "Compare readings"
+msgstr "So sánh chỉ số"
+
+msgid "Connected"
+msgstr "Đã kết nối"
+
+msgid "Discard unsaved layout changes?"
+msgstr "Bỏ các thay đổi bố cục chưa lưu?"
+
+msgid "Display"
+msgstr "Hiển thị"
+
+msgid "Events"
+msgstr "Sự kiện"
+
+msgid "Export"
+msgstr "Xuất"
+
+msgid "Fixed scale"
+msgstr "Thang cố định"
+
+msgid "Height"
+msgstr "Chiều cao"
+
+msgid "Hide when unavailable"
+msgstr "Ẩn khi không có dữ liệu"
+
+msgid "Import"
+msgstr "Nhập"
+
+msgid "Invalid or incompatible layout"
+msgstr "Bố cục không hợp lệ hoặc không tương thích"
+
+msgid "Layout"
+msgstr "Bố cục"
+
+msgid "Main layout"
+msgstr "Chính"
+
+msgid "Monitoring"
+msgstr "Giám sát"
+
+msgid "Multiple modems"
+msgstr "Nhiều modem"
+
+msgid "Phone layout"
+msgstr "Điện thoại"
+
+msgid "RSRP by antenna"
+msgstr "RSRP theo ăng-ten"
+
+msgid "RSRP by carrier"
+msgstr "RSRP theo sóng mang"
+
+msgid "Radio engineering"
+msgstr "Kỹ thuật vô tuyến"
+
+msgid "Resize widget"
+msgstr "Đổi kích thước tiện ích"
+
+msgid "Smart stack"
+msgstr "Ngăn xếp thông minh"
+
+msgid "Standard"
+msgstr "Chuẩn"
+
+msgid "Tall"
+msgstr "Cao"
+
+msgid "Temperatures"
+msgstr "Nhiệt độ"
+
+msgid "Templates"
+msgstr "Mẫu"
+
+msgid "Unread SMS"
+msgstr "SMS chưa đọc"
+
+msgid "Use main layout"
+msgstr "Dùng bố cục chính"
+
+msgid "Chart"
+msgstr "Biểu đồ"
+
+msgid "Current speed"
+msgstr "Tốc độ hiện tại"
+
+msgid "Day"
+msgstr "Ngày"
+
+msgid "Histogram"
+msgstr "Biểu đồ cột"
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr "Thang đo tối thiểu 10 Mbps"
+
+msgid "Reference"
+msgstr "Mốc"
+
+msgid "Rings"
+msgstr "Vòng tròn"
+
+msgid "Scale"
+msgstr "Thang đo"
+
+msgid "Scales"
+msgstr "Thanh đo"
+
+msgid "Set reference"
+msgstr "Đặt mốc"
+
+msgid "Band"
+msgstr "Băng tần"
+
+msgid "Fields"
+msgstr "Trường"
+
+msgid "Selected bands"
+msgstr "Băng tần đã chọn"
+
+msgid "Blue"
+msgstr "Xanh dương"
+
+msgid "Purple"
+msgstr "Tím"
+
+msgid "Green"
+msgstr "Xanh lá"
+
+msgid "Rose"
+msgstr "Hồng"
+
+msgid "Distance"
+msgstr "Khoảng cách"
+
+msgid "Operator logo"
+msgstr "Logo nhà mạng"
+
+msgid "Options"
+msgstr "Tùy chọn"
+
+msgid "Expanded to fill the row"
+msgstr "Tự giãn hết hàng"
+
+msgid "Expanded into free space"
+msgstr "Tự giãn lấp khoảng trống"
+
+msgid "Full row on this screen"
+msgstr "Chiếm cả hàng trên màn hình này"
+
+msgid "Filter bands by network generation"
+msgstr "Lọc băng tần theo thế hệ mạng"
+
+msgid "Reset restrictions"
+msgstr "Bỏ giới hạn"
+
+msgid "Meter style for Auto widgets"
+msgstr "Kiểu thang đo cho tiện ích đặt ở chế độ tự động"
+
+msgid "By status"
+msgstr "Theo trạng thái"
+
+msgid "Connection timeline"
+msgstr "Dòng thời gian kết nối"
+
+msgid "Create group"
+msgstr "Tạo nhóm"
+
+msgid "Delete saved set?"
+msgstr "Xóa bộ đã lưu?"
+
+msgid "Field"
+msgstr "Trường"
+
+msgid "Focus"
+msgstr "Nổi bật"
+
+msgid "Gallery"
+msgstr "Thư viện"
+
+msgid "Grid"
+msgstr "Lưới"
+
+msgid "Group"
+msgstr "Nhóm"
+
+msgid "Latency"
+msgstr "Độ trễ"
+
+msgid "Limit"
+msgstr "Giới hạn"
+
+msgid "Min–max · 10 min"
+msgstr "Thấp–cao · 10 phút"
+
+msgid "My sets"
+msgstr "Bộ của tôi"
+
+msgid "No reply"
+msgstr "Không phản hồi"
+
+msgid "No sample"
+msgstr "Chưa đo"
+
+msgid "Now"
+msgstr "Bây giờ"
+
+msgid "Pair"
+msgstr "Cặp"
+
+msgid "Ping history"
+msgstr "Lịch sử ping"
+
+msgid "Range"
+msgstr "Khoảng dao động"
+
+msgid "Replace saved set?"
+msgstr "Thay bộ đã lưu?"
+
+msgid "Replies"
+msgstr "Phản hồi"
+
+msgid "Row"
+msgstr "Hàng"
+
+msgid "Set name"
+msgstr "Tên bộ"

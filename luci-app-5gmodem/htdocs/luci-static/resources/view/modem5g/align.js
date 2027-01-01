@@ -59,18 +59,11 @@ function sinrUnmeasured(sinr, rsrq) {
 	return parseFloat(q) >= -14;
 }
 var QUAL_NAMES = [ 'red', 'orange', 'yellow', 'green' ];
-var _QC = mutil.QUAL_COLOR || [], _QG = mutil.QUAL_GRAD || [];
+var _QC = mutil.QUAL_COLOR || [];
 var CA_COLOR = { red: _QC[0], orange: _QC[1], yellow: _QC[2], green: _QC[3] };
-var CA_GRAD = { red: _QG[0], orange: _QG[1], yellow: _QG[2], green: _QG[3] };
 function caQuality(key, v, rat) {
 	var l = mutil.qualLevel(key, v, rat || _qualRat);
 	return l == null ? null : QUAL_NAMES[l];
-}
-function metricPct(key, v, rat) {
-	if (caQuality(key, v, rat) == null) { return null; }
-	var pc = mutil.qualPct(key, v, rat || _qualRat);
-	if (pc == null) { return null; }
-	return pc < 4 ? 4 : pc;
 }
 // Number coloured by the signal quality scale of the Network page (tables, MIMO grid).
 function paintMetricCell(el, key, v, text, rat) {
@@ -218,7 +211,7 @@ function collapsible(key, titleText, content, defOpen) {
 var pageModemPath = '';
 
 return view.extend({
-	load: function() { return fresh.check(40302, [ modemtabs, mutil ]); },
+	load: function() { return fresh.check(40303, [ modemtabs, mutil ]); },
 
 	render: function() {
 		loadCss();
@@ -355,10 +348,10 @@ return view.extend({
 			mo.now.textContent = has ? String(v) : '-';
 			mo.u.textContent = has ? mo.unit : '';
 			mo.val.classList.toggle('dash', !has);
-			var col = has ? caQuality(mo.key, v) : null, pc = col ? metricPct(mo.key, v) : null;
+			var level = has ? mutil.qualLevel(mo.key, v, _qualRat) : null;
+			var col = level == null ? null : QUAL_NAMES[level];
 			mo.val.style.color = col ? CA_COLOR[col] : '';
-			if (pc == null) { mo.bar.style.visibility = 'hidden'; }
-			else { mo.bar.style.visibility = ''; mo.fill.style.width = pc + '%'; mo.fill.style.background = CA_GRAD[col] || CA_COLOR[col]; }
+			mutil.tileMeter(mo, level == null ? null : mutil.qualPct(mo.key, v, _qualRat), level, 4);
 			mo.trend.textContent = trend || '';
 			mo.trend.className = 'tg-align-trend' + (trend ? (trend.charAt(0) === '▲' ? ' up' : ' down') : '');
 			if (mo.key === 'sinr') { mo.node.style.borderColor = col ? CA_COLOR[col] : ''; }

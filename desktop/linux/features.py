@@ -1,7 +1,6 @@
 """Desktop operations behind the view's platform-neutral action names."""
 
 import json
-from hashlib import sha256
 import math
 import os
 from pathlib import Path
@@ -15,7 +14,7 @@ from urllib.parse import urlsplit
 from gi.repository import Gio, GLib
 
 from android_details import DEX_COMMAND
-from radio_common import RES
+from radio_common import RES, sim_traffic_key
 from modem import LOCATION, MESSAGING, MODEM, USSD, GSM, UMTS, LTE, NR
 from connection import NetworkError, paused_link
 from mm_outbox import Outbox
@@ -617,8 +616,9 @@ class Features:
             raw.update({k:v for k,v in ((modem.get("metrics") or {}).get("values") or {}).items() if v is not None})
             identity = (modem.get("details") or {}).get("identity") or {}
             icc = str(identity.get("iccid") or raw.get("iccid") or "")
-            if re.fullmatch(r"[0-9]{15,22}", icc):
-                row["sim"] = "sim-" + sha256(icc.encode()).hexdigest()[:20]
+            sim = sim_traffic_key(icc)
+            if sim:
+                row["sim"] = sim
             for metric in ("rsrp", "s1rsrp", "s2rsrp", "s3rsrp", "s4rsrp"):
                 value = raw.get(metric)
                 if value is None and metric == "rsrp":

@@ -8339,3 +8339,282 @@ msgstr "無法載入版面配置。請重新整理頁面後再試。"
 
 msgid "Layout changed on another device. Cancel to load the latest version."
 msgstr "其他裝置已變更版面配置。按「取消」載入最新版本。"
+
+msgid "Copy command"
+msgstr "複製指令"
+
+msgid "Copied"
+msgstr "已複製"
+
+msgid "Missing modem drivers"
+msgstr "缺少數據機驅動程式"
+
+msgid "Modem drivers did not bind"
+msgstr "驅動程式未繫結到數據機"
+
+msgid "Run this command on the router over SSH."
+msgstr "透過 SSH 在路由器上執行此指令。"
+
+msgid "Reconnect the USB modem after installation."
+msgstr "安裝後重新連接 USB 數據機。"
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr "驅動程式已安裝，但未繫結到介面。請檢查核心記錄 (dmesg)。"
+
+msgid "Modem card background"
+msgstr "數據機卡片背景"
+
+msgid "No color"
+msgstr "無顏色"
+
+msgid "Soft"
+msgstr "柔和"
+
+msgid "Vivid"
+msgstr "鮮豔"
+
+msgid "Meter style"
+msgstr "刻度樣式"
+
+msgid "Smooth"
+msgstr "連續"
+
+msgid "Could not save appearance settings"
+msgstr "無法儲存外觀設定"
+
+msgid "Could not load appearance settings"
+msgstr "無法載入外觀設定"
+
+msgid "Auto-rotate"
+msgstr "自動輪換"
+
+msgid "Compact"
+msgstr "精簡"
+
+msgid "Compare readings"
+msgstr "指標比較"
+
+msgid "Connected"
+msgstr "已連線"
+
+msgid "Discard unsaved layout changes?"
+msgstr "捨棄未儲存的版面變更？"
+
+msgid "Display"
+msgstr "顯示"
+
+msgid "Events"
+msgstr "事件"
+
+msgid "Export"
+msgstr "匯出"
+
+msgid "Fixed scale"
+msgstr "固定刻度"
+
+msgid "Height"
+msgstr "高度"
+
+msgid "Hide when unavailable"
+msgstr "無資料時隱藏"
+
+msgid "Import"
+msgstr "匯入"
+
+msgid "Invalid or incompatible layout"
+msgstr "版面無效或不相容"
+
+msgid "Layout"
+msgstr "版面"
+
+msgid "Main layout"
+msgstr "主要版面"
+
+msgid "Monitoring"
+msgstr "監控"
+
+msgid "Multiple modems"
+msgstr "多數據機"
+
+msgid "Phone layout"
+msgstr "手機版面"
+
+msgid "RSRP by antenna"
+msgstr "各天線 RSRP"
+
+msgid "RSRP by carrier"
+msgstr "各載波 RSRP"
+
+msgid "Radio engineering"
+msgstr "無線分析"
+
+msgid "Resize widget"
+msgstr "調整小工具大小"
+
+msgid "Smart stack"
+msgstr "智慧堆疊"
+
+msgid "Standard"
+msgstr "標準"
+
+msgid "Tall"
+msgstr "高"
+
+msgid "Temperatures"
+msgstr "溫度"
+
+msgid "Templates"
+msgstr "範本"
+
+msgid "Unread SMS"
+msgstr "未讀簡訊"
+
+msgid "Use main layout"
+msgstr "使用主要版面"
+
+msgid "Chart"
+msgstr "圖表"
+
+msgid "Current speed"
+msgstr "目前速率"
+
+msgid "Day"
+msgstr "天"
+
+msgid "Histogram"
+msgstr "長條圖"
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr "量程至少為 10 Mbps"
+
+msgid "Reference"
+msgstr "參考值"
+
+msgid "Rings"
+msgstr "雙環"
+
+msgid "Scale"
+msgstr "刻度"
+
+msgid "Scales"
+msgstr "儀表條"
+
+msgid "Set reference"
+msgstr "設為參考值"
+
+msgid "Band"
+msgstr "頻段"
+
+msgid "Fields"
+msgstr "欄位"
+
+msgid "Selected bands"
+msgstr "已選頻段"
+
+msgid "Blue"
+msgstr "藍色"
+
+msgid "Purple"
+msgstr "紫色"
+
+msgid "Green"
+msgstr "綠色"
+
+msgid "Rose"
+msgstr "玫瑰色"
+
+msgid "Distance"
+msgstr "距離"
+
+msgid "Operator logo"
+msgstr "電信業者標誌"
+
+msgid "Options"
+msgstr "選項"
+
+msgid "Expanded to fill the row"
+msgstr "已自動擴展至整列"
+
+msgid "Expanded into free space"
+msgstr "已自動填滿剩餘空間"
+
+msgid "Full row on this screen"
+msgstr "在此螢幕上佔滿整列"
+
+msgid "Filter bands by network generation"
+msgstr "依網路世代篩選頻段"
+
+msgid "Reset restrictions"
+msgstr "解除限制"
+
+msgid "Meter style for Auto widgets"
+msgstr "自動模式下的儀表樣式"
+
+msgid "By status"
+msgstr "依狀態"
+
+msgid "Connection timeline"
+msgstr "連線時間軸"
+
+msgid "Create group"
+msgstr "建立群組"
+
+msgid "Delete saved set?"
+msgstr "刪除已儲存的組合？"
+
+msgid "Field"
+msgstr "欄位"
+
+msgid "Focus"
+msgstr "突顯"
+
+msgid "Gallery"
+msgstr "圖庫"
+
+msgid "Grid"
+msgstr "格狀"
+
+msgid "Group"
+msgstr "群組"
+
+msgid "Latency"
+msgstr "延遲"
+
+msgid "Limit"
+msgstr "限額"
+
+msgid "Min–max · 10 min"
+msgstr "最小–最大 · 10 分鐘"
+
+msgid "My sets"
+msgstr "我的組合"
+
+msgid "No reply"
+msgstr "無回應"
+
+msgid "No sample"
+msgstr "無測量資料"
+
+msgid "Now"
+msgstr "現在"
+
+msgid "Pair"
+msgstr "一對"
+
+msgid "Ping history"
+msgstr "Ping 歷程"
+
+msgid "Range"
+msgstr "波動範圍"
+
+msgid "Replace saved set?"
+msgstr "取代已儲存的組合？"
+
+msgid "Replies"
+msgstr "回應"
+
+msgid "Row"
+msgstr "單列"
+
+msgid "Set name"
+msgstr "組合名稱"

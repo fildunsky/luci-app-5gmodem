@@ -26,7 +26,7 @@ LUCI_PKGARCH:=all
 # CSSTidy in the 24.10 and 25.12 SDKs breaks nested selectors and media
 # queries. Keep the same stylesheets as the Web dashboard.
 LUCI_MINIFY_CSS:=0
-PKG_VERSION:=4.3.2
+PKG_VERSION:=4.3.3
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 # The universal packages contain already stripped static connector binaries.

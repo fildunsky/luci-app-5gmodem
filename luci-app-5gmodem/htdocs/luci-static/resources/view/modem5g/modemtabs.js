@@ -12,6 +12,8 @@
 var DESIGN_KEY = '5gmodem.design.v1';
 var SIMPLE_KEY = '5gmodem.simple.v1';
 var simpleOverride = null;
+var toolbarStyles;
+var viewMotion = createViewMotion();
 
 (function() {
 	// A package upgrade can leave LuCI's own resource version unchanged.
@@ -19,7 +21,7 @@ var simpleOverride = null;
 		var sheet = L.resource('view/modem5g/' + name);
 		var version = (L.env && L.env.resource_version) || '';
 		return sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
-			encodeURIComponent(version + '-40302');
+			encodeURIComponent(version + '-40303');
 	}
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-argon');
@@ -27,20 +29,20 @@ var simpleOverride = null;
 	if (/\/cyberpunk\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-cyberpunk');
 	}
-	if (!document.getElementById('tg-modem-css')) {
-		var l = document.createElement('link');
-		l.id = 'tg-modem-css';
-		l.rel = 'stylesheet';
-		l.type = 'text/css';
-		l.href = styleURL('modem.css');
-		document.head.appendChild(l);
+	function sheetReady(id, name) {
+		if (document.getElementById(id)) { return Promise.resolve(); }
+		return new Promise(function(resolve) {
+			var link = document.createElement('link');
+			link.id = id;
+			link.rel = 'stylesheet';
+			link.href = styleURL(name);
+			// A failed stylesheet must not lock users out of the controls.
+			link.onload = link.onerror = function() { resolve(); };
+			document.head.appendChild(link);
+		});
 	}
 	if (document.getElementById('tg-design-css')) { return; }
-	var layout = document.createElement('link');
-	layout.id = 'tg-design-css';
-	layout.rel = 'stylesheet';
-	layout.href = styleURL('page-design.css');
-	document.head.appendChild(layout);
+	toolbarStyles = Promise.all([sheetReady('tg-modem-css', 'modem.css'), sheetReady('tg-design-css', 'page-design.css')]);
 	// Some LuCI themes use a dark palette without setting data-darkmode.
 	var body = document.body;
 	if (body) {
@@ -93,31 +95,137 @@ var simpleOverride = null;
 	else { document.addEventListener('DOMContentLoaded', run); }
 })();
 
-// The layout is a per-browser preference. Do not reload LuCI or discard a form
-// (or a pending modem selection) when switching presentation.
-function designSwitch() {
+// Match live sections across the two layouts. Network tiles get rebuilt,
+// so use their existing sort keys instead of retaining a copy of the page.
+function visiblePanels(view) {
+	var panels = new Map(), chosen = new Set();
+	// Keep the two SMS panes aligned while their borders and colours change.
+	var selector = '.tginfo, .cbi-section:not(.tg-sms-pane), .tg-db-card, .netpri-btn, .tg-hist-card, .tg-btn-card, ' +
+		'.tg-modem-pcard, .tg-sms-card, .tg-gps-tile, .tg-at-term, .tg-ussd-chat';
+	view.querySelectorAll(selector).forEach(function(node) {
+		// Moving a parent also moves its contents. Do not apply a second
+		// transform to its children or to a map's own coordinate system.
+		for (var p = node.parentElement; p && p !== view; p = p.parentElement) {
+			if (chosen.has(p)) { return; }
+		}
+		var r = node.getBoundingClientRect();
+		if (!r.width || !r.height || r.top >= window.innerHeight || r.bottom <= 0 ||
+		    r.left >= window.innerWidth || r.right <= 0 || r.height > window.innerHeight * 1.5) { return; }
+		if (node.matches('.tg-db-card[data-widget="route"],.tg-db-card[data-tile],.tg-db-card[data-widget="speed"]')) { return; }
+		var key = node.dataset.wkey || (node.dataset.iface && 'iface:' + node.dataset.iface) || node;
+		chosen.add(node);
+		panels.set(key, { node: node, rect: r });
+	});
+	return panels;
+}
+
+// Both switches share one animation lifetime, including a late modem summary.
+function createViewMotion() {
 	var root = document.documentElement;
-	var bar = E('div', { 'class': 'tg-design', 'role': 'group', 'aria-label': _('Interface style') });
-	var frame, fade;
-	function prepareSwitch() {
-		// Commit layout changes in one paint. Themes may otherwise animate the
-		// width, padding and position of every newly visible control.
+	var frame, animations = new Set();
+	function enabled(view) {
+		return !!(view && view.animate && !document.hidden && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+	}
+	// Editors and popovers measure live controls on click. Give them final
+	// coordinates even if the user acts before the transition has finished.
+	function stopMotion() {
+		document.removeEventListener('click', stopMotion, true);
+		animations.forEach(function(a) { a.onfinish = a.oncancel = null; a.cancel(); });
+		animations.clear();
+		root.classList.remove('tg-design-morph');
+	}
+	function animate(node, frames) {
+		var motion = node.animate(frames, { duration: 230, easing: 'cubic-bezier(.22,.75,.25,1)' });
+		if (!animations.size) { document.addEventListener('click', stopMotion, true); }
+		animations.add(motion);
+		motion.onfinish = motion.oncancel = function() {
+			animations.delete(motion);
+			if (!animations.size) { stopMotion(); }
+		};
+	}
+	// On companion pages Classic has no summary. Move the entire page as
+	// one layer so the two SMS panes and long forms stay aligned. No copy of
+	// the outgoing SIM data survives the switch.
+	function summaryHeight(box) {
+		var rect = box.getBoundingClientRect();
+		if (!rect.height || rect.bottom <= 0 || rect.top >= window.innerHeight) { return 0; }
+		var style = getComputedStyle(box);
+		return rect.height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+	}
+	function shift(view, delta) {
+		if (!delta) { return; }
+		var start = { transform: 'translateY(' + delta + 'px)' }, end = { transform: 'none' };
+		// Reveal the incoming card below the tabs, never over the toolbar.
+		if (delta < 0) {
+			start.clipPath = 'inset(' + -delta + 'px -32px -32px)';
+			end.clipPath = 'inset(0px -32px -32px)';
+		}
+		animate(view, [start, end]);
+	}
+	function reveal(view, box) {
+		if (!enabled(view)) { return; }
+		var height = summaryHeight(box);
+		if (!height) { return; }
+		shift(view, -height);
+		animate(box, [{ opacity: 0 }, { opacity: 1 }]);
+	}
+	function prepareSwitch(simple) {
 		if (frame) { window.cancelAnimationFrame(frame); }
-		if (fade) { fade.cancel(); fade = null; }
+		stopMotion();
+		var view = document.getElementById('view');
+		var move = enabled(view);
+		var summary = move && !simple && view._tgGlance;
+		var closing = summary && summary.isConnected && summaryHeight(summary);
+		var before = move && !summary && visiblePanels(view);
+		// Rebuilt tiles cannot inherit a CSS transition from their old nodes.
+		if (before) { before.forEach(function(panel, key) {
+			if (typeof key !== 'string') { return; }
+			var style = getComputedStyle(panel.node);
+			panel.paint = { backgroundColor: style.backgroundColor, color: style.color,
+				borderColor: style.borderColor, borderRadius: style.borderRadius, boxShadow: style.boxShadow };
+		}); }
+		root.classList.toggle('tg-design-morph', move);
 		root.classList.add('tg-design-changing');
 		frame = window.requestAnimationFrame(function() {
 			frame = window.requestAnimationFrame(function() {
 				root.classList.remove('tg-design-changing');
 				frame = 0;
 			});
+			if (!animations.size || !view.isConnected) { return; }
+			if (closing && !summary.isConnected) { shift(view, closing); }
+			if (!before) { return; }
+			// Read all final positions together. Only animate the painted
+			// result, never grid dimensions, text metrics or form values.
+			visiblePanels(view).forEach(function(panel, key) {
+				var old = before.get(key), r = panel.rect;
+				if (!old) {
+					animate(panel.node, [{ opacity: .35, transform: 'translateY(3px) scale(.975)' },
+						{ opacity: 1, transform: 'none' }]);
+					return;
+				}
+				var a = old.rect;
+				var dx = a.left - r.left + (a.width - r.width) / 2;
+				var dy = a.top - r.top + (a.height - r.height) / 2;
+				if (!dx && !dy && a.width === r.width && a.height === r.height && !old.paint) { return; }
+				// Neighbours sometimes trade places. Keep travel inside the
+				// space freed by scaling, plus a few pixels of the gutter.
+				var scale = Math.max(.96, Math.min(a.width / r.width, r.width / a.width, a.height / r.height, r.height / a.height));
+				var limit = Math.max(1, Math.abs(dx) / (3 + r.width * (1 - scale) / 2),
+					Math.abs(dy) / (3 + r.height * (1 - scale) / 2));
+				var from = 'translate(' + dx / limit + 'px,' + dy / limit + 'px) scale(' + scale + ')';
+				animate(panel.node, [Object.assign({ transform: from }, old.paint), { transform: 'none' }]);
+			});
 		});
+		if (move) { animate(view, [{ opacity: .92 }, { opacity: 1 }]); }
 	}
-	function fadeIn() {
-		var view = document.getElementById('view');
-		if (view && view.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-			fade = view.animate([{ opacity: 0.8 }, { opacity: 1 }], { duration: 130, easing: 'ease-out' });
-		}
-	}
+	return { prepare: prepareSwitch, reveal: reveal };
+}
+
+// The layout is a per-browser preference. Do not reload LuCI or discard a form
+// (or a pending modem selection) when switching presentation.
+function designSwitch() {
+	var root = document.documentElement;
+	var bar = E('div', { 'class': 'tg-design', 'role': 'group', 'aria-label': _('Interface style') });
 	function select(classic) {
 		root.classList.toggle('tg-modern', !classic);
 		bar.firstChild.setAttribute('aria-pressed', String(!classic));
@@ -127,7 +235,7 @@ function designSwitch() {
 		bar.appendChild(E('button', { 'type': 'button', 'click': function(ev) {
 			ev.preventDefault();
 			if (root.classList.contains('tg-modern') === (i === 0)) { return; }
-			prepareSwitch();
+			viewMotion.prepare(false);
 			if (i === 1) {
 				document.querySelectorAll('.tg-template-search input').forEach(function(input) {
 					if (!input.value) { return; }
@@ -138,7 +246,6 @@ function designSwitch() {
 			select(i === 1);
 			try { window.localStorage.setItem(DESIGN_KEY, i ? 'classic' : 'new'); } catch (e) {}
 			window.dispatchEvent(new Event('tg-design-change'));
-			fadeIn();
 		} }, label));
 	});
 	var classic = true;
@@ -176,16 +283,23 @@ function simpleSwitch() {
 		document.body.classList.toggle('sc-simple', simple);
 	}
 	button.disabled = true;
+	// Reserve the switch without flashing Pro on while simple_view loads.
+	button.style.visibility = 'hidden';
 	L.resolveDefault(uci.load('5gmodem')).then(function() {
 		var before = document.body.classList.contains('sc-simple');
 		paint();
 		button.disabled = false;
+		button.style.removeProperty('visibility');
 		// The first cached summary may have been skipped while UCI loaded.
 		if (before !== document.body.classList.contains('sc-simple')) {
 			window.dispatchEvent(new Event('tg-simple-change'));
 		}
 	});
 	function changed(next) {
+		// Initial UCI reads and cross-tab synchronisation are not user clicks.
+		if (next !== null && button.isConnected && !button.hidden && next !== document.body.classList.contains('sc-simple')) {
+			viewMotion.prepare(true);
+		}
 		simpleOverride = next;
 		paint();
 		window.dispatchEvent(new Event('tg-simple-change'));
@@ -224,10 +338,17 @@ function simpleSwitch() {
 function mountDesign(modems) {
 	var header = document.querySelector('.tg-view-header');
 	if (!header) {
-		header = E('div', { 'class': 'tg-view-header' }, [
-			E('div', { 'class': 'tg-view-tools', 'role': 'group', 'aria-label': _('Interface style') },
-				[E('div', { 'class': 'tg-view-context' }), designSwitch(), simpleSwitch()])
-		]);
+		var tools = E('div', { 'class': 'tg-view-tools', 'role': 'group', 'aria-label': _('Interface style') },
+			[E('div', { 'class': 'tg-view-context' }), designSwitch(), simpleSwitch()]);
+		header = E('div', { 'class': 'tg-view-header' }, [tools]);
+		// Mount the toolbar synchronously for privacy and view controllers.
+		// Give the theme no unstyled button geometry to animate from.
+		header.style.minHeight = '40px';
+		tools.style.setProperty('display', 'none', 'important');
+		Promise.resolve(toolbarStyles).then(function() {
+			header.style.removeProperty('min-height');
+			tools.style.removeProperty('display');
+		});
 		placeBar(header);
 	}
 	if (modems && modems.parentNode !== header) { header.insertBefore(modems, header.firstChild); }
@@ -688,43 +809,65 @@ function glanceValues(data, brand, links) {
 	]), general ];
 }
 
-function attachGlance(path) {
+function attachGlance(path, reserve) {
 	var host = document.getElementById('view');
 	if (!host || host._tgGlance) { return; }
 	var box = E('section', { 'class': 'tg-glance tginfo tg-db-ready', 'aria-label': _('Modem') });
 	host._tgGlance = box;
-	var pending = false, expiry;
+	var pending = false, entering = false, expiry, appearance;
 	function selected() {
 		var tab = document.querySelector('.modembar .modemtab.active[data-path]');
 		if (path) { return path; }
 		if (tab) { return tab.getAttribute('data-path'); }
 		try { return window.sessionStorage.getItem('5gm-tab') || ''; } catch (e) { return ''; }
 	}
+	function placeholder() {
+		delete box.dataset.modernRat;
+		box.replaceChildren(E('div', { 'class': 'tg-glance-loading', 'aria-hidden': 'true' }, [
+			E('span', { 'class': 'tgm-skel-bar' }), E('span', { 'class': 'tgm-skel-bar' })
+		]));
+		if (!box.isConnected) { host.insertBefore(box, host.firstChild); }
+	}
 	function clear() {
+		entering = false;
 		window.clearTimeout(expiry);
 		networkcard.paintSummaryDetails(box, null);
-		box.remove();
+		if (reserve && visible() && host.isConnected) { placeholder(); }
+		else { box.remove(); }
+	}
+	if (reserve) {
+		box.finishProbe = function() {
+			reserve = false;
+			delete box.finishProbe;
+			// A stale snapshot must never supply SIM data, even temporarily.
+			if (box.querySelector('.tg-glance-loading')) { update(); }
+		};
 	}
 	function visible() {
 		return document.documentElement.classList.contains('tg-modern');
 	}
 	function update() {
 		if (!host.isConnected || !visible() || document.hidden || pending) { return Promise.resolve(); }
+		if (!appearance) {
+			appearance = Promise.all([toolbarStyles, L.resolveDefault(mutil.loadLook(fs))]);
+		}
 		var want = selected();
 		if (box._path && box._path !== want && want) { clear(); }
 		pending = true;
 		var j;
-		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', want ? ['peek', want] : ['peek']), '').then(function(out) {
+		var snapshot = L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', want ? ['peek', want] : ['peek']), '').then(function(out) {
 			try { j = JSON.parse(out); } catch (e) {}
-			if (!j || j.error || !j.iface || j.iface === '-' || !visible() || want !== selected()) { return ''; }
+			if (!j || j.error || !j.iface || j.iface === '-' || Number(j.age) >= 30 ||
+				(want && want !== j.path) || !visible() || want !== selected()) { return ''; }
 			// There is no priority bar on secondary pages. Read the cached verdict
 			// for this interface only, without starting an OpenWrt operator scan.
 			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/netpri.sh',
 				L.env.desktop ? ['list'] : ['verdict', j.iface]), '');
-		}).then(function(out) {
+		});
+		return Promise.all([snapshot, appearance]).then(function(values) {
 			pending = false;
 			var links;
-			try { links = JSON.parse(out); } catch (e) {}
+			try { links = JSON.parse(values[0]); } catch (e) {}
 			if (!visible() || !host.isConnected || want !== selected() || !j || !j.path ||
 				(want && want !== j.path) || j.error || String(j.onbus) === '0' || Number(j.age) >= 30) {
 				clear();
@@ -732,22 +875,34 @@ function attachGlance(path) {
 			}
 			box._path = j.path;
 			var data = networkcard.withSimStatus(j), brand = networkcard.summaryBrand(data);
+			box.dataset.modernRat = networkcard.ratFill(data.mode);
 			box.replaceChildren.apply(box, glanceValues(data, brand, links));
 			networkcard.paintSummaryDetails(box, data, brand, mutil.icon, _);
-			if (!box.isConnected) { host.insertBefore(box, host.firstChild); }
+			if (!box.isConnected) {
+				host.insertBefore(box, host.firstChild);
+				if (entering) { viewMotion.reveal(host, box); }
+			}
+			entering = false;
 			window.clearTimeout(expiry);
 			expiry = window.setTimeout(clear, (30 - Math.max(0, Number(j.age) || 0)) * 1000);
 		});
 	}
 	function sync() {
 		if (!visible()) { clear(); }
-		else if (!box.isConnected) { update(); }
+		else if (!box.isConnected) { entering = true; update(); }
 	}
 	window.addEventListener('tg-design-change', sync);
 	document.addEventListener('visibilitychange', function() { if (!document.hidden) { update(); } });
 	// LuCI inserts the view after render returns. Avoid placing the card in
 	// the loading placeholder that gets replaced during the same frame.
-	window.requestAnimationFrame(update);
+	box.ready = new Promise(function(resolve) {
+		window.requestAnimationFrame(function() {
+			if (reserve && visible() && host.isConnected && !box.isConnected) {
+				placeholder();
+			}
+			update().then(resolve, function() { clear(); resolve(); });
+		});
+	});
 	poll.add(update, 10);
 }
 
@@ -956,7 +1111,8 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40302,
+	API: 40303,
+	stylesReady: toolbarStyles,
 	templateSearch: templateSearch,
 
 	serialLabel: function(m) {
@@ -998,9 +1154,25 @@ return baseclass.extend({
 	},
 
 	attachGlance: attachGlance,
+	// A long eSIM probe can occupy the same RPC queue as the cached summary.
+	// Give the latter a head start, but never block the probe on a failed read.
+	afterGlance: function(probe) {
+		var host = document.getElementById('view');
+		var box = host && host._tgGlance;
+		if (!box) { return probe(); }
+		if (!document.documentElement.classList.contains('tg-modern')) {
+			return probe().finally(function() { if (box.finishProbe) { box.finishProbe(); } });
+		}
+		var timer;
+		var limit = new Promise(function(resolve) { timer = window.setTimeout(resolve, 1200); });
+		return Promise.race([box.ready, limit]).then(function() {
+			window.clearTimeout(timer);
+			return probe();
+		}).finally(function() { if (box.finishProbe) { box.finishProbe(); } });
+	},
 	simpleView: simpleView,
 	attach: function(opts) {
-		if (!opts || !opts.network) { attachGlance(opts && opts.path); }
+		if (!opts || !opts.network) { attachGlance(opts && opts.path, opts && opts.reserve); }
 		window.setTimeout(function() {
 			applyEsimTabVisibility(0);
 			applyUssdTabVisibility();

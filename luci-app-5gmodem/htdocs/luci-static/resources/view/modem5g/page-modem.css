@@ -150,11 +150,6 @@
 .tg-modem-tools .tg-hist-card { align-content: space-between; }
 .tg-modem-tools .diag-action .cbi-button { margin: 0 !important; }
 .tg-modem-cmd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--tg-muted); background: none; padding: 0; overflow-wrap: anywhere; white-space: normal; }
-.tg-modem .tg-code.tg-modem-out { max-width: none; margin: 0; }
-.tg-modem-out .tg-code-lang { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.tg-modem-outact { display: inline-flex; gap: 6px; }
-.tg-modem-outact .cbi-button { margin: 0 !important; padding: 2px 8px !important; font-size: 11.5px !important; min-height: 0 !important; height: auto !important; line-height: 1.4 !important; }
-.tg-modem-out .tg-code-body { max-height: 460px; overflow: auto; margin: 0; }
 .tg-modem-progress { margin-top: 8px; }
 .tg-modem-progress .tg-mbar-t { height: 6px; min-width: 0; flex: 1 1 auto; }
 

@@ -8339,3 +8339,282 @@ msgstr "Tata letak gagal dimuat. Muat ulang halaman dan coba lagi."
 
 msgid "Layout changed on another device. Cancel to load the latest version."
 msgstr "Tata letak diubah di perangkat lain. Pilih Batal untuk memuat versi terbaru."
+
+msgid "Copy command"
+msgstr "Salin perintah"
+
+msgid "Copied"
+msgstr "Disalin"
+
+msgid "Missing modem drivers"
+msgstr "Driver modem belum terpasang"
+
+msgid "Modem drivers did not bind"
+msgstr "Driver belum terhubung ke modem"
+
+msgid "Run this command on the router over SSH."
+msgstr "Jalankan perintah ini di router melalui SSH."
+
+msgid "Reconnect the USB modem after installation."
+msgstr "Sambungkan kembali modem USB setelah pemasangan."
+
+msgid "Drivers are present but did not bind. Check the kernel log (dmesg)."
+msgstr "Driver tersedia tetapi belum terikat ke antarmuka. Periksa log kernel (dmesg)."
+
+msgid "Modem card background"
+msgstr "Latar kartu modem"
+
+msgid "No color"
+msgstr "Tanpa warna"
+
+msgid "Soft"
+msgstr "Lembut"
+
+msgid "Vivid"
+msgstr "Cerah"
+
+msgid "Meter style"
+msgstr "Gaya indikator"
+
+msgid "Smooth"
+msgstr "Kontinu"
+
+msgid "Could not save appearance settings"
+msgstr "Gagal menyimpan tampilan"
+
+msgid "Could not load appearance settings"
+msgstr "Gagal memuat tampilan"
+
+msgid "Auto-rotate"
+msgstr "Rotasi otomatis"
+
+msgid "Compact"
+msgstr "Ringkas"
+
+msgid "Compare readings"
+msgstr "Bandingkan nilai"
+
+msgid "Connected"
+msgstr "Terhubung"
+
+msgid "Discard unsaved layout changes?"
+msgstr "Buang perubahan tata letak yang belum disimpan?"
+
+msgid "Display"
+msgstr "Tampilan"
+
+msgid "Events"
+msgstr "Peristiwa"
+
+msgid "Export"
+msgstr "Ekspor"
+
+msgid "Fixed scale"
+msgstr "Skala tetap"
+
+msgid "Height"
+msgstr "Tinggi"
+
+msgid "Hide when unavailable"
+msgstr "Sembunyikan bila tidak tersedia"
+
+msgid "Import"
+msgstr "Impor"
+
+msgid "Invalid or incompatible layout"
+msgstr "Tata letak tidak valid atau tidak kompatibel"
+
+msgid "Layout"
+msgstr "Tata letak"
+
+msgid "Main layout"
+msgstr "Utama"
+
+msgid "Monitoring"
+msgstr "Pemantauan"
+
+msgid "Multiple modems"
+msgstr "Beberapa modem"
+
+msgid "Phone layout"
+msgstr "Ponsel"
+
+msgid "RSRP by antenna"
+msgstr "RSRP per antena"
+
+msgid "RSRP by carrier"
+msgstr "RSRP per pembawa"
+
+msgid "Radio engineering"
+msgstr "Teknik radio"
+
+msgid "Resize widget"
+msgstr "Ubah ukuran widget"
+
+msgid "Smart stack"
+msgstr "Tumpukan cerdas"
+
+msgid "Standard"
+msgstr "Standar"
+
+msgid "Tall"
+msgstr "Tinggi"
+
+msgid "Temperatures"
+msgstr "Suhu"
+
+msgid "Templates"
+msgstr "Templat"
+
+msgid "Unread SMS"
+msgstr "SMS belum dibaca"
+
+msgid "Use main layout"
+msgstr "Ikuti tata letak utama"
+
+msgid "Chart"
+msgstr "Grafik"
+
+msgid "Current speed"
+msgstr "Kecepatan saat ini"
+
+msgid "Day"
+msgstr "Hari"
+
+msgid "Histogram"
+msgstr "Batang"
+
+msgid "Keep the scale at 10 Mbps or higher"
+msgstr "Skala minimal 10 Mbps"
+
+msgid "Reference"
+msgstr "Acuan"
+
+msgid "Rings"
+msgstr "Cincin"
+
+msgid "Scale"
+msgstr "Skala"
+
+msgid "Scales"
+msgstr "Skala"
+
+msgid "Set reference"
+msgstr "Tetapkan acuan"
+
+msgid "Band"
+msgstr "Pita"
+
+msgid "Fields"
+msgstr "Kolom"
+
+msgid "Selected bands"
+msgstr "Pita dipilih"
+
+msgid "Blue"
+msgstr "Biru"
+
+msgid "Purple"
+msgstr "Ungu"
+
+msgid "Green"
+msgstr "Hijau"
+
+msgid "Rose"
+msgstr "Merah muda"
+
+msgid "Distance"
+msgstr "Jarak"
+
+msgid "Operator logo"
+msgstr "Logo operator"
+
+msgid "Options"
+msgstr "Opsi"
+
+msgid "Expanded to fill the row"
+msgstr "Diperlebar hingga memenuhi baris"
+
+msgid "Expanded into free space"
+msgstr "Diperlebar untuk mengisi ruang kosong"
+
+msgid "Full row on this screen"
+msgstr "Satu baris penuh di layar ini"
+
+msgid "Filter bands by network generation"
+msgstr "Filter pita menurut generasi jaringan"
+
+msgid "Reset restrictions"
+msgstr "Hapus pembatasan"
+
+msgid "Meter style for Auto widgets"
+msgstr "Gaya indikator untuk widget otomatis"
+
+msgid "By status"
+msgstr "Berdasarkan status"
+
+msgid "Connection timeline"
+msgstr "Linimasa koneksi"
+
+msgid "Create group"
+msgstr "Buat grup"
+
+msgid "Delete saved set?"
+msgstr "Hapus set tersimpan?"
+
+msgid "Field"
+msgstr "Bidang"
+
+msgid "Focus"
+msgstr "Fokus"
+
+msgid "Gallery"
+msgstr "Galeri"
+
+msgid "Grid"
+msgstr "Kisi"
+
+msgid "Group"
+msgstr "Grup"
+
+msgid "Latency"
+msgstr "Latensi"
+
+msgid "Limit"
+msgstr "Batas"
+
+msgid "Min–max · 10 min"
+msgstr "Min–maks · 10 mnt"
+
+msgid "My sets"
+msgstr "Set saya"
+
+msgid "No reply"
+msgstr "Tanpa respons"
+
+msgid "No sample"
+msgstr "Belum diukur"
+
+msgid "Now"
+msgstr "Sekarang"
+
+msgid "Pair"
+msgstr "Pasangan"
+
+msgid "Ping history"
+msgstr "Riwayat ping"
+
+msgid "Range"
+msgstr "Rentang"
+
+msgid "Replace saved set?"
+msgstr "Ganti set tersimpan?"
+
+msgid "Replies"
+msgstr "Respons"
+
+msgid "Row"
+msgstr "Baris"
+
+msgid "Set name"
+msgstr "Nama set"

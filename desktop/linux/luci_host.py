@@ -151,15 +151,24 @@ def target_options(command, args):
 
 
 _layout_lock = Lock()
-_LAYOUT_KEYS = set("route speed rsrp sinr rsrq rssi rscp ecio temp traffic time chart ant "
-                   "carriers neighbors trial ttl reboot freq cell hist".split())
-_WIDE_KEYS = set("chart carriers neighbors trial ttl reboot freq cell hist".split())
+_LAYOUT_KEYS = set("route speed rsrp sinr rsrq rssi rscp ecio temp traffic time quota rates chart stack compare ant "
+                   "carriers neighbors trial ttl reboot freq cell hist checks timeline".split())
 _READINGS = set("rsrp sinr rsrq rssi rscp ecio temp".split())
+_METERS = _READINGS | {"ant", "carriers", "cell", "neighbors", "trial"}
 _STYLES = {
-    "ring": _READINGS,
-    "bars": _READINGS | {"ant", "carriers"},
-    "value": _READINGS | {"ant", "carriers", "time", "traffic"},
+    "ring": _METERS,
+    "delta": _READINGS - {"temp"},
+    "histogram": {"ping"},
+    "pace": {"quota"},
+    **{style + axis: {"rates"} for style in ("scales", "plot") for axis in ("", "fixed")},
+    "bars": _METERS,
+    "smooth": _METERS,
+    "value": _METERS | {"time", "traffic"},
     "line": {"chart"},
+    "range": {"ant"},
+    **{style: {"checks"} for style in ("answers", "delay")},
+    **{style: {"stack"} for style in ("signal", "bands", "temps", "session", "events", "cycle", "smart")},
+    **{view + axis: {"compare"} for view in ("cells", "aerials", "rates", "latency") for axis in ("", "fixed")},
 }
 
 
@@ -173,46 +182,111 @@ def valid_layout(value):
     visible = False
     for item in value.split(","):
         key, _, spec = item.partition("=")
+        if re.search(r"-b[012]\Z", spec):
+            if spec.startswith("0-") or not re.fullmatch(r"route|speed|(?:ping|services)-[a-z0-9]+", key):
+                return False
+            spec = spec[:-3]
+        raw = spec
+        if re.search(r"-m[0-9a-f]{6}\Z", spec):
+            if key != "cell" or spec.endswith("-mffffff"):
+                return False
+            spec = spec[:-8]
+        if spec.endswith("-fit"):
+            if key not in ("ant", "carriers"):
+                return False
+            spec = spec[:-4]
+        spec = re.sub(r"-h[123]\Z", "", spec)
         size, suffix, style = spec.partition("-")
-        if suffix and (size == "0" or key not in _STYLES.get(style, ())):
+        if size in ("0", "1") and raw != size:
             return False
         tile = re.fullmatch(r"(ping|services)-[a-z0-9]{1,48}", key)
-        if key in seen or (not tile and key not in _LAYOUT_KEYS):
+        group = re.fullmatch(r"group[1-4]", key)
+        if group:
+            if not re.fullmatch(r"r[a-k]{2}|[rgf][a-k]{4}", style) or len(set(style[1:])) != len(style)-1:
+                return False
+        elif suffix and not (key == "route" and spec == "4-wide") and (tile[1] if tile else key) not in _STYLES.get(style, ()):
+            return False
+        if (group or key == "checks") and size not in ("4", "8", "16"):
+            return False
+        if key == "timeline" and size not in ("8", "16"):
+            return False
+        if key in seen or (not tile and not group and key not in _LAYOUT_KEYS):
             return False
         if size not in ("0", "1", "2", "4", "8", "12", "16"):
             return False
-        if size == "1" and not tile or size == "12" and key != "speed":
+        if size == "1" and not tile and key not in ("route", "speed") or size == "12" and key != "speed":
             return False
         if size != "0":
-            if key in _WIDE_KEYS and int(size) < 8 or key == "route" and int(size) < 4:
+            if key == "route" and size == "2":
                 return False
             visible = True
         seen.add(key)
     return visible
 
 
+def valid_widget_record(mode, data):
+    if mode == "look":
+        return isinstance(data, str) and re.fullmatch(r"(?:none|soft|full)-(?:auto|bars|ring|value)(?:-(?:auto|blue|green|purple|rose)-[0-3][0-9a-f]{2})?", data)
+    return mode in ("pro", "simple", "phonepro", "phonesimple") and valid_layout(data)
+
+
+def widget_sets(path, args):
+    """Keep up to four versioned drafts per mode, independent of the active layout."""
+    if len(args) not in (2, 5) or args[1] not in ("pro", "simple"):
+        raise ValueError("Invalid preset request")
+    file = path.with_name("widget-sets-" + args[1] + ".json")
+    try:
+        presets = json.loads(file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        presets = {}
+    if not isinstance(presets, dict):
+        raise ValueError("Invalid presets")
+    if len(args) == 5:
+        slot, revision, record = args[2:]
+        name, _, layout = record.partition(":")
+        if (not re.fullmatch("[1-4]", slot) or not re.fullmatch("0|[1-9][0-9]{0,8}", revision)
+                or record != "none:auto" and (not re.fullmatch("(?:[0-9a-f]{2}){1,96}", name)
+                                              or layout == "auto" or not valid_layout(layout))):
+            raise ValueError("Invalid preset")
+        if presets.get(slot, "0:").partition(":")[0] != revision:
+            return {"conflict": True}
+        presets[slot] = f"{int(revision) + 1}:{record}"
+        write_json(file, presets, 0o600)
+    return {"sets": presets}
+
+
 def widget_layouts(path, args):
     # All browsers, including Web on Windows, share the same server state.
     with _layout_lock:
+        if args and args[0] == "sets":
+            return widget_sets(path, args)
         try:
             layouts = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             layouts = {"pro": "0:auto", "simple": "0:auto"}
-        if not isinstance(layouts, dict) or set(layouts) != {"pro", "simple"}:
+        if not isinstance(layouts, dict) or set(layouts) - {"look", "phonepro", "phonesimple"} != {"pro", "simple"}:
             raise ValueError("Invalid layout file")
-        for row in layouts.values():
-            if not isinstance(row, str) or not re.match(r"^(0|[1-9][0-9]{0,8}):", row) or not valid_layout(row.partition(":")[2]):
+        for mode, row in layouts.items():
+            if not isinstance(row, str) or not re.match(r"^(0|[1-9][0-9]{0,8}):", row) or not valid_widget_record(mode, row.partition(":")[2]):
                 raise ValueError("Invalid layout record")
         if not args:
             return layouts
-        if len(args) != 3:
+        if len(args) not in (3, 5):
             raise ValueError("Invalid layout request")
-        mode, version, data = args
-        if mode not in layouts or not re.fullmatch(r"0|[1-9][0-9]{0,8}", version) or not valid_layout(data):
+        mode, version, data = args[:3]
+        if not re.fullmatch(r"0|[1-9][0-9]{0,8}", version) or not valid_widget_record(mode, data):
             raise ValueError("Invalid layout")
-        if layouts[mode].partition(":")[0] != version:
+        if layouts.get(mode, "0:auto").partition(":")[0] != version:
             return {"conflict": True}
-        if version == "0" or layouts[mode] != version + ":" + data:
+        if len(args) == 5:
+            look_version, look = args[3:]
+            if (mode == "look" or not re.fullmatch(r"0|[1-9][0-9]{0,8}", look_version)
+                    or not valid_widget_record("look", look)):
+                raise ValueError("Invalid appearance")
+            if layouts.get("look", "0:soft-auto").partition(":")[0] != look_version:
+                return {"conflict": True}
+            layouts["look"] = f"{int(look_version) + 1}:{look}"
+        if len(args) == 5 or version == "0" or layouts[mode] != version + ":" + data:
             layouts[mode] = f"{int(version) + 1}:{data}"
             write_json(path, layouts, 0o600)
         return layouts

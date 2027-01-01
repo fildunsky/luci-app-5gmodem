@@ -665,6 +665,7 @@ _sw_load_config() {
 	_SW_NETONLY="" _SW_ACTIVE=""
 	_SW_HEALTH=0 _SW_NETPRI=1 _SW_LOCK_RELEASE=1 _SW_CELL_LOCK=0
 	_SW_STATS=1 _SW_BGPOLL="" _SW_LEDS=0 _SW_FORWARD=0 _SW_COMMANDS=0
+	_SW_PING_WIDGET=1
 	_SW_SMS_ARCHIVE=0 _SW_SMS_MIRROR=60 _SW_TELEMETRY=1
 	_SW_GPS=0 _SW_STAPARK=0 _SW_AIRPLANE=0
 	while IFS= read -r line; do
@@ -679,6 +680,7 @@ _sw_load_config() {
 			"5gmodem.@5gmodem[0].netonly='1'") _SW_NETONLY=1 ;;
 			"5gmodem.health.enabled='1'") _SW_HEALTH=1 ;;
 			"5gmodem.@5gmodem[0].widget_netpri='0'") _SW_NETPRI=0 ;;
+			"5gmodem.@5gmodem[0].widget_status='0'") _SW_PING_WIDGET=0 ;;
 			"5gmodem.health.lock_release='0'") _SW_LOCK_RELEASE=0 ;;
 			5gmodem.m_*.celllock="'arfcn "*|5gmodem.m_*.celllock="'cell "*) _SW_CELL_LOCK=1 ;;
 			"5gmodem.@5gmodem[0].show_stats='0'") _SW_STATS=0 ;;
@@ -700,6 +702,22 @@ $_UCI5G_SNAP
 EOF
 	if [ -n "$_SW_NETONLY" ] || [ "$gps_hidden" = 1 ]; then _SW_GPS=0; fi
 	case "$_SW_SMS_MIRROR" in ''|*[!0-9]*) _SW_SMS_MIRROR=60 ;; esac
+}
+
+_sw_checks() {
+	local row
+	[ "$_SW_PING_WIDGET" = 1 ] && [ -s /etc/5gmodem/widget-layouts ] || return 0
+	case "$_UCI5G_SNAP" in *'=pingwidget'*) ;; *) return 0 ;; esac
+	case "$_UCI5G_SNAP" in *".mode='10'"*|*".mode='30'"*|*".mode='60'"*|*".mode='300'"*) ;; *) return 0 ;; esac
+	# Only saved, active layouts count. Drafts and named presets never opt in.
+	while IFS= read -r row; do
+		case ",${row#*:}" in
+			*,checks=[1-9]*|*,timeline=[1-9]*)
+				standby_active && return 0
+				( . "$RES/check-history.sh"; _check_background ) </dev/null >/dev/null 2>&1 &
+				return 0 ;;
+		esac
+	done < /etc/5gmodem/widget-layouts
 }
 
 _sw_health_needed() {
@@ -816,6 +834,7 @@ case "$1" in
 			[ -n "$_SW_NETONLY" ] || standby_active || warm_active
 			_page_refresh
 			_sw_health_needed && "$RES/health.sh" tick >/dev/null 2>&1
+			_sw_checks
 			_page_refresh
 			[ "$_SW_STATS" = 1 ] && "$RES/stats.sh" tick >/dev/null 2>&1
 			if [ "$_SW_LEDS" = 1 ]; then

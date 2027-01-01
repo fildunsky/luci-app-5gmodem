@@ -19,13 +19,15 @@ assert.equal(label('Storage type: SM, used: 2, total: 500, sim-only'), 'Router m
 assert.equal(label('Storage type: ME, used: 7, web: 1'), 'Modem memory: 7');
 // The summary and the classic memory bar must describe the same store.
 // An absent, inconsistent or zero capacity cannot be used to calculate free space.
-env.storageCount = {caption: {}, value: {}};
+env.storageCount = {caption: {}, value: {}, card: {}};
+env.mutil = {readingScale(host, pct) { host.pct = pct; }};
 env.freeSlots = {};
 env.meter = {style: {setProperty() {}}};
 vm.runInContext(text.slice(text.indexOf('function storageSummary('), text.indexOf('var head = E(', text.indexOf('function storageSummary('))), env);
 function summary(status) {
   const {u, t} = env.sms_parse_status(status);
   env.storageSummary(u, t);
+  assert.equal(env.storageCount.card.pct,env.meter.hidden ? null : env.meter.value);
   return [env.storageCount.caption.textContent, env.storageCount.value.textContent, env.freeSlots.textContent, env.meter.hidden];
 }
 assert.deepEqual(summary('Storage type: SM, used: 2, total: 500, sim-only'), ['Router archive', '2 / 500', 'Free slots 498', false]);
