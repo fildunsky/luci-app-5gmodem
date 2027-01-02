@@ -713,13 +713,20 @@ function sms_is_number(s) {
 	s = String(s || '').trim();
 	return /^\+?[\d\s()-]+$/.test(s) && s.replace(/\D/g, '').length >= 3;
 }
-// Keep international prefixes in conversations and contact lookups. Only
-// the legacy +7/7/8 aliases can share a key with a ten-digit local number.
+// Match a local sender to the address we would actually use for a reply.
+function sms_destination(s) {
+	var number = String(s || '').trim();
+	if (/^\d{10}$/.test(number) && uci.get('5gmodem', 'sms', 'prefix') == '1') {
+		return String(uci.get('5gmodem', 'sms', 'pnumber') || '').replace(/[^0-9+]/g, '') + number;
+	}
+	return number;
+}
 function sms_dlg_key(s) {
 	s = String(s || '').trim();
 	if (sms_is_number(s)) {
-		var d = s.replace(/\D/g, '');
-		var intl = s[0] === '+';
+		var number = sms_destination(s.replace(/[\s()-]/g, ''));
+		var d = number.replace(/\D/g, '');
+		var intl = number[0] === '+';
 		if (!intl && /^00\d{9,}$/.test(d)) { intl = true; d = d.slice(2); }
 		if (/^7\d{10}$/.test(d) || (!intl && /^8\d{10}$/.test(d))) { return 'n:' + d.slice(1); }
 		return 'n:' + (intl || /^[1-9]\d{10,}$/.test(d) ? '+' : '') + d;
@@ -840,7 +847,7 @@ function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
 return view.extend({
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40303, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40304, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -1893,11 +1900,7 @@ return view.extend({
 			uci.unload('5gmodem');
 			return uci.load('5gmodem').then(function() {
 				if (currentNumber() !== number || c.ta.value !== text) return;
-				var phn = String(number || '').trim();
-				if (uci.get('5gmodem', 'sms', 'prefix') == '1' && /^\d{10}$/.test(phn)) {
-					var pn = String(uci.get('5gmodem', 'sms', 'pnumber') || '').replace(/[^0-9+]/g, '');
-					phn = pn + phn;
-				}
+				var phn = sms_destination(number);
 				var port = smsPort('sendport') || '';
 				if (!sms_is_number(phn)) { ui.addNotification(null, E('p', _('Please enter phone number')), 'info'); return; }
 				if (!smsCanSend(port)) { ui.addNotification(null, E('p', _('Please set the port for communication with the modem')), 'info'); return; }

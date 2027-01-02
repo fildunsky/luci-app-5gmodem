@@ -2761,7 +2761,7 @@ html.tg-modern #view .tg-db-net {
       }
       & > span:not(.tg-speed-current) { visibility: hidden; }
     }
-    & .tg-speed-icon.running, & .tg-speed-title > :is(.tg-speed-stop,.tg-speed-error) { color: var(--db-warning); }
+    & .tg-speed-icon.running, & .tg-speed-title > .tg-speed-error { color: var(--db-warning); }
     & .netpri-ip {
       grid-row: 3; grid-column: 1/-1; justify-self: start;
       color: var(--db-muted); font-weight: 400; gap: 5px; font-size: var(--db-check-caption); opacity: 1;
@@ -2886,7 +2886,7 @@ html.tg-modern #view .tg-db-net {
 }
 @container net-card (max-width: 144px) {
   html.tg-modern #view .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
-    & .tg-speed-icon { display: none; }
+    & .tg-speed-icon { width: 14px; height: 14px; }
     & .netpri-st-speed:has(.netpri-st-pair) {
       display: grid; grid-template-columns: auto auto; font-size: 12px; gap: 2px 4px;
     }
@@ -3040,7 +3040,6 @@ html.tg-modern #view .tg-db-card[data-widget=speed]:where(:not(.tg-db-short-spee
     }
   }
   @container net-card (max-width: 155px) {
-    & .tg-speed-icon { display: none; }
     & .tg-speed-title { font-size: 12px; }
     & .netpri-ip { font-size: 11px; height: 2.6em; }
     & .netpri-st-pair {
@@ -3162,7 +3161,7 @@ html.tg-modern #view .tg-db-strip {
   }
   & > .tg-db-card[data-widget=speed]:is([data-span="0.5"],[data-span="1"]):where(:not(.tg-db-short-speed)) .tg-db-net .netpribar .netpri-row > .netpri-btn.netpri-st {
     padding: var(--db-compact-pad); min-height: var(--db-check-height);
-    & .tg-speed-icon { display: none; }
+    & .tg-speed-icon { width: 14px; height: 14px; }
     & .netpri-ip { height: 1.3em; }
     @container net-card (min-width: 140px) {
       padding-inline: clamp(9px, 25cqi - 28px, 14px);
@@ -3347,7 +3346,7 @@ html.tg-modern #view .tg-db-modular .tg-board .tg-db-card:not([data-style=compac
     &[data-span="1"] .netpribar .netpri-row > .netpri-btn.netpri-st {
       & .tg-speed-title { font-size: 13px; }
       @container net-card (min-width: 186px) {
-        & .tg-speed-icon { display: inline-flex; }
+        & .tg-speed-icon { width: 18px; height: 18px; }
         & .netpri-st-speed:has(.netpri-st-pair) { font-size: clamp(14px,7cqi,18px); }
       }
     }
@@ -3381,11 +3380,10 @@ html.tg-modern body #view .tg-db-modular .tg-db-card.tg-db-short-speed {
     @container net-card (max-width: 125px) {
       & .netpri-st-unit { position: absolute; inset: 5px 5px auto auto; }
       & .tg-speed-top { max-width: calc(100% - 34px); }
-      & .tg-speed-icon { display: none; }
     }
     & .netpri-st-unit { font-size: 10px; white-space: nowrap; }
     & .netpri-ip { display: none; }
-    &:is(:hover,:focus-visible):has(.netpri-sub.tg-speed-current):has(.netpri-ip:not(.empty)) {
+    &:is(:hover,:focus-visible):not(.st-dl,.st-ul):has(.netpri-sub.tg-speed-current):has(.netpri-ip:not(.empty)) {
       & .tg-speed-top { visibility: hidden; }
       & .netpri-ip { display: flex; grid-area: 1/1; padding: 0; height: auto; font-size: 11px; }
       & .netpri-ip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3549,6 +3547,41 @@ html.tg-modern #view .tg-db-net .netpribar {
     aspect-ratio: 1; max-width: 90%; color: var(--db-active); overflow: hidden;
     & > svg { flex: 1 1 0; min-width: 0; }
   }
+  & .netpri-st.st-dl > .tg-speed-gauge { color: var(--db-download); }
+  & .netpri-st.st-ul > .tg-speed-gauge { color: var(--db-upload); }
+}
+/* The dial pivots at (12,14) in its 24-unit viewBox. Only the decorative
+   layer moves. The existing test phase and route drive both effects. */
+@media (prefers-reduced-motion: no-preference) {
+  html.tg-modern #view .tg-board .netpri-st:is(.st-dl,.st-ul) .tg-speed-gauge .tg-speed-needle {
+    transform-box: view-box;
+    transform-origin: 50% 58.3333%;
+    transform: rotate(-160deg);
+  }
+  html.tg-modern #view .tg-board .netpri-st:is(.st-dl,.st-ul) .tg-speed-gauge.tg-speed-live .tg-speed-needle {
+    --tg-speed-ramp: 2.05s;
+    animation: tg-speed-sweep var(--tg-speed-ramp) var(--tg-speed-delay) cubic-bezier(.36,.06,.26,1) both,
+      tg-speed-redline 1.05s calc(var(--tg-speed-ramp) + var(--tg-speed-delay)) ease-in-out infinite;
+  }
+  html.tg-modern #view .tg-board:has(.netpri-st:is(.st-dl,.st-ul)) .tg-uplink.active > img.netpri-rank-ic {
+    animation: tg-speed-uplink 1.8s ease-in-out infinite;
+  }
+}
+@keyframes tg-speed-sweep {
+  from { transform: rotate(-160deg); }
+  to { transform: rotate(var(--tg-speed-angle)); }
+}
+@keyframes tg-speed-redline {
+  0%, 100% { transform: rotate(var(--tg-speed-angle)); }
+  12%, 73% { transform: rotate(calc(var(--tg-speed-angle) - 2deg)); }
+  25%, 84% { transform: rotate(calc(var(--tg-speed-angle) + 3deg)); }
+  34%, 66%, 93% { transform: rotate(calc(var(--tg-speed-angle) - 1deg)); }
+  43% { transform: rotate(calc(var(--tg-speed-angle) + 1deg)); }
+  57% { transform: rotate(calc(var(--tg-speed-angle) - 3deg)); }
+}
+@keyframes tg-speed-uplink {
+  0%, 100% { opacity: var(--tg-rank-op); scale: 1; }
+  50% { opacity: calc(var(--tg-rank-op) + .09); scale: 1.09; }
 }
 /* x1 reduces the height of each interface, not its hit area to a thin row.
    The address stays in its original privacy-aware node. */
@@ -4261,6 +4294,36 @@ html.tg-modern .tg-board {
     & select { min-width:0; width:auto; max-width:100%; flex:0 1 auto; background-color:var(--db-sheet);
       color:var(--db-text); border-color:var(--db-line); border-radius:var(--db-small); margin:0; }
   }
+  & .tg-db-overview {
+    display:flex; flex:1; flex-direction:column; gap:9px; min-width:0; width:100%;
+    font-variant-numeric:tabular-nums; overflow-wrap:anywhere; line-height:1.35;
+    & .tg-db-line { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 6px; justify-content:space-between; }
+    & .tg-db-devices, & .tg-db-watch-fields {
+      display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,184px),1fr));
+    }
+    & .tg-db-device, & .tg-db-watch-fields > div {
+      display:flex; flex-direction:column; gap:4px; min-width:0; padding:9px;
+      border-radius:var(--db-small); background:var(--db-subtle);
+    }
+    & .tg-db-device { container:device / inline-size; }
+    & .tg-db-device[aria-current] {
+      background:var(--db-tint); box-shadow:inset 0 0 0 1px var(--db-edge);
+      & > .tg-db-line:first-child small { color:var(--db-active); font-weight:600; }
+    }
+    & .tg-db-readings {
+      margin-top:auto; padding-top:4px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px;
+      & > div { display:flex; align-items:baseline; gap:0 4px; flex-wrap:wrap; }
+      & small:first-child { width:100%; }
+      & strong { font-size:17px; }
+      & > div:nth-child(3), & > div:nth-child(3) small:first-child { color:var(--db-download); }
+      & > div:nth-child(4), & > div:nth-child(4) small:first-child { color:var(--db-upload); }
+    }
+    & .tg-db-health { font-size:18px; }
+    & .tg-db-watch-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,126px),1fr)); }
+  }
+  @container device (min-width:340px) {
+    & .tg-db-overview .tg-db-readings { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  }
   & .tg-db-combo-fields {
     display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr));
     &[data-format=r][data-count="4"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
@@ -4371,3 +4434,70 @@ html.tg-modern .tg-board {
     & .tg-db-range .tg-db-rail { min-width:0; }
   }
 }
+
+html.tg-modern .tg-board {
+  & .tg-db-report-title {
+    display:inline-flex; gap:7px; align-items:center; line-height:1.25;
+    font-weight:650; font-size:var(--db-check-title,14px);
+    & .tg-db-icon { color:var(--db-active); width:17px; height:17px; flex:none; }
+  }
+  & .tg-db-device .tg-db-readings {
+    gap:10px 8px;
+    & > div { min-width:0; align-content:start; align-items:baseline; }
+    & > div:nth-child(3) { --db-signal:var(--db-download); }
+    & > div:nth-child(4) { --db-signal:var(--db-upload); }
+    & .tg-db-meter { flex:0 0 100%; margin-top:5px; height:7px; }
+    & > div:has(.tg-db-orbit) {
+      display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:1px 5px;
+      & small:first-child { grid-column:1/-1; }
+      & .tg-db-orbit { grid-area:2/1/4/2; width:clamp(18px,10cqi,26px); height:auto; aspect-ratio:1; }
+      & strong { font-size:16px; }
+    }
+  }
+  & .tg-db-card[data-widget=second]:has(.tg-glance:not([hidden])) {
+    padding:0; background:none; box-shadow:none; border:none; overflow:visible;
+    & .tg-glance { width:100%; box-sizing:border-box; margin:0; }
+  }
+  & .tg-db-other { width:100%; min-width:0; }
+  & .tg-db-other > small { display:block; text-align:end; color:var(--db-muted); font-size:11px; margin:4px 6px 0; }
+  & .tg-db-gps {
+    display:grid; grid-template-columns:minmax(0,1fr); align-items:stretch;
+    container:gps / inline-size;
+    & .tg-db-fix { display:flex; flex-direction:column; gap:5px; min-width:0; }
+    & .tg-db-sats { display:flex; flex-direction:column; gap:1px; margin:auto 0; }
+    & .tg-db-sats strong { font-size:clamp(24px,15cqi,38px); line-height:1.05; letter-spacing:-.03em; }
+    & .tg-db-fix > b:not(.tg-db-report-title) { font-size:13px; font-weight:550; }
+    &[data-fix=live] .tg-db-fix > b:not(.tg-db-report-title)::before {
+      content:""; display:inline-block; width:7px; height:7px; border-radius:50%;
+      background:var(--db-download); margin-inline-end:6px; vertical-align:middle;
+    }
+  }
+  @container gps (min-width:320px) {
+    & .tg-db-fix:has(+ .tg-db-minimap:not([hidden])) { grid-column:1; }
+    & .tg-db-minimap:not([hidden]) { grid-column:2; justify-self:end; min-width:min(54cqi,256px); }
+  }
+  & .tg-db-quality {
+    display:grid; grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));
+    gap:8px 4px; font-size:12px; align-items:center;
+    & > :not(:nth-child(4n+1)) { text-align:end; }
+  }
+  & .tg-db-changes {
+    display:flex; flex-direction:column; gap:5px; max-height:12rem; overflow:auto;
+    & .tg-db-line { padding:7px; background:var(--db-subtle); border-radius:var(--db-small); }
+  }
+  & .tg-db-minimap:not([hidden]) {
+    position:relative; margin:auto; width:min(100%,256px); height:140px;
+    background:var(--db-subtle); border-radius:var(--db-small); overflow:hidden;
+    & img { position:absolute; width:256px; height:256px; max-width:none; }
+    & .tg-db-attribution {
+      position:absolute; bottom:0; right:0; font-size:10px; padding:2px 4px; color:#222; background:#fffd;
+      & a { color:inherit; }
+    }
+    &::after {
+      content:""; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+      width:10px; height:10px; background:#1871dc; border:2px solid white;
+      border-radius:50%; box-shadow:0 0 0 6px #1871dc38;
+    }
+  }
+}
+html.tg-private .tg-board .tg-db-minimap { display:none !important; }

@@ -119,7 +119,17 @@ The app fills the gap only in that exact state: proto `mbim`, `peerdns` not 0, t
 
 ### Turning the watchdog off (`_off_cleanup`, `_teardown`)
 
-Turning the watchdog off used to stop the ticks but leave the +1000 penalties and the state files in place, so traffic could stay away forever from a link that had recovered long ago. Now every known link gets its uci metric back (exactly what netifd would do on its next event), and the state directory is deleted. Ladder steps already started are atomic (`ifdown; sleep; ifup` in one subshell) and finish by themselves. The cleanup has to run under the lock. The tick/once prologue reaches it without going through `round`, so it fills the `_HDUMP` snapshot itself. Otherwise `iface_dev` would return empty and the penalties would stay.
+Cleanup takes the health lock and reads a fresh netifd dump. The state directory
+survives a failed dump, failed route operation or a missing DHCP DNS reply.
+The session watcher rechecks it on later ticks even with the watchdog off.
+After restoration, or confirmation that the links no longer need it, cleanup
+removes the directory.
+
+Each delayed bring-up checks standby, SIM wait, the original interface
+configuration and whether a connection is already up or pending. Recovery
+after a slow AT query also compares addresses, session handles and netifd
+uptime with the pre-query state. An unselected manual-only link does not count
+as a working backup for recovery decisions.
 
 ## health.sh: modem healing ladder (`heal`)
 

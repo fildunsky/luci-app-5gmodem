@@ -408,8 +408,9 @@ if [ "$REGOK" = "1" ] && [ "$_QC_LTE" = 1 ] && [ "$_CP_AT" = 1 ]; then
 		# During a GNSS session some versions return just OK. Use the
 		# receiver's own state for this attachment, without polling GPS
 		# or interrupting the search to obtain a radio measurement.
-		_cp_caps="/tmp/5gmodem/gnss_caps_$_hl_sec"
-		_cp_last="/tmp/5gmodem/gnss_last_$_hl_sec.json"
+		_cp_key="$_hl_sec${_USB_GEN:+_$_USB_GEN}"
+		_cp_caps="/tmp/5gmodem/gnss_caps_$_cp_key"
+		_cp_last="/tmp/5gmodem/gnss_last_$_cp_key.json"
 		if [ -n "$_hl_sec" ] && [ -s "$_cp_last" ] && [ -s "$_cp_caps" ] &&
 		   [ ! "$_cp_caps" -nt "$_cp_last" ] && grep -qx 'fam=compal' "$_cp_caps" &&
 		   grep -Fq '"family":"compal","state":"on","source":"at"' "$_cp_last"; then

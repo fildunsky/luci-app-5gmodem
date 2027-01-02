@@ -91,11 +91,25 @@ async function favoriteTest() {
     const target = '/etc/5gmodem/modem/at-favorites.json';
     const rpc = {
         read_direct: path => path === target ? Promise.resolve(file) : new Promise(resolve => { pending = resolve; }),
-        write: async (path, text, mode) => {
-            assert.equal(path, target);
-            assert.equal(mode, 0o600);
-            if (failure) throw Error('write failed');
-            file = text;
+        exec: async (command, args, env) => {
+            assert.equal(command, '/usr/share/5gmodem/setopt.sh');
+            assert.deepEqual(args, ['favorites']);
+            if (failure) return {code:1};
+            const {key, action, items, previous} = JSON.parse(env.TG_AT_FAVORITES);
+            const groups = JSON.parse(file);
+            let rows = groups[key] || [];
+            if (action === 'import') rows.push(...items);
+            else {
+                const item = items[0];
+                assert.equal(previous, rows.find(r => r.code === item.code)?.name ?? null);
+                rows = rows.filter(r => r.code !== item.code);
+                if (action === 'put') rows.unshift(item);
+                else assert.equal(action, 'remove');
+            }
+            if (rows.length) groups[key] = rows;
+            else delete groups[key];
+            file = JSON.stringify(groups);
+            return {code:0, stdout:JSON.stringify({rows})};
         }
     };
     const errors = [];
@@ -147,6 +161,15 @@ async function favoriteTest() {
     await modal[2].children.at(-1).attrs.click();
     assert.equal(data.has(key), false);
     assert.equal(JSON.parse(file)[key][0].code, 'ATI');
+    const another = new Function('view','window','ui','fs',source('sendat'))(
+        view, {...browser, _sendatLmModel:'two'}, modalUI, rpc);
+    another._t = {file:{}};
+    another.fillList = another.saveSettingsToLocalStorage = () => {};
+    const item = {type:'cmd',name:'Signal',code:'AT+CSQ'};
+    assert.deepEqual(await Promise.all([screen,another].map(v =>
+        v.saveFavorites(v.favoriteKey(),'put',[item],null))),[true,true]);
+    assert.deepEqual(JSON.parse(file)[key].map(r=>r.code),['AT+CSQ','ATI']);
+    assert.deepEqual(JSON.parse(file)[another.favoriteKey()],[item]);
     file = 'broken';
     await screen.editFavorite();
     assert.equal(errors.at(-1), 'Could not load favorites.');

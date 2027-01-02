@@ -270,19 +270,16 @@ return view.extend({
 		});
 	},
 
-	saveFavorites: async function(key, change) {
+	saveFavorites: async function(key, action, items, previous) {
 		if (this._savingFavorite || key !== this.favoriteKey()) { return false; }
 		this._savingFavorite = true;
 		try {
-			// Refresh first so another browser's edits to other models survive.
-			var groups = await this.readFavorites();
-			var rows = change(groups[key] || []);
-			if (rows.length) { groups[key] = rows; } else { delete groups[key]; }
-			var text = JSON.stringify(groups);
-			if (new Blob([text]).size > 32768) { throw new Error('Favorites full'); }
-			await fs.write(FAVORITES, text, 384);
-			var saved = await this.readFavorites();
-			if (JSON.stringify(saved[key] || []) !== JSON.stringify(rows)) { throw new Error('Write failed'); }
+			// Send only the edit. The server merges it under the file lock.
+			var text = JSON.stringify({ key: key, action: action, items: items, previous: previous });
+			var result = await fs.exec('/usr/share/5gmodem/setopt.sh', ['favorites'], { TG_AT_FAVORITES: text });
+			if (result.code !== 0) { throw new Error('Write failed'); }
+			var rows = JSON.parse(result.stdout).rows;
+			if (!Array.isArray(rows) || !rows.every(validFavorite)) { throw new Error('Invalid AT favorites'); }
 			ui.hideModal();
 			if (key === this.favoriteKey()) {
 				this._t.file.value = '__favorites__';
@@ -305,12 +302,7 @@ return view.extend({
 				E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, [_('Cancel')]),
 				' ', E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action',
 					'click': async function() {
-						if (await self.saveFavorites(key, function(rows) {
-							old.forEach(function(row) {
-								if (!rows.some(function(item) { return item.code === row.code; })) { rows.push(row); }
-							});
-							return rows;
-						})) {
+						if (await self.saveFavorites(key, 'import', old)) {
 							try { localStorage.removeItem(key); } catch (e) {}
 							button.remove();
 						}
@@ -340,11 +332,8 @@ return view.extend({
 		var name = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'maxlength': '80',
 			'placeholder': _('Name'), 'aria-label': _('Name'), 'value': current ? current.name : '' });
 		function update(remove) {
-			return self.saveFavorites(key, function(rows) {
-				rows = rows.filter(function(row) { return row.code !== code; });
-				if (!remove) { rows.unshift({ type: 'cmd', name: name.value.trim() || code, code: code }); }
-				return rows;
-			});
+			return self.saveFavorites(key, remove ? 'remove' : 'put',
+				[{ type: 'cmd', name: name.value.trim() || code, code: code }], current ? current.name : null);
 		}
 		ui.showModal(_('Favorites'), [
 			E('pre', { 'class': 'tg-at-danger-cmd' }, [code]),
@@ -465,7 +454,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40303, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40304, [ editors, modemtabs, mutil, atexplain ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

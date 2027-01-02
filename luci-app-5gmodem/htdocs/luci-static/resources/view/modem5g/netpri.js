@@ -67,7 +67,7 @@ var _svcState = {};
 var SPEEDBIN = '/usr/share/5gmodem/speedtest.sh';
 var _stRun = 0;
 
-var _st = { phase: 'idle', service: '', down: null, up: null, ip: '', cc: '', live: 0, liveUp: 0, secs: 15, phaseStart: 0, hasData: false, elapsed: null, elapsedAt: 0 };
+var _st = { phase: 'idle', service: '', down: null, up: null, ip: '', cc: '', live: 0, liveUp: 0, secs: 15, gaugeStart: null, gaugePeak: 0, hasData: false, elapsed: null, elapsedAt: 0 };
 
 var _stProgTimer = null;
 function setStProgress() {
@@ -142,12 +142,35 @@ function stServiceLabel(s) {
 function speedGlyph(running) {
 	return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">' +
 		(running ? '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>' :
-			'<path d="M4.6 19a10 10 0 1 1 14.8 0M12 14l5-6M6 13H5m14 0h-1M12 6V5"/><circle cx="12" cy="14" r="1"/>') + '</svg>';
+			'<path d="M4.6 19a10 10 0 1 1 14.8 0M6 13H5m14 0h-1M12 6V5"/>' +
+			'<path class="tg-speed-needle" d="M12 14l5-6"/><circle cx="12" cy="14" r="1"/>') + '</svg>';
+}
+// Use the same rounded Mbps as the readout. Each direction has its own peak.
+function paintSpeedGauge(gauge, rate) {
+	if (!(rate > 0)) {
+		_st.gaugeStart = null;
+		gauge.classList.remove('tg-speed-live');
+		return;
+	}
+	if (!gauge.classList.contains('tg-speed-live')) {
+		// Redrawing the card for a new address or service must not restart the sweep.
+		var now = performance.now();
+		if (_st.gaugeStart == null) { _st.gaugeStart = now; }
+		gauge.style.setProperty('--tg-speed-delay', (_st.gaugeStart - now) + 'ms');
+		gauge.classList.add('tg-speed-live');
+	}
+	_st.gaugePeak = Math.max(_st.gaugePeak, rate);
+	// The SVG points 40 degrees clockwise from noon. Sweep from 8 to 1:30.
+	var angle = Math.round(-160 + 165 * rate / _st.gaugePeak) + 'deg';
+	if (gauge.style.getPropertyValue('--tg-speed-angle') !== angle) {
+		gauge.style.setProperty('--tg-speed-angle', angle);
+	}
 }
 function speedMark(port) {
 	if (port.tgBackdrop === 'num') { return rankEl(port.tgIndex, null, 'num'); }
 	if ((port.tgBackdrop || _netpriRank) !== 'icon') { return null; }
 	var gauge = E('span', { 'class': 'netpri-rank netpri-rank-bg tg-speed-gauge', 'aria-hidden': 'true' });
+	if (_st.phase === 'running') { paintSpeedGauge(gauge, +_liveDisplay.toFixed(1)); }
 	gauge.innerHTML = speedGlyph(false);
 	return gauge;
 }
@@ -170,10 +193,9 @@ function stCardInner(modular, port) {
 			'aria-hidden': 'true' });
 		badge.innerHTML = speedGlyph(running);
 		// All phases share one title slot, including on narrow, translated cards.
-		var stop = E('span', { 'class': 'tg-speed-stop' }, _('Stop'));
 		var error = E('span', { 'class': 'tg-speed-error' }, _('Test failed'));
-		var title = E('span', { 'class': 'tg-speed-title' }, [ content[0], stop, error ]);
-		var label = running ? stop : _st.phase === 'fail' ? error : content[0];
+		var title = E('span', { 'class': 'tg-speed-title' }, [ content[0], error ]);
+		var label = _st.phase === 'fail' ? error : content[0];
 		label.classList.add('tg-speed-current');
 		content[0] = E('span', { 'class': 'tg-speed-top' }, [ badge, title ]);
 		content[1].querySelectorAll('.netpri-st-pair').forEach(function(pair, index) {
@@ -187,26 +209,32 @@ function stCardInner(modular, port) {
 	return content;
 }
 
-function speedHint() {
-	return _st.phase === 'running' ? _('Stop') :
-		_('Speed test') + ' · ' + (_st.quick ? _('Quick') : _('Full'));
+function setSpeedHint(card, modular) {
+	var running = _st.phase === 'running';
+	card.setAttribute('data-tooltip', running ? _('Stop') :
+		_('Speed test') + ' · ' + (_st.quick ? _('Quick') : _('Full')));
+	if (modular) {
+		if (running) { card.setAttribute('aria-label', stServiceLabel(_st.service) + ' · ' + _('Stop')); }
+		else { card.removeAttribute('aria-label'); }
+	}
 }
 
 function stCard(modular, port) {
-	return E('button', {
+	var card = E('button', {
 		'type': 'button',
 		'class': 'btn cbi-button netpri-btn netpri-st',
 		'data-wkey': 'speed',
-		'data-tooltip': speedHint(),
 		'click': runSpeedtest
 	}, stCardInner(modular, port));
+	setSpeedHint(card, modular);
+	return card;
 }
 
 function patchStCard() {
 	document.querySelectorAll('.netpri-st').forEach(function(card) {
-		card.setAttribute('data-tooltip', speedHint());
-		while (card.firstChild) { card.removeChild(card.firstChild); }
 		var port = card.closest && card.closest('.tg-db-port');
+		setSpeedHint(card, !!port);
+		while (card.firstChild) { card.removeChild(card.firstChild); }
 		stCardInner(!!port, port).forEach(function(n) { card.appendChild(n); });
 	});
 }
@@ -216,13 +244,16 @@ var _liveRaf = null;
 function animateLive(target) {
 	var els = document.querySelectorAll('.netpri-st .netpri-st-live');
 	if (!els.length) { _liveDisplay = target; return; }
+	var gauges = document.querySelectorAll('.netpri-st .tg-speed-gauge');
 	var from = _liveDisplay, to = (target != null ? target : 0), t0 = null, dur = 900;
 	if (_liveRaf) { window.cancelAnimationFrame(_liveRaf); }
 	var step = function(ts) {
 		if (t0 === null) { t0 = ts; }
 		var p = Math.min((ts - t0) / dur, 1);
 		var v = from + (to - from) * p;
-		els.forEach(function(el) { el.textContent = v.toFixed(1); });
+		var shown = v.toFixed(1);
+		els.forEach(function(el) { el.textContent = shown; });
+		gauges.forEach(function(gauge) { paintSpeedGauge(gauge, +shown); });
 		_liveDisplay = v;
 		if (p < 1) { _liveRaf = window.requestAnimationFrame(step); }
 		else { _liveDisplay = to; _liveRaf = null; }
@@ -245,7 +276,9 @@ function refreshStCard() {
 	if (full !== _renderedKey) {
 		if (key !== _renderedPhase) {
 			if (_liveRaf) { window.cancelAnimationFrame(_liveRaf); _liveRaf = null; }
-			if (_st.phase === 'running') { _liveDisplay = 0; _st.phaseStart = Date.now(); }
+			if (_st.phase === 'running') { _liveDisplay = 0; }
+			_st.gaugeStart = null;
+			_st.gaugePeak = 0;
 			_renderedPhase = key;
 		}
 		patchStCard();
@@ -257,7 +290,7 @@ function refreshStCard() {
 		card.classList.toggle('st-wait', _st.phase === 'running' && !_st.hasData);
 		stTrace(card);
 	});
-	if (_st.phase === 'running') { animateLive(_st.upPhase ? (_st.liveUp || 0) : (_st.live || 0)); }
+	if (_st.phase === 'running') { animateLive(_st.hasData ? +(_st.upPhase ? _st.liveUp : _st.live) || 0 : 0); }
 	setStProgress();
 }
 
@@ -268,11 +301,11 @@ function runSpeedtest() {
 		return;
 	}
 	_stRun++;
+	_st.started = Date.now()/1000;
 	_st.dlTrace = []; _st.ulTrace = [];
 	_st.phase = 'running'; _st.live = 0; _st.liveUp = 0; _st.upPhase = false;
 	_st.down = null; _st.up = null; _st.ip = ''; _st.ipLocal = false;
 	_st.hasData = false; _st.elapsed = null; _st.bytePercent = 0;
-	_st.phaseStart = Date.now();
 	_renderedKey = ''; _liveDisplay = 0;
 	refreshStCard();
 	stProgStart();
@@ -709,6 +742,7 @@ function pingOnce(host) {
 	host = String(host).trim();
 	if (document.hidden || _pingBusy[host]) { return Promise.resolve(); }
 	var generation = _pingGeneration, tap = _pingTap;
+	var loaded = _st.phase === 'running' && _st.hasData && !_st.stopping && _stRun;
 	_pingBusy[host] = true;
 	var sel = '.netpri-status[data-host="' + _npCssEsc(host) + '"]';
 	return pingExec(host).then(function(out) {
@@ -750,7 +784,10 @@ function pingOnce(host) {
 		// Leave the successful-sample trace and its reset on failover intact.
 		if (tap && tap === _pingTap && (j.ok === 0 || j.ok === false ||
 		    (j.ok && j.ms != null && isFinite(j.ms) && +j.ms >= 0))) {
-			tap(host, j.ok ? +j.ms : -1, j.sample, j.age);
+			// Cached results predating the running test do not measure load.
+			var run = loaded && loaded === _stRun && _st.phase === 'running' && !_st.stopping &&
+				Date.now()/1000 - (+j.age || 0) - 1 >= _st.started ? loaded : 0;
+			tap(host, j.ok ? +j.ms : -1, j.sample, j.age, _pingUplink, run);
 		}
 		document.querySelectorAll(sel + ' .netpri-svcdot').forEach(function(d) {
 			d.classList.remove('ping-flash');
@@ -987,6 +1024,8 @@ function stInit() {
 		var j = {}; try { j = JSON.parse(out || '{}'); } catch (e) {}
 		if (j.service) { _st.service = j.service; }
 		if (j.running && _st.phase !== 'running') {
+			_stRun++;
+			_st.started = Date.now()/1000;
 			_st.phase = 'running'; _st.hasData = false; _st.elapsed = null; _st.bytePercent = 0;
 			_st.upPhase = (j.phase === 'up');
 			_renderedKey = ''; _liveDisplay = 0;
@@ -1316,6 +1355,16 @@ function _npTeardown() {
 	return d;
 }
 
+function reportPriorityResult(res) {
+	var reply = {};
+	try { reply = JSON.parse(res.stdout || '{}') || {}; } catch (e) {}
+	if (res.code === 0 && !reply.error && reply.switched !== false) { return; }
+	var msg = reply.saved && reply.switched === false
+		? _('Priority saved, but the switch could not be confirmed.')
+		: L.env.desktop && res.stderr ? res.stderr : _('Could not switch to the selected interface.');
+	ui.addNotification(null, E('p', [ msg ]), 'error');
+}
+
 function _npEnd(ev) {
 	var d = _npDrag; if (!d || (ev && d.pid !== ev.pointerId)) { return; }
 	var active = d.active, row = d.row, commit = d.commit, attr = d.attr || 'data-iface';
@@ -1345,9 +1394,7 @@ function _npEnd(ev) {
 	var _npDone = function() { _npApplying = false; };
 	setTimeout(_npDone, 4000);
 	L.resolveDefault(fs.exec(BIN, [ 'order' ].concat(order)), {}).then(function(res) {
-		if (L.env.desktop && res.code) {
-			ui.addNotification(null, E('p', [ res.stderr || _('Could not switch to the selected interface.') ]), 'error');
-		}
+		reportPriorityResult(res);
 		loadList().then(function(l2) { if (commit) { commit(l2); } _npDone(); });
 	}, _npDone);
 }
@@ -1529,19 +1576,12 @@ function buildBar(list, redraw, targets) {
 				}
 				if (ifc === active) { return; }
 				if (o.manual && !window.confirm(_('Use only manually') + ': ' + ifc + '?')) { return; }
-				var card = ev.currentTarget, row = card.parentNode;
-				if (row) { row.querySelectorAll('.netpri-btn.active').forEach(function(b) { b.classList.remove('active'); }); }
-				card.classList.add('active');
 				var order = [ ifc ].concat(_sorted.filter(function(o) { return o.iface !== ifc && (!L.env.desktop || o.route_editable); }).map(function(o) { return o.iface; }));
 				_npApplying = true;
 				var _done = function() { _npApplying = false; };
 				setTimeout(_done, 4000);
 				L.resolveDefault(fs.exec(BIN, [ 'order', '--select' ].concat(order)), {}).then(function(res) {
-					if (res.code) {
-						ui.addNotification(null, E('p', [
-							L.env.desktop && res.stderr ? res.stderr : _('Could not switch to the selected interface.')
-						]), 'error');
-					}
+					reportPriorityResult(res);
 					loadList().then(function(l2) { redraw(l2); _done(); });
 				}, _done);
 			}
@@ -1815,7 +1855,7 @@ function npWatchTheme() {
 }
 
 return baseclass.extend({
-	API: 40303,
+	API: 40304,
 	setCardVisible: function(iface, visible) {
 		return fs.exec(BIN, [ 'setvisible', iface, visible ? '1' : '0' ]);
 	},
@@ -1850,8 +1890,8 @@ return baseclass.extend({
 			// New layout only. The caller owns a bounded buffer for the selected
 			// modem. Changing the owner also invalidates its outstanding checks.
 			watchChecks: function(append) {
-				_pingTap = append && function(host, ms, stamp, age) {
-					_pingWidgets.forEach(function(w,i) { if (w.host === host) { append(i,ms,stamp,age); } });
+				_pingTap = append && function(host, ms, stamp, age, link, run) {
+					_pingWidgets.forEach(function(w,i) { if (w.host === host) { append(i,ms,stamp,age,link,run); } });
 				};
 			},
 			// A single read for both widgets. Match by target even if the user

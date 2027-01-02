@@ -213,6 +213,29 @@ class Tick(unittest.TestCase):
         t, o = self.tick(cfg, FIX % (gnss - 3600), now=gnss - 3600)
         self.assertEqual((len(o['gpscalls']), len(o['curl']), len(o['dateset'])), (1, 1, 1))
 
+    def test_nmea_matches_owner_and_address(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            proc = Path(d)
+            (proc / 'net').mkdir()
+            (proc / '123/fd').mkdir(parents=True)
+            addr = int.from_bytes(bytes([192, 0, 2, 1]), sys.byteorder)
+            (proc / 'net/tcp').write_text(f'0: {addr:08X}:277E 0 0A 0 0 0 0 0 765\n')
+            src = FEED.read_text().split('case "$1" in\n\ttick)')[0].replace('/proc/', d + '/')
+            def listening(bind):
+                return shell(src + '\nubus() { :; }; jsonfilter() { echo 123; }; '
+                             + '_listening 10110 ' + bind).returncode == 0
+            (proc / '123/fd/4').symlink_to('socket:[123]')
+            self.assertFalse(listening('192.0.2.1'))
+            (proc / '123/fd/5').symlink_to('socket:[765]')
+            self.assertTrue(listening('192.0.2.1'))
+            self.assertFalse(listening('192.0.2.2'))
+
+    def test_rebind_does_not_wait_for_retry(self):
+        t, _ = self.tick({'gps_nmea_port': '10110', 'gps_nmea_bind': '192.0.2.1'})
+        _, o = self.tick({'gps_nmea_port': '10110', 'gps_nmea_bind': '192.0.2.2'}, keep=t)
+        self.assertEqual(o['init'], ['restart', 'restart'])
+
     def test_nmea_server_follows_the_port(self):
         t, o = self.tick({'gps_nmea_port': '1'})
         self.assertEqual(o['init'], ['restart'])

@@ -4,6 +4,8 @@
 'require uci';
 'require view.modem5g.mutil as mutil';
 'require view.modem5g.networkcard as networkcard';
+'require view.modem5g.modemtabs as modemtabs';
+'require view.modem5g.mapstyles as mapstyles';
 
 // The host owns both layouts. Old browser keys are only a one-time import
 // source for a host that has never saved that mode, including a reset.
@@ -12,7 +14,7 @@ var layoutKey = '5gmodem.widgets.v1';
 var moduleKey = '5gmodem.widgets.v2';
 var tileKey = '5gmodem.widgets.v3';
 var simpleKey = '5gmodem.widgets.simple.v1';
-var simpleExtras = ['quota', 'rates', 'traffic', 'time', 'temp', 'ant', 'chart', 'stack', 'compare', 'timeline', 'checks'];
+var simpleExtras = ['quota', 'rates', 'traffic', 'time', 'temp', 'ant', 'chart', 'stack', 'compare', 'timeline', 'checks', 'modems', 'second', 'watchdog', 'quality', 'handover', 'gps'];
 var netKeys = ['route', 'ping', 'speed', 'services'];
 var catalog = {
 	route: [_('Internet priority'), 1], ping: [_('Ping'), 1],
@@ -22,6 +24,8 @@ var catalog = {
 	quota: [_('SIM traffic limit'), 1], rates: [_('Current speed'), 1],
 	traffic: [_('Traffic'), 1], time: [_('Connection time'), 1], chart: [_('Signal history'), 2],
 	stack: [_('Smart stack'), 2], compare: [_('Compare readings'), 2],
+	second: [_('Second modem'), 4], modems: [_('All modems'), 2], watchdog: [_('Watchdog and dialer'), 2],
+	quality: [_('Internet quality'), 2], handover: [_('Cell changes'), 2], gps: [_('GPS'), 2],
 	checks: [_('Ping history'), 2], timeline: [_('Connection timeline'), 4],
 	ant: [_('Antennas'), 2], carriers: [_('Carriers'), 2], neighbors: [_('Neighbour cells'), 4],
 	trial: [_('Compare LTE cells'), 4], ttl: [_('TTL fixing'), 2], reboot: [_('Restart modem'), 2],
@@ -48,7 +52,7 @@ function widgetLabel(key) { return tileKind(key) ? st.tiles[key].label : catalog
 function isNetwork(key) { return !!tileKind(key) || netKeys.indexOf(key) >= 0; }
 // These panels use the router's connection and ping data even without a SIM
 // or a modem. Only isNetwork() panels need a native netpri mount point.
-function worksWithoutModem(key) { return isNetwork(key) || key === 'checks' || key === 'timeline'; }
+function worksWithoutModem(key) { return isNetwork(key) || key === 'checks' || key === 'timeline' || key === 'quality'; }
 function networkOnly() { return st.noModem || st.editNetwork; }
 function canRender() {
 	return st.board.isConnected && (st.rows.length || (st.noModem && docked()));
@@ -70,6 +74,8 @@ var rules = {
 	probe:{ styles:['histogram'] },
 	quota:{ styles:['pace'] }, rates:{ modes:['scales','plot'] },
 	ant:{ styles:meterStyles.concat('range'), fit:true },
+	quality:{ widths:[1,2,4] }, handover:{ widths:[1,2,4] }, gps:{ widths:[0.5,1,2,4] },
+	second:{ widths:[4] }, modems:{ widths:[1,2,4], styles:meterStyles }, watchdog:{ widths:[1,2,4] },
 	checks:{ widths:[1,2,4], modes:['answers','delay'] }, timeline:{ widths:[2,4] },
 	group:{ widths:[1,2,4] },
 	carriers:{ styles:meterStyles, fit:true },
@@ -110,6 +116,7 @@ function valid(rows) {
 		    (row.length < 2 || row.length > 7) ||
 		    (!Object.prototype.hasOwnProperty.call(catalog, row[0]) && !tileKind(row[0]))) { return false; }
 		if (row[3] != null && ![0,1,2,3].includes(row[3])) { return false; }
+		if (row[3] && (row[2] === 'half' || row[2] === 'compact')) { return false; }
 		if (row[6] != null && (!['none','num','icon'].includes(row[6]) ||
 		    !(tileKind(row[0]) || row[0] === 'route' || row[0] === 'speed'))) { return false; }
 		// The mask contains only field positions, never modem readings.
@@ -131,6 +138,8 @@ function el(tag, cls, text) {
 	return n;
 }
 var marks = {
+	gps:'M12 2v4m0 12v4M2 12h4m12 0h4M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16M12 10a2 2 0 1 1 0 4 2 2 0 1 1 0-4',
+	second:'M6 4h12v16H6zM9 8h6M9 12h6M9 16h1',
 	range:'M3 6h18M3 17h18M7 3v6M16 14v6M12 3h7v6h-7zM5 14h6v6H5z',
 	carriers: 'M3 19V9m6 10V4m6 15V7m6 12v-6',
 	ttl: 'M7 3v18m-4-4 4 4 4-4M17 21V3m-4 4 4-4 4 4',
@@ -315,9 +324,9 @@ function counter(j, key) {
 	return bytes(/^\d+$/.test(raw) ? raw + ' B' : j[key]);
 }
 function deviceSample(j) {
-	var key = [j.path, j.modem, j.simslot, j.imsi, j.iccid, j.sim_state].join('|');
+	var key = [j.path, j.usb_generation, j.modem, j.simslot, j.imsi, j.iccid, j.sim_state].join('|');
 	if (st.device !== key) {
-		st.device = key; st.quota = null; st.samples = []; st.events = []; st.snapshot = null;
+		st.cells = null; st.overview = null; st.device = key; st.quota = null; st.samples = []; st.events = []; st.snapshot = null;
 		st.routeLog = [];
 		watchChecks(false);
 	}
@@ -345,8 +354,9 @@ function deviceSeed(rows) {
 	});
 	st.samples = recent.slice(0, 240).reverse();
 }
-function deviceSeries(column) {
-	var samples = st.samples, values = [], x = [];
+function deviceSeries(column, samples) {
+	samples = samples || st.samples;
+	var values = [], x = [];
 	var next = null;
 	for (var i = samples.length - 1; i >= 0; i--) {
 		var row = samples[i];
@@ -1120,13 +1130,13 @@ function watchChecks(on) {
 	st.pastLinks = [];
 	st.checkRequest = null;
 	if (!module || !module.watchChecks) { return; }
-	module.watchChecks(on ? function(i,ms,stamp,age) {
+	module.watchChecks(on ? function(i,ms,stamp,age,link,run) {
 		if (owner !== st || owner.checks !== logs || !owner.board.isConnected) { return; }
-		appendCheck(logs,i,ms,stamp,age,Date.now()/1000);
+		appendCheck(logs,i,ms,stamp,age,Date.now()/1000,link,run);
 	} : null);
 	if (on) { loadChecks(); }
 }
-function appendCheck(logs,i,ms,stamp,age,now) {
+function appendCheck(logs,i,ms,stamp,age,now,link,run) {
 	if (!Number.isFinite(ms) || ms < -1) { return; }
 	if (!Number.isFinite(age)) { age = 0; }
 	if (age < 0 || age >= 600) { return; }
@@ -1135,7 +1145,7 @@ function appendCheck(logs,i,ms,stamp,age,now) {
 	// cache entry. Its completion time, not the request time, identifies it.
 	if (Number.isFinite(stamp) && points.some(function(p) { return p[2] === stamp; })) { return; }
 	var at = now-age;
-	points.push([at,ms,stamp]);
+	points.push([at,ms,stamp,link,run]);
 	if (points.length > 1 && points[points.length-2][0] > at) { points.sort(function(a,b) { return a[0]-b[0]; }); }
 	while (points.length > 640 || points[0][0] <= now-600) { points.shift(); }
 }
@@ -1161,10 +1171,13 @@ function loadChecks() {
 	request.then(function(data) {
 		if (!data || owner !== st || owner.checks !== logs || !owner.board.isConnected) { return; }
 		var now = Date.now()/1000;
-		data.checks.forEach(function(p) { appendCheck(logs,p[0],p[1],p[2],p[3],now); });
 		owner.pastLinks = previousLinks(data,now);
+		data.checks.forEach(function(p) {
+			var at = now-p[3], part = owner.pastLinks.find(function(l) { return at >= l.at && at < l.until; });
+			appendCheck(logs,p[0],p[1],p[2],p[3],now,part && part.id);
+		});
 		owner.cards.forEach(function(w) {
-			if (w.key === 'checks' || w.key === 'timeline') { paintWidget(w); }
+			if (w.key === 'checks' || w.key === 'timeline' || w.key === 'quality') { paintWidget(w); }
 		});
 	}).catch(function() {}).then(function() {
 		if (owner.checkRequest === request) { owner.checkRequest = null; }
@@ -1206,6 +1219,375 @@ function checkBins(samples,end) {
 	});
 	return {bins:bins,ok:ok,total:total};
 }
+// One passive read for all visible snapshot cards, paced by the existing dashboard ticks.
+// Never select another device or poll it for missing metrics.
+function readOverview() {
+	if (!st.radio || document.hidden || !st.cards.some(function(w) {
+		return (w.key === 'modems' || w.key === 'second' || w.key === 'watchdog' || w.key === 'handover' || w.key === 'gps') && !w.away;
+	})) { return; }
+	var owner = st, state = st.overview || (st.overview = {});
+	var now = Date.now();
+	if (state.pending || now - state.started < 5000) { return; }
+	state.started = now;
+	state.pending = true;
+	function publish(rows) {
+		if (owner !== st || owner.overview !== state || !owner.board.isConnected) { return; }
+		state.pending = false;
+		state.stamp = Date.now();
+		state.rows = Array.isArray(rows) ? rows : [];
+		owner.cards.forEach(function(w) {
+			if (w.key === 'modems' || w.key === 'second' || w.key === 'watchdog' || w.key === 'handover' || w.key === 'gps') { paintWidget(w); }
+		});
+	}
+	var args = ['overview'], gps = st.cards.find(function(w) { return w.key === 'gps' && !w.away; });
+	var second = st.cards.some(function(w) { return w.key === 'second' && !w.away; });
+	if ((gps || second) && st.radio.path) {
+		args.push(st.radio.path,!gps ? 'none' : gps.mapAllowed() ? 'map' : 'status');
+		if (second) { args.push('second'); }
+	}
+	fs.exec(settingsBin, args).then(function(r) {
+		return r.code ? [] : JSON.parse(r.stdout).modems;
+	}).then(publish,function() { publish([]); });
+}
+
+function overviewData() {
+	var j = st.radio || {}, state = st.overview || {};
+	var elapsed = Math.max(0, Math.floor((Date.now() - state.stamp) / 1000));
+	var rows = elapsed < 15 && state.rows || [];
+	var current = rows.find(function(r) {
+		return j.path && j.path === r.path && j.iface && j.iface === r.iface &&
+			j.usb_generation === r.usb_generation;
+	});
+	var selected = current || rows.find(function(r) { return j.path && j.path === r.path && j.usb_generation === r.usb_generation; });
+	return { gps:selected && selected.gps, watch:current && current.watch || {}, elapsed:elapsed || 0,
+		others:rows.filter(function(r) { return r.path && r.path !== j.path; }) };
+}
+function linkStatus(j,w) {
+	var reg = String(j.registration || ''), problem = networkcard.simProblem(reg, _);
+	if (problem) { return problem; }
+	if (w.health === 'manual') { return _('Manually disabled'); }
+	if (reg === '2') { return _('Waiting for registration'); }
+	if (reg === '3') { return _('Registration denied'); }
+	if (w.dialing || (j.dial_pending === true && !(num(j.age) >= 15))) { return _('Establishing connection…'); }
+	if (w.health === 'limited' || w.reason === 'limited') { return _('Access limited'); }
+	if (w.health === 'down') { return _('No Internet'); }
+	if (w.health === 'gone' || reg === '0' || reg === '4') { return _('Offline'); }
+	if (reg === '7') { return _('SMS only — no data connection'); }
+	if (w.health === 'up' || w.health === 'full') { return _('Online'); }
+	if (j.data_connected === true || networkcard.hasSessionAddress(j)) { return _('Connected'); }
+	return j.data_connected === false ? _('Offline') : _('No data');
+}
+function overviewRates(row, selected) {
+	var samples = selected ? st.samples.slice(-2) : (row.samples || []).map(function(s) {
+		return [-s[0],null,bytes(s[1]),bytes(s[2]),num(s[3])];
+	});
+	return [2,3].map(function(col) {
+		if (samples.length < 2 || samples[1][0] - samples[0][0] > 90) { return null; }
+		var rate = deviceSeries(col,samples).values[0];
+		return rate == null ? null : rate * 8 / 1000000;
+	});
+}
+function reportTitle(key, glyph) {
+	var title = el('b','tg-db-report-title');
+	title.append(icon(glyph),el('span','',catalog[key][0]));
+	return title;
+}
+
+// Use the same non-interactive header as the SMS and GPS pages. The
+// active modem still owns every command and every live form element.
+function secondWidget() {
+	var node = el('div','tg-db-other'), box = el('section','tg-glance tginfo tg-db-ready');
+	var hint = el('small'), last = null;
+	node.append(box,hint);
+	return {node:node,paint:function() {
+		var info = overviewData(), row = info.others[0], age = row && num(row.age);
+		var fresh = age != null && age+info.elapsed < 90;
+		box.hidden = !fresh;
+		if (!fresh) {
+			box.replaceChildren(); box._tgSample = last = null;
+			text(hint,[row && row.modem || catalog.second[0],_('No data')].join(' · '));
+			return;
+		}
+		text(hint,_('updated %s s ago').replace('%s',age+info.elapsed));
+		if (row === last) { return; }
+		last = row;
+		var w = row.watch || {};
+		modemtabs.paintGlance(box,row,[{iface:row.iface,health:w.health,limited:w.health === 'limited'}]);
+		var rates = overviewRates(row,false), speed = box.querySelector('.tg-conn-speed');
+		if (speed) {
+			speed.children[0].textContent = '↓ '+fmt(rates[0]);
+			speed.children[1].textContent = '↑ '+fmt(rates[1]);
+		}
+	}};
+}
+function smallMeter(item, pct, style) {
+	if (style === 'value' || pct == null || !Number.isFinite(pct)) { return; }
+	var track = el('span',style === 'ring' ? 'tg-db-orbit' : 'tg-db-meter');
+	track.setAttribute('aria-hidden','true');
+	if (style === 'ring') { track.style.setProperty('--reading',pct+'%'); }
+	else if (style === 'bars') { networkcard.fillSegments(track,pct,12); }
+	else { track.appendChild(el('i')).style.width = pct+'%'; }
+	item.appendChild(track);
+}
+function modemsWidget(style) {
+	var node = el('div','tg-db-overview'), grid = el('div','tg-db-devices');
+	node.append(reportTitle('modems','services'),grid);
+	function card(j, selected, watch, age, rates, peak) {
+		var box = el('div','tg-db-device'), head = el('div','tg-db-line');
+		if (selected) { box.setAttribute('aria-current','true'); }
+		head.append(el('b','',j.modem || _('Modem')),el('small','',selected ? _('Selected modem') :
+			age == null ? _('No data') : _('updated %s s ago').replace('%s',age)));
+		box.appendChild(head);
+		if (!selected && age == null) { return box; }
+		var rat = { nsa:'5G NSA', sa:'5G', lte:'4G', umts:'3G', gsm:'2G' }[mutil.ratFill(j.mode)];
+		var state = el('div','tg-db-line'), data = el('div','tg-db-readings');
+		state.append(el('span','',[j.operator_name,rat].filter(function(s) { return s && s !== '-'; }).join(' · ')),
+			el('small','',linkStatus(j,watch)));
+		var carrier = carriers(j,st.unmeasured)[0];
+		['rsrp','sinr','rx','tx'].forEach(function(k,i) {
+			var item = el('div'), label = i < 2 ? catalog[k][0] : i === 2 ? '↓' : '↑';
+			var value = i < 2 ? carrier.data[k] : rates[i-2];
+			item.append(el('small','',label),el('strong','',fmt(value)),el('small','',i < 2 ? catalog[k][2] : _('Mbps')));
+			if (i < 2) { updateColors(item,k,value,carrier); }
+			if (value != null) {
+				smallMeter(item,i < 2 ? mutil.qualPct(k,value,carrier.rat,carrier.data.rsrq) : value*100/peak,style);
+			}
+			data.appendChild(item);
+		});
+		box.append(state,data);
+		return box;
+	}
+	return {node:node,paint:function() {
+		var info = overviewData();
+		var rows = [st.radio].concat(info.others), peak = 0.1;
+		var speeds = rows.map(function(j,i) {
+			var pair = overviewRates(j,!i);
+			pair.forEach(function(n) { if (n > peak) { peak = n; } });
+			return pair;
+		});
+		grid.replaceChildren.apply(grid,rows.map(function(j,i) {
+			var age = num(j.age);
+			if (age != null) { age += info.elapsed; }
+			return card(j,!i,i ? j.watch || {} : info.watch,age >= 90 ? null : age,speeds[i],peak);
+		}));
+	}};
+}
+
+// Only count observed returns to a usable link, never attempts or changes
+// of preferred route. A gap or a manual shutdown ends the observation.
+function linkRecoveries(events,elapsed,live) {
+	var last, total = 0, observed = false, restored;
+	var partial = events.length >= 64 && events[0][0] + elapsed < 86400;
+	events.forEach(function(e) {
+		var age = e[0] + elapsed, state = e[1];
+		if (!state && age < 86400) { partial = true; }
+		if (age <= 86400 && /^(up|full|limited|down|gone)$/.test(state)) {
+			observed = true;
+			if (/^(down|gone)$/.test(last) && /^(up|full|limited)$/.test(state)) {
+				total++; restored = age;
+			}
+		}
+		last = state;
+	});
+	if (live && /^(up|full|limited|down|gone)$/.test(last)) { observed = true; }
+	return { count:observed && (!partial || total) ? (partial ? '≥' : '') + total : '—', restored:restored };
+}
+function watchdogWidget() {
+	var node = el('div','tg-db-overview'), title = el('div','tg-db-line'), status = el('strong','tg-db-health');
+	var retry = el('small'), name = el('small'), fields = el('div','tg-db-watch-fields');
+	title.append(reportTitle('watchdog','ping'),name);
+	node.append(title,status,retry,fields);
+	function field(label,value) {
+		var item = el('div');
+		item.append(el('small','',label),el('b','',value || '—'));
+		fields.appendChild(item);
+		return item;
+	}
+	return {node:node,paint:function() {
+		var info = overviewData(), w = info.watch, elapsed = info.elapsed;
+		var stats = linkRecoveries(w.events || [],elapsed,w.health);
+		var action = {redial:_('Reconnection attempt'),restart:_('Modem restart'),power:_('Power restart'),radio:_('Radio restart')}[w.action];
+		var reason = {limited:_('Access limited'),traffic:_('Incoming traffic detected'),silent:_('No incoming traffic'),
+			overflow:_('Receive errors'),lost:_('Data session lost'),wait:_('Connection check'),
+			backup:_('Backup in use'),exhausted:_('Retry limit reached'),failed:_('Connection failed'),unknown:_('No data')}[w.reason];
+		text(name,st.radio.modem || '');
+		var message = linkStatus(st.radio,w);
+		text(status,(w.health === 'up' || w.health === 'full') && message === _('Online') ? _('Connection stable') : message);
+		retry.hidden = !(w.retry > elapsed);
+		text(retry,retry.hidden ? '' : _('Next check in %s s').replace('%s',w.retry - elapsed));
+		fields.replaceChildren();
+		var ago = action ? w.ago + elapsed : stats.restored;
+		var last = field(action ? _('Last action') : _('Last recovery'),action || (ago != null ? _('Connection restored') : '—'));
+		if (ago != null) { last.appendChild(el('small','',_('%s ago').replace('%s',networkcard.formatDuration(ago)))); }
+		if (reason) { field(_('Reason'),reason); }
+		field(_('Recoveries in 24 h'),String(stats.count)).title = _('Based on available connection history');
+	}};
+}
+
+// Keep each target and route separate. A missing RPC is not a lost probe.
+function qualityStats(points, now, link) {
+	var count = 0, failed = 0, sum = 0, pairs = 0, prev, run, loaded = 0, samples = 0;
+	points.forEach(function(p) {
+		if (p[0] <= now-600 || p[0] > now || (p[3] || '') !== (link || '')) { prev = null; return; }
+		count++;
+		if (p[4] && run !== p[4]) { run = p[4]; loaded = samples = 0; }
+		if (p[1] < 0) { failed++; prev = null; return; }
+		if (prev && p[0]-prev[0] <= 30) { sum += Math.abs(p[1]-prev[1]); pairs++; }
+		if (p[4]) { loaded += p[1]; samples++; }
+		prev = p;
+	});
+	return {count:count, failed:failed, loss:count ? 100*failed/count : null,
+		jitter:pairs ? sum/pairs : null, loaded:samples ? loaded/samples : null};
+}
+function qualityWidget() {
+	var node = el('div','tg-db-overview'), title = el('div','tg-db-line'), label = el('small');
+	var grid = el('div','tg-db-quality'), rows = [];
+	title.append(reportTitle('quality','chart'),label);
+	node.append(title,grid);
+	if (pingTargets().length) {
+		[_('Ping'),_('No reply'),_('Jitter'),_('Under load')].forEach(function(t) { grid.appendChild(el('small','',t)); });
+	}
+	pingTargets().forEach(function(tile) {
+		var loss = el('b'), jitter = el('b'), load = el('b');
+		grid.append(el('span','tg-private-field',tile.label),loss,jitter,load);
+		rows.push({tile:tile,loss:loss,jitter:jitter,load:load});
+	});
+	if (!rows.length) { node.appendChild(el('small','',_('No data'))); }
+	else { node.appendChild(el('small','',_('Under load uses pings during a speed test.'))); }
+	return {node:node,paint:function() {
+		var source = st.checkSource, link = source && source.linkState && source.linkState();
+		var now = Date.now()/1000;
+		text(label,link && link.id ? linkCaption(link) : '');
+		rows.forEach(function(r) {
+			var points = st.checks && st.checks[r.tile.index] || [];
+			var q = qualityStats(points,now,link && link.id);
+			text(r.loss,q.loss == null ? '—' : fmt(q.loss)+'%');
+			r.loss.title = q.failed+' / '+q.count;
+			text(r.jitter,q.jitter == null ? '—' : fmt(q.jitter)+' '+_('ms'));
+			text(r.load,q.loaded == null ? '—' : fmt(q.loaded)+' '+_('ms'));
+		});
+	}};
+}
+
+// Only PCC observations with both identifiers can establish a change.
+// A break in sampling is not evidence that the Internet went down.
+function changeEvents(points, links, now, elapsed) {
+	var events = [], last, up = false;
+	points.forEach(function(p) {
+		if (p[0] < now-600 || p[0] > now) { return; }
+		var parts = /^(\d+)\/(\d+)\/(B\d+|n\d+|GSM \d+)$/.exec(p[6]);
+		if (!parts) { return; }
+		var cell = {at:p[0],pci:parts[1],channel:parts[2],band:parts[3],sinr:p[3]};
+		if (last && cell.at > last.at && cell.at-last.at <= 60 &&
+		    (last.pci !== cell.pci || last.channel !== cell.channel || last.band !== cell.band)) {
+			events.push({at:cell.at,from:last,to:cell});
+		}
+		last = cell;
+	});
+	links.forEach(function(e) {
+		if (up && /^(down|gone)$/.test(e[1]) && e[0]+elapsed <= 600) { events.push({at:now-e[0]-elapsed}); }
+		up = /^(up|full|limited)$/.test(e[1]);
+	});
+	return events.sort(function(a,b) { return b.at-a.at; });
+}
+function handoverWidget() {
+	var node = el('div','tg-db-overview'), list = el('div','tg-db-changes'), key;
+	node.append(reportTitle('handover','hist'),list);
+	return {node:node,paint:function() {
+		var info = overviewData(), now = Date.now()/1000;
+		var events = changeEvents(st.cells || [],info.watch.events || [],now,info.elapsed);
+		var next = JSON.stringify(events.map(function(e) { return [Math.floor(e.at),e.from,e.to]; }));
+		if (next === key) { return; }
+		key = next;
+		list.replaceChildren();
+		if (!events.length) { list.appendChild(el('small','',_('No changes in the last 10 minutes'))); }
+		events.forEach(function(e) {
+			var line = el('div','tg-db-line'), a = e.from, b = e.to;
+			line.appendChild(el('small','',new Date(e.at*1000).toLocaleTimeString([], {hour12:false})));
+			line.appendChild(el('b','',a ? a.band+' → '+b.band : _('Data session lost')));
+			if (a) {
+				line.appendChild(el('span','tg-private-field','PCI '+a.pci+' → '+b.pci));
+				if (Number.isFinite(a.sinr) && Number.isFinite(b.sinr)) {
+					var delta = b.sinr-a.sinr;
+					line.appendChild(el('small','','SINR '+(delta > 0 ? '+' : '')+fmt(delta)+' dB'));
+				}
+			}
+			list.appendChild(line);
+		});
+	}};
+}
+
+// Four raster tiles cover a small, fixed viewport. Never fetch for the editor,
+// a hidden tab or a private view. Keep the same images across dashboard ticks.
+function miniMap(map,g,style) {
+	if (!g || !Number.isFinite(g.lat) || Math.abs(g.lat)>85 || !Number.isFinite(g.lon) || Math.abs(g.lon)>180) {
+		map.hidden = true; map.replaceChildren(); delete map.dataset.center; return;
+	}
+	var z = 13, n = 1 << z, x = (g.lon+180)/360*n, lat = g.lat*Math.PI/180;
+	var projected = Math.asinh(Math.tan(lat));
+	if (style.crs === 3395) {
+		// Use the same WGS 84 flattening as the measurement and terrain layers.
+		var f = 1 / 298.257223563, e = Math.sqrt(f * (2 - f));
+		projected -= e*Math.atanh(e*Math.sin(lat));
+	}
+	var y = (1-projected/Math.PI)/2*n;
+	var col = Math.round(x), row = Math.round(y), center = style.k+'/'+col+'/'+row;
+	map.hidden = false;
+	map.style.setProperty('--pos-x',Math.round((col-x)*256)+'px');
+	map.style.setProperty('--pos-y',Math.round((row-y)*256)+'px');
+	if (map.dataset.center === center) { return; }
+	map.dataset.center = center;
+	map.replaceChildren();
+	for (var i=-1;i<=0;i++) {
+		for (var j=-1;j<=0;j++) {
+			var img = el('img');
+			img.alt = ''; img.referrerPolicy = 'strict-origin';
+			img.src = style.u.replace('{z}',z).replace('{x}',(col+i+n)%n).replace('{y}',row+j);
+			img.style.left = 'calc(50% + var(--pos-x) + '+(i*256)+'px)';
+			img.style.top = 'calc(50% + var(--pos-y) + '+(j*256)+'px)';
+			map.appendChild(img);
+		}
+	}
+	// The attribution markup comes only from built-in styles, never from a custom URL.
+	var credit = el('span','tg-db-attribution');
+	var label = (style.a || '').replace(/&copy;/g, '©');
+	if (style.k === 'custom') { credit.textContent = style.n; }
+	else if (label.indexOf('<') === -1) { credit.textContent = label; }
+	else {
+		var attribution = new DOMParser().parseFromString(label, 'text/html');
+		while (attribution.body.firstChild) { credit.appendChild(attribution.body.firstChild); }
+	}
+	map.appendChild(credit);
+}
+function gpsWidget(width) {
+	var node = el('div','tg-db-overview tg-db-gps'), status = el('b'), sats = el('strong'), age = el('small');
+	var map = el('div','tg-db-minimap tg-map-live'), wide = width >= 2, opt = false;
+	var settings = mapstyles.preference(uci.get('5gmodem','@5gmodem[0]','gps_tiles'));
+	var style = settings.styleOf(settings.key);
+	// A vector style needs the full GPS page. Only use the raster fallback on request.
+	var load = button(style.vector ? _('Load map')+' · OpenStreetMap' : _('Load map'),function() { opt = true; readOverview(); });
+	function allowed() {
+		return wide && !st.edit && !document.hidden && !document.documentElement.classList.contains('tg-private') &&
+			(opt || (!style.vector && uci.get('5gmodem','@5gmodem[0]','gps_map_auto') !== '0'));
+	}
+	map.hidden = load.hidden = true;
+	var detail = el('div','tg-db-fix'), count = el('div','tg-db-sats');
+	count.append(el('small','',_('Satellites')),sats);
+	detail.append(reportTitle('gps','gps'),count,status,age,load);
+	node.append(detail,map);
+	return {node:node,mapAllowed:allowed,paint:function() {
+		var info = overviewData(), g = info.gps, seconds = g && g.age+info.elapsed;
+		if (seconds >= 600) { g = null; }
+		var fixed = g && g.fix > 0;
+		text(status,!g ? _('No data') : !fixed ? _('No fix') : seconds > 30 ? _('Last fix') : _('Position fix'));
+		text(sats,g && g.sats != null ? String(g.sats) : '—');
+		node.dataset.fix = fixed && seconds <= 30 ? 'live' : 'idle';
+		text(age,g ? _('%s ago').replace('%s',seconds < 60 ? _('%s s').replace('%s',seconds) : networkcard.formatDuration(seconds)) : '');
+		load.hidden = !fixed || !wide || allowed() || st.edit || document.documentElement.classList.contains('tg-private');
+		miniMap(map,fixed && allowed() ? g : null,style.vector ? mapstyles.maps[0] : style);
+	}};
+}
+
 function checkWidget(style) {
 	var node = el('div','tg-db-checks'), head = el('div','tg-db-line'), tabs = el('div','tg-db-options');
 	var labels = panelLabels(), mode = style || 'answers', rows = [], legend = el('div','tg-db-check-legend');
@@ -1609,7 +1991,7 @@ function editorSizes(row, phone) {
 	return choices;
 }
 function chooseSize(row, option) {
-	if (row[0] === 'route') { row[2] = option.half ? 'compact' : option.wide ? 'wide' : ''; }
+	if (row[0] === 'route' && !option.half) { row[2] = option.wide ? 'wide' : ''; }
 	else if (row[2] === 'histogram' && (option.half || shortTile(row))) { row[3] = option.half ? 1 : 0; }
 	else if (option.half) { row[3] = 0; row[2] = tileKind(row[0]) ? 'half' : 'compact'; }
 	else if (row[2] === 'half' || row[2] === 'compact') { row[2] = ''; }
@@ -1624,13 +2006,23 @@ function remember(appearance) {
 	if (!appearance) { st.inherit = false; st.layoutEdited = true; }
 	st.notice = '';
 }
+// Keep the full draft and undo stack across USB changes. Editor actions use
+// the visible indices, even if a hidden radio widget sits between two tiles.
+function visibleDraft() {
+	return st.noModem ? st.edit.filter(function(row) { return worksWithoutModem(row[0]); }) : st.edit;
+}
 function move(i, dest, swap) {
-	if (i < 0 || dest < 0 || i === dest || dest >= st.edit.length || i >= st.edit.length) { return; }
+	var rows = visibleDraft();
+	if (i < 0 || dest < 0 || i === dest || dest >= rows.length || i >= rows.length) { return; }
 	remember();
 	if (swap) {
-		var original = st.edit[i];
-		st.edit[i] = st.edit[dest]; st.edit[dest] = original;
-	} else { st.edit.splice(dest, 0, st.edit.splice(i, 1)[0]); }
+		var original = rows[i];
+		rows[i] = rows[dest]; rows[dest] = original;
+	} else { rows.splice(dest, 0, rows.splice(i, 1)[0]); }
+	if (rows !== st.edit) {
+		var n = 0;
+		st.edit.forEach(function(row, k) { if (worksWithoutModem(row[0])) { st.edit[k] = rows[n++]; } });
+	}
 	build();
 	if (!st.panel) { focusWidget(dest); }
 }
@@ -1744,13 +2136,13 @@ function showTools(row, fieldsFirst) {
 	var sizesRow = el('div', 'tg-db-options'), styleRow = el('div', 'tg-db-options tg-db-style');
 	var actions = el('div', 'tg-db-tool-actions'), position = el('span');
 	function refresh() {
-		var i = cur.edit ? cur.edit.indexOf(row) : -1;
+		var rows = cur.edit ? visibleDraft() : [], i = rows.indexOf(row);
 		if (i < 0 || !cur.cards[i]) { return; }
 		var trigger = cur.cards[i].node.parentNode.querySelector('.tg-db-handle');
-		position.textContent = (i + 1) + ' / ' + cur.edit.length;
+		position.textContent = (i + 1) + ' / ' + rows.length;
 		heights.value = row[3] || 0;
 		earlier.disabled = !i;
-		later.disabled = i === cur.edit.length - 1;
+		later.disabled = i === rows.length - 1;
 		Array.from(sizesRow.children).forEach(function(b) {
 			b.setAttribute('aria-pressed', String(b.textContent === sizeLabel(row)));
 		});
@@ -1853,7 +2245,7 @@ function showTools(row, fieldsFirst) {
 		group(_('Widget style'), styleRow);
 	}
 	function shift(delta) {
-		var i = cur.edit.indexOf(row);
+		var i = visibleDraft().indexOf(row);
 		move(i, i + delta);
 		if (earlier.disabled || later.disabled) { (earlier.disabled ? later : earlier).focus({ preventScroll: true }); }
 	}
@@ -1861,12 +2253,12 @@ function showTools(row, fieldsFirst) {
 	var later = action('later', _('Move later'), function() { shift(1); });
 	position.setAttribute('aria-live', 'polite');
 	actions.append(earlier, position, later, action('hide', _('Remove widget'), function() {
-		var i = cur.edit.indexOf(row);
+		var i = visibleDraft().indexOf(row);
 		close();
 		remember();
-		cur.edit.splice(i, 1);
+		cur.edit.splice(cur.edit.indexOf(row), 1);
 		build();
-		focusWidget(Math.min(i, cur.edit.length - 1));
+		focusWidget(Math.min(i, st.cards.length - 1));
 	}, _('Hide')));
 	box.appendChild(actions);
 	dialog.open(refresh, sizesRow);
@@ -1950,8 +2342,8 @@ function toggle(label, checked, action) {
 	line.append(box, document.createTextNode(label));
 	return line;
 }
-function editTools(card, key, i) {
-	var row = st.edit[i], handle = el('button', 'tg-db-action tg-db-handle', sizeLabel(row));
+function editTools(card, row, i) {
+	var key = row[0], handle = el('button', 'tg-db-action tg-db-handle', sizeLabel(row));
 	handle.type = 'button';
 	handle.title = _('Customize') + ' · ' + widgetLabel(key);
 	handle.setAttribute('aria-label', handle.title + ' · ' + sizeLabel(row));
@@ -2036,6 +2428,7 @@ function beginEditor() {
 	(st.layout || []).forEach(function(r, i) {
 		if (r[4] && enabled(r[0]) && !st.edit.some(function(v) { return v[0] === r[0]; })) { st.edit.splice(i, 0, r.slice()); }
 	});
+	st.editStart = new Set(st.edit.map(function(r) { return r[0]; }));
 	st.editorSeen = new Set(autoKeys.filter(discovered));
 	st.selected = 0;
 	build();
@@ -2264,7 +2657,7 @@ function addWidget(key) {
 	if (key === 'route') { st.edit.unshift(row); }
 	else { addAutomatic(st.edit,row); }
 	build();
-	focusWidget(st.edit.indexOf(row));
+	focusWidget(visibleDraft().indexOf(row));
 	if (isGroup(key)) { showTools(row); }
 }
 // The gallery only formats readings already on this page. In particular do
@@ -2293,7 +2686,7 @@ function openGallery(trigger) {
 				ant:(c.ports || '').split(/\s+/).filter(Boolean).map(function(r) { return fmt(num(r.split(':')[1])); }).join(' · '),
 				carriers:st.rows.map(function(r) { return r.band; }).filter(Boolean).join(' + '),cell:c.band,
 				rates:'↓ '+fmt(groupReading('down',c).value)+' '+_('Mbps') };
-			var glyph = {timeline:'hist',checks:'ping',quota:'pace',route:'later'};
+			var glyph = {modems:'services',watchdog:'ping',quality:'ping',handover:'hist',gps:'gps',second:'second',timeline:'hist',checks:'ping',quota:'pace',route:'later'};
 			choice.appendChild(values[k] ? el('b','',values[k]) : icon(glyph[k] || tileKind(k) || (marks[k] ? k : 'auto')));
 		}
 		grid.appendChild(choice);
@@ -2751,7 +3144,7 @@ function decodeLayout(value) {
 			m[3] = ''; m[5] = '-fit';
 		}
 		if (isGroup(m[1]) && !validGroup(m[3])) { throw Error(); }
-		if ((m[1] === 'timeline' || m[1] === 'checks') && m[2] === '0') { throw Error(); }
+		if (['timeline','checks','modems','second','watchdog','quality','handover','gps'].includes(m[1]) && m[2] === '0') { throw Error(); }
 		if ((m[2] === '0' && (m[3] || m[4] || m[5])) || (!isGroup(m[1]) && m[3] && m[3] !== 'wide' && !styles(m[1]).includes(m[3]))) { throw Error(); }
 		result.known.push(m[1]);
 		if (m[2] === '0') { return; }
@@ -2858,16 +3251,20 @@ function saveLayout() {
 	if (st.saving || !valid(st.edit)) { return; }
 	var cur = st, edit = cur.edit, mode = (cur.phone ? 'phone' : '') + (cur.simple ? 'simple' : 'pro');
 	// Matching the network defaults says nothing about hidden modem widgets.
-	var reset = cur.phone ? cur.inherit : !(cur.editNetwork && cur.previous) && JSON.stringify(edit) === JSON.stringify(automatic());
+	var interrupted = cur.noModem && !cur.editNetwork;
+	var reset = cur.phone ? cur.inherit : !interrupted && !(cur.editNetwork && cur.previous) && JSON.stringify(edit) === JSON.stringify(automatic());
 	var rows = reset ? null : copy(edit);
 	if (rows && cur.net) {
 		// Preserve disabled controls while editing on a different modem.
 		(cur.previous || ['route','speed'].map(defaultWidget)).forEach(function(row, i) {
+			// A radio card removed before unplugging was deliberately hidden.
+			if (interrupted && cur.editStart.has(row[0])) { return; }
 			if (!enabled(row[0]) && !rows.some(function(r) { return r[0] === row[0]; })) { rows.splice(i, 0, row); }
 		});
 	}
 	var known = Object.keys(cur.tiles).concat(autoKeys).filter(function(k) {
-		return (autoKeys.includes(k) ? discovered(k) : enabled(k)) || (cur.known && cur.known.has(k));
+		return (autoKeys.includes(k) ? discovered(k) : enabled(k)) || (cur.known && cur.known.has(k)) ||
+			(interrupted && cur.editStart.has(k));
 	});
 	if (!cur.shared) {
 		cur.notice = _('Could not load the layout. Reload the page and try again.');
@@ -2904,6 +3301,7 @@ function readTiles(phone) {
 	discardLook();
 	st.simple = !!st.net && document.body.classList.contains('sc-simple');
 	st.edit = null;
+	st.editStart = null;
 	st.editNetwork = false;
 	st.known = null;
 	st.layout = null;
@@ -2981,7 +3379,7 @@ function syncEditor() {
 	if (refresh) { controls(); }
 }
 function rowsForView() {
-	if (st.edit) { return st.edit; }
+	if (st.edit) { return visibleDraft(); }
 	var saved = st.layout && st.layout.filter(function(row) {
 		if (row[4] && !(row[0] === 'ant' ? hasAntennas() : st.rows.length > 1)) { return false; }
 		return enabled(row[0]);
@@ -3544,7 +3942,7 @@ function build() {
 	st.shape = JSON.stringify(rows);
 	if (rows.some(function(r) { return panelModes(r[0]).length || r[0] === 'timeline' || r[2] === 'range'; })) { collectPanels(); }
 	st.widgets = new Set(rows.map(function(row) { return row[0]; }));
-	watchChecks(st.widgets.has('checks') || st.widgets.has('timeline'));
+	watchChecks(st.widgets.has('quality') || st.widgets.has('checks') || st.widgets.has('timeline'));
 	st.cards = [];
 	columns.forEach(function(column, slot) {
 		var stack = slot >= single && shortTile(column[0]) ? el('div', 'tg-db-stack') : null;
@@ -3568,6 +3966,8 @@ function build() {
 			if (st.tiles[key]) { panel.dataset.tile = key; }
 			var view = isNetwork(key) ? networkPanel(key, targets, row[1], style, row[6]) :
 				isGroup(key) ? groupWidget(row) : key === 'checks' ? checkWidget(style) : key === 'timeline' ? timelineWidget() :
+				key === 'quality' ? qualityWidget() : key === 'handover' ? handoverWidget() : key === 'gps' ? gpsWidget(row[1]) :
+				key === 'second' ? secondWidget() : key === 'modems' ? modemsWidget(style) : key === 'watchdog' ? watchdogWidget() :
 				key === 'quota' ? quotaWidget(style) : key === 'rates' ? rateWidget(style) :
 				style === 'delta' ? referenceWidget(key, row[1]) :
 				key === 'stack' ? smartStack(style) : key === 'compare' ? comparison(style) :
@@ -3583,7 +3983,7 @@ function build() {
 			}
 			if (st.edit) {
 				view.node.setAttribute('inert', '');
-				editTools(panel, key, st.cards.length);
+				editTools(panel, row, st.cards.length);
 			}
 			if (key === 'route' && !slot) { panel.classList.add('tg-db-pinned'); }
 			if ((key === 'carriers' || key === 'ant' || key === 'neighbors' || key === 'trial') && !st.layout && !st.edit && !integrated) {
@@ -3651,7 +4051,7 @@ function observeCards() {
 	}, { rootMargin:'120px' });
 	st.cardObserver = observer;
 	st.cards.forEach(function(w) {
-		if (w.metric || ['stack','compare','chart','rates','quota','timeline','checks'].includes(w.key) || isGroup(w.key) || w.reference) {
+		if (w.metric || ['stack','compare','chart','rates','quota','timeline','checks','modems','second','watchdog','quality','handover','gps'].includes(w.key) || isGroup(w.key) || w.reference) {
 			var target = w.brief ? w.node.parentNode : w.node;
 			views.set(target,w); observer.observe(target);
 		}
@@ -3680,6 +4080,7 @@ function paint() {
 	if (st.shape !== JSON.stringify(rowsForView())) { build(); return; }
 	var c = active();
 	st.cards.forEach(function(widget) { paintWidget(widget,c); });
+	readOverview();
 	if (st.openEditor && (!st.net || st.net.tgModules.ready) && st.head.querySelector('.tg-db-switch button').getClientRects().length) {
 		st.openEditor = false;
 		if (!st.edit) { st.head.querySelector('.tg-db-switch button').click(); }
@@ -3687,17 +4088,17 @@ function paint() {
 	}
 }
 function clear() {
-	modemHandle(false);
-	discardLook();
-	closeTools();
 	if (!st) { return; }
+	modemHandle(false);
+	if (!st.edit) { discardLook(); st.editNetwork = false; }
+	closeTools();
 	restoreLive();
 	if (st.net) { st.net.tgModules.show(null); }
 	st.host.classList.remove('tg-db-modular', 'tg-db-phone-preview', 'tg-db-mobile');
 	st.rows = [];
 	st.radio = null;
-	st.noModem = st.editNetwork = false;
-	st.edit = null;
+	st.cells = null; st.overview = null;
+	st.noModem = false;
 	st.readChains = networkcard.antennaCache();
 	st.head.hidden = true;
 	summaryLayout();
@@ -3726,6 +4127,7 @@ function clear() {
 function setHistory(traces) {
 	if (!st || !st.rows.length || !st.board.isConnected) { return; }
 	st.rows.forEach(function(c) { c.traces = traces[c.id]; });
+	st.cells = traces.cells;
 	deviceSeed(traces.device);
 	paint();
 }
@@ -3741,7 +4143,7 @@ function tick(j, traces) {
 		if (!st.noModem) {
 			clear();
 			st.noModem = true;
-			readTiles();
+			if (!st.edit) { readTiles(); }
 		}
 		if (!st.loaded) { loadShared(); }
 		if (docked()) { collectPanels(); paint(); }
@@ -3814,7 +4216,18 @@ function tick(j, traces) {
 	st.rx = mutil.localizeBytes(j.rx || '-') || '—';
 	st.tx = mutil.localizeBytes(j.tx || '-') || '—';
 	deviceSample(j);
-	if (st.widgets && (st.widgets.has('checks') || st.widgets.has('timeline'))) { watchChecks(true); }
+	if (traces && traces.cells) {
+		st.cells = traces.cells;
+	} else if (!traces && st.widgets && st.widgets.has('handover')) {
+		// With the History block disabled, reuse only the live PCC, in memory.
+		var samples = st.cells || (st.cells = []), at = Date.now()/1000 - (+j.age || 0);
+		var band = /^([Bn]\d+|GSM \d+)\b/.exec(j.pband || '');
+		if (band && /^\d+$/.test(j.pci) && /^\d+$/.test(j.earfcn) && (!samples.length || at > samples[samples.length-1][0])) {
+			samples.push([at,null,null,rows[0].data.sinr,null,null,[j.pci,j.earfcn,band[1]].join('/')]);
+			while (samples.length > 240 || samples[0][0] < at-600) { samples.shift(); }
+		}
+	}
+	if (st.widgets && (st.widgets.has('quality') || st.widgets.has('checks') || st.widgets.has('timeline'))) { watchChecks(true); }
 	collectPanels();
 	paint();
 }
@@ -4081,7 +4494,6 @@ function prepare(host, anchor, unmeasured, initialLayout) {
 			if (st.board !== board || !canRender()) { return; }
 			if (net.tgModules.ready && st.simple !== document.body.classList.contains('sc-simple')) { readTiles(); }
 			if (st.shape === null || !!docked() !== host.classList.contains('tg-db-modular')) {
-				st.edit = null;
 				build();
 			} else if (st.openEditor) {
 				paint();
@@ -4091,7 +4503,7 @@ function prepare(host, anchor, unmeasured, initialLayout) {
 		net.addEventListener('tg-net-ready', function() {
 			if (st.board !== board) { return; }
 			loadShared();
-			readTiles();
+			if (!st.edit) { readTiles(); }
 			if (canRender()) { build(); }
 		});
 		st.layoutObserver = new MutationObserver(sync);
@@ -4129,4 +4541,4 @@ window.addEventListener('tg-design-change', function() {
 		if (current === st && !st.rows.length && st.board.isConnected) { decorateBands(); }
 	});
 });
-return baseclass.extend({ API: 40303, preloadLayout: preloadLayout, prepare: prepare, tick: tick, setHistory: setHistory, reset: clear });
+return baseclass.extend({ API: 40304, preloadLayout: preloadLayout, prepare: prepare, tick: tick, setHistory: setHistory, reset: clear });

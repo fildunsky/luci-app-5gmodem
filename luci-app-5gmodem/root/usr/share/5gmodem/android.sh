@@ -218,6 +218,7 @@ android_sec() {
 android_caps() {
 	_acx_c=$(uci -q get "5gmodem.$(android_sec "$1").android_caps")
 	[ -n "$_acx_c" ] || return 0
+	[ "$_acx_c" = 0:nobands ] || printf '%s\n' "$_acx_c" | grep -Eq '^[1236]:[1-9][0-9]*( [1-9][0-9]*|;[1236]:[1-9][0-9]*)*$' || return 0
 	_acx_for=$(uci -q get "5gmodem.$(android_sec "$1").android_caps_for")
 	[ -n "$_acx_for" ] && [ "$_acx_for" = "$(android_usb_serial "$1")" ] && printf '%s\n' "$_acx_c"
 	return 0
@@ -226,6 +227,7 @@ android_caps() {
 android_caps_store() {
 	[ -n "$2" ] || return 0
 	_acs_serial=$(android_usb_serial "$1") || return 0
+	[ "$_acs_serial" = "$3" ] || return 0
 	_acs_sec=$(android_sec "$1")
 	uci -q set "5gmodem.$_acs_sec.android_caps=$2" && uci -q set "5gmodem.$_acs_sec.android_caps_for=$_acs_serial" \
 		&& uci -q commit 5gmodem
@@ -233,6 +235,7 @@ android_caps_store() {
 
 android_radio() {
 	_rd_serial=$(android_cells_ready "$1") || { echo 'ERROR|Android ADB unavailable'; return 1; }
+	[ -z "${_radio_target:-}" ] || [ "$_rd_serial" = "$_radio_target" ] || return 1
 	_rd_action=$2; shift 2
 	case "$_rd_action" in
 		info) _rd_cmd='radio active' ;;
@@ -255,18 +258,11 @@ android_radio() {
 	return 0
 }
 
-# A reset readback is the modem's own band list: it is stored once and used as the list of supported bands. A phone
-# whose modem does not answer the band API (Samsung's Exynos modem) is not written to: the readback carries
-# BANDS_UNSUPPORTED, the stored "list" only remembers whether NR is allowed, and only the network mode is offered.
+# Both json and getmode run automatically. The live list may already be
+# restricted, so never reset it or persist it as the full capability list.
 android_radio_json() {
 	_rj_caps=$(android_caps "$1")
-	_rj_raw=""
-	if [ -z "$_rj_caps" ]; then
-		_rj_raw=$(android_radio "$1" reset-bands)
-		_rj_caps=$(printf '%s\n' "$_rj_raw" | awk -v mode=caps -f "$RES/android-radio.awk" 2>/dev/null) \
-			&& android_caps_store "$1" "$_rj_caps" || { _rj_raw=""; _rj_caps=""; }
-	fi
-	[ -n "$_rj_raw" ] || _rj_raw=$(android_radio "$1" info)
+	_rj_raw=$(android_radio "$1" info) || return 1
 	printf '%s\n' "$_rj_raw" | awk -v caps="$_rj_caps" -v model="$2" -f "$RES/android-radio.awk"
 }
 
@@ -369,7 +365,14 @@ android_mode_recover() {
 }
 
 android_set_mode() {
-	_sm_mask=$(awk -v mode=mask -v want="$2" -v caps="$(android_caps "$1")" -f "$RES/android-radio.awk" </dev/null 2>/dev/null) \
+	local _radio_target _sm_caps
+	_radio_target=$(android_usb_serial "$1") || return 1
+	_sm_caps=$(android_caps "$1")
+	# Auto and LTE/NR need to know whether the current phone offers NR.
+	if [ -z "$_sm_caps" ] && { [ "$2" = 1 ] || [ "$2" = 20 ]; }; then
+		_sm_caps=$(android_radio "$1" info | awk -v mode=caps -f "$RES/android-radio.awk") || return 1
+	fi
+	_sm_mask=$(awk -v mode=mask -v want="$2" -v caps="$_sm_caps" -f "$RES/android-radio.awk" </dev/null 2>/dev/null) \
 		|| { echo '{"error":"unsupported network mode"}'; return 1; }
 	_sm_out=$(android_radio "$1" set-mode "$_sm_mask")
 	android_radio_ok "$_sm_out" || { printf '{"error":"%s"}\n' "$(printf '%s\n' "$_sm_out" | sed -n 's/^ERROR|//p' | head -1 | tr -d '"\\')"; return 1; }
@@ -379,18 +382,29 @@ android_set_mode() {
 
 # $2 lte  $3 5G NR  $4 3G  $5 2G: each empty (leave), "default" (reset) or a space separated band list.
 android_set_bands() {
+	local _radio_target _ab_live="" _ab_full
+	_radio_target=$(android_usb_serial "$1") || return 1
 	_ab_caps=$(android_caps "$1")
 	_ab_lte=$2; _ab_nsa=$3; _ab_3g=$4; _ab_2g=$5
 	_ab_reset=0
 	for _ab_v in "$_ab_lte" "$_ab_nsa" "$_ab_3g" "$_ab_2g"; do [ "$_ab_v" = default ] && _ab_reset=1; done
 	[ "$_ab_lte" = default ] && _ab_lte=""; [ "$_ab_nsa" = default ] && _ab_nsa=""
 	[ "$_ab_3g" = default ] && _ab_3g=""; [ "$_ab_2g" = default ] && _ab_2g=""
-	_ab_args=$(awk -v mode=bands -v caps="$_ab_caps" -v sel_lte="$_ab_lte" -v sel_nsa="$_ab_nsa" -v sel_3g="$_ab_3g" -v sel_2g="$_ab_2g" \
-		-f "$RES/android-radio.awk" </dev/null 2>/dev/null) || return 2
+	# Validate against current bands until a deliberate reset supplies a
+	# full list. Selecting all *visible* bands must never imply a reset.
+	if [ -z "$_ab_caps" ] && [ -n "$_ab_lte$_ab_nsa$_ab_3g$_ab_2g" ]; then
+		_ab_live=$(android_radio "$1" info) || return 1
+		android_radio_ok "$_ab_live" || return 1
+	fi
+	_ab_args=$(printf '%s\n' "$_ab_live" | awk -v mode=bands -v caps="$_ab_caps" -v sel_lte="$_ab_lte" -v sel_nsa="$_ab_nsa" -v sel_3g="$_ab_3g" -v sel_2g="$_ab_2g" \
+		-f "$RES/android-radio.awk" 2>/dev/null) || return 2
 	[ "$_ab_args" = RESET ] && { _ab_reset=1; _ab_args=""; }
 	if [ "$_ab_reset" = 1 ]; then
 		_ab_out=$(android_radio "$1" reset-bands)
 		android_radio_ok "$_ab_out" || return 1
+		_ab_full=$(printf '%s\n' "$_ab_out" | awk -v mode=caps -f "$RES/android-radio.awk") || return 1
+		[ "$_ab_full" != 0:nobands ] || return 2
+		[ "$_ab_caps" = "$_ab_full" ] || android_caps_store "$1" "$_ab_full" "$_radio_target"
 		[ -n "$_ab_args" ] || { ( android_mode_recover "$1" ) >/dev/null 2>&1 </dev/null & return 0; }
 	fi
 	[ -n "$_ab_args" ] || return 0

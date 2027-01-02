@@ -33,7 +33,7 @@ assert.equal(notice('at', { family: 'compal' }, false), 'none');
 assert.equal(notice('at', { family: 'foxconn' }, true), 'none');
 assert.equal(notice('mm', { family: 'compal' }, true), 'none');
 
-const start = detail.indexOf('networkcard.METRICS.forEach(function(metric)');
+const start = detail.indexOf('networkcard.METRICS.forEach(function(metric)', detail.indexOf('function applyMetrics('));
 const render = new Function('json', 'document', 'networkcard', 'metrics', 'E', '_',
     detail.slice(start, detail.indexOf('renderCellRows(json);', start)));
 const view = { style: {} };

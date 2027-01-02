@@ -8,6 +8,37 @@ import re
 RES = Path(__file__).resolve().parents[2] / "luci-app-5gmodem/root/usr/share/5gmodem"
 BANDS = [tuple(map(int, row.split())) for row in (RES / "lte-earfcn.tsv").read_text().splitlines()]
 
+
+SUMMARY_FIELDS = ("signal rsrq pband bandwidth s1band s2band s3band s4band s1state s2state s3state s4state "
+                  "mtemp bs_distance conn_time_sec rx tx rx_bytes tx_bytes simslot backend protocol iface_proto "
+                  "home_operator operator_mcc operator_mnc roaming mimo rank").split()
+
+
+def position_sample(response, now, wall):
+    """Project a completed GPS result without retaining the full modem response."""
+    if not isinstance(response, dict) or response.get("state") != "on":
+        return None
+    try:
+        age = max(0, int(response.get("age") or 0))
+        for name, scale in (("utcms", 1000), ("ts", 1)):
+            stamp = response.get(name)
+            if isinstance(stamp, (int, float)) and stamp > 0:
+                age = max(age, int(wall - stamp / scale))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if age >= 600:
+        return None
+    return now - age, {k: response[k] for k in ("fix", "sats", "lat", "lon") if k in response}
+
+
+def attach_position(row, sample, now, detail):
+    if sample and 0 <= now - sample[0] < 600:
+        gps = sample[1]
+        row["gps"] = dict(age=int(now - sample[0]), fix=gps.get("fix"), sats=gps.get("sats"))
+        if detail == "map" and gps.get("fix"):
+            row["gps"].update(lat=gps.get("lat"), lon=gps.get("lon"))
+
+
 SENSOR_NAMES = {
     'modem': 'Modem', 'cpu0_1': 'CPU cores 0-1', 'cpu2_3': 'CPU cores 2-3',
     'cpu': 'CPU', 'gpu': 'GPU', 'camera': 'Camera', 'pa': 'PA', 'pmic': 'PMIC',

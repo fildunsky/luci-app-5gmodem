@@ -150,11 +150,64 @@ def target_options(command, args):
     return args
 
 
+_favorites_lock = Lock()
+
+
+def valid_favorites(key, rows):
+    return (isinstance(key, str) and key.startswith("5gmodem:at:favorites:") and isinstance(rows, list) and all(
+        isinstance(row, dict) and row.get("type") == "cmd" and
+        isinstance(row.get("name"), str) and isinstance(row.get("code"), str) and
+        re.fullmatch(r"AT[^\r\n]*", row["code"], re.I) for row in rows))
+
+
+def save_favorites(path, env):
+    """Apply one browser edit on the server, including imports from older clients."""
+    if not isinstance(env, dict) or not isinstance(env.get("TG_AT_FAVORITES"), str):
+        raise ValueError("Missing AT favorite edit")
+    edit = json.loads(env["TG_AT_FAVORITES"])
+    if not isinstance(edit, dict) or not valid_favorites(edit.get("key"), edit.get("items")) or not edit["items"]:
+        raise ValueError("Invalid AT favorite edit")
+    key, action, items = edit["key"], edit["action"], edit["items"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _favorites_lock, path.with_suffix(".lock").open("a") as lock:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            groups = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            groups = {}
+        if not isinstance(groups, dict) or not all(valid_favorites(k, v) for k, v in groups.items()):
+            raise ValueError("Invalid AT favorites")
+        rows = groups.get(key, [])
+        names = {row["code"]: row["name"] for row in rows}
+        if action == "import":
+            for row in items:
+                if row["code"] not in names:
+                    rows.append(row)
+                    names[row["code"]] = row["name"]
+        else:
+            code = items[0]["code"]
+            if len(items) != 1 or action not in ("put", "remove") or edit["previous"] != names.get(code):
+                raise ValueError("Invalid or outdated AT favorite edit")
+            rows = [row for row in rows if row["code"] != code]
+            if action == "put":
+                rows.insert(0, items[0])
+        if rows:
+            groups[key] = rows
+        else:
+            groups.pop(key, None)
+        if len(json.dumps(groups, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 32768:
+            raise ValueError("AT favorites full")
+        write_json(path, groups, 0o600)
+        return {"rows": rows}
+
+
 _layout_lock = Lock()
 _LAYOUT_KEYS = set("route speed rsrp sinr rsrq rssi rscp ecio temp traffic time quota rates chart stack compare ant "
-                   "carriers neighbors trial ttl reboot freq cell hist checks timeline".split())
+                   "carriers neighbors trial ttl reboot freq cell hist checks timeline modems second watchdog quality handover gps".split())
 _READINGS = set("rsrp sinr rsrq rssi rscp ecio temp".split())
-_METERS = _READINGS | {"ant", "carriers", "cell", "neighbors", "trial"}
+_METERS = _READINGS | {"ant", "carriers", "cell", "neighbors", "trial", "modems"}
 _STYLES = {
     "ring": _METERS,
     "delta": _READINGS - {"temp"},
@@ -206,7 +259,11 @@ def valid_layout(value):
                 return False
         elif suffix and not (key == "route" and spec == "4-wide") and (tile[1] if tile else key) not in _STYLES.get(style, ()):
             return False
-        if (group or key == "checks") and size not in ("4", "8", "16"):
+        if (group or key in ("checks", "modems", "watchdog", "quality", "handover")) and size not in ("4", "8", "16"):
+            return False
+        if key == "second" and size != "16":
+            return False
+        if key == "gps" and size not in ("2", "4", "8", "16"):
             return False
         if key == "timeline" and size not in ("8", "16"):
             return False
@@ -394,6 +451,18 @@ L.require({json.dumps(module)}).catch(error => {{
         return None
 
     def execute(self, command, args, env=None):
+        if command == "/usr/share/5gmodem/setopt.sh" and args[:1] == ["overview"]:
+            if (len(args) in (3, 4) and args[2] in ("map", "status", "none")
+                    and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}", args[1])
+                    and (len(args) == 3 or args[3] == "second")):
+                return {"modems": self.adapter.overview(*args[1:]) if hasattr(self.adapter, "overview") else []}
+            if len(args) != 1:
+                raise ValueError("Invalid overview arguments")
+            # A paired panel can issue USB/LAN requests from exec(). Only read
+            # the native provider's last publication, even in a paired session.
+            return {"modems": self.adapter.overview() if hasattr(self.adapter, "overview") else []}
+        if command == "/usr/share/5gmodem/setopt.sh" and args == ["favorites"]:
+            return save_favorites(self.favorites_path, env)
         if command == "/usr/share/5gmodem/setopt.sh" and args and args[0] == "widgets":
             return widget_layouts(self.layout_path, args[1:])
         if command == "/usr/share/5gmodem/smsbridge.sh" and args and args[0] == "target":
@@ -412,25 +481,11 @@ L.require({json.dumps(module)}).catch(error => {{
         path = values.get("path", "")
         if method == "read" and path == "/tmp/5gmodem/listmodems.cache":
             return {"data": output(self.adapter.modems())}
-        if path == FILES + "at-favorites.json" and method in ("read", "write"):
-            if method == "read":
-                try:
-                    return {"data": self.favorites_path.read_text(encoding="utf-8")}
-                except FileNotFoundError:
-                    return {"data": "{}"}
-            data = values["data"]
-            if not isinstance(data, str) or len(data.encode("utf-8")) > 32768:
-                raise ValueError("Invalid AT favorites")
-            groups = json.loads(data)
-            if not isinstance(groups, dict) or not all(
-                    key.startswith("5gmodem:at:favorites:") and isinstance(rows, list) and all(
-                        isinstance(row, dict) and row.get("type") == "cmd" and
-                        isinstance(row.get("name"), str) and isinstance(row.get("code"), str) and
-                        re.fullmatch(r"AT[^\r\n]*", row["code"], re.I) for row in rows)
-                    for key, rows in groups.items()):
-                raise ValueError("Invalid AT favorites")
-            write_json(self.favorites_path, groups, 0o600)
-            return {}
+        if path == FILES + "at-favorites.json" and method == "read":
+            try:
+                return {"data": self.favorites_path.read_text(encoding="utf-8")}
+            except FileNotFoundError:
+                return {"data": "{}"}
         if path.startswith(FILES):
             file = safe_child(TEMPLATES, path[len(FILES):])
             if file:

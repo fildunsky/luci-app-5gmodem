@@ -17,7 +17,7 @@ from threading import RLock
 from time import monotonic, sleep, time
 
 from web_net import ipv4, usb_socket, PRODUCT, USB_ID
-from radio_common import SENSOR_NAMES, csq_from_rssi, lte_fields, sim_fields
+from radio_common import SENSOR_NAMES, csq_from_rssi, lte_fields, sim_fields, attach_position, position_sample, SUMMARY_FIELDS
 from uplink_health import LinkHistory, uplinks
 import openstick_radio
 
@@ -289,6 +289,7 @@ class OpenStick:
         self.local_radio = local_radio
         self.lock = RLock()
         self.status_at = self.messages_at = None
+        self.position = None
         self.connected_at = self.last_ip = None
         self.history = deque(maxlen=1440)
         self.links = LinkHistory()
@@ -305,6 +306,8 @@ class OpenStick:
             modem = data["modem"]
             if type(modem.get("present")) is not bool:
                 raise ValueError("Не удалось прочитать состояние модема")
+            if not modem["present"]:
+                self.position = None
             self.data = data
             self.sensors = thermal(data.get("temperatures", []))
             self.radio = {}
@@ -338,6 +341,29 @@ class OpenStick:
         except (ValueError, KeyError, OSError):
             self.connected_at = self.status_at = None
             return {"path": PATH, "onbus": "0", "error": "unavailable"}
+        return self._reading(m)
+
+    def overview(self, selected=None, detail=None, extra=None):
+        """Use only the last status published in this session."""
+        with self.lock:
+            now = monotonic()
+            modem = self.data.get("modem", {})
+            if not modem.get("present"):
+                return []
+            if self.status_at is None or not 0 <= now - self.status_at < 30:
+                return [dict(path=PATH, modem=NAME)]
+            data = self._reading(modem)
+            row = {key: data[key] for key in ("path", "modem", "operator_name", "mode", "rsrp",
+                                               "sinr", "registration", "iface") if key in data}
+            row.update(age=round(now - self.status_at), data_connected=bool(modem.get("connected")))
+            fields = SUMMARY_FIELDS if extra == "second" and selected != PATH else ("rsrq", "pband")
+            row.update({k: data[k] for k in fields if k in data})
+            if selected == PATH and detail in ("map", "status"):
+                attach_position(row, self.position, now, detail)
+            row["watch"] = self.links.overview(self.links.snapshot(), row.get("iface"), now)
+            return [row]
+
+    def _reading(self, m):
         if not m["present"]:
             return {"path": PATH, "onbus": "0", "error": "no_modem"}
         tech = str(m.get("technology", "")).lower()
@@ -706,10 +732,14 @@ class OpenStick:
                     now = datetime.now().astimezone()
                     return dict(offset=int(now.utcoffset().total_seconds()), zone=now.tzname(), now=int(time()))
                 if self.panel.interface and not self.local_radio:
-                    return self.peer_gps(verb)
-                if not self.local_radio or not self.radio.get('gps'):
+                    result = self.peer_gps(verb)
+                elif self.local_radio and self.radio.get('gps'):
+                    result = openstick_radio.request(gps=verb)
+                else:
                     return {"supported": 0}
-                return openstick_radio.request(gps=verb)
+                if verb in ("status", "off") and isinstance(result, dict) and not result.get("busy"):
+                    self.position = position_sample(result, monotonic(), time())
+                return result
             if name == "atcmd.sh" and self.local_radio and self.radio.get('at') and verb == openstick_radio.AT_PORT:
                 return openstick_radio.request(at=args[1])['reply']
             if (name == "atcmd.sh" and len(args) == 3 and verb == PEER_AT and self.panel.interface

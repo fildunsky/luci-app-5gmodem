@@ -20,6 +20,21 @@ class SharedReaders(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         return result.stdout.strip()
 
+    def test_gps_rechecks_owner_after_waiting_for_port_lock(self):
+        code = function('at_query','lib.sh') + r"""
+AT_LOCK_FD=8 AT_TARGET_PATH=1-1 AT_TARGET_DEVNUM=3
+at_lock() { echo locked >> "$D/log"; }
+at_unlock() { echo released >> "$D/log"; }
+tty_usbpath() { echo "$OWNER"; }
+modem_generation() { echo 4; }
+sms_tool() { echo unexpected >> "$D/log"; }
+for OWNER in 1-2 1-1; do
+    at_query /dev/null AT 1 1 2>/dev/null && exit 1
+done
+cat "$D/log"
+"""
+        self.assertEqual(self.script(code).splitlines(), ['locked','released']*2)
+
     def test_console_never_replays_even_after_busy_or_replacement(self):
         tail = (SHARE/'atcmd.sh').read_text().split('\nAT_REQUIRE_LOCK=1\n')[1]
         script = function('at_query', 'lib.sh') + r"""
@@ -66,7 +81,7 @@ printf '{"rx":0,"iface":"%s"}\\n' "$2"
             node = self.tmp/'usb'/key
             node.mkdir(parents=True)
             (node/'devnum').write_text('2\n')
-        code = '\n'.join(function(name, '5gmodem.sh') for name in ('_hl_instance', '_hl_fresh'))
+        code = '\n'.join(function(name, '5gmodem.sh') for name in ('_hl_instance', '_hl_fresh', '_publish_locked', '_publish_snapshot', '_snapshot_current'))
         code += r"""
 RES=$D
 uptime_s() { echo "$NOW"; }
@@ -143,6 +158,7 @@ mbim_lost_dns tmodem || echo skip
         attempt = source[source.index('\t_try() {'):].split('\n\tNEED3G=', 1)[0]
         code = r"""
 PORT=/dev/null; CODE=TEST; USSD_WAIT=45
+_ussd_present() { return 0; }
 uci() { :; }
 at_lock() { :; }
 at_unlock() { :; }

@@ -7764,6 +7764,9 @@ msgstr "目前介面已隱藏：%s"
 msgid "Could not load the settings."
 msgstr "無法載入設定。"
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "已儲存優先順序，但無法確認連線是否已切換。"
+
 msgid "Could not switch to the selected interface."
 msgstr "無法切換至所選介面。"
 
@@ -8618,3 +8621,90 @@ msgstr "單列"
 
 msgid "Set name"
 msgstr "組合名稱"
+
+msgid "All modems"
+msgstr "所有數據機"
+
+msgid "Based on available connection history"
+msgstr "依現有連線記錄統計"
+
+msgid "Connection stable"
+msgstr "連線穩定"
+
+msgid "Data session lost"
+msgstr "資料連線已中斷"
+
+msgid "Incoming traffic detected"
+msgstr "正在接收資料"
+
+msgid "Last action"
+msgstr "上次操作"
+
+msgid "Last recovery"
+msgstr "上次恢復"
+
+msgid "Modem restart"
+msgstr "重新啟動數據機"
+
+msgid "Next check in %s s"
+msgstr "%s 秒後再次檢查"
+
+msgid "No incoming traffic"
+msgstr "沒有傳入流量"
+
+msgid "Radio restart"
+msgstr "重新啟動無線模組"
+
+msgid "Reason"
+msgstr "原因"
+
+msgid "Receive errors"
+msgstr "接收錯誤"
+
+msgid "Reconnection attempt"
+msgstr "嘗試重新連線"
+
+msgid "Recoveries in 24 h"
+msgstr "24 小時內恢復次數"
+
+msgid "Retry limit reached"
+msgstr "已達重試次數上限"
+
+msgid "Selected modem"
+msgstr "已選數據機"
+
+msgid "Watchdog and dialer"
+msgstr "看門狗與撥號程式"
+
+msgid "Internet quality"
+msgstr "網際網路品質"
+
+msgid "Cell changes"
+msgstr "基地台切換"
+
+msgid "Jitter"
+msgstr "抖動"
+
+msgid "Under load"
+msgstr "負載時"
+
+msgid "Under load uses pings during a speed test."
+msgstr "負載延遲取自測速期間的 ping。"
+
+msgid "No changes in the last 10 minutes"
+msgstr "近 10 分鐘無變化"
+
+msgid "No fix"
+msgstr "尚未定位"
+
+msgid "Last fix"
+msgstr "上次定位"
+
+msgid "Position fix"
+msgstr "已定位"
+
+msgid "Load map"
+msgstr "載入地圖"
+
+msgid "Second modem"
+msgstr "第二台數據機"

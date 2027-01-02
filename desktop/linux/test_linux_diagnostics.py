@@ -23,6 +23,58 @@ def example():
 
 
 class LinuxNetworkTest(unittest.TestCase):
+    def test_device_overview_is_passive_and_per_interface(self):
+        from web import Session
+        from web_widgets import Dashboard
+        with TemporaryDirectory() as tmp, patch("luci_adapter.monotonic") as clock:
+            clock.return_value = 100
+            ui = LuCIAdapter(Features(None, Path(tmp)))
+            self.addCleanup(ui.close)
+            host = Session(Dashboard(ui, None))
+            first = dict(example(), id="mm:1", connection=dict(interface="wwan0", seconds=36,
+                                                              rx_bytes=100, tx_bytes=10))
+            second = dict(example(), id="mm:2", transport="hilink",
+                          luci=dict(modem="Second", iface="usb0", rsrp="-101", ipaddr="192.0.2.1"),
+                          direct=dict(recovery="recovery usb0 silent 30\n"))
+            panels = {"mm:2": Mock(sample=second, stamp=100)}
+            ui.active = "mm_1"
+            ui.update({"modems": [first, second]}, panels=panels)
+            clock.return_value = 105
+            first["connection"].update(seconds=41, rx_bytes=2100, tx_bytes=510)
+            ui.update({"modems": [first, second]}, panels=panels)
+            ui.links.events.extend([(90, 1, "wwan0:down:idle usb0:up:active"),
+                                    (104, 2, "wwan0:up:active usb0:down:idle")])
+            ui.links.until = 104
+            def read():
+                return host.execute(BIN + "setopt.sh", ["overview"])["modems"]
+            with patch.object(ui, "exec", side_effect=AssertionError("interactive request")):
+                ui.remember_position(first, dict(state="on", fix=3, lat=0.1, lon=0.2, sats=9))
+                a, b = read()
+                self.assertNotIn("gps", a)
+                def position(mode):
+                    return host.execute(BIN + "setopt.sh", ["overview", "mm_1", mode])["modems"]
+                self.assertNotIn("lat", position("status")[0]["gps"])
+                self.assertEqual(position("map")[0]["gps"]["sats"], 9)
+                self.assertNotIn("gps", position("map")[1])
+                ui.remember_position(first, dict(state="off"))
+                self.assertNotIn("gps", position("map")[0])
+                self.assertEqual((ui.active, a["path"], b["path"]), ("mm_1", "mm_1", "mm_2"))
+                self.assertEqual(a["watch"], dict(health="up", events=[[15, "down"], [1, "up"]]))
+                self.assertEqual(b["watch"], dict(health="down", events=[[15, "up"], [1, "down"]],
+                                                  reason="silent", retry=25))
+                self.assertEqual((a["rsrp"], b["rsrp"], b["age"]), ("-85", "-101", "5"))
+                self.assertEqual(a["samples"], [[5, "100B", "10B", "36"], [0, "2100B", "510B", "41"]])
+                self.assertNotRegex(json.dumps([a, b]), "private|192.0.2|000000000000000")
+                first["direct"] = dict(last_dial=101, next_dial=120, recovery="recovery usb0 overflow 5\n")
+                self.assertEqual(read()[0]["watch"], dict(health="up", events=[[15, "down"], [1, "up"]],
+                                                         action="redial", ago=4, retry=15, reason="failed"))
+                first["direct"] = dict(busy=True)
+                self.assertNotIn("dialing", read()[0]["watch"])
+                clock.return_value = 132
+                self.assertNotIn("rsrp", read()[1])
+                clock.return_value = 142
+                self.assertNotIn("watch", read()[0])
+
     def test_temperature_and_counter_history_is_per_modem(self):
         with TemporaryDirectory() as tmp, patch("luci_adapter.monotonic") as clock:
             clock.return_value = 100

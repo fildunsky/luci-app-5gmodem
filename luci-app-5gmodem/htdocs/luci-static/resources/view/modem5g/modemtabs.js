@@ -21,7 +21,7 @@ var viewMotion = createViewMotion();
 		var sheet = L.resource('view/modem5g/' + name);
 		var version = (L.env && L.env.resource_version) || '';
 		return sheet + (sheet.indexOf('?') < 0 ? '?' : '&') + 'v=' +
-			encodeURIComponent(version + '-40303');
+			encodeURIComponent(version + '-40304');
 	}
 	if (/\/argon\//.test(document.querySelector('link[href*="cascade.css"]') ? document.querySelector('link[href*="cascade.css"]').href : '')) {
 		document.documentElement.classList.add('tg-theme-argon');
@@ -809,12 +809,19 @@ function glanceValues(data, brand, links) {
 	]), general ];
 }
 
+function paintGlance(box,j,links) {
+	var data = networkcard.withSimStatus(j), brand = networkcard.summaryBrand(data);
+	box.dataset.modernRat = networkcard.ratFill(data.mode);
+	box.replaceChildren.apply(box, glanceValues(data, brand, links));
+	networkcard.paintSummaryDetails(box, data, brand, mutil.icon, _);
+}
+
 function attachGlance(path, reserve) {
 	var host = document.getElementById('view');
 	if (!host || host._tgGlance) { return; }
 	var box = E('section', { 'class': 'tg-glance tginfo tg-db-ready', 'aria-label': _('Modem') });
 	host._tgGlance = box;
-	var pending = false, entering = false, expiry, appearance;
+	var pending = false, entering = false, expiry, appearance, glanceEpoch = 0;
 	function selected() {
 		var tab = document.querySelector('.modembar .modemtab.active[data-path]');
 		if (path) { return path; }
@@ -851,13 +858,13 @@ function attachGlance(path, reserve) {
 		if (!appearance) {
 			appearance = Promise.all([toolbarStyles, L.resolveDefault(mutil.loadLook(fs))]);
 		}
-		var want = selected();
+		var want = selected(), requestEpoch = glanceEpoch;
 		if (box._path && box._path !== want && want) { clear(); }
 		pending = true;
 		var j;
 		var snapshot = L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', want ? ['peek', want] : ['peek']), '').then(function(out) {
 			try { j = JSON.parse(out); } catch (e) {}
-			if (!j || j.error || !j.iface || j.iface === '-' || Number(j.age) >= 30 ||
+			if (requestEpoch !== glanceEpoch || !j || j.error || !j.iface || j.iface === '-' || Number(j.age) >= 30 ||
 				(want && want !== j.path) || !visible() || want !== selected()) { return ''; }
 			// There is no priority bar on secondary pages. Read the cached verdict
 			// for this interface only, without starting an OpenWrt operator scan.
@@ -865,6 +872,7 @@ function attachGlance(path, reserve) {
 				L.env.desktop ? ['list'] : ['verdict', j.iface]), '');
 		});
 		return Promise.all([snapshot, appearance]).then(function(values) {
+			if (requestEpoch !== glanceEpoch) { return; }
 			pending = false;
 			var links;
 			try { links = JSON.parse(values[0]); } catch (e) {}
@@ -874,10 +882,7 @@ function attachGlance(path, reserve) {
 				return;
 			}
 			box._path = j.path;
-			var data = networkcard.withSimStatus(j), brand = networkcard.summaryBrand(data);
-			box.dataset.modernRat = networkcard.ratFill(data.mode);
-			box.replaceChildren.apply(box, glanceValues(data, brand, links));
-			networkcard.paintSummaryDetails(box, data, brand, mutil.icon, _);
+			paintGlance(box,j,links);
 			if (!box.isConnected) {
 				host.insertBefore(box, host.firstChild);
 				if (entering) { viewMotion.reveal(host, box); }
@@ -887,6 +892,13 @@ function attachGlance(path, reserve) {
 			expiry = window.setTimeout(clear, (30 - Math.max(0, Number(j.age) || 0)) * 1000);
 		});
 	}
+	box.selectModem = function(next) {
+		glanceEpoch++;
+		path = next;
+		pending = false;
+		clear();
+		update();
+	};
 	function sync() {
 		if (!visible()) { clear(); }
 		else if (!box.isConnected) { entering = true; update(); }
@@ -910,7 +922,8 @@ function watchModems(bar, sig) {
 	if (bar._watched) { return; }
 	bar._watched = true;
 	poll.add(function() {
-		if (document.hidden) { return Promise.resolve(); }
+		if (document.hidden || switching) { return Promise.resolve(); }
+		var serial = switchSerial;
 		return L.resolveDefault(fs.read(LIST_CACHE), '').then(function(txt) {
 			var list = [];
 			try { list = JSON.parse(txt || '[]') || []; } catch (e) { return; }
@@ -919,9 +932,9 @@ function watchModems(bar, sig) {
 			var now = pathsSig(list);
 			if (now === sig) { return; }
 			if (bar.querySelector('.modemtab-input')) { return; }
-			sig = now;
-
 			return loadModems().then(function(st) {
+				if (serial !== switchSerial || switching) { return; }
+				sig = now;
 				var fresh = tabsBar(st.modems, st.active);
 				if (bar.firstChild) { bar.replaceChild(fresh, bar.firstChild); }
 				else { bar.appendChild(fresh); }
@@ -1019,6 +1032,30 @@ function revertTabSwitch(row, prevPath) {
 	});
 }
 
+// The card follows the click immediately. Serialize persistent writes so
+// a slow switch cannot become the final active modem after a newer choice.
+var switchSerial = 0, committedPath = '', switching = false;
+function queueSwitch(row, previous, path, inplace) {
+	var serial = ++switchSerial;
+	if (!switching) { committedPath = previous; }
+	switching = true;
+	var wait = window.__5gmSwitchP || Promise.resolve();
+	window.__5gmSwitchP = wait.then(function() {
+		if (serial !== switchSerial) { return null; }
+		return fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'switch', path ]);
+	}).catch(function() { return {}; }).then(function(res) {
+		var err = switchFailure(res);
+		if (!err) { committedPath = path; }
+		if (serial !== switchSerial) { return; }
+		switching = false;
+		if (!err) { return; }
+		revertTabSwitch(row, committedPath);
+		if (committedPath) { inplace(committedPath); }
+		ui.addNotification(null, E('p', err), 'error');
+	});
+	inplace(path);
+}
+
 function tabsBar(modems, active) {
 	tabsCacheSave(modems, active);
 	var labels = dedupLabels(modems);
@@ -1036,7 +1073,7 @@ function tabsBar(modems, active) {
 					var _a = row.querySelector('.modemtab.active');
 					if (_a) { curActive = _a.getAttribute('data-path'); }
 				}
-				if (path === curActive) { return; }
+				if (path === curActive || card.style.pointerEvents === 'none') { return; }
 				if (row) {
 					row.querySelectorAll('.modemtab.active').forEach(function(b) { b.classList.remove('active'); });
 					row.querySelectorAll('.modemtab').forEach(function(b) { b.style.pointerEvents = 'none'; });
@@ -1044,19 +1081,16 @@ function tabsBar(modems, active) {
 				card.classList.add('active');
 				try { window.sessionStorage.setItem('5gm-tab', path); } catch (e) {}
 				var _inplace = window.__5gmInPlaceSwitch;
-				if (typeof _inplace === 'function' && document.getElementById('modemname')) {
-					try { _inplace(path); }
+				if (typeof _inplace === 'function' && (document.getElementById('modemname') || document.querySelector('#view .tg-gps'))) {
+					try {
+						queueSwitch(row, curActive, path, function(next) {
+							var host = document.getElementById('view');
+							if (host && host._tgGlance) { host._tgGlance.selectModem(next); }
+							_inplace(next);
+						});
+					}
 					catch (e) { pageLeaveThenReload(); return; }
 					if (row) { row.querySelectorAll('.modemtab').forEach(function(b) { b.style.pointerEvents = ''; }); }
-					// kept for the page: write actions wait for it (execW in 5gdetail.js / bandsui.js)
-					window.__5gmSwitchP = L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'switch', path ]), {})
-						.then(function(res) {
-							var err = switchFailure(res);
-							if (!err) { return; }
-							revertTabSwitch(row, curActive);
-							if (curActive) { try { _inplace(curActive); } catch (e) {} }
-							ui.addNotification(null, E('p', err), 'error');
-						});
 				} else {
 					var guard = window.setTimeout(function() { pageLeaveThenReload(); }, 12000);
 					L.resolveDefault(fs.exec('/usr/share/5gmodem/modemswitch.sh', [ 'switch', path ]), {})
@@ -1111,7 +1145,7 @@ function pageFadeIn() {
 }
 
 return baseclass.extend({
-	API: 40303,
+	API: 40304,
 	stylesReady: toolbarStyles,
 	templateSearch: templateSearch,
 
@@ -1153,6 +1187,7 @@ return baseclass.extend({
 		});
 	},
 
+	paintGlance: paintGlance,
 	attachGlance: attachGlance,
 	// A long eSIM probe can occupy the same RPC queue as the cached summary.
 	// Give the latter a head start, but never block the probe on a failed read.

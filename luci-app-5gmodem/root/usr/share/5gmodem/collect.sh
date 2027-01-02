@@ -1990,6 +1990,11 @@ report() {
 		AID=$(uci -q get lpac.global.custom_isd_r_aid 2>/dev/null)
 		[ -n "$AID" ] || AID=A0000005591010FFFFFFFF8900000100
 		P=$(uci -q get 5gmodem.@5gmodem[0].active_modem)
+		DIF=$(uci -q get "5gmodem.m_$(echo "$P" | sed "s/[^A-Za-z0-9]/_/g").network" 2>/dev/null)
+		if [ "$(uci -q get "network.$DIF.proto")" = modemmanager ]; then
+			echo "Skipping AT channel probes on a ModemManager device"
+			exit 0
+		fi
 		VP=$(uci -q get "5gmodem.m_$(echo "$P" | sed "s/[^A-Za-z0-9]/_/g").vidpid" 2>/dev/null)
 		case "$VP" in
 			1199:*)
@@ -2001,11 +2006,10 @@ report() {
 		SLE=$(printf "%s" "$SL" | jsonfilter -e "@.slots[@.label=\"eSIM\"].id" 2>/dev/null | head -1)
 		echo "active SIM slot: $(printf "%s" "$SL" | grep -o "\"active\":\"[^\"]*\"")"
 		if [ -n "$SLE" ] && [ -n "$SLA" ] && [ "$SLE" != "$SLA" ]; then
-			echo "the physical SIM slot ($SLA) is active, eSIM is slot $SLE: the modem has ONE channel to the card, so the eUICC ISD-R is unreachable right now and CCHO will not open on ANY port. This does not mean the chip is missing - switch the slot to eSIM and try again."
+			echo "Skipping AT probes on physical SIM slot $SLA. A removable eUICC may be present."
 			exit 0
 		fi
 		DSK=""
-		DIF=$(uci -q get "5gmodem.m_$(echo "$P" | sed "s/[^A-Za-z0-9]/_/g").network" 2>/dev/null)
 		if [ -n "$DIF" ]; then
 			case "$(uci -q get "network.$DIF.proto" 2>/dev/null)" in
 				xmm|atc) DSK=$(uci -q get "network.$DIF.device" 2>/dev/null) ;;
@@ -2019,7 +2023,6 @@ report() {
 			tty_no_at "$t" && { echo "  $t -> skipped: a service port, AT resets this modem"; continue; }
 			. /usr/share/5gmodem/atlock.sh
 			at_lock "$t" 5 || { echo "  $t -> skipped: the port is busy (metrics poll or an eSIM operation holds it)"; continue; }
-			for c in 1 2 3 4; do sms_tool -d "$t" at "AT+CCHC=$c" >/dev/null 2>&1; done
 			R=$(sms_tool -d "$t" at "AT+CCHO=\"$AID\"" 2>/dev/null | tr -d "\r" | grep -v "^$" | grep -vi "^at+ccho" | head -1)
 			# the probe only needs to know the channel opens: do not leave it held on the eUICC
 			case "$R" in
@@ -2037,23 +2040,13 @@ report() {
 	_es_sec="m_$(uci -q get 5gmodem.@5gmodem[0].active_modem | sed 's/[^A-Za-z0-9]/_/g')"
 	_es_if=$(uci -q get "5gmodem.$_es_sec.network" 2>/dev/null)
 	[ -n "$_es_if" ] || _es_if=$(uci -q get 5gmodem.@5gmodem[0].network 2>/dev/null)
-	_es_sl=$("$RES/simslot.sh" status 2>/dev/null)
-	_es_act=$(printf '%s' "$_es_sl" | jsonfilter -e '@.active' 2>/dev/null)
-	_es_lab=""
-	[ -n "$_es_act" ] && _es_lab=$(printf '%s' "$_es_sl" \
-		| jsonfilter -e "@.slots[@.id=\"$_es_act\"].label" 2>/dev/null)
 	if [ ! -x /usr/bin/lpac ]; then
 		_ES_SKIP="lpac is not installed"
 	elif [ "$("$RES/esim.sh" apduinfo 2>/dev/null | sed -n 's/^selected APDU backend: //p')" = "at" ] \
 	     && [ -z "$("$RES/registry.sh" active 2>/dev/null | jsonfilter -e '@.tty[*]' 2>/dev/null)" ]; then
 		_ES_SKIP="APDU transport is at, but the active modem has no tty at all"
-	elif [ "$(uci -q get "network.$_es_if.proto" 2>/dev/null)" = "modemmanager" ] \
-	     && ifstatus "$_es_if" 2>/dev/null | grep -q '"up": true'; then
-		if [ -n "$_es_lab" ] && [ "${_es_lab#*eSIM}" = "$_es_lab" ]; then
-			_ES_SKIP="slot $_es_act ($_es_lab) is active, so the eUICC is unreachable anyway, and reading it would take the channel from ModemManager and drop this live connection - switch to the eSIM slot, stop the interface and collect the report again"
-		else
-			_ES_SKIP="reading the eUICC takes the channel from ModemManager and would drop this live connection - stop the modem interface and collect the report again, or read the chip on the eSIM page"
-		fi
+	elif [ "$(uci -q get "network.$_es_if.proto" 2>/dev/null)" = "modemmanager" ]; then
+		_ES_SKIP="ModemManager owns the device. Read the current slot on the eSIM page with another uplink available."
 	fi
 	if [ -n "$_ES_SKIP" ]; then
 		run 5 "eSIM: status/profiles/notifications" echo "skipped: $_ES_SKIP"

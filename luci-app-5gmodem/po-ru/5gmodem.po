@@ -8049,6 +8049,9 @@ msgstr "Активный интерфейс скрыт: %s"
 msgid "Could not load the settings."
 msgstr "Не удалось загрузить настройки."
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "Приоритет сохранён, но подтвердить переключение не удалось."
+
 msgid "Could not switch to the selected interface."
 msgstr "Не удалось переключиться на выбранный интерфейс."
 
@@ -8966,3 +8969,90 @@ msgstr "Ряд"
 
 msgid "Set name"
 msgstr "Название набора"
+
+msgid "All modems"
+msgstr "Все модемы"
+
+msgid "Based on available connection history"
+msgstr "По доступной истории подключений"
+
+msgid "Connection stable"
+msgstr "Связь стабильна"
+
+msgid "Data session lost"
+msgstr "Сеанс передачи данных прерван"
+
+msgid "Incoming traffic detected"
+msgstr "Поступают данные"
+
+msgid "Last action"
+msgstr "Последнее действие"
+
+msgid "Last recovery"
+msgstr "Последнее восстановление"
+
+msgid "Modem restart"
+msgstr "Перезагрузка модема"
+
+msgid "Next check in %s s"
+msgstr "Повторная проверка через %s с"
+
+msgid "No incoming traffic"
+msgstr "Нет входящего трафика"
+
+msgid "Radio restart"
+msgstr "Перезапуск радио"
+
+msgid "Reason"
+msgstr "Причина"
+
+msgid "Receive errors"
+msgstr "Ошибки приёма"
+
+msgid "Reconnection attempt"
+msgstr "Попытка переподключения"
+
+msgid "Recoveries in 24 h"
+msgstr "Восстановлений за сутки"
+
+msgid "Retry limit reached"
+msgstr "Попытки исчерпаны"
+
+msgid "Selected modem"
+msgstr "Выбранный модем"
+
+msgid "Watchdog and dialer"
+msgstr "Сторож и дозвонщик"
+
+msgid "Internet quality"
+msgstr "Качество интернета"
+
+msgid "Cell changes"
+msgstr "Смена сот"
+
+msgid "Jitter"
+msgstr "Джиттер"
+
+msgid "Under load"
+msgstr "Под нагрузкой"
+
+msgid "Under load uses pings during a speed test."
+msgstr "Задержка под нагрузкой измеряется во время теста скорости."
+
+msgid "No changes in the last 10 minutes"
+msgstr "За 10 минут без изменений"
+
+msgid "No fix"
+msgstr "Нет фиксации"
+
+msgid "Last fix"
+msgstr "Последняя позиция"
+
+msgid "Position fix"
+msgstr "Координаты получены"
+
+msgid "Load map"
+msgstr "Загрузить карту"
+
+msgid "Second modem"
+msgstr "Второй модем"

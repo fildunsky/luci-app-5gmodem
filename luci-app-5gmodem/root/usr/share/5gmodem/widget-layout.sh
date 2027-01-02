@@ -36,7 +36,7 @@ validate_layout() {
 				if (split(n, b, "-") != 2) exit 1
 				n = b[1]; style = b[2]
 				metric = k ~ /^(rsrp|sinr|rsrq|rssi|rscp|ecio|temp)$/
-				meter = metric || k ~ /^(ant|carriers|cell|neighbors|trial)$/
+				meter = metric || k ~ /^(ant|carriers|cell|neighbors|trial|modems)$/
 				if (group) {
 					if (style !~ /^(r[a-k][a-k]|[rgf][a-k][a-k][a-k][a-k])$/) exit 1
 					for (j=2;j<=length(style);j++) if (index(substr(style,j+1),substr(style,j,1))) exit 1
@@ -53,8 +53,10 @@ validate_layout() {
 				    (style == "value" && (k == "time" || k == "traffic")))) exit 1
 			}
 			t = k ~ /^(ping|services)-[a-z0-9]+$/ && length(k) <= (k ~ /^ping-/ ? 53 : 57)
-			if (!t && !group && k !~ /^(route|speed|rsrp|sinr|rsrq|rssi|rscp|ecio|temp|traffic|time|quota|rates|chart|compare|stack|ant|carriers|neighbors|trial|ttl|reboot|freq|cell|hist|checks|timeline)$/) exit 1
-			if ((group || k=="checks") && n !~ /^(4|8|16)$/) exit 1
+			if (!t && !group && k !~ /^(route|speed|rsrp|sinr|rsrq|rssi|rscp|ecio|temp|traffic|time|quota|rates|chart|compare|stack|ant|carriers|neighbors|trial|ttl|reboot|freq|cell|hist|checks|timeline|modems|second|watchdog|quality|handover|gps)$/) exit 1
+			if (k=="second" && n != 16) exit 1
+			if (k=="gps" && n !~ /^(2|4|8|16)$/) exit 1
+			if ((group || k=="checks" || k=="modems" || k=="watchdog" || k=="quality" || k=="handover") && n !~ /^(4|8|16)$/) exit 1
 			if (k=="timeline" && n !~ /^(8|16)$/) exit 1
 			if (n !~ /^(0|1|2|4|8|12|16)$/ || (n == 1 && !t && k != "route" && k != "speed") || (n == 12 && k != "speed")) exit 1
 			if (n == 2 && k == "route") exit 1

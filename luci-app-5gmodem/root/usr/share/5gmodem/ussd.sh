@@ -27,7 +27,7 @@ _reg_field() {
 
 _port() {
 	local path section selected
-	path=$(active_path)
+	path=${1-$(active_path)}
 	section=$(secname "$path")
 	selected=$(uci -q get "$CFG.$section.ussd_port")
 	if [ -n "$path" ] && [ -n "$selected" ] && [ -c "$selected" ] && [ "$(tty_usbpath "$selected")" = "$path" ]; then
@@ -36,9 +36,27 @@ _port() {
 	fi
 	_p=$(uci -q get "$CFG.sms.ussdport")
 	[ -n "$_p" ] && [ -c "$_p" ] && { echo "$_p"; return; }
-	_p=$("$RES/registry.sh" active 2>/dev/null | jsonfilter -e '@.at_port' 2>/dev/null)
+	_p=$("$RES/registry.sh" path "$path" 2>/dev/null | jsonfilter -e '@.at_port' 2>/dev/null)
 	[ -n "$_p" ] && [ -c "$_p" ] && { echo "$_p"; return; }
-	"$RES/detect.sh" 2>/dev/null
+	[ "$(active_path)" = "$path" ] && "$RES/detect.sh" 2>/dev/null
+}
+
+_ussd_present() {
+	[ -n "$USSD_INSTANCE" ] && [ "$(at_attachment_id "$PORT")" = "$USSD_INSTANCE" ]
+}
+
+_ussd_bands() {
+	[ -n "$USSD_PATH" ] && _ussd_present || return 1
+	USSD_AT_PORT="$PORT" USSD_AT_INSTANCE="$USSD_INSTANCE" "$RES/bands.sh" "$@" "for=$USSD_PATH"
+}
+
+_ussd_iface_id() {
+	local path
+	case "$USSD_IF" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	[ "$(uci -q get "$CFG.$USSD_SECTION.network")" = "$USSD_IF" ] || return 1
+	path=$(uci -q get "network.$USSD_IF.modem_path")
+	[ -z "$path" ] || [ "$path" = "$USSD_PATH" ] || return 1
+	iface_recovery_id "$USSD_IF"
 }
 
 # at_query: bounded, and it reuses the lock when the caller already holds it
@@ -55,7 +73,7 @@ _is_cs() {
 }
 
 _mode_by_label() {
-	"$RES/bands.sh" getsupportedmodes 2>/dev/null | tr ' ' '\n' | while IFS=: read -r _id _lb; do
+	_ussd_bands getsupportedmodes 2>/dev/null | tr ' ' '\n' | while IFS=: read -r _id _lb; do
 		[ "$_lb" = "$1" ] && { echo "$_id"; break; }
 	done
 }
@@ -67,7 +85,9 @@ _wait_reg() {
 	while [ "$_w" -lt "$REG_WAIT" ]; do
 		if [ "$_w" -lt 6 ]; then _s=1; else _s=3; fi
 		sleep "$_s"; _w=$((_w + _s))
+		_ussd_present || return 1
 		at_lock "$1" 10 2>/dev/null || continue
+		_ussd_present || { at_unlock; return 1; }
 		_a=$(_act "$1")
 		at_unlock 2>/dev/null
 		if [ "$2" = 1 ]; then
@@ -213,7 +233,7 @@ send|reply|cancel)
 		_native_ussd openstick "Modem rejected or did not answer the USSD request" \
 			"$RES/openstick.sh" "$_ussd_path" ussd "$_ussd_action" "$2"
 	fi
-	if [ -r "$RES/mt60-web.sh" ] && [ -r "$RES/mt60-ussd.sh" ] && [ "$(active_path 2>/dev/null)" = mt60 ]; then
+	if [ -r "$RES/mt60-web.sh" ] && [ -r "$RES/mt60-ussd.sh" ] && [ "$_ussd_path" = mt60 ]; then
 		. "$RES/mt60-web.sh"
 		if mt60_native; then
 			. "$RES/mt60-ussd.sh"
@@ -317,8 +337,13 @@ case "$CODE" in
 	''|*[!0-9*#+]*) _st idle ""; echo '{"error":"bad code"}'; exit 2 ;;
 esac
 
-PORT="${3:-$(_port)}"
+PORT="${3:-$(_port "$_ussd_path")}"
 [ -n "$PORT" ] && [ -c "$PORT" ] || { _st idle ""; echo '{"error":"no port"}'; exit 2; }
+USSD_INSTANCE=$(at_attachment_id "$PORT") || { echo '{"error":"no port"}'; exit 2; }
+USSD_PATH=${USSD_INSTANCE%%/*}
+if [ -z "$3" ] && [ "$(active_path)" != "$_ussd_path" ]; then
+	echo '{"error":"modem changed"}'; exit 2
+fi
 
 _ussd_busy() { echo '{"error":"busy"}'; exit 2; }
 if command -v flock >/dev/null 2>&1; then
@@ -333,42 +358,49 @@ fi
 
 _st running starting
 (
-	MODE3G=$(_mode_3g)
-	CUR=$("$RES/bands.sh" getmode 2>/dev/null)
-	[ -n "$CUR" ] || { sleep 3; CUR=$("$RES/bands.sh" getmode 2>/dev/null); }
-	# getmode can print a message instead of a mode id ("Port not found, quitting..." with
-	# background AT off): that is no mode to return to, the restore then goes to Auto
-	case "$CUR" in *[!A-Za-z0-9_.\|:-]*) CUR="" ;; esac
+	AT_REQUIRE_LOCK=1
 	at_lock "$PORT" 15 2>/dev/null || {
 		_st done "" ',"out":"","err":"'"$(_b64 'port busy')"'"'
 		exit 0
 	}
+	_ussd_present || { at_unlock; _st done "" ',"out":"","err":"'"$(_b64 'modem changed')"'","continue":false'; exit 0; }
 	ACT=$(_act "$PORT")
 	at_unlock 2>/dev/null
 
 	SWITCHED=0
 	_restore() {
 		[ "$SWITCHED" = 1 ] || return 0
+		SWITCHED=0
+		_ussd_present || return 0
 		_tgt="$CUR"
 		[ -n "$_tgt" ] || _tgt=$(_mode_auto)
 		[ -n "$_tgt" ] || return 0
-		"$RES/bands.sh" setmodelive "$_tgt" >/dev/null 2>&1
+		_ussd_bands setmodelive "$_tgt" >/dev/null 2>&1
 		_wait_reg "$PORT" 0
-		if [ "$("$RES/bands.sh" getmode 2>/dev/null)" = "$MODE3G" ]; then
+		if [ "$(_ussd_bands getmode 2>/dev/null)" = "$MODE3G" ]; then
 			logger -t 5gmodem "ussd: network mode did not return from 3G, retrying ($_tgt)"
-			"$RES/bands.sh" setmodelive "$_tgt" >/dev/null 2>&1
+			_ussd_bands setmodelive "$_tgt" >/dev/null 2>&1
 			_wait_reg "$PORT" 0
 		fi
-		_if=$(uci -q get "$CFG.$(secname "$(active_path)").network" 2>/dev/null)
-		[ -n "$_if" ] && ifup "$_if" >/dev/null 2>&1
+		if [ -n "$USSD_IF_ID" ] && [ "$(_ussd_iface_id)" = "$USSD_IF_ID" ] && _ussd_present; then
+			ifup "$USSD_IF" >/dev/null 2>&1
+		fi
 	}
-	trap '_restore' EXIT INT TERM
+	trap '_restore' EXIT
+	trap 'exit 143' INT TERM HUP
 
-	NOTE=""
+	NOTE="" MODE3G="" CUR=""
 	_reg_for_port "$PORT" || _reg=""
 	_MODEL=$(_reg_field model)
 	_VIDPID=$(_reg_field vidpid)
-	_ISACT=$(_reg_field active)
+	# A deliberately selected secondary port can still send USSD. Only
+	# change modes on the confirmed original owner of the active port.
+	if [ -n "$USSD_PATH" ] && [ "$USSD_PATH" = "$_ussd_path" ] &&
+	   [ "$(_reg_field path)" = "$USSD_PATH" ] && [ "$(_reg_field active)" = true ]; then
+		MODE3G=$(_mode_3g)
+	else
+		NOTE=',"noswitch":"not_active"'
+	fi
 
 	if [ -n "$_VIDPID" ] && [ -r "$RES/quirks.sh" ]; then
 		. "$RES/quirks.sh" 2>/dev/null
@@ -378,12 +410,6 @@ _st running starting
 			NOTE=',"unsupported":1'
 			logger -t 5gmodem "ussd: $_MODEL is listed as \"USSD does not work\" - not dropping to 3G"
 		fi
-	fi
-
-	if [ -n "$MODE3G" ] && [ "$_ISACT" != "true" ]; then
-		MODE3G=""
-		NOTE=',"noswitch":"not_active"'
-		logger -t 5gmodem "ussd: $PORT does not belong to the active modem - leaving the network mode alone"
 	fi
 
 	_try() {
@@ -398,6 +424,7 @@ _st running starting
 		case "$_cd" in ''|auto) : ;; *) set -- "$@" -c "$_cd" ;; esac
 
 		at_lock "$PORT" 20 2>/dev/null || { OUT=""; ERR="port busy"; return 1; }
+		_ussd_present || { at_unlock; OUT=""; ERR="modem changed"; return 1; }
 		# Keep the hard deadline even when the tool supports a reply timeout.
 		_tr_o=$(mktemp /tmp/5gmodem/ussd.out.XXXXXX 2>/dev/null) || _tr_o=/tmp/5gmodem/ussd.out.$$
 		sms_tool "$@" ussd "$CODE" > "$_tr_o" 2>/tmp/5gmodem/ussd.err.$$ </dev/null 7>&- 8>&- 9>&- &
@@ -420,12 +447,22 @@ _st running starting
 		[ -n "$OUT" ]
 	}
 
-	NEED3G=$(_need3g)
+	NEED3G=0
+	if [ -n "$MODE3G" ] && ! _is_cs "$ACT" && [ "$(_need3g "$USSD_PATH")" = 1 ]; then
+		NEED3G=1
+		CUR=$(_ussd_bands getmode 2>/dev/null)
+		[ -n "$CUR" ] || { sleep 3; CUR=$(_ussd_bands getmode 2>/dev/null); }
+		# A diagnostic instead of a mode id must never become a write.
+		case "$CUR" in *[!A-Za-z0-9_.\|:-]*) CUR="" ;; esac
+	fi
 
-	if [ "$NEED3G" = "1" ] && ! _is_cs "$ACT" && [ -n "$MODE3G" ] && [ "$CUR" != "$MODE3G" ]; then
+	if [ "$NEED3G" = 1 ] && [ "$CUR" != "$MODE3G" ] && _ussd_present; then
+		USSD_SECTION=$(secname "$USSD_PATH")
+		USSD_IF=$(uci -q get "$CFG.$USSD_SECTION.network")
+		USSD_IF_ID=$(_ussd_iface_id)
 		_st running switching ',"from":"'"$ACT"'","mode_was":"'"$CUR"'","mode_3g":"'"$MODE3G"'"'
-		"$RES/bands.sh" setmodelive "$MODE3G" >/dev/null 2>&1
 		SWITCHED=1
+		_ussd_bands setmodelive "$MODE3G" >/dev/null 2>&1
 		if ! _wait_reg "$PORT" 1; then
 			NOTE=',"reason":"no_3g"'
 			logger -t 5gmodem "ussd: CS registration did not appear within ${REG_WAIT}s - sending the request as is"
@@ -437,8 +474,7 @@ _st running starting
 
 	[ "$SWITCHED" = 1 ] && _st running restoring
 	_restore
-	SWITCHED=0
-	trap - EXIT INT TERM
+	trap - EXIT INT TERM HUP
 
 	_st done "" ',"out":"'"$(_b64 "$OUT")"'","err":"'"$(_b64 "$ERR")"'"'"$NOTE"
 ) >/dev/null 2>&1 </dev/null &

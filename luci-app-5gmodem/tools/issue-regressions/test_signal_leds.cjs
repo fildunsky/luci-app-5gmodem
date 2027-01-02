@@ -192,6 +192,50 @@ try {
     board(rgb).check(false, [], { signal_leds_style: 'bars' });
     const wan = rgb.map(name => name + ':wan');
     board(wan).check('rgb', wan);
+    const online = {registration: 1, mode: 'LTE', ipaddr: '192.0.2.1'};
+    const busy = {available: 0, busy: 1};
+    for (const config of [{SYSTEM: "system.led_wan.sysfs='blue'"},
+                          {BUTTONS: "5gmodem.@button[0].leds_on_short='green:lan=0 green=1'"}]) {
+        config.signal_leds_style = 'rgb';
+        assert.deepEqual(JSON.parse(combo.run('detect', config)), busy);
+        combo.run('once', config, online);
+        combo.run('off', config);
+        combo.untouched();
+    }
+    for (const [channel, active] of [['blue:wan', 'none timer [netdev]\n'], ['red:wan', 'none [timer]\n']]) {
+        const b = board(wan);
+        fs.writeFileSync(path.join(b.dir, channel, 'trigger'), active);
+        for (const attr of ['delay_on','delay_off']) fs.writeFileSync(path.join(b.dir, channel, attr), '500\n');
+        assert.deepEqual(JSON.parse(b.run('detect')), busy);
+        b.run('once', {}, online);
+        b.run('off');
+        assert.equal(b.read(channel,'trigger'), active);
+        for (const led of wan) assert.equal(b.read(led), 'untouched');
+    }
+    const late = board(rgb);
+    late.run('once', {CLAIM:'green'}, online);
+    assert.equal(late.read('green','trigger'), 'none [timer]\n');
+    for (const led of rgb) assert.equal(late.read(led), 'untouched');
+
+    // Both stop_service and detect are separate processes from the blinking daemon.
+    const blink = board(rgb);
+    blink.run('once', {}, {registration:0});
+    assert.equal(blink.read('red','trigger'), 'timer');
+    fs.writeFileSync(path.join(blink.dir, 'red', 'trigger'), 'none [timer] netdev\n');
+    blink.check('rgb', rgb);
+    blink.run('once', {}, online);
+    assert.equal(blink.read('blue'), '1');
+    assert.equal(blink.read('red','trigger'), 'none');
+    assert.equal(blink.read('green','trigger'), trigger);
+    blink.run('once', {}, {registration:0});
+    blink.run('off');
+    assert.equal(blink.read('red','trigger'), 'none');
+    blink.run('once', {}, {registration:0});
+    fs.writeFileSync(path.join(blink.dir, 'red', 'delay_off'), '100\n');
+    blink.run('off');
+    assert.equal(blink.read('red','trigger'), 'timer');
+    fs.writeFileSync(path.join(blink.dir, 'red', 'delay_off'), '500\n');
+    assert.deepEqual(JSON.parse(blink.run('detect')), busy);
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
 }

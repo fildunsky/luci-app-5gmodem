@@ -15,10 +15,10 @@ from uuid import uuid4
 
 from features import (DOWNLOAD_DEFAULT, UPLOAD_DEFAULT, network_inventory, speed_url,
                       uplink_label, uplink_visible, ussd_3g_default)
-from radio_common import RES, lte_fields, sim_fields
+from radio_common import RES, lte_fields, sim_fields, attach_position, position_sample, SUMMARY_FIELDS
 from profile_bands import band_call, cell_call, cell_transport, shared_view
 from profile_catalog import capabilities as profile_capabilities, key_for, usb_layout
-from diagnostics import diagnostic
+from diagnostics import connection_info, diagnostic
 from linux_esim import Esim
 from luci_host import target_options
 from usb_sms import Inbox as USBInbox
@@ -281,6 +281,7 @@ class LuCIAdapter:
         self.config_lock = RLock()
         self.config_dirty = False
         self.signal_history = SignalHistory()
+        self.panel_stamps = {}
         self.snapshots = ([], monotonic())
         self.snapshot_seen = False
         self.active = None
@@ -288,6 +289,7 @@ class LuCIAdapter:
         self.handoff = None
         self.esim = Esim()
         self.gps = {}
+        self.positions = {}
         self.gps_lock = Lock()
         self.speed = None
         self.speed_stopped = False
@@ -316,7 +318,13 @@ class LuCIAdapter:
         features.settings["collect"] = self.config["main"].get("show_stats") != "0"
 
     def update(self, snapshot, panels=None):
+        self.panel_stamps = {key: (panel.sample, panel.stamp) for key, panel in (panels or {}).items()}
         self.snapshots = (snapshot.get("modems", []), monotonic())
+        if self.positions:
+            present = {SignalHistory.key(m) for m in self.snapshots[0]}
+            for key, sample in self.positions.copy().items():
+                if key not in present or self.snapshots[1] - sample[0] >= 600:
+                    self.positions.pop(key, None)
         self.signal_history.update(*self.snapshots, panels=panels)
         self.snapshot_seen = True
         self.check_outbox(self.snapshots[0])
@@ -341,6 +349,61 @@ class LuCIAdapter:
             return next((device for device in devices if path in (modem_path(device), port_for(device))), None)
         return next((device for device in devices if modem_path(device) == self.active),
                     devices[0] if devices else None)
+
+    def remember_position(self, modem, response):
+        """Cache an already completed native or paired GPS read, never start one."""
+        if not isinstance(response, dict) or response.get("busy"):
+            return
+        key = SignalHistory.key(modem)
+        sample = position_sample(response, monotonic(), time())
+        if sample:
+            self.positions[key] = sample
+        else:
+            self.positions.pop(key, None)
+
+    def overview(self, selected=None, detail=None, extra=None):
+        """One passive snapshot for the Network widgets, without selecting a modem."""
+        devices, stamp = self.snapshots
+        now = monotonic()
+        history = self.links.snapshot(self.config["main"].get("desktop_hidden", []))
+        rows = []
+        for modem in devices:
+            path = modem_path(modem)
+            panel, acquired = self.panel_stamps.get(modem["id"], (None, stamp))
+            age = now - (acquired if panel is modem else stamp)
+            source = modem.get("luci") or {}
+            if source.get("error") or str(source.get("onbus")) == "0" or not 0 <= age < 30:
+                rows.append(dict(path=path, modem=modem.get("name")))
+                continue
+            data = metrics(modem, age)
+            row = {key: data[key] for key in (
+                "path", "modem", "operator_name", "mode", "rsrp", "sinr", "registration",
+                "sim_state", "usb_generation", "iface", "data_connected", "age") if key in data}
+            fields = SUMMARY_FIELDS if extra == "second" and selected != path else ("rsrq", "pband")
+            row.update({k: data[k] for k in fields if k in data})
+            if selected == path and detail in ("map", "status"):
+                attach_position(row, self.positions.get(SignalHistory.key(modem)), now, detail)
+            info = connection_info(data, modem)
+            row.setdefault("data_connected", info["snapshot_ipv4"] or info["snapshot_ipv6"])
+            samples = self.signal_history.read(modem)[-2:]
+            if len(samples) == 2 and samples[-1][0] <= age + 3 and all(
+                    len(point) == 10 and len(point[9]) == 4 for point in samples):
+                row["samples"] = [[point[0], *point[9][1:]] for point in samples]
+            iface = row.get("iface")
+            watch = row["watch"] = self.links.overview(history, iface, now)
+            owner = modem.get("direct") or modem.get("dial") or {}
+            if info.get("recovery") and iface and owner["recovery"].startswith(f"recovery {iface} "):
+                watch.update(reason=info["recovery"], retry=max(0, info["retry_seconds"] - round(age)))
+            last = owner.get("last_dial")
+            if isinstance(last, (float, int)) and 0 <= now - last < 86400:
+                watch.update(action="redial", ago=round(now - last))
+                retry = owner.get("next_dial")
+                if isinstance(retry, (float, int)) and 0 < retry - now < 86400:
+                    watch.update(reason="failed", retry=round(retry - now))
+            if owner.get("dialing") or modem.get("state") == "connecting":
+                watch["dialing"] = True
+            rows.append(row)
+        return rows
 
     def modems(self):
         return [{
@@ -502,7 +565,10 @@ class LuCIAdapter:
 
     def gps_call(self, action, modem):
         with self.gps_lock:
-            return self._gps_call(action, modem)
+            result = self._gps_call(action, modem)
+            if modem and action in ("status", "off"):
+                self.remember_position(modem, result)
+            return result
 
     def _gps_call(self, action, modem):
         supported = bool(modem and "gps" in modem.get("capabilities", []))

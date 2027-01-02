@@ -123,16 +123,17 @@ assert.equal(choose([missing, {iface:'v6', has_route:true, metric:20}]), 'v6');
 // A late reply from the old primary must not replace a fresh result.
 (async () => {
     const timers = [], probes = [], updates = [], beats = [];
-    const select = new Function('document', 'window', 'pingExec', 'updatePingCard',
+    const test={phase:'idle'};
+    const select = new Function('document', 'window', 'pingExec', 'updatePingCard', '_st', '_stRun',
         'var _pingState={}, _pingTimer={}, _pingAnim={}, _pingBusy={}, _pingRetry={},' +
         ' _pingGeneration=0, _pingUplink, _pingPolls={"test.invalid":true};' +
-        'function _npCssEsc(v) { return v; }' +
+        'function _npCssEsc(v) { return v; } function animatePingMs() {}' +
         source.slice(source.indexOf('function pingOnce('), source.indexOf('var _npExtipSub')) +
         source.slice(source.indexOf('function resetPings('), source.indexOf('function _npPollsStop(')) +
         'return {pingUplink, pingOnce, watch:cb=>{_pingTap=cb;}, state:()=>_pingState};')(
         {hidden:false, querySelectorAll:()=>[]},
         {clearTimeout:id=>timers.push(id)},
-        host=>new Promise(resolve=>probes.push({host,resolve})), host=>updates.push(host));
+        host=>new Promise(resolve=>probes.push({host,resolve})), host=>updates.push(host),test,7);
     select.pingUplink('wifi');
     select.watch((host,ms)=>beats.push(ms));
     const old = select.pingOnce('manual.invalid');
@@ -158,5 +159,26 @@ assert.equal(choose([missing, {iface:'v6', has_route:true, metric:20}]), 'v6');
     select.watch(()=>{throw Error('wrong modem')});
     probes[4].resolve('{"ok":1,"ms":8}');
     await stale;
+    const captures=[];
+    select.watch((host,ms,stamp,age,link,run)=>captures.push([link,run]));
+    Object.assign(test,{phase:'running',started:Date.now()/1000-5,hasData:true});
+    for(const age of [10,0]){
+        const request=select.pingOnce('manual.invalid');
+        probes.at(-1).resolve(JSON.stringify({ok:1,ms:25,age}));
+        await request;
+    }
+    assert.deepEqual(captures,[[null,0],[null,7]],'ignore cached pings from before the speed test');
     assert.deepEqual(beats,[32,-1],'separate outages, cancelled RPCs and stale SIM replies');
 })().catch(err=>{ console.error(err); process.exitCode = 1; });
+
+{
+    const messages = [];
+    const check = new Function('L','ui','E','_',source.slice(source.indexOf('function reportPriorityResult('),
+        source.indexOf('function _npEnd('))+'return reportPriorityResult;')({env:{}},
+        {addNotification(_,msg){messages.push(msg);}},(_,text)=>text[0],x=>x);
+    check({code:0,stdout:'{"result":"ok","switched":true}'});
+    check({code:1,stdout:'{"saved":true,"switched":false}'});
+    check({});
+    assert.deepEqual(messages,['Priority saved, but the switch could not be confirmed.',
+        'Could not switch to the selected interface.']);
+}

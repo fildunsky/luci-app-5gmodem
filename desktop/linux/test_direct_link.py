@@ -401,6 +401,7 @@ class Cycle(unittest.TestCase):
         self.owner.poll()
         self.assertIn('--connect=access-string=example,ip-type=ipv4v6', self.commands)
         self.assertIn('ipv4v6', self.owner.sample['direct']['ip_types'])
+        self.assertIsNotNone(self.owner.sample['direct']['last_dial'])
         self.assertEqual(self.owner.save.call_args.args[3], dict(ip_type='ipv4v6', use_dns=False, allow_roaming=False))
         with patch('direct_link.interface_network', return_value={'ipv4':'192.0.2.10', 'ipv6':'2001:db8::1'}):
             self.owner.poll()
@@ -408,6 +409,7 @@ class Cycle(unittest.TestCase):
         self.owner.request('disconnect', self.dev.id, [])
         self.owner.poll()
         self.assertEqual(self.owner.sample['direct']['ip_type'], 'ipv4v6')
+        self.assertNotIn('last_dial', self.owner.sample['direct'])
         cmds = [c.args for c in self.owner.link.execute.call_args_list]
         for act in ('add', 'del'):
             self.assertIn(('ip','-6','route',act,'default','dev','wwan9','metric','900'), cmds)

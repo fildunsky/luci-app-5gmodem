@@ -53,6 +53,14 @@ carries `path`, so foreign data is detectable even without `for=`.
 - Snapshot, stamp, poll lock and history are keyed per modem (`snap_key`, shared
   with `sessionwatch.sh`). A single global snapshot/lock made modem B wait for A
   and served A's data on B's tab for seconds after a switch.
+- USB snapshots carry a generation derived from the current device number and
+  the hotplug event. Readers reject an unowned snapshot, including during
+  enumeration before the hotplug handler runs. The handler and publisher share
+  a short per-port lock. The poll itself runs outside that lock. An old poll
+  cannot replace the next device's measurements or append to its history.
+- The Network page resets the card and widgets before requesting the new
+  modem. It serializes active-modem writes and rolls back only the latest
+  failed selection to the last confirmed modem.
 - One writer, many readers: a contended poll took 13.4 s instead of 3.8 s. The
   poll lock is a directory (`mkdir` is atomic on any FS). Stale lock: stamp older
   than 40 s (or dir older than 1 min without stamp) is removed.

@@ -176,7 +176,7 @@ _revive() {
 # An AT query may have waited behind a user action for several seconds.
 # Do not cycle a link stopped or replaced while waiting for the port.
 _sw_same_session() {
-	local status before after
+	local status before after start finish elapsed
 	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
 	[ "$(uci -q get "network.$1.proto")" = "$2" ] || return 1
 	[ "$(uci -q get "network.$1.auto")" != 0 ] || return 1
@@ -185,9 +185,21 @@ _sw_same_session() {
 	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)" = "true
 false
 true" ] || return 1
-	before=$(printf '%s' "$3" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' 2>/dev/null)
-	after=$(printf '%s' "$status" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' 2>/dev/null)
-	[ -n "$before" ] && [ "$before" = "$after" ]
+	before=$(printf '%s' "$3" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' \
+		-e '@.data.cid_4' -e '@.data.pdh_4' -e '@.data.cid_6' -e '@.data.pdh_6' \
+		-e '@["ipv4-address"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null)
+	after=$(printf '%s' "$status" | jsonfilter -e '@.l3_device' -e '@.data.pdp_cid' \
+		-e '@.data.cid_4' -e '@.data.pdh_4' -e '@.data.cid_6' -e '@.data.pdh_6' \
+		-e '@["ipv4-address"][*].address' -e '@["ipv6-address"][*].address' 2>/dev/null)
+	[ -n "$before" ] && [ "$before" = "$after" ] || return 1
+	start=$(printf '%s' "$3" | jsonfilter -e '@.uptime' 2>/dev/null)
+	finish=$(printf '%s' "$status" | jsonfilter -e '@.uptime' 2>/dev/null)
+	case "$start:$finish" in :) return 0 ;; :*|*:|*[!0-9:]*) return 1 ;; esac
+	[ "$finish" -ge "$start" ] || return 1
+	[ -n "$_sw_observed" ] || return 0
+	elapsed=$(( $(_now) - _sw_observed ))
+	# Both clocks are rounded to whole seconds.
+	[ "$((finish - start + 1))" -ge "$elapsed" ]
 }
 
 _sw_iface_stopped() {
@@ -269,10 +281,11 @@ _recover_stray_proxy() {
 }
 
 _restart_interface() {
-	standby_active && return 0
+	local intent
+	intent=$(iface_recovery_id "$1") || return 0
 	ifdown "$1"
 	sleep 2
-	standby_active || iface_up "$1"
+	standby_active || iface_up "$1" "$intent"
 }
 
 check_one() {
@@ -285,7 +298,9 @@ check_one() {
 		return 0
 	fi
 	[ "$_proto" = qmi ] || [ ! -f "$_qf" ] || rm -f "$_qf"
+	local _sw_observed
 	_sw_st=$(ifstatus "$_if" 2>/dev/null)
+	_sw_observed=$(_now)
 	case "$_sw_st" in
 		*'"pending": true'*|*'"pending":true'*)
 			rm -f "$_qf" "/tmp/5gmodem/sw_down_$_if" "/tmp/5gmodem/sw_noip_$_if"

@@ -132,6 +132,20 @@ active_modem() {
 	uci -q get 5gmodem.@5gmodem[0].active_modem
 }
 
+# The USSD port can differ from the profile's control port. Both must
+# still belong to the same attachment after a wait in the AT queue.
+_bands_ussd_current() {
+	[ -n "$USSD_AT_INSTANCE" ] || return 0
+	[ -n "$BANDS_ACTIVE_MODEM" ] && [ "${USSD_AT_INSTANCE%%/*}" = "$BANDS_ACTIVE_MODEM" ] &&
+		[ "$(at_attachment_id "$USSD_AT_PORT")" = "$USSD_AT_INSTANCE" ] &&
+		{ [ -z "$1" ] || [ "$(tty_usbpath "$1")" = "$BANDS_ACTIVE_MODEM" ]; }
+}
+if [ -n "$USSD_AT_INSTANCE" ]; then
+	. /usr/share/5gmodem/lib.sh
+	AT_REQUIRE_LOCK=1
+	_bands_ussd_current || exit 1
+fi
+
 # Forward LuCI's exact operation only to an enrolled host advertising native
 # controls. A failed write must never fall through to a second driver.
 case "$1" in
@@ -1832,6 +1846,7 @@ _band_wait_usb_at() {
 if [ -n "$_PROFILE_LOADED$_band_pending" ]; then
 	_ATP=$(printf '%s' "$_AREG" | jsonfilter -e '@.at_port' 2>/dev/null)
 	[ -n "$_ATP" ] || _ATP="$_bs_at"
+	[ -n "$_ATP" ] || _ATP="$USSD_AT_PORT"
 	if [ "$_LTE_VERIFIED_WRITE" = 1 ] && [ -n "$_bs_am" ] &&
 	   { [ "$1" = setbands ] || [ -n "$_SA_LTE" ]; }; then
 		case "$_AMP" in
@@ -1871,6 +1886,7 @@ if [ -n "$_sdx_gen" ] && [ "$(cat "/sys/bus/usb/devices/$_AMP/devnum")" != "$_sd
 	echo '{"error":"modem changed"}'
 	exit 1
 fi
+_bands_ussd_current "$_DEVICE" || exit 1
 _PORT_OK=0
 [ -n "$_DEVICE" ] && [ -e "$_DEVICE" ] && _PORT_OK=1
 if [ "$_PORT_OK" = 1 ] && pgrep -f "gcom .*-d *$_DEVICE" >/dev/null 2>&1; then
@@ -1917,6 +1933,7 @@ if [ "$_PORT_OK" = 1 ]; then
 	fi
 fi
 
+_bands_ussd_current "$_DEVICE" || exit 1
 [ -z "$_band_pending" ] || _band_variant
 if [ -n "$_band_profile" ] && [ "$(profile_field "$_band_profile" band_fallback)" = lt4220 ] && [ -n "$_PROFILE_LOADED" ]; then
 	. /usr/share/5gmodem/lib.sh
@@ -2725,6 +2742,7 @@ case $1 in
 		getsupportedmodes
 		;;
 	"getmode")
+		_bands_ussd_current "$_DEVICE" || exit 1
 		getmode
 		;;
 	"setmode")
@@ -2732,6 +2750,7 @@ case $1 in
 		;;
 	"setmodelive")
 		[ -n "$2" ] || { echo "no mode"; exit 2; }
+		_bands_ussd_current "$_DEVICE" || exit 1
 		if ! setmode "$2" >/dev/null 2>&1 && [ "$_QMI8916_OK" = 1 ]; then
 			_bands_flush
 			echo "fail"; exit 1
@@ -2739,6 +2758,7 @@ case $1 in
 		_bands_flush
 		_smv=0
 		while [ "$_smv" -lt 3 ]; do
+			_bands_ussd_current "$_DEVICE" || exit 1
 			[ "$(getmode 2>/dev/null)" = "$2" ] && { echo "ok"; exit 0; }
 			_smv=$((_smv + 1)); sleep 1
 		done

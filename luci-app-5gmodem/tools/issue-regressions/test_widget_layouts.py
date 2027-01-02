@@ -30,6 +30,17 @@ class WidgetLayouts(unittest.TestCase):
         self.assertEqual(self.call("simple", "0", "auto")["simple"], "1:auto")
         self.assertTrue(self.call("simple", "0", "route=4")["conflict"])
 
+    def test_optional_overview_cards(self):
+        for key in ("watchdog", "quality", "handover"):
+            for bad in ("0", "1", "2", "4-ring", "8-fit"):
+                self.call("pro", "0", key + "=" + bad, valid=False)
+        for bad in ("0", "1", "12", "8-ring", "4-fit"):
+            self.call("pro", "0", "gps=" + bad, valid=False)
+        for bad in ("second=8","second=0","modems=2","modems=8-plot","second=16-ring"):
+            self.call("pro", "0", bad, valid=False)
+        layout = "second=16,modems=8-ring,watchdog=4,quality=4,handover=8,gps=2"
+        self.assertEqual(self.call("simple", "0", layout)["simple"], "1:" + layout)
+
     def test_shared_look_and_compact_priority(self):
         self.store.write_text("3:route=4\n2:auto\n")
         look = self.call("look", "0", "full-bars")

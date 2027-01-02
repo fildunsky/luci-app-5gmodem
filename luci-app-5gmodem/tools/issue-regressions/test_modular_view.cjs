@@ -19,23 +19,106 @@ const checks=[short('ping-a'),short('services-b'),short('ping-c'),['speed',.5],s
 assert.deepEqual(columns(checks,3),checks.map(row=>[row]));
 assert.deepEqual(columns(checks),[[checks[0],checks[1]],[checks[2]],[checks[3]],[checks[4]]]);
 const valid=new Function('catalog',boardSource.slice(boardSource.indexOf('function tileKind('),
-    boardSource.indexOf('function el('))+'\nreturn valid;')({speed:[],rsrp:[]});
+    boardSource.indexOf('function el('))+'\nreturn valid;')({speed:[],rsrp:[],route:[]});
 assert.ok(valid(JSON.parse(JSON.stringify(checks))));
 assert.ok(!valid([short('speed')])&&!valid([short('rsrp')])&&!valid([['ping-a',1,'half']]));
 const codec=new Function('catalog',boardSource.slice(boardSource.indexOf('function tileKind('),boardSource.indexOf('function el('))+
     boardSource.slice(boardSource.indexOf('var backgroundModes ='),boardSource.indexOf('function requestLayouts('))+
-    'return {encodeLayout, decodeLayout}')({group1:[],group4:[],timeline:[],checks:[],ttl:['',2],hist:['',4],cell:['',4],neighbors:['',4],freq:['',4],reboot:['',2],trial:['',4],speed:['',1],route:['',1],rsrp:['',1],time:['',1],rates:['',1],quota:['',1],temp:['',1],chart:['',2],carriers:['',2],ant:['',2],stack:['',2],compare:['',2]});
-const wire='group1=8-fabcd-h2,checks=4-delay,group4=4-rhi,ant=8-range-fit,timeline=16,stack=4-smart';
+    'return {encodeLayout, decodeLayout}')({group1:[],group4:[],modems:[],second:[],watchdog:[],quality:[],handover:[],gps:[],timeline:[],checks:[],ttl:['',2],hist:['',4],cell:['',4],neighbors:['',4],freq:['',4],reboot:['',2],trial:['',4],speed:['',1],route:['',1],rsrp:['',1],time:['',1],rates:['',1],quota:['',1],temp:['',1],chart:['',2],carriers:['',2],ant:['',2],stack:['',2],compare:['',2]});
+const chooseSize=new Function(boardSource.slice(boardSource.indexOf('function tileKind('),boardSource.indexOf('function el('))+
+    boardSource.slice(boardSource.indexOf('function chooseSize('),boardSource.indexOf('function contentHeight('))+'return chooseSize;')();
+for(const key of ['route','speed','ping-a','services-b']){
+    const row=codec.decodeLayout('1:'+key+'=4-h3-b2').rows[0];
+    chooseSize(row,{span:key==='route'?1:.5,half:true});
+    assert.equal(row[3],0);
+    assert.ok(valid([row]));
+    assert.ok(!valid([[...row.slice(0,3),3]]));
+    assert.equal(codec.encodeLayout([row],[]),key+'=1-b2');
+    assert.throws(()=>codec.decodeLayout('1:'+key+'=1-h3'));
+}
+const wire='second=16,quality=4,handover=8,gps=2,modems=8-ring,watchdog=4,group1=8-fabcd-h2,checks=4-delay,group4=4-rhi,ant=8-range-fit,timeline=16,stack=4-smart';
 assert.equal(codec.encodeLayout(codec.decodeLayout('1:'+wire).rows,[]),wire);
 for(const pick of ['ring','value','bars','smooth']){
     const layout='cell=8-'+pick+'-m000040,neighbors=16-'+pick+',trial=4-'+pick+',ant=8-'+pick+'-fit,carriers=2-'+pick;
     assert.equal(codec.encodeLayout(codec.decodeLayout('1:'+layout).rows,[]),layout);
 }
 for(const bad of ['group1=8','group1=8-faaa','group1=8-gabcc','group1=2-rab','group4=4-rzl',
-    'rsrp=4-fabcd','ant=8-smart','timeline=4','checks=2','checks=4-signal','stack=4-answers']){
+    'rsrp=4-fabcd','ant=8-smart','quality=2','gps=1','handover=0','modems=2','second=8','watchdog=0','modems=1','watchdog=4-bars','timeline=4','checks=2','checks=4-signal','stack=4-answers']){
     assert.throws(()=>codec.decodeLayout('1:'+bad));
 }
+{
+    const {qualityStats,changeEvents}=new Function(boardSource.slice(boardSource.indexOf('function qualityStats('),
+        boardSource.indexOf('function miniMap('))+'return {qualityStats,changeEvents}')();
+    const points=[[1,90,1,'a'],[701,10,2,'a'],[710,14,3,'a'],[720,-1,4,'a'],[721,500,5,'b'],
+        [722,40,6,'a',1],[755,20,7,'a',2],[760,26,8,'a',2]];
+    const stats=qualityStats(points,800,'a');
+    assert.equal(stats.failed,1); assert.equal(stats.count,6); assert.equal(stats.jitter,5);
+    assert.equal(stats.loaded,23); assert.equal(qualityStats(points,800,'c').loss,null);
+    const cell=(at,id)=>[at,-90,-10,12,-60,null,id];
+    const events=changeEvents([cell(10,'3/12/B7'),cell(670,'1/30/B3'),cell(680,'2/40/B7'),
+        cell(685,'/n78'),cell(690,'2/40/B7'),cell(780,'3/50/n78')],
+        [[170,'up'],[120,'down'],[110,'gone'],[80,'up'],[40,'manual'],[30,'down']],800,0);
+    assert.equal(events.length,2);
+    assert.equal(events.find(e=>e.from).to.band,'B7');
+}
+{
+    const children=[], map={dataset:{},style:{setProperty(){}},appendChild(c){children.push(c);},replaceChildren(){children.length=0;}};
+    const draw=new Function('el', boardSource.slice(boardSource.indexOf('function miniMap('),
+        boardSource.indexOf('function gpsWidget('))+'return miniMap;')(tag=>({tag,style:{}}));
+    draw(map,{lat:0,lon:0},{k:'osm',u:'/{z}/{x}/{y}.png',a:'© OpenStreetMap'});
+    assert.equal(children.filter(c=>c.tag==='img').length,4);
+    const first=children[0];
+    draw(map,{lat:0,lon:0},{k:'osm',u:'/{z}/{x}/{y}.png',a:'© OpenStreetMap'});
+    assert.equal(children[0],first,'stationary fix does not reload the tiles');
+    assert.equal(first.src,'/13/4095/4095.png');
+    draw(map,{lat:60,lon:0},{k:'yandex',crs:3395,u:'/{z}/{x}/{y}.png',a:'&copy; Yandex'});
+    assert.equal(children[0].src,'/13/4095/2386.png','ellipsoidal Mercator on Yandex');
+    assert.equal(children.at(-1).textContent,'© Yandex');
+    draw(map,{lat:60,lon:0},{k:'custom',u:'/{z}/{x}/{y}.png',n:'tiles.example.invalid',a:'<b>ignored</b>'});
+    assert.equal(children.at(-1).textContent,'tiles.example.invalid');
+    draw(map,{lat:null,lon:0});
+    assert.equal(children.length,0);
+    assert.ok(map.hidden);
+}
 const bins=new Function(boardSource.slice(boardSource.indexOf('function checkBins('),boardSource.indexOf('function checkWidget('))+'return checkBins;')();
+{
+    const state={radio:{path:'1-1',iface:'wwan0',usb_generation:'2-1'},board:{isConnected:true},cards:[]};
+    const run=[], painted=[];
+    const rpc={exec:(cmd,args)=>{
+        assert.deepEqual(args,['overview']);
+        // Resolve replies explicitly, including one for the previous USB generation.
+        return {then:decode=>({then:publish=>run.push(rows=>publish(decode({code:0,stdout:JSON.stringify({modems:rows})})))})};
+    }};
+    const overview=new Function('st','document','fs','settingsBin','paintWidget',
+        boardSource.slice(boardSource.indexOf('function readOverview('),boardSource.indexOf('function checkWidget('))+
+        'return {readOverview, overviewData, linkRecoveries};')(state,{},rpc,'setopt.sh',w=>painted.push(w.key));
+    const recover=overview.linkRecoveries;
+    assert.equal(recover([[87000,'down'],[86410,'up']],0,'up').count,'0');
+    assert.equal(recover([[87000,'down'],[86000,'full'],[20,'limited']],0).count,'1');
+    assert.equal(recover([[90,'down'],[30,'manual'],[10,'up']],0).count,'0');
+    assert.equal(recover([[90,'down'],[30,''],[10,'up']],0).count,'—');
+    assert.equal(recover([[90,'gone'],[30,'limited'],[10,'up']],0).count,'1');
+    assert.equal(recover([],0).count,'—');
+    state.cards=[{key:'modems',away:true},{key:'watchdog',away:true}];
+    overview.readOverview();
+    assert.equal(run.length,0);
+    state.cards.forEach(w=>w.away=false);
+    overview.readOverview();overview.readOverview();
+    assert.equal(run.length,1);
+    const old={...state.radio,watch:{health:'down'}};
+    state.radio.usb_generation='3-2'; state.overview=null;
+    overview.readOverview();
+    run[1]([{...state.radio,watch:{health:'limited'}}]);run[0]([old]);
+    assert.equal(overview.overviewData().watch.health,'limited');
+    assert.deepEqual(painted,['modems','watchdog']);
+    state.radio.iface='wwan1';
+    assert.deepEqual(overview.overviewData().watch,{});
+    state.overview.rows[0].gps={fix:3,sats:7};
+    assert.equal(overview.overviewData().gps.sats,7,'a GPS fix does not require the data interface');
+    state.radio.iface='wwan0';state.radio.usb_generation='3-3';
+    assert.equal(overview.overviewData().gps,undefined,'never mix cached positions across devices');
+    assert.deepEqual(overview.overviewData().watch,{});
+}
 const checksLog=bins([[0,99],[565,34],[591,-1],[598,12]],600);
 assert.deepEqual([checksLog.total,checksLog.ok,...checksLog.bins.slice(-3)],[3,2,null,34,-1]);
 const routes={rows:[{band:'B3'}],routeLog:[]};
@@ -152,9 +235,9 @@ assert.deepEqual(actions[0],['route',1]);
 
 const chrome = ['google-chrome','chromium','chromium-browser'].find(n => spawnSync('which',[n]).status===0);
 if (!chrome) { console.log('Modular view needs Chrome for browser checks'); process.exit(0); }
-const js = ['networkcard','workbench','mutil','privacy','modemtabs','netpri','netarrange','dashboard','mobileview']
+const js = ['mapstyles','networkcard','workbench','mutil','privacy','modemtabs','netpri','netarrange','dashboard','mobileview']
     .map(n=>'const '+n+'=(function(){\n'+src(n+'.js').replace('var _stRun = 0;',
-        'var _stRun = 0; window.loadWidgetFlags=loadWidgetFlags; window.drawSpeed = function(state,previous){ Object.assign(_st,state); _liveDisplay=previous; refreshStCard(); };')+'\n})();').join('\n');
+        'var _stRun = 0; window.loadWidgetFlags=loadWidgetFlags; window.drawSpeed = function(state,previous){ Object.assign(_st,state); if(previous!=null)_liveDisplay=previous; refreshStCard(); };')+'\n})();').join('\n');
 const detail = src('5gdetail.js');
 const guard=detail.match(/fresh\.check\((\d+), \[ ([^\]]+) \]/);
 for(const moduleName of ['netpri','dashboard','modemtabs']){
@@ -192,6 +275,7 @@ function setup(desktop) {
         metric:100+i,sub:['Fibocom FG360','STA','Ethernet'][i],ip:'192.0.2.'+(i+1),has_route:true,
         route_editable:!desktop||i!==2,health:i===2?'down':'up',live:!i}));
     const calls=[],ticks=[],writes=[];
+    window.overviewReads=0;
     const combos={320:[1,3],390:[2,1],480:[3,3],780:[3,2],1000:[1,2],1050:[3,1],
         1100:[2,3],1160:[3,3],1210:[2,1],1280:[1,1],1360:[3,1],1440:[2,0]};
     const [np,ns]=combos[innerWidth]||[2,1];
@@ -220,6 +304,16 @@ function setup(desktop) {
                 pings:[['github.com',720,25],['github.com',720,25],['github.com',820,-1],['stale.invalid',840,1]]});
             return JSON.stringify({peek:sample,list:links,verdict:links.filter(r=>r.iface===args[1]),status:{ok:1,down_mbps:62,up_mbps:8,pub_ip:'192.0.2.1',service:'Internetometer'},ping:{ok:true,ms:35}}[args[0]]||{});
         },exec:async(f,args)=>{
+            if(f.endsWith('/setopt.sh') && args[0]==='overview'){
+                overviewReads++;
+                return {code:0,stdout:JSON.stringify({modems:[
+                    {path:sample.path,iface:'net0',watch:{health:'down',reason:'lost',retry:15,action:'redial',ago:20,
+                        events:[[500,'gone'],[400,'up'],[300,'full'],[200,'down'],[190,''],[100,'up'],[90,'down']]}},
+                    {path:'2-1',age:12,operator_name:'Other',modem:'Fixture B',mode:'5G NSA',rsrp:-103,sinr:14,
+                        samples:[[22,'100B','10B',80],[12,'10000100B','5000010B',90]],watch:{health:'limited'}},
+                    {path:'3-1',modem:'Fixture C'}
+                ]})};
+            }
             if(f.endsWith('/setopt.sh') && args[0]==='widgets'){
                 layoutRPC.push(args);
                 const [,mode,rev,code]=args;
@@ -1579,6 +1673,40 @@ async function run(){
         check(crop>.28 && crop<.38 && logo.right>bounds.left+12 && logo.right<=bounds.left+bounds.width*.62 &&
             ['hidden','clip'].includes(getComputedStyle(btn).overflowX),'left crop of speed gauge '+label);
     };
+    const checkStopIcon=(speed,label)=>{
+        const icon=speed.querySelector('.tg-speed-icon.running');
+        const service=speed.querySelector('.netpri-sub.tg-speed-current');
+        check(icon?.offsetWidth && icon.querySelector('rect') && getComputedStyle(icon).visibility==='visible',
+            'stop icon visible '+label);
+        check(service?.offsetHeight && getComputedStyle(service).visibility==='visible' && !speed.textContent.includes('Stop'),
+            'service name stays visible instead of a stop caption '+label);
+        check(speed.dataset.tooltip==='Stop' && speed.getAttribute('aria-label')===service.textContent+' · Stop',
+            'stop action remains discoverable '+label);
+    };
+    const speedMotion=(running, label)=>{
+        const animate=running && matchMedia('(prefers-reduced-motion: no-preference)').matches;
+        const needle=card('speed').querySelector('.tg-speed-gauge .tg-speed-needle');
+        const positive=running && +card('speed').querySelector('.netpri-st-live').textContent>0;
+        check(needle && getComputedStyle(needle).animationName.includes('tg-speed-redline')===(animate && positive),
+            'only move the background needle for a visible nonzero rate '+label);
+        if(running){
+            checkStopIcon(card('speed').querySelector('.netpri-st'),label);
+            const meter=card('speed').querySelector('.tg-speed-meter');
+            check(getComputedStyle(needle).stroke===getComputedStyle(meter,'::after').backgroundColor,
+                'speed dial matches the current transfer direction '+label);
+        }else{
+            const speed=card('speed').querySelector('.netpri-st');
+            check(!speed.hasAttribute('aria-label') && speed.dataset.tooltip!=='Stop','clear stop action '+label);
+        }
+        check(!card('speed').querySelector('.tg-speed-icon .tg-speed-needle')?.getAnimations().length,
+            'foreground speed button stays still');
+        const marks=all('.tg-uplink > .netpri-rank-ic');
+        check(marks.length>=2 && marks.some(m=>m.parentNode.classList.contains('active')),'active and standby icons');
+        for(const m of marks){
+            check((getComputedStyle(m).animationName==='tg-speed-uplink')===(animate && m.parentNode.classList.contains('active')),
+                'pulse only the active uplink '+label);
+        }
+    };
     const backdrop=(key,mode)=>{
         const btn=openTools(card(key)).querySelector('.tg-db-backdrops [value="'+mode+'"]');
         check(btn && btn.offsetHeight>=36,'background selector '+key);
@@ -1688,8 +1816,21 @@ async function run(){
         });
         const initial=boxes();
         const step=(phase,state)=>{
-            window.drawSpeed(state,1234.5);
+            // Advance the readout's actual animation without waiting for a network poll.
+            const raf=window.requestAnimationFrame;
+            let frame;
+            window.requestAnimationFrame=fn=>{frame=fn;return 0;};
+            try{
+                window.drawSpeed(state);
+                if(frame){
+                    frame(0);
+                    speedMotion(true,w+' '+phase+' first frame');
+                    frame(1000);
+                }
+            }finally{window.requestAnimationFrame=raf;}
+            speedMotion(speed.classList.contains('st-dl')||speed.classList.contains('st-ul'),w+' '+phase);
             const live=speed.querySelector('.netpri-st-live');
+            const value=live?.textContent;
             if(phase==='upload')check(live.textContent==='0.0','no download in first upload frame '+w);
             if(live)live.textContent='1234.5';
             for(const n of speed.querySelectorAll('.netpri-st-num,.netpri-ip,.netpri-st-pair')){
@@ -1699,15 +1840,55 @@ async function run(){
             check(initial.length===current.length,'same speed fields '+w+' '+phase);
             current.forEach((rect,k)=>check(rect.every((n,j)=>Math.abs(n-initial[k][j])<0.1),
                 'speed jump '+w+' '+phase+' field '+k+' '+initial[k]+' to '+rect));
+            if(live)live.textContent=value;
         };
         step('idle',{phase:'idle',ip:'',down:null,up:null,dlTrace:[],ulTrace:[]});
-        step('start',{phase:'running',hasData:false});
-        check(getComputedStyle(speed.querySelector('.tg-speed-stop')).visibility==='visible','stop shown '+w);
-        step('download',{ip:'198.51.100.123',hasData:true});
-        step('first trace',{dlTrace:[45,132,260]});
+        step('start',{phase:'running',hasData:false,live:0,liveUp:0});
+        const needle=()=>speed.querySelector('.tg-speed-gauge .tg-speed-needle');
+        const motion=name=>needle().getAnimations().find(a=>a.animationName===name);
+        const angle=()=>needle().closest('.tg-speed-gauge').style.getPropertyValue('--tg-speed-angle');
+        check(!motion('tg-speed-sweep'),'waiting for data');
+        step('tiny sample',{hasData:true,live:0.03});
+        check(!motion('tg-speed-sweep'),'a displayed 0.0 must not move the dial');
+        step('first reading',{live:100});
+        check(angle()==='5deg','download peak at half past one');
+        const sweep=motion('tg-speed-sweep');
+        if(sweep && w==='x2'){
+            const cruise=motion('tg-speed-redline');
+            const ramp=sweep.effect.getTiming(), steady=cruise.effect.getTiming();
+            check(Math.abs(ramp.duration+ramp.delay-steady.delay)<1 && ramp.duration>=1900 && steady.duration<1300,
+                'gentle ramp followed by quick fluctuations');
+            const rotation=ms=>{
+                for(const a of [sweep,cruise]){a.pause();a.currentTime=ms;}
+                const matrix=new DOMMatrix(getComputedStyle(needle()).transform);
+                return Math.atan2(matrix.b,matrix.a)*180/Math.PI;
+            };
+            check(rotation(ramp.delay)<-140 && rotation(ramp.delay+ramp.duration*.5)<-10 && Math.abs(rotation(steady.delay)-5)<1,
+                'sweep from low speed to half past one');
+            const samples=Array.from({length:41},(_,i)=>rotation(steady.delay+steady.duration*i/40));
+            check(Math.min(...samples)>1 && Math.max(...samples)<9 && Math.max(...samples)-Math.min(...samples)>3,
+                'small fluctuations at high speed');
+        }
+        // Simulate a late address without waiting for a real speed test.
+        step('download',{ip:'198.51.100.123',hasData:true,gaugeStart:performance.now()-3000});
+        const downloadColor=getComputedStyle(needle()).stroke;
+        if(sweep)check(motion('tg-speed-redline').effect.getTiming().delay<0,'IP update keeps needle at speed');
+        if(w==='x2'){
+            const a=get('.tg-uplink.active'), b=get('.tg-uplink:not(.active)');
+            a.classList.remove('active');b.classList.add('active');
+            speedMotion(true,'handover');
+            b.classList.remove('active');a.classList.add('active');
+        }
+        step('first trace',{live:50,dlTrace:[100,50]});
+        check(parseFloat(angle())<0,'dial backs off below the download peak');
         check(!!speed.querySelector('.tg-trace-down')===!['x2','x4'].includes(w),'speed trace at '+w);
-        step('upload',{upPhase:true,down:1234.5});
-        step('second trace',{ulTrace:[4,7,90]});
+        step('upload',{upPhase:true,down:1234.5,hasData:false});
+        check(getComputedStyle(needle()).stroke!==downloadColor,'upload changes the dial color');
+        check(!motion('tg-speed-sweep'),'no download motion while upload is zero');
+        step('second trace',{liveUp:4,hasData:true,ulTrace:[4]});
+        check(angle()==='5deg','upload peak is independent of download');
+        step('stalled',{liveUp:0});
+        check(!motion('tg-speed-sweep'),'zero after a live reading stops motion');
         step('result',{phase:'done',upPhase:false,up:101.2});
         step('error',{phase:'fail',ip:''});
         check(getComputedStyle(speed.querySelector('.tg-speed-error')).visibility==='visible','error shown '+w);
@@ -1965,7 +2146,7 @@ async function run(){
         }
         check(all('.tg-db-strip [data-tile]').map(n=>n.dataset.tile).join()===shortKeys.join(),'thin order unchanged');
         const speed=get('.netpri-st');
-        check(speed.querySelector('.tg-speed-current').offsetHeight && speed.querySelectorAll('.netpri-st-pair').length===2,'thin speed and stop slot');
+        check(speed.querySelector('.tg-speed-current').offsetHeight && speed.querySelectorAll('.netpri-st-pair').length===2,'thin speed and title slot');
         for(const el of speed.querySelectorAll('.netpri-st-speed,.netpri-st-unit,.netpri-st-num')){
             check(el.offsetHeight && el.scrollWidth<=el.clientWidth+1,'short rate fits '+el.className+' '+el.scrollWidth+'/'+el.clientWidth);
         }
@@ -1994,9 +2175,10 @@ async function run(){
     thinStrip();
     check(card('speed').querySelector('.tg-speed-gauge'),'keep custom speed icon while running');
     checkSpeedCrop('x1 running');
+    check(!card('route').querySelector('.netpri-rank').getAnimations().length,'numbers stay still');
     check(card('speed').querySelector('.tg-speed-gauge path') && card('speed').querySelector('.tg-speed-icon.running rect'),
         'gauge background stays independent of the stop button');
-    check(get('.tg-speed-stop').offsetHeight && getComputedStyle(get('.tg-speed-stop')).visibility==='visible','short stop visible');
+    checkStopIcon(get('.netpri-st'),'x1');
     window.drawSpeed({phase:'done',up:1234.5,down:1234.5},0);thinStrip();
     edit();size('speed','x16');
     check(card('speed').getBoundingClientRect().top>=card('route').getBoundingClientRect().bottom,'x16 keeps its own line');
@@ -2087,6 +2269,63 @@ async function run(){
         get('.tg-db-undo').click();
         check(!card('compare') && card('route'),'undo import');
         tool('Cancel');
+    }
+    {
+        const before={...sample};
+        sample.iface='net0';
+        tick();edit();tool('Gallery');
+        check(overviewReads===0,'no device reads from gallery or default layout');
+        check(['second','modems','watchdog','gps','quality','handover'].every(key=>!card(key)),'optional widgets start hidden');
+        get('[data-add=modems]').click();
+        tool('Gallery');get('[data-add=watchdog]').click();
+        await flush();tick();
+        const devices=all('.tg-db-device');
+        check(overviewReads===1 && devices.length===3,'two optional cards share one cache read '+overviewReads+' '+devices.length);
+        if (innerWidth>=1050) check(devices[0].offsetTop===devices[1].offsetTop,'two modems side by side at x8');
+        check(devices[0].ariaCurrent==='true' && !devices[0].textContent.includes('Fixture B'),'selection follows the modem tab');
+        check(devices[1].textContent.includes('5G NSA') && devices[1].textContent.includes('Access limited') &&
+            [...devices[1].querySelectorAll('strong')].map(e=>e.textContent).join()==='−103,14,8,4','second device readings');
+        check(devices[2].textContent.includes('No data')&&!devices[2].querySelector('strong'),'no fallbacks for empty snapshots');
+        check(card('watchdog').textContent.includes('Data session lost') &&
+            get('.tg-db-watch-fields > div:last-child b').textContent==='≥1','only observed recoveries count');
+        check(!card('second') && !card('gps') && !card('quality') && !card('handover'),'new widgets only by request');
+        for (const key of ['second','quality','handover','gps']) {
+            tool('Gallery'); get('[data-add='+key+']').click();tick();
+        }
+        check(card('second').querySelector('.tg-glance .tginfo-general') &&
+            card('second').textContent.includes('Fixture B') && !card('second').querySelector('[id]'),
+            'read-only second card has the shared summary with no live form IDs');
+        check(!card('gps').querySelector('img'),'no tile requests in the editor');
+        for (const style of ['smooth','bars','ring','value']) {
+            setStyle('modems',style);tick();
+            const row=card('modems').querySelectorAll('.tg-db-device')[1];
+            const meters=[...row.querySelectorAll('.tg-db-meter')], orbits=row.querySelectorAll('.tg-db-orbit');
+            const count=style==='smooth'?1:12;
+            check(style==='ring'?orbits.length===4:!orbits.length,'device rings '+style);
+            check(['value','ring'].includes(style)?!meters.length:meters.length===4 &&
+                meters.every(m=>m.children.length===count && m.firstChild.offsetWidth>0),'device scale '+style);
+            check(row.scrollWidth<=row.clientWidth+2,'device fits '+innerWidth+' '+style);
+        }
+        for (const key of ['modems','watchdog','quality','handover','gps']) {
+            const buttons=[...widths(card(key))];
+            check(buttons.map(b=>b.textContent).join()===(key==='gps'?'x2,x4,x8,x16':'x4,x8,x16'),'overview sizes '+key);
+            for(const b of buttons){
+                b.click();tick();
+                const current=card(key);
+                check(current.scrollWidth<=current.clientWidth+2,'overview overflow '+key+' '+innerWidth);
+            }
+        }
+        get('.tg-db-tool-head button').click();
+        tool('Cancel');
+        draftSlots[1]='1:4142:second=16,modems=8-bars,watchdog=8,route=1,ping-0=1,ping-1=1,ping-2=1,services-0=1,services-1=1,speed=1,quality=8,handover=8,gps=8,checks=8,rsrp=4,sinr=4,rsrq=4,rssi=4,carriers=8,ant=8,hist=16';
+        edit();tool('My sets');await flush();get('.tg-db-sets button').click();
+        await flush();tick();
+        check(['second','modems','watchdog','quality','handover','gps'].every(key=>card(key)) &&
+            card('modems').dataset.style==='bars','restore optional cards as a set');
+        check(view.scrollWidth<=view.clientWidth+1,'two-modem set fits '+innerWidth);
+        tool('Cancel');delete draftSlots[1];
+        if(!before.iface) delete sample.iface;
+        Object.assign(sample,before);tick();
     }
     {
         const original=hostLayouts.pro, before=writes.length;
@@ -2301,23 +2540,23 @@ async function run(){
     }
     get('.netpri-st').click();
     check(writes.length===1 && writes[0][0]==='start','one click starts one test');
-    check(get('.tg-speed-icon.running') && get('.tg-speed-stop').textContent==='Stop','active stop indication');
+    checkStopIcon(get('.netpri-st'),'after start');
     const meter=get('.tg-speed-meter');
     check(getComputedStyle(get('.netpri-st'),'::before').content==='none','no full-button progress');
     check(meter.offsetHeight===4 && meter.getBoundingClientRect().top>=get('.tg-speed-icon').getBoundingClientRect().bottom,'meter below control');
     edit();
     for (const w of ['x2','x4','x8','x12','x16']) {
         size('speed',w);
-        const speed=get('.netpri-st'), label=speed.querySelector('.tg-speed-stop');
-        check(label && speed.closest('.tg-db-net').inert,'preview preserves running state '+w);
-        label.textContent='Остановить';
+        const speed=get('.netpri-st');
+        checkStopIcon(speed,'preview '+w);
+        check(speed.closest('.tg-db-net').inert,'preview preserves running state '+w);
         speed.querySelector('.netpri-sub').textContent='Интернетометр';
         speed.querySelector('.netpri-st-unit').textContent='Мбит/с';
         for(const pair of speed.querySelectorAll('.netpri-st-pair')) pair.dataset.unit='Мбит/с';
         for(const n of speed.querySelectorAll('.netpri-st-num')) n.textContent='1234.5';
         geometry();
         const bounds=speed.getBoundingClientRect(), fields=[];
-        for(const n of speed.querySelectorAll('.netpri-sub,.tg-speed-icon,.tg-speed-stop,.netpri-st-pair,.netpri-st-unit')){
+        for(const n of speed.querySelectorAll('.netpri-sub,.tg-speed-icon,.netpri-st-pair,.netpri-st-unit')){
             if(!n.offsetHeight||getComputedStyle(n).visibility==='hidden')continue;
             const r=n.getBoundingClientRect();
             check(r.left>=bounds.left-1 && r.right<=bounds.right+1 && n.scrollWidth<=n.clientWidth+1,
@@ -2338,6 +2577,36 @@ async function run(){
     sample.registration='1';tick();watermark();
     {
         const previous=JSON.stringify(hostLayouts), before=writes.length;
+        // A USB removal can reset the summary before the first absent poll.
+        // Interleave speed with readings so its visible index changes offline.
+        hostLayouts.pro='101:route=1,rsrp=8-ring,speed=1,cell=16,freq=8,hist=0';
+        hostLayouts.phonepro='101:auto';
+        document.dispatchEvent(new Event('visibilitychange'));await flush();tick();
+        edit();size('rsrp','x4');size('speed','x2');
+        mobileview.reset();unplug();await flush();checkOffline();
+        check(get('.tg-db-edit') && card('speed').dataset.style!=='compact','keep draft through USB reset');
+        size('speed','x4');unplug();mobileview.tick({error:'busy'});
+        check(card('speed').dataset.span==='1','offline resize affects the right widget');
+        get('.tg-db-undo').click();
+        check(card('speed').dataset.span==='0.5' && card('speed').dataset.style!=='compact','offline undo');
+        const order=()=>all('.tg-db-card[data-widget]').map(n=>n.dataset.widget).join(',');
+        const initialOrder=order();
+        openTools(card('speed')).querySelector('[title="Move earlier"]').click();
+        check(order()!==initialOrder,'offline move skips hidden readings');
+        openTools(card('speed')).querySelector('[title="Remove widget"]').click();
+        check(!card('speed'),'offline removal acts on visible rows');
+        get('.tg-db-undo').click();get('.tg-db-undo').click();
+        check(order()===initialOrder,'undo restores offline order');
+        tick();await flush();
+        check(get('.tg-db-edit') && card('rsrp').dataset.span==='1' && card('speed').dataset.style!=='compact',
+            'reconnect restores unsaved radio and speed changes');
+        openTools(card('freq')).querySelector('[title="Remove widget"]').click();
+        unplug();await flush();checkOffline();
+        check(get('.tg-db-edit') && !get('.tg-db-undo').disabled,'keep undo stack on first absent poll');
+        tool('Save');await flush();checkOffline();
+        check(hostLayouts.pro.includes('rsrp=4-ring,speed=2') && hostLayouts.pro.includes('hist=0'),
+            'save complete live draft while offline '+hostLayouts.pro);
+        tick();check(card('rsrp').dataset.span==='1' && !card('freq') && !get('.tg-db-edit'),'saved edits survive reconnect');
         hostLayouts.pro='105:route=1,speed=1,rsrp=8-ring,cell=16,freq=8,hist=0';
         hostLayouts.phonepro='105:auto';
         document.dispatchEvent(new Event('visibilitychange'));await flush();tick();

@@ -15,7 +15,7 @@ class BandsAtAccess(unittest.TestCase):
         source = (SHARE / 'bands.sh').read_text()
         start = source.index('\n_PORT_OK=0\n')
         end = source.index('\nif [ "$_BAND_VIA" = "mmcli" ]; then', start)
-        block = source[start:end]
+        block = function('_bands_ussd_current', 'bands.sh') + source[start:end]
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             quirks = folder / 'quirks.sh'

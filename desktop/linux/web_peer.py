@@ -97,6 +97,25 @@ class RouterSession:
         if isinstance(name, str) and name.strip().lower() not in ('', '-', '--', 'unknown'):
             return name.strip()
 
+    def overview(self, *options):
+        rows = self.native.overview(*options)
+        # A paired session may know the model and readings that public
+        # telemetry omits. Never merge across a replacement on the same port.
+        source = self.native.features.provider.web.modems.get(self.path)
+        if not source or source.panel != self.panel:
+            return rows
+        cached = self.remote.overview(*options)
+        for row in rows:
+            if row['path'] != self.path or 'age' not in row or not cached or 'age' not in cached[0]:
+                continue
+            row['modem'] = self.display_model(row.get('modem') or 'Router')
+            for key in ('operator_name', 'mode', 'rsrp', 'sinr', 'registration', 'data_connected', 'rsrq', 'pband',
+                        'signal', 'mtemp', 'bs_distance', 's1band', 's2band', 's3band', 's4band'):
+                if cached[0].get(key) not in (None, '', '-'):
+                    row[key] = cached[0][key]
+            row['age'] = max(int(row['age']), cached[0]['age'])
+        return rows
+
     def modems(self):
         rows = self.native.modems()
         for row in rows:
@@ -154,7 +173,10 @@ class RouterSession:
                     return self.native.exec(command, args, overrides)
                 if verb not in ('caps', 'status', 'on', 'off'):
                     raise ValueError('Unsupported GPS command')
-                return self.remote.panel.request('native-gps', {'action': verb})
+                result = self.remote.panel.request('native-gps', {'action': verb})
+                if verb in ('status', 'off') and hasattr(self.native, 'remember_position'):
+                    self.native.remember_position(item, result)
+                return result
             if command == BIN + '5gmodem.sh':
                 if verb == 'hist' and self.paired:
                     try:
@@ -345,6 +367,11 @@ class Combined:
 
     def modems(self):
         return self.stick.modems() + self.native.modems()
+
+    def overview(self, *options):
+        # An older peer may expose only the interactive RPC. Do not call it.
+        cached = self.stick.overview(*options) if hasattr(self.stick, 'overview') else []
+        return cached + self.native.overview(*options)
 
     def uci(self, method, params):
         if method != 'get' or params.get('config') != '5gmodem':

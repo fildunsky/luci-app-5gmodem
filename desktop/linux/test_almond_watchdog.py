@@ -221,8 +221,10 @@ class RedialTest(unittest.TestCase):
         self.watchdog.tick()
         self.watchdog.recovery.check.assert_not_called()
         self.watchdog.backend.change_connection.assert_not_called()
+        self.assertIsNone(self.watchdog.last_dial)
         modem["connection_owner"] = "lcd"
         self.watchdog.tick()
+        self.assertIsNotNone(self.watchdog.last_dial)
         self.watchdog.recovery.check.assert_called_once_with("wwan9", (4,), True)
         self.assertEqual([c.args[1] for c in self.watchdog.backend.change_connection.call_args_list], [False, True])
         self.watchdog.backend.reset_failed_mbim.assert_not_called()

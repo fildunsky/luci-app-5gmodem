@@ -35,9 +35,16 @@ done
 uqmi() {
     echo "$*" >>events
     case "$*" in
-        *--get-client-id*) if [ -f cid ]; then echo 8; else touch cid; echo 7; fi ;;
-        *--start-network*) case "$*" in *wds,7*) echo 41 ;; *) echo 42 ;; esac ;;
+        *--get-client-id*)
+            if [ -f cid ]; then n=8; else touch cid; n=7; fi
+            [ "$bad_cid" != "$n" ] || return 1
+            echo "$n" ;;
+        *--start-network*)
+            case "$*" in *wds,7*) n=7 ;; *) n=8 ;; esac
+            [ "$bad_start" != "$n" ] || { echo failed; return 1; }
+            [ "$n" = 8 ] && echo 42 || echo 41 ;;
         *--get-data-status*)
+            case "$*" in *"wds,$bad_link "*) echo disconnected; return ;; esac
             if [ "$slow" = 1 ] && [ ! -f first ]; then touch first; return 1; fi
             echo "${status:-connected}" ;;
         *--get-current-settings*)
@@ -83,6 +90,36 @@ class Session(unittest.TestCase):
         self.assertNotIn('0xffffffff', log)
         self.assertNotIn('--get-current-settings', self.dial('dhcp=1'))
         self.assertNotIn('proto_add_ipv4_route 0.0.0.0', self.dial('defaultroute=0'))
+
+    def test_partial_dual_stack_at_each_start_stage(self):
+        for stage in ('bad_cid', 'bad_start', 'bad_link'):
+            for bad, good, family, handle in ((7, 8, 6, 42), (8, 7, 4, 41)):
+                with self.subTest(stage=stage, family=family):
+                    log = self.dial(f'pdptype=ipv4v6 {stage}={bad} apn=one v6apn=two profile=1 v6profile=2')
+                    self.assertNotIn('proto_notify_error', log)
+                    self.assertNotIn('0xffffffff', log)
+                    self.assertNotIn(f'wds,{good} --stop-network', log)
+                    self.assertNotIn(f'wds,{good} --release-client-id', log)
+                    self.assertEqual(f'wds,{bad} --release-client-id' in log, stage != 'bad_cid')
+                    self.assertEqual(f'wds,{bad} --stop-network' in log, stage == 'bad_link')
+                    self.assertIn(f'json_add_string cid_{family} {good}', log)
+                    self.assertIn(f'json_add_string pdh_{family} {handle}', log)
+                    self.assertIn(f'proto_add_ipv{family}_address', log)
+                    self.assertNotIn(f'proto_add_ipv{10-family}_address', log)
+                    self.assertNotIn(f'json_add_string cid_{10-family}', log)
+                    self.assertIn('--apn two --profile 2' if family == 6 else '--apn one --profile 1', log)
+                    self.assertEqual(log.count('--start-network'), 1 if stage == 'bad_cid' else 2)
+
+    def test_no_surviving_family_reports_one_error(self):
+        for config, reason in [('pdptype=ipv4v6 bad_start=8 settings=invalid', 'CALL_FAILED'),
+                               ('pdptype=ipv4v6 bad_link=7 bad_start=8', 'CALL_FAILED'),
+                               ('pdptype=ipv6 bad_start=7', 'CALL_FAILED'),
+                               ('pdptype=ip bad_cid=7', 'NO_CID')]:
+            log = self.dial(config, 1)
+            self.assertNotIn('proto_init_update', log)
+            self.assertEqual(log.count('proto_notify_error'), 1)
+            self.assertIn('proto_notify_error mobile ' + reason, log)
+            self.assertNotIn('0xffffffff', log)
 
     def test_report_reads_actual_mtu_and_errors(self):
         src = function('usb_link_counters', 'collect.sh').replace('/sys/class/net/', './')

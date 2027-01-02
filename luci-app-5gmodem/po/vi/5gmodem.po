@@ -7764,6 +7764,9 @@ msgstr "Giao diện đang hoạt động đã bị ẩn: %s"
 msgid "Could not load the settings."
 msgstr "Không thể tải cài đặt."
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "Đã lưu mức ưu tiên nhưng không thể xác nhận việc chuyển kết nối."
+
 msgid "Could not switch to the selected interface."
 msgstr "Không thể chuyển sang giao diện đã chọn."
 
@@ -8618,3 +8621,90 @@ msgstr "Hàng"
 
 msgid "Set name"
 msgstr "Tên bộ"
+
+msgid "All modems"
+msgstr "Tất cả modem"
+
+msgid "Based on available connection history"
+msgstr "Dựa trên lịch sử kết nối hiện có"
+
+msgid "Connection stable"
+msgstr "Kết nối ổn định"
+
+msgid "Data session lost"
+msgstr "Phiên dữ liệu bị ngắt"
+
+msgid "Incoming traffic detected"
+msgstr "Đang nhận dữ liệu"
+
+msgid "Last action"
+msgstr "Thao tác gần nhất"
+
+msgid "Last recovery"
+msgstr "Lần khôi phục gần nhất"
+
+msgid "Modem restart"
+msgstr "Khởi động lại modem"
+
+msgid "Next check in %s s"
+msgstr "Kiểm tra lại sau %s giây"
+
+msgid "No incoming traffic"
+msgstr "Không có lưu lượng đến"
+
+msgid "Radio restart"
+msgstr "Khởi động lại bộ thu phát"
+
+msgid "Reason"
+msgstr "Lý do"
+
+msgid "Receive errors"
+msgstr "Lỗi nhận dữ liệu"
+
+msgid "Reconnection attempt"
+msgstr "Thử kết nối lại"
+
+msgid "Recoveries in 24 h"
+msgstr "Số lần khôi phục trong 24 giờ"
+
+msgid "Retry limit reached"
+msgstr "Đã hết số lần thử lại"
+
+msgid "Selected modem"
+msgstr "Modem đã chọn"
+
+msgid "Watchdog and dialer"
+msgstr "Trình giám sát và quay số"
+
+msgid "Internet quality"
+msgstr "Chất lượng Internet"
+
+msgid "Cell changes"
+msgstr "Chuyển đổi ô"
+
+msgid "Jitter"
+msgstr "Độ biến thiên"
+
+msgid "Under load"
+msgstr "Khi có tải"
+
+msgid "Under load uses pings during a speed test."
+msgstr "Độ trễ khi có tải được đo trong lúc kiểm tra tốc độ."
+
+msgid "No changes in the last 10 minutes"
+msgstr "Không có thay đổi trong 10 phút qua"
+
+msgid "No fix"
+msgstr "Chưa định vị"
+
+msgid "Last fix"
+msgstr "Vị trí gần nhất"
+
+msgid "Position fix"
+msgstr "Đã định vị"
+
+msgid "Load map"
+msgstr "Tải bản đồ"
+
+msgid "Second modem"
+msgstr "Modem thứ hai"

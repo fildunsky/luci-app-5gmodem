@@ -734,6 +734,31 @@ snap_key() {
 	printf '%s' "$_sk"
 }
 
+# sysfs changes before hotplug runs. The event also distinguishes USB
+# re-enumerations that recycle a device number on the same physical port.
+usb_attachment_id() {
+	local n event=0
+	read -r n 2>/dev/null < "$1/devnum" || return 1
+	[ ! -f "$2" ] || read -r event < "$2" || return 1
+	case "$n:$event" in :*|*:|*[!0-9:]*) return 1 ;; esac
+	printf '%s-%s' "$n" "$event"
+}
+
+# A serial port name can be recycled while waiting for the AT queue. Include
+# the node itself for ports without a USB device, and for driver rebinds.
+at_attachment_id() {
+	local path node gen=""
+	[ -c "$1" ] || return 1
+	node=$(ls -iL "$1" 2>/dev/null | awk '{print $1}')
+	case "$node" in ''|*[!0-9]*) return 1 ;; esac
+	path=$(tty_usbpath "$1" 2>/dev/null)
+	case "$path" in
+		[0-9]*-[0-9]*) gen=$(usb_attachment_id "/sys/bus/usb/devices/$path" "/tmp/5gmodem/usb_event_$(snap_key "$path")") || return 1 ;;
+		????:??:??.?) gen=$(modem_generation "$path") || return 1 ;;
+	esac
+	printf '%s/%s/%s' "$path" "$gen" "$node"
+}
+
 sms_fwd_info() {
 	_sfh_s=m_$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/_/g')
 	SFI_MODEL=$(uci -q get "5gmodem.$_sfh_s.model")
@@ -1006,18 +1031,40 @@ iface_up_or_dialing() {
 		| jsonfilter -e '@.up' -e '@.pending' 2>/dev/null | grep -qx true
 }
 
-iface_up() {
-	[ -n "$1" ] || return 1
-	printf '%s' "$(date +%s 2>/dev/null)" > "/tmp/5gmodem/fibo_cold_$1" 2>/dev/null
-	ubus call network.interface down "{\"interface\":\"$1\"}" >/dev/null 2>&1
-	sleep 2
-	ubus call network.interface up "{\"interface\":\"$1\"}" >/dev/null 2>&1
-	case "$(ubus call "network.interface.$1" status 2>/dev/null)" in
-		*'"autostart": true'*) ;;
-		*)
-			sleep 3
-			ubus call network.interface up "{\"interface\":\"$1\"}" >/dev/null 2>&1 ;;
+# A delayed recovery is valid only for the same enabled configuration.
+# netifd itself clears autostart during our own down, so do not use that
+# flag as evidence of a manual stop between down and the first up.
+iface_recovery_id() {
+	local config
+	standby_active && return 1
+	[ ! -f "/tmp/5gmodem/simwait/$1" ] || return 1
+	config=$(uci -q show "network.$1") || return 1
+	case "$config" in
+		''|*"network.$1.disabled='1'"*|*"network.$1.auto='0'"*) return 1 ;;
 	esac
+	printf '%s' "$config"
+}
+
+iface_up() {
+	local intent current delay
+	[ -n "$1" ] || return 1
+	intent=$(iface_recovery_id "$1") || return 1
+	[ -z "$2" ] || [ "$intent" = "$2" ] || return 1
+	printf '%s' "$(date +%s 2>/dev/null)" > "/tmp/5gmodem/fibo_cold_$1" 2>/dev/null
+	standby_active && return 1
+	ubus call network.interface down "{\"interface\":\"$1\"}" >/dev/null 2>&1
+	for delay in 2 3; do
+		sleep "$delay"
+		current=$(iface_recovery_id "$1") || return 1
+		[ "$current" = "$intent" ] || return 1
+		iface_up_or_dialing "$1" && return 0
+		standby_active && return 1
+		ubus call network.interface up "{\"interface\":\"$1\"}" >/dev/null 2>&1
+		[ "$delay" = 2 ] || break
+		case "$(ubus call "network.interface.$1" status 2>/dev/null)" in
+			*'"autostart": true'*|*'"autostart":true'*) return 0 ;;
+		esac
+	done
 	return 0
 }
 
@@ -1568,7 +1615,7 @@ tty_usbpath() {
 			if [ -d "$_tp/remoteproc" ] || [ -e "/sys/bus/pci/devices/${_tp##*/}" ]; then
 				echo "${_tp##*/}"; return 0
 			fi
-			[ -f "$_tp/idVendor" ] && break
+			[ ! -f "$_tp/idVendor" ] || { echo "${_tp##*/}"; return 0; }
 			_tp=${_tp%/*}
 		done
 	fi
@@ -1993,7 +2040,9 @@ at_query() {
 		fi
 	fi
 
-	if [ -n "$AT_PORT_INSTANCE" ] && [ "$(ls -i "$_aq_p" 2>/dev/null)" != "$AT_PORT_INSTANCE" ]; then
+	if { [ -n "$AT_PORT_INSTANCE" ] && [ "$(ls -i "$_aq_p" 2>/dev/null)" != "$AT_PORT_INSTANCE" ]; } ||
+	   { [ -n "$AT_TARGET_PATH" ] && [ "$(tty_usbpath "$_aq_p")" != "$AT_TARGET_PATH" ]; } ||
+	   { [ -n "$AT_TARGET_DEVNUM" ] && [ "$(modem_generation "$AT_TARGET_PATH")" != "$AT_TARGET_DEVNUM" ]; }; then
 		[ "$_aq_mine" != 1 ] || at_unlock
 		echo "unknown port" >&2
 		return 1

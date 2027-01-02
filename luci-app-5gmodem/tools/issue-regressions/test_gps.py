@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
-from test_runtime_audit import ROOT, SHARE, shell
+from test_runtime_audit import ROOT, SHARE, function, shell
 
 GPS = SHARE / 'gps.sh'
 
@@ -315,7 +315,7 @@ class Parsers(unittest.TestCase):
 class StatusWithStubs(unittest.TestCase):
     # gps.sh against a fake modem: lib.sh, uci and listmodems.sh are replaced
     def run_gps(self, vidpid, answers, *args, uci='', sysfs=None, cache=None, busy=False,
-                tty_path='1-1', second_call=None):
+                tty_path='1-1', second_call=None, at_port='/dev/ttyUSB2'):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             (t / 'res').mkdir()
@@ -333,6 +333,7 @@ class StatusWithStubs(unittest.TestCase):
             cases = ''.join(f"\t\t'{c}') printf '%s\\n' '{a[0]}' ;;\n" if isinstance(a, tuple)
                             else f"\t\t'{c}') printf '%s\\n' '{a}' 'OK' ;;\n" for c, a in answers.items())
             (t / 'res/lib.sh').write_text(
+                function('usb_attachment_id','lib.sh') + '\n' +
                 'secname() { echo m_1_1; }\nis_devpath() { return 0; }\n'
                 f'tty_usbpath() {{ echo {tty_path}; }}\n'
                 'at_query() {\n\techo "$2" >> "$GPS_TMP/sent"\n\tcase "$2" in\n' + cases +
@@ -343,7 +344,7 @@ class StatusWithStubs(unittest.TestCase):
                 '#!/bin/sh\ncase "$*" in\n'
                 '\t*active_modem) echo 1-1 ;;\n'
                 f'\t*m_1_1.vidpid) echo {vidpid} ;;\n'
-                '\t*m_1_1.at_port) echo /dev/ttyUSB2 ;;\n' + uci + 'esac\n')
+                f'\t*m_1_1.at_port) echo {at_port} ;;\n' + uci + 'esac\n')
             (t / 'bin/uci').chmod(0o755)
             (t / 'bin/ubus').write_text('#!/bin/sh\nexit 1\n')
             (t / 'bin/ubus').chmod(0o755)
@@ -354,6 +355,16 @@ class StatusWithStubs(unittest.TestCase):
                 r = shell(f'sh {GPS} ' + ' '.join(args), env=env)
             sent = (t / 'tmp/sent').read_text().split('\n') if (t / 'tmp/sent').exists() else []
             return r, [s for s in sent if s]
+
+    def test_target_never_uses_another_modems_port(self):
+        for opts in [dict(at_port='', uci='*at_port) echo /dev/ttyUSB3 ;;\n'),
+                     dict(tty_path='1-2')]:
+            for cmd in ('status', 'on', 'off'):
+                with self.subTest(cmd=cmd, opts=opts):
+                    result, sent = self.run_gps('2c7c:0800', {'AT+QGPS?': '+QGPS: 1'},
+                                                cmd, 'for=1-1', **opts)
+                    self.assertFalse(json.loads(result.stdout).get('ok'))
+                    self.assertEqual(sent, [])
 
     def test_busy_does_not_return_a_stale_fix(self):
         stale = ('gnss_last_m_1_1.json', '{"supported":1,"fix":3,"lat":1.0,"lon":2.0,"ts":1}')

@@ -122,6 +122,7 @@ extra_uplink_nets 'wan wan6'
 uci() {
 	case "$*" in
 		*hidden_uplinks*) printf '%s\\n' "$HIDDEN" ;;
+		'-q commit network') [ "$FAIL_RERANK" != 3 ] ;;
 		'-q set network.'*) printf 'uci %s\\n' "$*" >&2 ;;
 	esac
 }
@@ -191,7 +192,8 @@ uplink_notify() { :; }
 _rerank_default_route() {
 	printf 'route %s %s %s %s\\n' "$1" "$2" "$3" "$4" >&2
 	[ "$FAIL_RERANK" = 1 ] && return 1
-	ACTIVE_DEV=$3
+	[ "$FAIL_RERANK" != 2 ] || return 0
+	if [ "$2" -lt "$ACTIVE_METRIC" ]; then ACTIVE_DEV=$3; ACTIVE_METRIC=$2; fi
 }
 _rerank_iface_routes() { :; }
 netpri_clear_demoted() { :; }
@@ -203,10 +205,10 @@ _metric_base() { echo 10; }
 ''' + "\nnetpri_hidden() { uplink_is_hidden \"$1\" \"$_NP_HIDDEN\"; }\n_NP_HIDDEN=$HIDDEN\n"
         helpers = '\n'.join(function(name, 'netpri.sh') for name in (
             'netpri_prepare_rank', 'netpri_promote_before_commit', '_policy_dev', '_retry_metrics',
-            'netpri_main_route_device', 'netpri_fixed_device', 'netpri_rank_slot'))
-        def run(*command, active='wg-device', hidden_metric=10, no_route='none', fail_rerank=0):
-            setup = f'ACTIVE_DEV={active} HIDDEN_METRIC={hidden_metric} NO_ROUTE={no_route} FAIL_RERANK={fail_rerank}\n'
-            return self.run_command(setup + stubs + helpers + cases, command)
+            'netpri_main_route_device', 'netpri_fixed_device', 'netpri_rank_slot', 'netpri_save_failed', 'netpri_apply_plan'))
+        def run(*command, active='wg-device', hidden_metric=10, no_route='none', fail_rerank=0, hidden='wg0 awg0'):
+            setup = f'ACTIVE_METRIC=999 ACTIVE_DEV={active} HIDDEN_METRIC={hidden_metric} NO_ROUTE={no_route} FAIL_RERANK={fail_rerank}\n'
+            return self.run_command(setup + stubs + helpers + cases, command, hidden)
         rows = json.loads(run('list').stdout)
         self.assertEqual([r['iface'] for r in rows if 'iface' in r], ['wan', 'wwan'])
         self.assertEqual(rows[-1], {'event': '', 'visibility': True, 'hidden_active': 'wg0'})
@@ -231,6 +233,16 @@ _metric_base() { echo 10; }
                     self.assertIn(f'route {iface} {metric} {iface}-device', allowed.stderr)
                 self.assertNotIn('wg0', allowed.stderr)
                 self.assertNotIn('awg-device', allowed.stderr)
+            for failure in (0, 1, 2, 3):
+                result = run(*cmd, active='wwan-device', hidden='', fail_rerank=failure)
+                reply = json.loads(result.stdout)
+                self.assertEqual(result.returncode == 0, not failure, result.stderr)
+                self.assertEqual(reply['saved'], failure != 3)
+                if failure != 3:
+                    self.assertEqual(reply['switched'], not failure)
+                if failure == 1:
+                    self.assertNotIn('route wwan ', result.stderr)
+        self.assertNotEqual(run('order', '--select', 'gone', 'wan').returncode, 0)
         drag = run('order', 'wwan', 'wan', active='wan-device')
         self.assertEqual(drag.returncode, 0, drag.stderr)
         self.assertIn('network.wwan.metric=9', drag.stderr)

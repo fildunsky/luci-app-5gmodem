@@ -91,7 +91,8 @@ _ev() { :; }
 log() { echo "$*" >> "$HDIR/.calls"; }
 ifup() { log ifup "$@"; }
 ifdown() { log ifdown "$@"; }
-iface_up() { log iface_up "$@"; }
+iface_recovery_id() { echo current; }
+iface_up() { log iface_up "$1"; }
 wifi() { log wifi "$@"; }
 iw() { if [ "$3" = link ]; then echo Connected; else log iw "$@"; fi; }
 ubus() {
@@ -268,6 +269,27 @@ uplink_notify() { :; }
         (self.root / 'client.demoted').unlink()
         (self.root / 'fiber.demoted').touch()
         self.assertEqual(self.cycle(1900), ['ubus call network.interface.client down', 'ubus call network.interface.client up'])
+
+    def test_manual_backup_matches_route_policy_for_modem_recovery(self):
+        (self.root / 'cellular').write_text('down 3 0 0 100\n')
+        self.link('client', 'up')
+        check = '''
+H_HEAL=1
+sec_for_iface_h() { log check "$1"; return 1; }
+_watchdog_round heal
+log routes "$_e_cnt" "${_e_anyup:-0}" recovery "$_h_cnt" "${_h_anyup:-0}" down "$_h_dcnt"
+'''
+        self.assertEqual(self.cycle(1000, check, MANUAL='client'),
+                         ['check cellular', 'routes 1 0 recovery 1 0 down 1'])
+        for options in ({}, dict(MANUAL='client', SELECTED='client')):
+            self.assertEqual(self.cycle(1000, check, **options),
+                             ['check cellular', 'routes 2 1 recovery 2 1 down 1'])
+        # A manual link going down at the same time is not a common outage.
+        self.link('client', 'down', 110)
+        self.assertEqual(self.cycle(1000, check, MANUAL='client'),
+                         ['check cellular', 'routes 1 0 recovery 1 0 down 1'])
+        self.assertEqual(self.cycle(1000, check, MANUAL='client cellular'),
+                         ['routes 0 0 recovery 0 0 down 0'])
 
     def test_loss_of_last_path_starts_fresh_budget_then_escalates(self):
         self.link('fiber', 'up')

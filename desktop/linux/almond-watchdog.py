@@ -201,6 +201,7 @@ class Watchdog:
         self.health = UplinkHealth()
         self.recovery = SilentRecovery()
         self.recovery_owner = None
+        self.last_dial = None
         self.inbox = SmsInbox(self.backend.mm, RUN, CONFIG.with_name("sms-seen.json"))
         self.priority_devices = None
         self.priority_retry = 0
@@ -263,6 +264,8 @@ class Watchdog:
                             error_device=bool(radio.get("dial_error")), error=self.error or radio.get("dial_error", ""))
                 dial.update(nm_options(radio, self.config.get("network")), cdma=radio.get("nm_type") == "cdma")
                 dial["recovery"] = self.recovery.snapshot()
+                if self.recovery_owner == modem.get("id") and self.last_dial is not None:
+                    dial.update(last_dial=self.last_dial, dialing=busy and not self.radio_busy)
                 devices[0] = dict(devices[0], dial=dial)
             self.publisher.publish(devices, seconds)
         write_json(RUN / "radio.json", radio_snapshot(modem, seconds), mode=0o600)
@@ -442,6 +445,7 @@ class Watchdog:
             self.recovery.suspend()
             self.recovery = SilentRecovery()
             self.recovery_owner = identity
+            self.last_dial = None
         if requested:
             modem = self.backend.read()
         if not modem:
@@ -481,6 +485,7 @@ class Watchdog:
             return
         self.next_try = now + 60
         self.error = ""
+        self.last_dial = now
         self.publish(modem, routes, busy=True, cards=cards)
         if recover or silent:
             self.backend.change_connection(modem["id"], False, "", self.config["metric"])

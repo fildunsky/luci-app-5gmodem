@@ -8,6 +8,22 @@
 
 mkdir -p /tmp/5gmodem 2>/dev/null
 
+# Invalidate only this physical port, before scheduling the slow resolver.
+# Match snap_key() (including its trailing underscore) and never unlink locks.
+(
+	port="${DEVPATH##*/}"
+	case "$port" in ''|*[!0-9.-]*) exit 0 ;; [0-9]*-[0-9]*) ;; *) exit 0 ;; esac
+	dir=/tmp/5gmodem
+	key=$(printf '%s\n' "$port" | tr -c 'A-Za-z0-9' '_')
+	cache="$dir/metrics_$key.json"
+	exec 5>"$cache.lock"
+	flock 5 || exit 1
+	seq=$SEQNUM
+	case "$seq" in ''|*[!0-9]*) seq=$$ ;; esac
+	printf '%s\n' "$seq" > "$dir/usb_event_$key.$$" && mv -f "$dir/usb_event_$key.$$" "$dir/usb_event_$key"
+	rm -f "$cache" "$cache.owner" "$dir/metrics_$key.stamp" "$dir/hist_$key" \
+		"$dir/hilink_metrics_$key" "$dir/hilink_metrics_$key.t"
+)
 rm -f /tmp/5gmodem/listmodems.cache /tmp/5gmodem/listmodems.stamp 2>/dev/null
 # A replacement device can inherit the same tty number and have different bands.
 rm -f /tmp/5gmodem/gnss_caps_* /tmp/5gmodem/gnss_port_* \

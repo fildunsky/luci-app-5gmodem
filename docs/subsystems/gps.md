@@ -12,6 +12,15 @@ that require a modem restart stay manual. Turning GNSS off or a failed start
 prevents automatic retries until the page is opened again. Leaving the page
 does not stop the receiver. Existing telemetry and forwarding settings still apply.
 
+A modem selected by path can only use its own AT and NMEA ports. The AT
+query checks ownership again after acquiring the lock. The global AT setting
+is reserved for configurations without a selected modem. An explicitly
+configured external GNSS receiver remains available.
+
+Changing modems clears the fix, track, links and receiver controls before
+reading the next receiver. Brief contention keeps the current fix on the
+same modem for up to ten seconds. An unsupported receiver clears it immediately.
+
 ## Source order
 
 `gps.sh status` takes the first source that applies (`source` in the answer):

@@ -10,6 +10,7 @@ const src = file => fs.readFileSync(path.join(views, file), 'utf8');
 const board = src('dashboard.js');
 assert.deepEqual(board.match(/fs\.exec.*$/gm).sort(), [
     "fs.exec(settingsBin, ['widgets'].concat(args || [])).then(function(r) {",
+    "fs.exec(settingsBin, args).then(function(r) {",
     "fs.exec_direct('/usr/share/5gmodem/stats.sh', ['traffic']).then(function(out) {"
 ]);
 assert.match(board, /settingsBin = '\/usr\/share\/5gmodem\/setopt\.sh'/);

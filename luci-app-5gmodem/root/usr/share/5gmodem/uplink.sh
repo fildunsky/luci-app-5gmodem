@@ -4,7 +4,7 @@
 
 # Shared with netpri and the SSClash handover handler.
 uplink_primary() {
-	ip -4 route show default 2>/dev/null | awk -v field="${1:-}" '
+	ip "${2:--4}" route show default 2>/dev/null | awk -v field="${1:-}" '
 		$1 == "default" && $2 != "from" && !/(^| )(linkdown|dead)( |$)/ {
 			m = 0; d = ""
 			for (i = 2; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) + 0 }

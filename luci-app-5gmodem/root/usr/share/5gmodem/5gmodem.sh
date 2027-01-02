@@ -261,6 +261,9 @@ if [ -n "$POLL_MODEM" ]; then
 	esac
 fi
 
+if [ "$1" = peek ] && [ -n "$_pm_arg" ] && [ "$_pm_arg" != "$_POLL_AM" ]; then
+	echo '{}'; exit 0
+fi
 _MKEY=$(snap_key "$_POLL_AM")
 HIST="/tmp/5gmodem/hist_$_MKEY"
 CACHE="/tmp/5gmodem/metrics_$_MKEY.json"
@@ -275,7 +278,65 @@ _active_onbus() {
 	[ -n "$_POLL_AM" ] && [ -e "/sys/bus/usb/devices/$_POLL_AM" ] && echo 1 || echo 0
 }
 
+_USB_GEN=""
+_USB_EVENT="/tmp/5gmodem/usb_event_$_MKEY"
+_usb_generation() {
+	usb_attachment_id "/sys/bus/usb/devices/$_POLL_AM" "$_USB_EVENT"
+}
+case "$_POLL_AM" in
+	*[!0-9.-]*) ;;
+	[0-9]*-[0-9]*) _USB_GEN=$(_usb_generation 2>/dev/null) || _USB_GEN=gone ;;
+esac
+
+_snapshot_current() {
+	[ -z "$_USB_GEN" ] || { [ "$_USB_GEN" != gone ] && [ "$(_usb_generation 2>/dev/null)" = "$_USB_GEN" ]; }
+}
+
+_snapshot_owned() {
+	local owner
+	[ -z "$_USB_GEN" ] || {
+		[ -s "$CACHE.owner" ] && read -r owner < "$CACHE.owner" &&
+			[ "$owner" = "$_USB_GEN" ] && _snapshot_current
+	}
+}
+
+# Only serialize the short publication, never the modem query. The hotplug
+# handler uses the same lock. A stale writer must not erase a newer snapshot.
+_publish_locked() {
+	if [ -n "$_USB_GEN" ]; then
+		flock 5 && _snapshot_current || return 1
+		if ! _snapshot_owned; then
+			rm -f "$HIST" "$STAMP" "$CACHE" || return 1
+			printf '%s\n' "$_USB_GEN" > "$CACHE.owner" || return 1
+		fi
+		if [ "$2" = tagged ]; then
+			mv -f "$1" "$CACHE.g$$" || return 1
+		else
+			sed '1s/^{/{"usb_generation":"'"$_USB_GEN"'",/' "$1" > "$CACHE.g$$" || return 1
+		fi
+		mv -f "$CACHE.g$$" "$CACHE" || return 1
+		rm -f "$1"
+	else
+		mv -f "$1" "$CACHE" || return 1
+	fi
+	uptime_s > "$STAMP"
+	[ "$2" = partial ] || _history_record "$2"
+	_snapshot_current
+}
+
+_publish_snapshot() {
+	if [ -z "$_USB_GEN" ]; then
+		_publish_locked "$@"
+	else
+		_publish_locked "$@" 5>"$CACHE.lock"
+	fi && return 0
+	rm -f "$1" "$CACHE.g$$"
+	printf '{"error":"Device not found","onbus":"0","path":"%s"}\n' "$_POLL_AM"
+	exit 0
+}
+
 serve_cache() {
+	_snapshot_owned || { echo '{}'; return; }
 	_a="${1:-0}"
 	_sc_al=$(alias_for_path "$_POLL_AM")
 	[ -n "$_sc_al" ] || _sc_al="-"
@@ -291,7 +352,7 @@ serve_cache() {
 }
 
 _snapshot_age() {
-	[ -s "$CACHE" ] || return 1
+	[ -s "$CACHE" ] && _snapshot_owned || return 1
 	IFS=' ' read -r _n _ < /proc/uptime; _n="${_n%%.*}"
 	_t=""; read -r _t 2>/dev/null < "$STAMP"
 	case "$_t" in ''|*[!0-9]*) return 1 ;; esac
@@ -353,7 +414,7 @@ _hl_instance() {
 	if [ -r "/sys/bus/usb/devices/$_POLL_AM/devnum" ]; then
 		read -r n < "/sys/bus/usb/devices/$_POLL_AM/devnum" || return 1
 	fi
-	printf '%s:%s:%s' "$_POLL_AM" "$n" "$(uci -q get "5gmodem.$_hl_sec.network")"
+	printf '%s:%s:%s:%s' "$_POLL_AM" "$n" "$_USB_GEN" "$(uci -q get "5gmodem.$_hl_sec.network")"
 }
 
 _hl_fresh() {
@@ -447,6 +508,8 @@ _history_read() {
 
 if [ "$1" = "hist" ]; then
 	if [ -n "$_pm_arg" ] && [ "$_pm_arg" != "$_POLL_AM" ]; then echo '[]'; exit 0; fi
+	case "$3" in generation=*) [ "$3" = "generation=$_USB_GEN" ] || { echo '[]'; exit 0; } ;; esac
+	_snapshot_owned || { echo '[]'; exit 0; }
 	_history_read
 	exit 0
 fi
@@ -736,7 +799,7 @@ if [ -n "$_POLL_AM" ] \
 			_tj_bytes=$(ifconfig "$_tj_nd" 2>/dev/null | awk -F'[()]' '/bytes/ {printf "%s|%s",$2,$4}')
 			_tj_android="${_tj_android%?},\"conn_time\":\"$_tj_ctstr\",\"conn_time_sec\":\"$_tj_ct\",\"rx\":\"$(json_esc "${_tj_bytes%%|*}")\",\"tx\":\"$(json_esc "${_tj_bytes#*|}")\"}"
 			printf '%s\n' "$_tj_android" > "$CACHE.a$$"
-			mv "$CACHE.a$$" "$CACHE" && uptime_s > "$STAMP" && _history_record
+			_publish_snapshot "$CACHE.a$$"
 			_tj_op=$(printf '%s' "$_tj_android" | jsonfilter -e '@.operator_name' 2>/dev/null)
 			[ -n "$_tj_if" ] && [ -n "$_tj_op" ] && operator_clean "$_tj_op" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
 			# The lists of modems and uplinks name the device from the section, not from the USB descriptor
@@ -750,13 +813,13 @@ if [ -n "$_POLL_AM" ] \
 				uci -q commit 5gmodem
 				rm -f /tmp/5gmodem/listmodems.cache /tmp/5gmodem/listmodems.stamp 2>/dev/null
 			fi
-			printf '%s\n' "$_tj_android"
+			serve_cache 0
 			exit 0
 		fi
 	fi
 	if [ "$_tj_os" = router ] && [ "$_tj_st" = ready ] && [ -n "$_tj_gw" ]; then
 		if [ -n "$_openstick_net" ] && "$RES/openstick.sh" "$_POLL_AM" snapshot > "$CACHE.p$$"; then
-			mv -f "$CACHE.p$$" "$CACHE" && uptime_s > "$STAMP" && _history_record
+			_publish_snapshot "$CACHE.p$$"
 			_os_operator=$(jsonfilter -i "$CACHE" -e '@.operator_name' 2>/dev/null)
 			[ -z "$_tj_if" ] || [ -z "$_os_operator" ] ||
 				operator_clean "$_os_operator" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
@@ -811,9 +874,9 @@ if [ -n "$_POLL_AM" ] \
 				"$(printf '%s' "$_rt" | jsonfilter -e '@.rsrq' 2>/dev/null)" \
 				"$(printf '%s' "$_rt" | jsonfilter -e '@.sinr' 2>/dev/null)" \
 				"${_rt_tp:+$_rt_tp &deg;C}" "${_rt_tps:--}" "${_rt_ph:--}" "$_rt_cts" "$_rt_cto" "$_rt_ctsn" "$_rt_rx" "$_rt_tx" "$_tj_if" "${_tj_ip:--}" "$_tj_gw" "$_tj_nd" > "$_rt_tmp"
-			cat "$_rt_tmp"
 			if jsonfilter -i "$_rt_tmp" -e '@.modem' >/dev/null 2>&1; then
-				mv "$_rt_tmp" "$CACHE" && uptime_s > "$STAMP" && _history_record
+				_publish_snapshot "$_rt_tmp"
+				serve_cache 0
 				_rt_opc=$(operator_clean "$_rt_op")
 				[ -n "$_tj_if" ] && [ -n "$_rt_opc" ] && printf '%s' "$_rt_opc" > "/tmp/5gmodem/op_$_tj_if" 2>/dev/null
 				_rt_vp="$(cat "/sys/bus/usb/devices/$_POLL_AM/idVendor" 2>/dev/null):$(cat "/sys/bus/usb/devices/$_POLL_AM/idProduct" 2>/dev/null)"
@@ -884,6 +947,10 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 					[ -n "$_hl_x" ] && _hl_out="{\"rx\":\"${_hl_x%%|*}\",\"tx\":\"${_hl_x##*|}\",$_hl_ifj${_hl_out#\{}"
 					;;
 			esac
+			if [ -n "$_USB_GEN" ]; then
+				_snapshot_current || { echo '{}'; exit 0; }
+				_hl_out="{\"usb_generation\":\"$_USB_GEN\",${_hl_out#\{}"
+			fi
 			if printf '%s\n' "$_hl_out" > "$_hl_cache.tmp.$$" && mv "$_hl_cache.tmp.$$" "$_hl_cache"; then
 				printf '%s %s\n' "$(uptime_s)" "$_hl_owner" > "$_hl_cache.t.tmp.$$" && mv "$_hl_cache.t.tmp.$$" "$_hl_cache.t"
 			fi
@@ -893,7 +960,7 @@ if [ "$_hl_kind" = "hilink" ] && [ -z "$_hl_at" ]; then
 			case "$_hl_out" in *'"iface":'*) _hl_sj="$_hl_out" ;;
 				*) _hl_sj="{\"iface\":\"$(uci -q get "5gmodem.$_hl_sec.network")\",${_hl_out#\{}" ;;
 			esac
-			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && mv "$CACHE.h$$" "$CACHE" && uptime_s > "$STAMP.h$$" && mv "$STAMP.h$$" "$STAMP" && _history_record
+			printf '%s\n' "$_hl_sj" > "$CACHE.h$$" && _publish_snapshot "$CACHE.h$$" tagged
 			printf '%s\n' "$_hl_out"
 			_hl_on=$(printf '%s' "$_hl_out" | jsonfilter -e '@.operator_name' 2>/dev/null)
 			_hl_oi=$(uci -q get "5gmodem.$_hl_sec.network")
@@ -1660,7 +1727,7 @@ fi
 _STKEY=$(tty_usbpath "$DEVICE" 2>/dev/null | tr -d '\n' | tr -c 'A-Za-z0-9' '_')
 [ -n "$_STKEY" ] || _STKEY=$(printf '%s' "${_POLL_AM:-$(uci -q get 5gmodem.@5gmodem[0].active_modem 2>/dev/null)}" | tr -c 'A-Za-z0-9' '_')
 [ -n "$_STKEY" ] || _STKEY="$(basename "$DEVICE" 2>/dev/null)"
-STATIC_CACHE="/tmp/5gmodem/static_$_STKEY"
+STATIC_CACHE="/tmp/5gmodem/static_$_STKEY${_USB_GEN:+_$_USB_GEN}"
 case "$REG" in
 	5|7|10)
 		_sim_mcc=$(printf '%s' "$SIMID" | cut -c1-3)
@@ -1831,6 +1898,10 @@ _snap_prepare() {
 
 emit_snapshot() {
 _snap_prepare
+_SN_PENDING=false
+if [ "$SEC" = "$_SECST_FOR" ]; then
+	case "$SECSTATUS" in *'"pending": true'*|*'"pending":true'*) _SN_PENDING=true ;; esac
+fi
 _SN_CONNST=$(conn_status_line "$SEC")
 _SN_ALIAS=$(alias_for_path "$_POLL_AM")
 _SN_CPORT="${DEVICE:-$_CPORT_MM}"
@@ -1871,6 +1942,7 @@ cat <<EOF
 "ipaddr":"${_J_IPADDR}",
 "ipaddr6":"${_J_IPADDR6}",
 "iface":"${_J_SEC}",
+"dial_pending":${_SN_PENDING},
 "conn_time":"${_J_CONN_TIME}",
 "conn_time_sec":"${_J_CT}",
 "conn_time_since":"${_J_CONN_TIME_SINCE}",
@@ -2007,11 +2079,11 @@ $_SN_SIMWAIT,
 EOF
 }
 
-if [ ! -s "$CACHE" ] && [ -n "$REG$CSQ" ] && [ -n "$DEVICE" ]; then
+if { [ ! -s "$CACHE" ] || ! _snapshot_owned; } && [ -n "$REG$CSQ" ] && [ -n "$DEVICE" ]; then
 	_PTMP="$CACHE.p$$"
 	emit_snapshot > "$_PTMP" 2>/dev/null
 	if jsonfilter -i "$_PTMP" -e '@.registration' >/dev/null 2>&1; then
-		mv "$_PTMP" "$CACHE" && uptime_s > "$STAMP"
+		_publish_snapshot "$_PTMP" partial
 	else
 		rm -f "$_PTMP"
 	fi
@@ -3289,12 +3361,10 @@ _TMP="$CACHE.$$"
 emit_snapshot > "$_TMP"
 
 if [ -s "$_TMP" ] && jsonfilter -i "$_TMP" -e '@.modem' >/dev/null 2>&1; then
-	cat "$_TMP"
-	mv "$_TMP" "$CACHE"
-	uptime_s > "$STAMP"
-	_history_record at
+	_publish_snapshot "$_TMP" at
+	serve_cache 0
 else
-	cat "$_TMP" 2>/dev/null
+	_snapshot_current && cat "$_TMP" 2>/dev/null
 	rm -f "$_TMP"
 fi
 exit 0

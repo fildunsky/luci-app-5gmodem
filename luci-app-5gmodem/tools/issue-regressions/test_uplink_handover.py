@@ -276,7 +276,14 @@ jsonfilter() {
       @.l3_device) case "$status" in
           swapped) printf 'other\n2\n' ;;
           changed) printf 'data\n1\n' ;;
-          *) printf 'data\n2\n' ;;
+          newip) printf 'data\n2\n192.0.2.2\n' ;;
+          *) printf 'data\n2\n192.0.2.1\n' ;;
+      esac ;;
+      @.uptime) case "$status" in
+          original) echo 10 ;;
+          reset) echo 1 ;;
+          recycled) echo 11 ;;
+          *) echo 18 ;;
       esac ;;
     esac
 }
@@ -286,7 +293,8 @@ _proto=fibocom
 _sw_st=original
 COOLDOWN=180
 PROTO=fibocom
-for STATE in stopped pending swapped changed; do _revive modem stale active; done
+_sw_observed=112
+for STATE in stopped pending swapped changed newip reset recycled; do _revive modem stale active; done
 STATE=live
 DISABLED=1 _revive modem stale active
 PROTO=modemmanager _revive modem stale active

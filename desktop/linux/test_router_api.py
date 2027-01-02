@@ -22,6 +22,25 @@ class PairTest(unittest.TestCase):
         self.native.features.provider.web.device.return_value = SimpleNamespace(panel=self.panel)
 
     @patch('web_peer.Panel')
+    def test_paired_overview_reads_only_this_sessions_cache(self, panel):
+        state = dict(present=True, connected=True, model='Fixture', operator='Fixture LTE')
+        panel.return_value.device = self.panel.number
+        panel.return_value.request.side_effect = [{}, dict(modem=state)]
+        client = RouterSession(self.native, self.panel, record=dict(
+            certificate='fixture', password='x'*32, id='0'*16))
+        source = SimpleNamespace(panel=self.panel)
+        self.native.features.provider.web.modems = {client.path: source}
+        self.native.overview.side_effect = lambda: [dict(path=client.path, modem='Router', age='2'),
+                                                   dict(path='other', modem='Other', age='1')]
+        first, second = client.overview()
+        self.assertEqual((first['operator_name'], first['modem']), ('Fixture LTE', 'Fixture'))
+        self.assertNotIn('operator_name', second)
+        source.panel = None
+        self.assertNotIn('operator_name', client.overview()[0])
+        self.assertEqual(panel.return_value.request.call_count, 2)
+        self.native.exec.assert_not_called()
+
+    @patch('web_peer.Panel')
     def test_history_does_not_mix_usb_and_wan_counters(self, panel):
         api = panel.return_value
         api.device = self.panel.number

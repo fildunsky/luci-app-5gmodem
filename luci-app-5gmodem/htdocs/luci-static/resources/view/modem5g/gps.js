@@ -9,6 +9,7 @@
 'require view.modem5g.fresh as fresh';
 'require view.modem5g.workbench as workbench';
 'require view.modem5g.maplayers as maplayers';
+'require view.modem5g.mapstyles as mapstyles';
 'require view.modem5g.terrainlayers as terrainlayers';
 'require view.modem5g.vectorlayers as vectorlayers';
 'require view.modem5g.measurementlayers as measurementlayers';
@@ -23,31 +24,7 @@ var uciCommit = rpc.declare({
 	expect: { '': {} }
 });
 
-var OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-var OSM_ATT = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
-// Ready map styles. u: tile address; z: deepest zoom; nz: deepest zoom the server has tiles for
-// (deeper ones are the last level stretched: OpenTopoMap draws 16+ on demand and often times out); inv: a light map, darkened by a CSS filter
-// in a dark interface; crs 3395: Yandex tiles are cut in the elliptical Mercator projection, on
-// the usual one the position would sit hundreds of metres off.
-var MAPS = [
-	{ k: 'osm', n: 'OpenStreetMap', u: OSM_TILES, z: 19, inv: 1, a: OSM_ATT },
-	{ k: 'osm-hot', n: 'OpenStreetMap HOT', u: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', z: 19, inv: 1, a: OSM_ATT + ', HOT' },
-	{ k: 'topo', n: 'OpenTopoMap', u: 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png', z: 19, nz: 15, inv: 1, a: OSM_ATT + ', SRTM | &copy; OpenTopoMap (CC-BY-SA)' },
-	{ k: 'esri-street', n: 'Esri Streets', u: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', z: 19, inv: 1, a: 'Tiles &copy; Esri' },
-	{ k: 'esri-sat', n: 'Esri Satellite', u: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', z: 19, a: 'Tiles &copy; Esri, Maxar, Earthstar Geographics' },
-	{ k: 'yandex', n: 'Yandex', u: 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=1&lang=ru_RU', z: 19, inv: 1, crs: 3395, a: '&copy; Yandex' },
-	{ k: 'yandex-dark', n: 'Yandex Dark', u: 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&theme=dark&x={x}&y={y}&z={z}&scale=1&lang=ru_RU', z: 19, crs: 3395, a: '&copy; Yandex' },
-	{ k: 'yandex-sat', n: 'Yandex Satellite', u: 'https://core-sat.maps.yandex.net/tiles?l=sat&x={x}&y={y}&z={z}&scale=1&lang=ru_RU', z: 19, crs: 3395, a: '&copy; Yandex' }
-];
-function mapByKey(k) {
-	for (var i = 0; i < MAPS.length; i++) { if (MAPS[i].k === k) { return MAPS[i]; } }
-	return null;
-}
-var OPENFREEMAP_ATT = '<a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> &copy; <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' + OSM_ATT;
-[ 'liberty', 'positron', 'bright', 'dark' ].forEach(function(style) {
-	MAPS.push({ k: 'ofm-' + style, n: 'OpenFreeMap ' + style.charAt(0).toUpperCase() + style.slice(1),
-		u: 'https://tiles.openfreemap.org/styles/' + style, vector: true, z: 20, a: OPENFREEMAP_ATT });
-});
+var MAPS = mapstyles.maps, OSM_TILES = MAPS[0].u, OSM_ATT = MAPS[0].a;
 var POLL_MS = 5000;
 var TRACK_MAX = 2000;
 var PHONE_MQ = '(max-width: 700px)';
@@ -261,7 +238,7 @@ function createGPSClock(now) {
 
 return view.extend({
 	load: function() {
-		return fresh.check(40303, [ modemtabs, mutil ]).then(function() {
+		return fresh.check(40304, [ modemtabs, mutil ]).then(function() {
 			return L.resolveDefault(uci.load('5gmodem'));
 		});
 	},
@@ -270,19 +247,8 @@ return view.extend({
 		try { pageModemPath = window.sessionStorage.getItem('5gm-tab') || ''; } catch (e) { pageModemPath = ''; }
 		var sid = (uci.sections('5gmodem', '5gmodem')[0] || {})['.name'];
 		var cfg = function(k, d) { var v = sid ? uci.get('5gmodem', sid, k) : null; return (v === null || v === undefined || v === '') ? d : String(v); };
-		// gps_tiles: a style key from MAPS, or an https address template of your own (the older form)
-		var tilesCfg = cfg('gps_tiles', 'osm');
-		var customMap = null;
-		if (!mapByKey(tilesCfg)) {
-			if (/^https:\/\/[^\s"'<>]+\{z\}[^\s"'<>]*$/.test(tilesCfg) && tilesCfg !== OSM_TILES) {
-				customMap = { k: 'custom', n: (tilesCfg.match(/^https:\/\/([^\/:]+)/) || [ '', tilesCfg ])[1], u: tilesCfg, z: 19, inv: 1, a: '' };
-			}
-			tilesCfg = customMap ? 'custom' : 'osm';
-		}
-		var styleOf = function(k) { return (k === 'custom' && customMap) ? customMap : (mapByKey(k) || MAPS[0]); };
-		// the style picked on the map is remembered in this browser and wins over the setting
-		var mapKey = tilesCfg;
-		try { var _mk = window.localStorage.getItem('5gmodem.gps.map'); if (_mk && (mapByKey(_mk) || (_mk === 'custom' && customMap))) { mapKey = _mk; } } catch (e) {}
+		var settings = mapstyles.preference(cfg('gps_tiles','osm'));
+		var styleOf = settings.styleOf, mapKey = settings.key, customMap = settings.custom;
 		var mapAuto = L.env.desktopMap || cfg('gps_map_auto', '1') !== '0';
 		var isPhone = !!(window.matchMedia && window.matchMedia(PHONE_MQ).matches);
 
@@ -553,9 +519,9 @@ return view.extend({
 				_('The connector the receiver listens on, stored in the modem. No satellites at all usually means the antenna sits on the other connector.'))
 		]);
 		function loadAnt() {
-			var forPath = pageModemPath;
+			var epoch = receiverEpoch;
 			return run([ 'antport' ]).then(function(a) {
-				if (forPath !== pageModemPath) { return; }
+				if (epoch !== receiverEpoch || !st.antKey) { return; }
 				if (!a || +a.supported !== 1) { rx.ant.style.display = 'none'; return; }
 				while (rx.antSel.firstChild) { rx.antSel.removeChild(rx.antSel.firstChild); }
 				[ '2', '3', '4', '1' ].forEach(function(k) {
@@ -604,21 +570,23 @@ return view.extend({
 
 		/* ---------- actions ---------- */
 		var powerBtns = [ hd.power, hd.powerM ];
-		var powerSeen = Object.create(null);
+		var powerSeen = Object.create(null), receiverEpoch = 0;
 		function setBusy(on) {
 			st.busy = on;
 			powerBtns.concat([ rx.restart, rx.antSel ]).forEach(function(b) { b.disabled = on; });
 		}
 
 		function act(a, okMsg) {
+			var epoch = receiverEpoch;
 			setBusy(true);
 			return run(a).then(function(r) {
+				if (epoch !== receiverEpoch) { return; }
 				if (r && r.ok) {
 					if (okMsg) { ui.addNotification(null, E('p', okMsg), 'info'); }
 				} else {
 					ui.addNotification(null, E('p', _('The modem did not accept the command.') + (r && r.msg ? ' (' + r.msg + ')' : '')), 'warning');
 				}
-			}).finally(function() { setBusy(false); tick(); });
+			}).finally(function() { if (epoch === receiverEpoch) { setBusy(false); tick(); } });
 		}
 
 		function confirmReboot(on) {
@@ -640,9 +608,10 @@ return view.extend({
 				powerSeen[pageModemPath] = true;
 				var j = st.last || {};
 				var on = j.state !== 'on';
+				var epoch = receiverEpoch;
 				var go = (+j.reboot === 1) ? confirmReboot(on) : Promise.resolve(true);
 				go.then(function(yes) {
-					if (!yes) { return; }
+					if (!yes || epoch !== receiverEpoch) { return; }
 					act([ on ? 'on' : 'off' ], (+j.reboot === 1) ? _('The modem restarts to apply the setting.') : null);
 				});
 			});
@@ -881,14 +850,43 @@ return view.extend({
 				.finally(function(){clockBusy=false;});
 		}
 
+		function resetReceiver() {
+			receiverEpoch++;
+			setBusy(false);
+			st.track = []; st.last = null; st.centered = false;
+			st.positionUnavailable = true; st.antKey = ''; st.mode = '';
+			updateAt = 0; updatePeriod = 0; updateBox.hidden = true;
+			gpsClock.sample(null); paintClock();
+			hd.chip.textContent = hd.loc.textContent = hd.reg.textContent = '';
+			hd.coordTxt.textContent = _('No coordinates');
+			hd.coord.classList.add('none');
+			hd.badge.textContent = '-';
+			hd.ico.className = 'tginfo-signal tg-gps-ico search';
+			hd.pill.style.visibility = hd.pillM.style.visibility = 'hidden';
+			[hd.chip, hd.copy, hd.loc, hd.power, hd.powerMRow, arrow, rxManaged, rxPassive,
+				rx.ant, rx.restart, rx.modes, rx.radioNote, rx.rebootNote].forEach(function(el) {
+				el.style.display = 'none';
+			});
+			rx.src.textContent = rx.note.textContent = rx.antSel.textContent = '';
+			[tl.alt, tl.speed, tl.course, tl.sats, tl.hdop].forEach(function(t) { setTile(t, null, ''); });
+			mutil.tileMeter(tl.sats, null, null);
+			mutil.tileMeter(tl.hdop, null, null);
+			mapLinks();
+			if (externalLayers) { externalLayers.setReceiverPosition(null); }
+			if (st.map) {
+				if (st.marker) { st.map.removeLayer(st.marker); st.marker = null; }
+				if (st.ring) { st.map.removeLayer(st.ring); st.ring = null; }
+				st.map.setView([20, 0], 2, {animate: false});
+			}
+			if (st.line) { st.line.setLatLngs([]); }
+		}
+
 		function show(j) {
 			if (!j || j.busy || j.error || (j.supported !== 0 && j.supported !== 1 &&
 				j.source !== 'ugps' && j.source !== 'usbgps')) {
 				// Leave the page open during a transient failure.
 				if (st.last && performance.now() - st.lastPollAt > 10000) {
-					st.positionUnavailable = true;
-					gpsClock.sample(null);
-					drawMap();
+					resetReceiver();
 				}
 				if (j && j.busy && j.family === 'fg360' && j.supported === 0) {
 					hd.power.style.display = hd.powerMRow.style.display = 'none';
@@ -908,7 +906,7 @@ return view.extend({
 			updateRow.style.display = sup ? '' : 'none';
 			main.style.display = sup || L.env.desktopMap ? '' : 'none';
 			gpsSet.style.display = sup && !L.env.desktop ? '' : 'none';
-			if (!sup) { gpsClock.sample(null); drawMap(); return; }
+			if (!sup) { resetReceiver(); return; }
 			paintUpdate(j);
 
 			mapSec.classList.toggle('tg-gps-dark', !!styleOf(mapKey).inv && isDarkUI(mapSec));
@@ -1056,15 +1054,16 @@ return view.extend({
 		window.__5gmInPlaceSwitch = function(path) {
 			pageModemPath = String(path || '');
 			if (externalLayers) { externalLayers.modemChanged(); }
-			st.track = []; st.last = null; st.centered = false;
-			updateAt = 0; updatePeriod = 0; updateBox.hidden = true;
-			gpsClock.sample(null);paintClock();
-			if (st.map) {
-				if (st.marker) { st.map.removeLayer(st.marker); st.marker = null; }
-				if (st.ring) { st.map.removeLayer(st.ring); st.ring = null; }
-			}
-			if (st.line) { st.line.setLatLngs([]); }
-			tick();
+			resetReceiver();
+			unsup.style.display = 'none';
+			head.style.display = '';
+			// Invalidate outstanding reads immediately. An automatic power-on
+			// must wait for this selection to be committed or rolled back.
+			var id = ++pollId;
+			if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
+			(window.__5gmSwitchP || Promise.resolve()).then(function() {
+				if (id === pollId) { tick(); }
+			});
 		};
 
 		/* ---------- settings (moved here from the Settings page) ---------- */

@@ -92,6 +92,43 @@ qmiraw_settings() {
 	return 1
 }
 
+# Publish the CID and handle only after the new WDS client is connected.
+# Never roll back the other family, even if this one fails to start.
+qmiraw_start() {
+	local family="$1" family_apn="$2" family_profile="$3" cid pdh
+	if ! cid=$(uqmi -s -d "$device" -t 1000 --get-client-id wds) ||
+	   ! [ "$cid" -eq "$cid" ] 2>/dev/null; then
+		echo "Unable to obtain client ID for $family"
+		return 1
+	fi
+	start_error=CALL_FAILED
+	uqmi -s -d "$device" -t 1000 --set-client-id "wds,$cid" --set-ip-family "$family" > /dev/null 2>&1
+	if ! pdh=$(uqmi -s -d "$device" -t 5000 --set-client-id "wds,$cid" \
+		--start-network \
+		${family_apn:+--apn "$family_apn"} \
+		${family_profile:+--profile "$family_profile"} \
+		${auth:+--auth-type "$auth"} \
+		${username:+--username "$username"} \
+		${password:+--password "$password"} \
+		${autoconnect:+--autoconnect}) ||
+	   ! [ "$pdh" -eq "$pdh" ] 2>/dev/null; then
+		echo "Unable to connect $family"
+		qmi_wds_stop "$cid" "" owned
+		return 1
+	fi
+	set --
+	[ "$family" != ipv6 ] || set -- --set-ip-family ipv6
+	if ! qmiraw_connected "$cid" "$@"; then
+		echo "No data link for $family"
+		qmi_wds_stop "$cid" "$pdh" owned
+		return 1
+	fi
+	case "$family" in
+		ipv4) cid_4=$cid pdh_4=$pdh ;;
+		ipv6) cid_6=$cid pdh_6=$pdh ;;
+	esac
+}
+
 qmiraw_prepare() {
 	# DHCP legs get their addresses from the dynamic client after link-up.
 	if [ -n "$pdh_4" ] && [ "$dhcp" = 0 ] && ! qmiraw_settings "$cid_4" ipv4; then
@@ -489,82 +526,18 @@ proto_qmiraw_setup() {
 		[ "$autoconnect" = 1 ] || autoconnect=""
 	fi
 
-	[ "$pdptype" = "ip" -o "$pdptype" = "ipv4v6" ] && {
-		cid_4=$(uqmi -s -d "$device" -t 1000 --get-client-id wds)
-		if ! [ "$cid_4" -eq "$cid_4" ] 2> /dev/null; then
-			echo "Unable to obtain client ID"
-			proto_notify_error "$interface" NO_CID
-			return 1
-		fi
-
-		uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_4" --set-ip-family ipv4 > /dev/null 2>&1
-
-		pdh_4=$(uqmi -s -d "$device" -t 5000 --set-client-id wds,"$cid_4" \
-			--start-network \
-			${apn:+--apn $apn} \
-			${profile:+--profile $profile} \
-			${auth:+--auth-type $auth} \
-			${username:+--username $username} \
-			${password:+--password $password} \
-			${autoconnect:+--autoconnect})
-
-		if ! [ "$pdh_4" -eq "$pdh_4" ] 2> /dev/null; then
-			echo "Unable to connect IPv4"
-			uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_4" --release-client-id wds > /dev/null 2>&1
-			proto_notify_error "$interface" CALL_FAILED
-			return 1
-		fi
-
-		qmiraw_connected "$cid_4" || {
-			echo "No data link!"
-			qmi_wds_stop "$cid_4" "$pdh_4" owned
-			proto_notify_error "$interface" CALL_FAILED
-			return 1
-		}
-	}
-
-	[ "$pdptype" = "ipv6" -o "$pdptype" = "ipv4v6" ] && {
-		cid_6=$(uqmi -s -d "$device" -t 1000 --get-client-id wds)
-		if ! [ "$cid_6" -eq "$cid_6" ] 2> /dev/null; then
-			echo "Unable to obtain client ID"
-			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4" owned
-			proto_notify_error "$interface" NO_CID
-			return 1
-		fi
-
-		uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_6" --set-ip-family ipv6 > /dev/null 2>&1
-
-		: "${v6apn:=${apn}}"
-		: "${v6profile:=${profile}}"
-
-		pdh_6=$(uqmi -s -d "$device" -t 5000 --set-client-id wds,"$cid_6" \
-			--start-network \
-			${v6apn:+--apn $v6apn} \
-			${v6profile:+--profile $v6profile} \
-			${auth:+--auth-type $auth} \
-			${username:+--username $username} \
-			${password:+--password $password} \
-			${autoconnect:+--autoconnect})
-
-		if ! [ "$pdh_6" -eq "$pdh_6" ] 2> /dev/null; then
-			echo "Unable to connect IPv6"
-			uqmi -s -d "$device" -t 1000 --set-client-id wds,"$cid_6" --release-client-id wds > /dev/null 2>&1
-			[ -n "$pdh_4" ] && qmi_wds_stop "$cid_4" "$pdh_4" owned
-			proto_notify_error "$interface" CALL_FAILED
-			return 1
-		fi
-
-		qmiraw_connected "$cid_6" --set-ip-family ipv6 || {
-			echo "No data link!"
-			qmi_wds_stop "$cid_6" "$pdh_6" owned
-			qmi_wds_stop "$cid_4" "$pdh_4" owned
-			proto_notify_error "$interface" CALL_FAILED
-			return 1
-		}
-	}
-
+	# A dual-stack request can succeed on either family. Only advertise
+	# clients which survived both start and address acquisition.
+	local start_error=NO_CID
+	cid_4="" pdh_4="" cid_6="" pdh_6=""
+	if [ "$pdptype" != ipv6 ]; then
+		qmiraw_start ipv4 "$apn" "$profile"
+	fi
+	if [ "$pdptype" != ip ]; then
+		qmiraw_start ipv6 "${v6apn:-$apn}" "${v6profile:-$profile}"
+	fi
 	qmiraw_prepare || {
-		proto_notify_error "$interface" CALL_FAILED
+		proto_notify_error "$interface" "$start_error"
 		return 1
 	}
 	echo "Setting up $ifname"

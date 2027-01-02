@@ -208,6 +208,18 @@ class LinkHistory:
                 (t, wall, ' '.join(item for item in state.split() if item.split(':')[0] not in hidden))
                 for t, wall, state in self.events])
 
+    @staticmethod
+    def overview(history, iface, now):
+        events = []
+        if iface and iface != '-':
+            for at, _, line in history['events']:
+                state = next((item.split(':')[1] for item in line.split() if item.startswith(iface + ':')), '')
+                events.append([max(0, round(now - at)), state])
+        watch = {'events': events}
+        if events and 0 <= now - history['until'] < 45:
+            watch['health'] = events[-1][1]
+        return watch
+
 
 # All tabs of one server share the in-flight requests and last successful poll.
 uplinks = UplinkHealth()

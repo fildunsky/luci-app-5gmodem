@@ -147,7 +147,6 @@
 				"/tmp/5gmodem/ussdcodes_upload.tar.gz": [ "write" ],
 				"/tmp/5gmodem/atcmmds_upload.tar.gz": [ "write" ],
 				"/tmp/5gmodem/mysms.txt": [ "write" ],
-				"/etc/5gmodem/modem/at-favorites.json": [ "write" ],
 				"/etc/5gmodem/modem/atcmmds.user": [ "write" ],
 				"/etc/5gmodem/modem/atcmmds/*.user": [ "write" ],
 				"/etc/5gmodem/modem/atcmmds/*": [ "write" ],

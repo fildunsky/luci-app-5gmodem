@@ -26,7 +26,7 @@ LUCI_PKGARCH:=all
 # CSSTidy in the 24.10 and 25.12 SDKs breaks nested selectors and media
 # queries. Keep the same stylesheets as the Web dashboard.
 LUCI_MINIFY_CSS:=0
-PKG_VERSION:=4.3.3
+PKG_VERSION:=4.3.4
 PKG_RELEASE:=1
 PKG_PROVIDES:=luci-5gmodem-ui
 # The universal packages contain already stripped static connector binaries.
@@ -49,7 +49,7 @@ endef
 define Package/luci-app-5gmodem/postinst
 chmod +x "$${IPKG_INSTROOT}"/usr/share/5gmodem/*.sh 2>/dev/null
 chmod 700 "$${IPKG_INSTROOT}"/usr/share/5gmodem/fcc-unlock.sh 2>/dev/null
-chmod +x "$${IPKG_INSTROOT}"/etc/init.d/5gmodem-api "$${IPKG_INSTROOT}"/usr/share/5gmodem/usb-bridge/api 2>/dev/null
+chmod +x "$${IPKG_INSTROOT}"/etc/init.d/5gmodem-api "$${IPKG_INSTROOT}"/usr/share/5gmodem/usb-bridge/api "$${IPKG_INSTROOT}"/usr/share/5gmodem/lpac-compat/uqmi 2>/dev/null
 chmod +x "$${IPKG_INSTROOT}"/usr/libexec/rpcd/5gmodem_maps 2>/dev/null
 chmod +x "$${IPKG_INSTROOT}"/lib/netifd/proto/*.sh 2>/dev/null
 chmod +x "$${IPKG_INSTROOT}"/etc/hotplug.d/usb/71-5gmodem-resolve 2>/dev/null

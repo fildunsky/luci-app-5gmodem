@@ -24,6 +24,7 @@ class Recovery(unittest.TestCase):
         return self.run_script(source + r'''
 RES=$HDIR
 standby_active() { return 1; }
+_now() { echo 10; }
 _kernel_proto() { [ "$1" != fibocom ]; }
 uci() { case "$3" in *.device) echo /dev/fixture;; *.proto) echo qmi;; esac; }
 ifstatus() {
@@ -90,6 +91,48 @@ for STATE in noip noip "$LAST"; do check_one fixture data qmi ""; done
         self.assertEqual(self.session(cmd, CID='2', ACTIVE='0'), ['restart'])
         self.assertEqual(self.session(cmd, CID='2', IP='0.0.0.0'), [])
         self.assertEqual(self.session(cmd, CID='2', IP='192.0.2.50'), ['restart'])
+
+    def test_teardown_retries_incomplete_dump_routes_and_dns(self):
+        for failure in ('ubus','partial','dns','add','del','read'):
+            with self.subTest(failure=failure):
+                # Use a separate state directory, never the system resolver.
+                source = '\n'.join(function(n, 'health.sh') for n in ('_teardown', '_move_defaults', '_dns_restore'))
+                result = self.run_script(source.replace('/tmp/resolv.conf.d/resolv.conf.auto', '$RESOLVER') + r'''
+RESOLVER="$HDIR/resolv"
+HDIR="$HDIR/state-$FAIL"
+mkdir "$HDIR"
+: > "$RESOLVER"
+echo data > "$HDIR/.dns_data"
+[ "$FAIL" = dns ] || echo down > "$HDIR/data"
+ubus() { [ "$FAIL" != ubus ] && echo dump; }
+jsonfilter() {
+    case "$2" in
+       *dns-server*) [ "$FAIL" = dns ] || echo 192.0.2.1 ;;
+       *) [ "$FAIL" = partial ] || echo data ;;
+    esac
+}
+ucinet_get() { :; }
+iface_dev() { echo net; }
+base_metric() { echo 10; }
+ip() {
+    case "$*" in
+        '-4 route show default') [ "$FAIL" = read ] && return 1; echo 'default dev net metric 900' ;;
+        '-4 route del'*) [ "$FAIL" != del ] ;;
+    esac
+}
+route_add_default() { RAD_METRIC=10; [ "$FAIL" != add ]; }
+killall() { :; }
+_ev() { :; }
+logger() { echo restored; }
+_teardown && exit 1
+[ -d "$HDIR" ] || exit 2
+echo pending
+echo down > "$HDIR/data"
+FAIL=
+_teardown || exit 3
+[ ! -d "$HDIR" ]
+''', FAIL=failure)
+                self.assertEqual(result, ['pending','restored'])
 
     def test_dns_children_restore_independently(self):
         path = self.root / 'resolv'

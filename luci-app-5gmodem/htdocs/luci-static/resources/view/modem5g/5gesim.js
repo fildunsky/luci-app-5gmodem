@@ -103,12 +103,17 @@ function setHead(o) {
 	if (o.refresh !== undefined) { HD.refresh.style.display = o.refresh ? '' : 'none'; }
 }
 
-// A desktop modem can disappear from ModemManager during an exclusive APDU
-// session. Never follow a change of active modem while that session is open.
+// Keep the target from page load even if another browser selects a different modem.
+// The desktop server also requires its own ModemManager lease.
 var desktopPath = '', lease = '';
+function onlyUplinkMessage() {
+	return _('This modem is currently the only internet source, and the download must take the modem offline to reach the eSIM chip. The profile download needs internet at that very moment, so it cannot finish. Connect the router to another source first (Wi-Fi, cable, or a phone hotspot) and try again.');
+}
 function esimDirect(args) {
 	if (L.env && L.env.desktop) {
 		args = args.concat([ 'for=' + desktopPath, 'lease=' + lease ]);
+	} else if (desktopPath) {
+		args = [ 'for=' + desktopPath ].concat(args);
 	}
 	return fs.exec_direct(ESIM, args);
 }
@@ -124,8 +129,11 @@ function esimExec(args) {
 		try { return JSON.parse(out) || {}; } catch (e) { return {}; }
 	});
 }
+function slotArgs(args) {
+	return desktopPath && !(L.env && L.env.desktop) ? args.concat([ 'for=' + desktopPath ]) : args;
+}
 function slotExec(args) {
-	return L.resolveDefault(fs.exec_direct(SLOT, args), '').then(function(out) {
+	return L.resolveDefault(fs.exec_direct(SLOT, slotArgs(args)), '').then(function(out) {
 		try { return JSON.parse(out) || {}; } catch (e) { return {}; }
 	});
 }
@@ -228,11 +236,15 @@ function notify(ok, msgOk, msgFail) {
 }
 
 function proposeApnAfterEnable() {
-	return L.resolveDefault(uci.load('5gmodem')).then(function() {
-		var p = uci.get('5gmodem', '@5gmodem[0]', 'active_modem');
+	return Promise.all([
+		L.resolveDefault(uci.load('5gmodem')),
+		L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'active' ]), '')
+	]).then(function(result) {
+		var p = String(result[1] || '').trim();
+		if (!p || p !== desktopPath) { return; }
 		var sec = p ? ('m_' + String(p).replace(/[^A-Za-z0-9]/g, '_')) : '';
-		var iface = (sec && uci.get('5gmodem', sec, 'network'))
-			|| uci.get('5gmodem', '@5gmodem[0]', 'network') || 'modem';
+		var iface = uci.get('5gmodem', sec, 'network');
+		if (!iface) { return; }
 		var manual = sec && uci.get('5gmodem', sec, 'apn_mode') === 'manual';
 
 		if (!manual) {
@@ -270,7 +282,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40303, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40304, [ modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -278,7 +290,6 @@ return view.extend({
 			return Promise.all([ esimExec([ 'status-cached' ]), slotExec([ 'status' ]),
 			                     L.resolveDefault(uci.load('5gmodem')) ]);
 		};
-		if (!L.env || !L.env.desktop) { return load(); }
 		return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/modemswitch.sh', [ 'active' ]), '').then(function(path) {
 			desktopPath = String(path || '').trim();
 			return load();
@@ -325,7 +336,7 @@ return view.extend({
 			'click': function(ev) {
 				ev.preventDefault();
 				ui.showModal(null, E('p', { 'class': 'spinning' }, _('Switching to the eSIM slot...')));
-				fs.exec(SLOT, [ 'set', String(id) ]).then(function(res) {
+				fs.exec(SLOT, slotArgs([ 'set', String(id) ])).then(function(res) {
 					// simslot.sh reports a refusal as JSON with exit 0 ("switch failed", "port busy"...)
 					if (!(res && res.stdout && res.stdout.indexOf('"ok"') >= 0)) {
 						ui.hideModal();
@@ -344,17 +355,18 @@ return view.extend({
 		this._setBadge(st);
 
 		if (st.takeover) {
-			var act = null;
-			(slot.slots || []).forEach(function(sl) { if (String(sl.id) === String(slot.active)) { act = sl; } });
-			if (act && act.label !== 'eSIM') {
-				st = { available: 1, active: 0 };
-			} else if (!self._tkAgreed) {
+			// A removable eUICC can be in SIM1, even on a modem with a dedicated eSIM slot.
+			var alternate = (slot.slots || []).filter(function(sl) {
+				return sl.label === 'eSIM' && slot.active != null && String(sl.id) !== String(slot.active);
+			})[0];
+			if (!self._tkAgreed) {
 				// consent: reading eSIM takes the control channel from ModemManager for a while
 				setHead({ icls: 'warn', op: '', main: _('The modem is managed by ModemManager'), loc: '',
 					pill: 'warn', pillText: _('consent needed'), refresh: false });
 				body.appendChild(E('div', { 'class': 'alert-message warning tg-esim-alert' }, [
 					E('p', { 'class': 'cbi-section-descr' },
-						_('This modem is managed by ModemManager. Reading and changing eSIM profiles temporarily takes the control channel from it: the modem internet connection drops for about 1-2 minutes and then recovers automatically. Several operations in a row share one takeover window.'))
+						_('This modem is managed by ModemManager. Reading and changing eSIM profiles temporarily takes the control channel from it: the modem internet connection drops for about 1-2 minutes and then recovers automatically. Several operations in a row share one takeover window.')),
+					Number(st.sole) === 1 ? E('p', {}, onlyUplinkMessage()) : ''
 				]));
 				body.appendChild(E('div', { 'class': 'cbi-section tg-esim-msg' }, [
 					E('button', {
@@ -381,7 +393,8 @@ return view.extend({
 								agree();
 							});
 						}
-					}, _('Read eSIM (drops the connection briefly)'))
+					}, _('Read eSIM (drops the connection briefly)')),
+					alternate ? self._slotButton(alternate.id, _('Switch to eSIM slot')) : ''
 				]));
 				return;
 			}
@@ -757,10 +770,13 @@ return view.extend({
 				notify(false, null, _('No internet access. The router must be online to download an eSIM profile from the operator.'));
 				return;
 			}
-			if (String(nc.sole) === '1') {
+			// A GET to the server root is only a hint. ES9+ may still work.
+			var sole = Number(nc.sole) === 1;
+			if (sole || nc.smdp === 0) {
 				ui.hideModal();
 				ui.showModal(_('Add eSIM profile'), [
-					E('p', {}, _('This modem is currently the only internet source, and the download must take the modem offline to reach the eSIM chip. The profile download needs internet at that very moment, so it cannot finish. Connect the router to another source first (Wi-Fi, cable, or a phone hotspot) and try again.')),
+					sole ? E('p', {}, onlyUplinkMessage()) : '',
+					nc.smdp === 0 ? E('p', {}, _('Could not reach the operator server: %s').format('SM-DP+')) : '',
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 						' ',
@@ -957,7 +973,14 @@ return view.extend({
 				self._pollProgress(box);
 				return esimDirect([ 'download-bg', code ]);
 			})
-			.then(function() { return pollResult(0); });
+			.then(function(out) {
+				var start;
+				try { start = JSON.parse(out); } catch (e) { start = {}; }
+				if (start && start.type === 'lpa') { return out; }
+				if (start && (start.started === 1 || start.dlstate === 'running')) { return pollResult(0); }
+				return JSON.stringify({ type: 'lpa', payload: { code: -1,
+					message: start && start.busy ? 'busy' : 'download not started', data: '' } });
+			});
 		var showFail = function(human, tech) {
 			self._dlActive = false;
 			ui.showModal(_('Add eSIM profile'), [
@@ -1010,9 +1033,9 @@ return view.extend({
 			modemtabs.setBusy('#esim-section',
 				_('Profile added. The modem is restarting to apply it - up to a minute…'), 240000, 90);
 			if (!(j && j.payload && j.payload.reset == 1)) {
-				L.resolveDefault(fs.exec('/usr/share/5gmodem/reboot_modem.sh', [ 'hard' ]), null);
+				L.resolveDefault(fs.exec('/usr/share/5gmodem/reboot_modem.sh', slotArgs([ 'hard' ])), null);
 			}
-			L.resolveDefault(fs.exec(ESIM, [ 'reapply' ]), null);
+			L.resolveDefault(esimDirect([ 'reapply' ]), null);
 			_waitModemBack(240000).then(function() {
 				modemtabs.clearBusy();
 				notify(true, _('eSIM profile added and applied'), null);
@@ -1031,8 +1054,7 @@ function _waitModemBack(maxMs) {
 	var t0 = Date.now();
 	var gone = false;
 	return L.resolveDefault(uci.load('5gmodem')).then(function() {
-		var path = '';
-		try { path = uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || ''; } catch (e) {}
+		var path = desktopPath;
 		var step = function() {
 			return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/listmodems.sh'), '[]').then(function(out) {
 				var present = false;
@@ -1250,9 +1272,9 @@ function esimOp(verb, iccid, name) {
 				: _('Profile disabled. The modem is restarting to apply it - up to a minute…'),
 				300000, 90);
 			if (!(j && j.payload && j.payload.reset == 1)) {
-				L.resolveDefault(fs.exec('/usr/share/5gmodem/reboot_modem.sh', [ 'hard' ]), null);
+				L.resolveDefault(fs.exec('/usr/share/5gmodem/reboot_modem.sh', slotArgs([ 'hard' ])), null);
 			}
-			L.resolveDefault(fs.exec(ESIM, [ 'reapply' ]), null);
+			L.resolveDefault(esimDirect([ 'reapply' ]), null);
 			_waitModemBack(240000).then(function() {
 				modemtabs.clearBusy();
 				notify(true, _('eSIM operation done'), null);

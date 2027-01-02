@@ -7764,6 +7764,9 @@ msgstr "アクティブなインターフェースは非表示です: %s"
 msgid "Could not load the settings."
 msgstr "設定を読み込めませんでした。"
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "優先順位を保存しましたが、接続の切り替えを確認できませんでした。"
+
 msgid "Could not switch to the selected interface."
 msgstr "選択したインターフェースに切り替えられませんでした。"
 
@@ -8618,3 +8621,90 @@ msgstr "行"
 
 msgid "Set name"
 msgstr "セット名"
+
+msgid "All modems"
+msgstr "すべてのモデム"
+
+msgid "Based on available connection history"
+msgstr "記録済みの接続履歴に基づく集計です"
+
+msgid "Connection stable"
+msgstr "接続は安定しています"
+
+msgid "Data session lost"
+msgstr "データ接続が切断されました"
+
+msgid "Incoming traffic detected"
+msgstr "データ受信中"
+
+msgid "Last action"
+msgstr "直近の操作"
+
+msgid "Last recovery"
+msgstr "前回の復旧"
+
+msgid "Modem restart"
+msgstr "モデムの再起動"
+
+msgid "Next check in %s s"
+msgstr "次の確認まで %s 秒"
+
+msgid "No incoming traffic"
+msgstr "受信データなし"
+
+msgid "Radio restart"
+msgstr "無線部の再起動"
+
+msgid "Reason"
+msgstr "理由"
+
+msgid "Receive errors"
+msgstr "受信エラー"
+
+msgid "Reconnection attempt"
+msgstr "再接続の試行"
+
+msgid "Recoveries in 24 h"
+msgstr "24時間の復旧回数"
+
+msgid "Retry limit reached"
+msgstr "再試行回数の上限に到達"
+
+msgid "Selected modem"
+msgstr "選択中のモデム"
+
+msgid "Watchdog and dialer"
+msgstr "接続監視とダイヤラー"
+
+msgid "Internet quality"
+msgstr "インターネット品質"
+
+msgid "Cell changes"
+msgstr "セルの切り替え"
+
+msgid "Jitter"
+msgstr "ジッター"
+
+msgid "Under load"
+msgstr "負荷時"
+
+msgid "Under load uses pings during a speed test."
+msgstr "速度テスト中の ping で負荷時の遅延を測定します。"
+
+msgid "No changes in the last 10 minutes"
+msgstr "過去10分間に変更はありません"
+
+msgid "No fix"
+msgstr "未測位"
+
+msgid "Last fix"
+msgstr "最後の測位"
+
+msgid "Position fix"
+msgstr "測位済み"
+
+msgid "Load map"
+msgstr "地図を読み込む"
+
+msgid "Second modem"
+msgstr "2台目のモデム"

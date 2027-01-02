@@ -265,11 +265,23 @@ _nmea_bind() {
 	ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null
 }
 
-# a listening socket on the port, from /proc/net/tcp (state 0A)
+# procd supervises the exec'd socat/ncat itself. Match its socket, not an
+# arbitrary listener on the same port. /proc/net/tcp uses native byte order.
 _listening() {
-	_lh=$(printf '%04X' "$1")
-	awk -v p=":$_lh" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }' \
-		/proc/net/tcp /proc/net/tcp6 2>/dev/null
+	local pid addr inode fd
+	ip4_ok "$2" || return 1
+	pid=$(ubus call service list '{"name":"5gmodem-gpsfeed"}' 2>/dev/null |
+		jsonfilter -e '@["5gmodem-gpsfeed"].instances.*.pid' 2>/dev/null)
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	addr=$(printf '%s\n' "$2" | awk -F. '{printf "%c%c%c%c",$1,$2,$3,$4}' |
+		hexdump -v -e '1/4 "%08X"') || return 1
+	[ -n "$addr" ] || return 1
+	inode=$(awk -v ep="$addr:$(printf '%04X' "$1")" '$4=="0A" && $2==ep {print $10; exit}' /proc/net/tcp)
+	case "$inode" in ''|0|*[!0-9]*) return 1 ;; esac
+	for fd in /proc/"$pid"/fd/*; do
+		[ "$(readlink "$fd" 2>/dev/null)" = "socket:[$inode]" ] && return 0
+	done
+	return 1
 }
 
 _nmea_ready() {
@@ -289,15 +301,20 @@ _nmea_tick() {
 		rm -f "$_nt_f"; "$INIT" stop >/dev/null 2>&1
 		return 0
 	fi
-	if port_ok "$_nt_p" && _listening "$_nt_p"; then
-		# remembered, so that clearing the port later stops the server
-		[ -f "$_nt_f" ] || _up > "$_nt_f"
+	_nt_bind=$(_nmea_bind)
+	_nt_key="$_nt_bind:$_nt_p"
+	_nt_last=""; _nt_prev=""
+	[ ! -s "$_nt_f" ] || read -r _nt_last _nt_prev < "$_nt_f"
+	if port_ok "$_nt_p" && _listening "$_nt_p" "$_nt_bind"; then
+		[ "$_nt_last $_nt_prev" = "ok $_nt_key" ] || printf 'ok %s\n' "$_nt_key" > "$_nt_f"
 		return 0
 	fi
-	# a changed port, a late LAN or a newly installed socat: try again every 5 minutes
-	_nt_now=$(_up); _nt_last=$(sed -n 1p "$_nt_f" 2>/dev/null)
-	case "$_nt_last" in ''|*[!0-9]*) ;; *) [ "$_nt_now" -ge "$_nt_last" ] && [ $((_nt_now - _nt_last)) -lt 300 ] && return 0 ;; esac
-	printf '%s\n' "$_nt_now" > "$_nt_f"
+	# Rate-limit failed starts only for the same endpoint.
+	_nt_now=$(_up)
+	if [ "$_nt_prev" = "$_nt_key" ]; then
+		case "$_nt_last" in ''|*[!0-9]*) ;; *) [ "$_nt_now" -ge "$_nt_last" ] && [ $((_nt_now - _nt_last)) -lt 300 ] && return 0 ;; esac
+	fi
+	printf '%s %s\n' "$_nt_now" "$_nt_key" > "$_nt_f"
 	"$INIT" restart >/dev/null 2>&1
 	return 0
 }

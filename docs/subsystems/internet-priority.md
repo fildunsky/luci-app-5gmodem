@@ -21,6 +21,13 @@ selected explicitly while a hidden uplink is active.
 - Arguments are validated against `wan_nets`. Without it `set lan` would reach `_add_default_route` and the on-link branch would add `default dev br-lan scope link`, sending all internet traffic back into the LAN.
 - Picking an uplink manually (set/order) clears the watchdog's "demoted to the end" mark (`failback=demote`).
 
+An explicit selection through `set` or `order --select` checks the live primary
+device after applying the plan and retrying metric collisions. It checks IPv6
+when there is no IPv4 default. If persistence succeeded but switching failed,
+the command returns an error with `saved=true` and `switched=false`. The UI
+refreshes the live list before highlighting the active connection. Reordering
+by dragging still permits an offline interface to be first.
+
 ### Add first, then delete (`_rerank_default_route`)
 
 - Between `del` and `add` the router has no default route; a call interrupted exactly there leaves it offline until the next netifd event. So the new route is added first and the old one removed after.

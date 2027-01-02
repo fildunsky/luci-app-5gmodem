@@ -1,6 +1,6 @@
 # USSD
 
-USSD requests are sent by `root/usr/share/5gmodem/ussd.sh`, which `htdocs/luci-static/resources/view/modem5g/sendussd.js` starts and then polls. On the AT path the script can move the modem to 3G for the duration of the request and always restores the previous network mode afterwards. The page decodes the raw network reply itself. A second path sends USSD through ModemManager (`mmcli --3gpp-ussd-*`) for modems whose AT port cannot do `+CUSD` while ModemManager owns them.
+USSD requests are sent by `root/usr/share/5gmodem/ussd.sh`, which `htdocs/luci-static/resources/view/modem5g/sendussd.js` starts and then polls. On the AT path the script can move the modem to 3G for the duration of the request and restores the previous mode while the original device is still present. The page decodes the raw network reply itself. A second path sends USSD through ModemManager (`mmcli --3gpp-ussd-*`) for modems whose AT port cannot do `+CUSD` while ModemManager owns them.
 
 Usage: `ussd.sh send <code> [port]`, `ussd.sh status`, `ussd.sh cancel`. The state is kept in `/tmp/5gmodem/ussd.json`.
 
@@ -22,18 +22,16 @@ The global `sms.ussd_3g` describes only the last selected modem (it is set by `m
 
 The switch also happens only when:
 - the modem is not already on a CS-capable RAT. The current technology comes from the last field of `AT+COPS?` (7 = LTE, 11/13 = NR). `CREG` is not used, because its format depends on `<n>`, and with `n=0` it carries no technology at all (the FM350 answers `+CREG: 0,1`);
-- the port belongs to the active modem. `bands.sh` works on the active modem only, so switching for a request to another modem's port would disrupt the neighbour's network. The reply then carries `noswitch: not_active`;
+- the port owner in sysfs and the registry both match the modem selected at the start. A request to a separately selected secondary port can still be sent with `noswitch: not_active`;
 - the modem is not marked "USSD does not work" (see below).
 
 The "3G" mode id is looked up in the modem profile by its label, which must be exactly `3G`. Profiles number modes differently (Telit `2:3G`, FM350 `1:3G`), and the FM350 also has `3G+4G`, which would keep it in LTE.
 
 ### Restoring the mode
 
-Leaving the modem in 3G silently cuts the user's speed to a third, so the restore runs from a `trap` on EXIT/INT/TERM and is checked afterwards.
+The AT worker captures the serial node and its attachment before starting. On USB, the device number and hotplug event distinguish devices even when a new one reuses the same path. Every mode lookup, write and retry passes `for=<original path>` to `bands.sh`. The worker and the band handler check ownership again after waiting for the AT lock.
 
-- The first version once left a modem in 3G. The original mode could not be read because the port was busy, `setmodelive` got an empty string, answered "no mode", and nobody noticed. Now `getmode` is retried after 3 s, the fallback target is the profile mode labelled `Auto`, and after restoring the script checks `getmode` again and retries once if the modem is still in 3G. The interface is brought up again (`ifup`) at the end.
-- `SWITCHED=1` is set right after the switch command is sent: if the command took effect, the mode must come back however the wait ends. Restoring is idempotent.
-- The switch counts as successful when CS registration appears, not when `setmodelive` answers. `setmodelive` verifies through `getmode`, which reads the AT port and is slow on a busy port.
+The worker arms the exit trap before requesting 3G. An interrupt, hangup or termination also runs cleanup. A slow mode read can report failure after the modem has already switched, so the worker checks registration and still attempts restoration. If the original mode cannot be read after a retry, it uses the original profile's Auto mode. A readback still showing 3G triggers one retry. If the device disappeared or was replaced, cleanup stops. The final `ifup` requires the original interface mapping and configuration and respects standby.
 
 `_wait_reg` waits up to `REG_WAIT` (25 s), which leaves margin over the measured 5 s for when a 3G cell is busy or has to be searched for. It polls every second for the first 6 s, where the answer usually arrives, and every 3 s after that. A fixed 5 s step added up to 8 s of idle waiting. A 1 s step over the whole window would mean 25 AT requests into a busy port.
 
@@ -50,7 +48,7 @@ rpcd kills a call after 30 s, and the cycle comes too close to that, so the work
 
 ## Port selection
 
-Order: `sms.ussdport` (the page shows the modem behind this port, so the request must go there), then the active modem's `at_port` from `registry.sh active`, then `detect.sh`. Putting the active modem's port first was tried and was worse: the active modem and the open tab can differ, and requests went to the wrong modem. That bug (2026-07-30) came from three local helpers (port choice, "is this the active modem's port", port owner) that disagreed with each other. Everything now comes from `registry.sh`, which also checks the saved `at_port` against the modem's real port list and returns nothing when the setting is stale.
+An explicit AT port takes precedence. Otherwise the worker uses a validated per-modem `ussd_port`, then the user-selected `sms.ussdport`, then the original modem's registry entry. Detection is a last resort while the same modem remains selected. Changing the active modem during port selection aborts the automatic lookup.
 
 ## sms_tool arguments
 
@@ -83,6 +81,7 @@ Layout (2026-11 redesign, styles in `view/modem5g/page-ussd.css`, loaded by the 
 - A ReferenceError on `res` in an outer scope used to swallow the real error, and the user got no notification at all.
 - CME/CMS error numbers are matched exactly (`error: <n>`). The old chain of `includes('error: 1')` tests relied on the order of the checks to let `error: 100` win over `error: 1`.
 - Code lists: one segment per `/etc/5gmodem/modem/ussdcodes/*.user` file plus "My codes" for `ussdcodes.user` when it has content (before, that file was shown only when the directory was empty). The choice is kept in localStorage (`luci-app-sendussd-selectedFile`). A click on a code puts it into the field; sending stays a separate action. "USSD templates" opens the same editor as before.
+- Switching code lists immediately removes the old choices. The initial read and tab changes share a request token. Only the latest request for this view can populate the list or display a read error.
 
 ## Warnings on the page
 

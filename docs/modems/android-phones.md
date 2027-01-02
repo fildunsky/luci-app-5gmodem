@@ -344,19 +344,20 @@ on the Xiaomi 17 (Qualcomm MPSS, `MPSS.DE.9.0-66f6d432b6`):
   LTE B1/2/3/4/5/7/8/12/13/17/18/19/20/25/26/28/32/38/39/40/41/42/48/66/71 and
   NR n1/2/3/5/7/8/12/20/25/26/28/38/40/41/48/66/71/75/77/78. Before any write the
   call returns a larger framework default (it includes LTE B106, B250, B252 and
-  GSM/UMTS bands the modem does not have), so that list is not used as the
-  supported list.
-- The first time the frequency block is opened the helper performs that empty
-  write once ("no restriction", the unrestricted default) and stores the result
-  in `5gmodem.<section>.android_caps`; later reads do not write. *Supported* is
-  the stored list, *enabled* is what is read back.
+  GSM/UMTS bands the modem does not have).
+- Opening the frequency block only reads the current selection. Without a
+  matching cache, the available buttons reflect what Android reports now.
+  This may be a restricted list or the broader framework default. An explicit
+  reset removes restrictions and stores the returned list in
+  `5gmodem.<section>.android_caps` for that phone. Later reads use this list
+  for available bands and the live reply for enabled bands.
 - Writing works and is enforced: locking LTE to B1 moved the serving cell from
   B3 (EARFCN 1892, 10 MHz) to B1 (EARFCN 75, 15 MHz) within five seconds and
   kept it there; restoring brought the full list back.
 - The call replaces the whole selection, and a network that is left out or has
   an empty list is **emptied**, not left unrestricted. A write therefore always
-  carries all four networks. Selecting every band the modem offers is sent as an
-  empty list (a reset) instead of a long explicit list.
+  carries all four networks. Selecting all bands across all networks triggers
+  a reset only when the full list is known from the cache.
 - **Limitation:** the modem refuses to write GSM band 12 (1800) and UMTS band
   26 explicitly; they exist only in the unrestricted state. Restricting any band
   therefore also switches those two off (the interface shows their buttons
@@ -458,12 +459,12 @@ below ran as the unprivileged `shell` user (uid 2000) over ADB, without root.
   for sections that already lost it.
 - **Replacing a phone on the same USB port.** The modem section is named after the port,
   so the band lists learnt from the previous phone used to survive the swap. They are
-  now stored with the serial of the phone they came from (`android_caps_for`), a list
-  without it is learnt again, and `swap_cleanup` deletes both.
+  now stored with the serial of the phone they came from (`android_caps_for`).
+  A list without a matching serial is ignored. `swap_cleanup` deletes both.
 - **No band API.** The Exynos modem answers `getSystemSelectionChannels` with
   `IllegalStateException: Failed to retrieve system selecton channels`, so bands can be
   neither read nor selected. The DEX helper reports `BANDS_UNSUPPORTED|1` and skips the
-  write for `reset-bands`; the stored marker `0:nobands` makes `bands.sh json` answer with
+  write for `reset-bands`. This reply or an older cached marker `0:nobands` makes `bands.sh json` answer with
   the network modes and `nobandctl`, which LuCI renders as "only the network mode can be
   switched". Samsung's own band menu (`com.samsung.android.app.telephonyui` hidden network
   settings) is a manual screen that is reported as unreliable or removed on current One UI;
@@ -552,8 +553,8 @@ Unicode/escaping, native new-message flags, standard card components and
 dispatch isolation from other tethering types. `test_android_radio.py` covers
 the mode/band parser on BusyBox and GNU awk (current mode, band lists, locked
 state, reset detection, masks, rejection of unsupported bands), the argument
-validation and exact commands sent through ADB, the first-read band-list
-learning, the `bands.sh` dispatch for Android only, and every branch of the
+validation and exact commands sent through ADB, read-only discovery, caching
+after a reset, the `bands.sh` dispatch for Android only, and every branch of the
 background recovery; `test_android_bands_view.cjs` covers the interface side
 (the frequency block is no longer hidden, battery details, aggregated carrier
 summary, VoLTE row and the confirmation before LTE-only on a SIM without VoLTE).

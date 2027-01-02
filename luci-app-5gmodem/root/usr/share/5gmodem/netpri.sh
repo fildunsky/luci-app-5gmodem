@@ -906,6 +906,47 @@ netpri_rank_slot() {
 	done
 }
 
+netpri_save_failed() {
+	echo '{"result":"error","error":"save_failed","saved":false}'
+	exit 1
+}
+
+# The selected route comes first. Do not demote working links if the
+# selected device disappeared or neither address family could be promoted.
+netpri_apply_plan() {
+	local selected="$1" first="${2%:*}" target="" seen="" entry n rank dev primary
+	shift
+	for entry in "$@"; do
+		n=${entry%:*}; rank=${entry##*:}
+		[ -z "$selected" ] || [ -n "$target" ] || [ "$n" = "$selected" ] || break
+		dev=$(_policy_dev "$n")
+		[ -n "$dev" ] || continue
+		netpri_fixed_device "$dev" && continue
+		case " $seen " in *" $dev "*) continue ;; esac
+		if uplink_manual_blocked "$n" "$_manual_selected" "$_manual"; then
+			manual_uplink_prune "$n" "$dev" "$_manual_selected" "$_manual"
+			continue
+		fi
+		seen="$seen $dev"
+		if [ -z "$_NP_FORCE_FIRST" ] || [ "$n" != "$first" ]; then
+			if ! _rerank_default_route "$n" "$rank" "$dev"; then
+				[ "$n" != "$selected" ] || break
+			fi
+		fi
+		[ "$n" != "$selected" ] || target=$dev
+		_rerank_iface_routes "$dev" "$rank" "$n"
+	done
+	_retry_metrics
+	uplink_notify netpri
+	[ -n "$selected" ] || return 0
+	primary=$(live_dev)
+	[ -n "$primary" ] || primary=$(uplink_primary "" -6)
+	if [ -z "$target" ] || [ "$primary" != "$target" ]; then
+		echo '{"result":"error","error":"switch_failed","saved":true,"switched":false}'
+		return 1
+	fi
+}
+
 # Both the priority list and the small modem card read the same verdict.
 # Do not query the modem, run probes or start operator discovery here.
 _netpri_health() {
@@ -1265,35 +1306,14 @@ set)
 		fi
 		OLD=$(ucinet_get "$n" metric)
 		[ "x$OLD" = "x$NEW" ] && continue
-		uci -q set "network.$n.metric=$NEW"
+		uci -q set "network.$n.metric=$NEW" || netpri_save_failed
 		CHANGED=1
 	done
 	netpri_clear_demoted
 	_np_changed=false; [ "$CHANGED" = 1 ] && _np_changed=true
-	[ "$CHANGED" = 1 ] && uci -q commit network
-	_seen=""
-	_add_once() {
-		_dv=$(_policy_dev "$1"); [ -n "$_dv" ] || return 1
-		netpri_fixed_device "$_dv" && return 1
-		case " $_seen " in *" $_dv "*) return 1 ;; esac
-		if uplink_manual_blocked "$1" "$_manual_selected" "$_manual"; then
-			manual_uplink_prune "$1" "$_dv" "$_manual_selected" "$_manual"
-			return 0
-		fi
-		_seen="$_seen $_dv"
-		if [ "$1" != "$CH" ] || [ -z "$_NP_FORCE_FIRST" ]; then
-			_rerank_default_route "$1" "$2" "$_dv"
-		fi
-		_rerank_iface_routes "$_dv" "$2" "$1"
-		return 0
-	}
-	_add_once "$CH" "$_mb"
-	for entry in $_np_plan; do
-		_add_once "${entry%:*}" "${entry##*:}"
-	done
-	_retry_metrics
-	uplink_notify netpri
-	echo '{"result":"ok","active":"'"$CH"'","changed":'"$_np_changed"',"mode":"live-route"}'
+	if [ "$CHANGED" = 1 ]; then uci -q commit network || netpri_save_failed; fi
+	netpri_apply_plan "$CH" "$CH:$_mb" $_np_plan || exit 1
+	echo '{"result":"ok","saved":true,"switched":true,"active":"'"$CH"'","changed":'"$_np_changed"',"mode":"live-route"}'
 	;;
 
 reapply)
@@ -1393,6 +1413,10 @@ order)
 	[ -n "$1" ] || { echo '{"error":"no order"}'; exit 1; }
 	_ord=""
 	_wz=" $(wan_nets) "
+	_requested=""
+	if [ "$_select" = 1 ]; then
+		case "$_wz" in *" $1 "*) _requested=$1 ;; *) echo '{"error":"not a wan uplink"}'; exit 1 ;; esac
+	fi
 	for _oi in "$@"; do
 		netpri_hidden "$_oi" && { echo '{"error":"hidden interface"}'; exit 1; }
 		case "$_wz" in
@@ -1429,30 +1453,16 @@ order)
 		target_rank=$_rank
 		[ "$n" != "$_first_uplink" ] || target_rank=${_NP_FORCE_FIRST:-$_rank}
 		_np_plan="$_np_plan $n:$target_rank"
-		uci -q set "network.$n.metric=$target_rank"
+		uci -q set "network.$n.metric=$target_rank" || netpri_save_failed
 		_rank=$((_rank + 10))
 	done
-	uci -q commit network
-	_seen=""
-	for entry in $_np_plan; do
-		n=${entry%:*}
-		_rank=${entry##*:}
-		_dv=$(_policy_dev "$n"); [ -n "$_dv" ] || continue
-		netpri_fixed_device "$_dv" && continue
-		case " $_seen " in *" $_dv "*) continue ;; esac
-		if uplink_manual_blocked "$n" "$_manual_selected" "$_manual"; then
-			manual_uplink_prune "$n" "$_dv" "$_manual_selected" "$_manual"
-			continue
-		fi
-		_seen="$_seen $_dv"
-		if [ "$n" != "$_first_uplink" ] || [ -z "$_NP_FORCE_FIRST" ]; then
-			_rerank_default_route "$n" "$_rank" "$_dv"
-		fi
-		_rerank_iface_routes "$_dv" "$_rank" "$n"
-	done
-	_retry_metrics
-	uplink_notify netpri
-	echo '{"result":"ok","changed":true,"mode":"order"}'
+	uci -q commit network || netpri_save_failed
+	netpri_apply_plan "$_requested" $_np_plan || exit 1
+	if [ "$_select" = 1 ]; then
+		echo '{"result":"ok","changed":true,"mode":"order","saved":true,"switched":true}'
+	else
+		echo '{"result":"ok","changed":true,"mode":"order","saved":true}'
+	fi
 	;;
 
 ping)

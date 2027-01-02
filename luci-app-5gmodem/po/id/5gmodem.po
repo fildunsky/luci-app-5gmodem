@@ -7764,6 +7764,9 @@ msgstr "Antarmuka aktif disembunyikan: %s"
 msgid "Could not load the settings."
 msgstr "Pengaturan tidak dapat dimuat."
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "Prioritas disimpan, tetapi peralihan tidak dapat dikonfirmasi."
+
 msgid "Could not switch to the selected interface."
 msgstr "Tidak dapat beralih ke antarmuka yang dipilih."
 
@@ -8618,3 +8621,90 @@ msgstr "Baris"
 
 msgid "Set name"
 msgstr "Nama set"
+
+msgid "All modems"
+msgstr "Semua modem"
+
+msgid "Based on available connection history"
+msgstr "Berdasarkan riwayat koneksi yang tersedia"
+
+msgid "Connection stable"
+msgstr "Koneksi stabil"
+
+msgid "Data session lost"
+msgstr "Sesi data terputus"
+
+msgid "Incoming traffic detected"
+msgstr "Ada data masuk"
+
+msgid "Last action"
+msgstr "Tindakan terakhir"
+
+msgid "Last recovery"
+msgstr "Pemulihan terakhir"
+
+msgid "Modem restart"
+msgstr "Mulai ulang modem"
+
+msgid "Next check in %s s"
+msgstr "Pemeriksaan berikutnya dalam %s dtk"
+
+msgid "No incoming traffic"
+msgstr "Tidak ada data masuk"
+
+msgid "Radio restart"
+msgstr "Mulai ulang radio"
+
+msgid "Reason"
+msgstr "Alasan"
+
+msgid "Receive errors"
+msgstr "Kesalahan penerimaan"
+
+msgid "Reconnection attempt"
+msgstr "Percobaan koneksi ulang"
+
+msgid "Recoveries in 24 h"
+msgstr "Pemulihan dalam 24 jam"
+
+msgid "Retry limit reached"
+msgstr "Batas percobaan tercapai"
+
+msgid "Selected modem"
+msgstr "Modem terpilih"
+
+msgid "Watchdog and dialer"
+msgstr "Pemantau dan dialer"
+
+msgid "Internet quality"
+msgstr "Kualitas internet"
+
+msgid "Cell changes"
+msgstr "Perpindahan sel"
+
+msgid "Jitter"
+msgstr "Jitter"
+
+msgid "Under load"
+msgstr "Saat sibuk"
+
+msgid "Under load uses pings during a speed test."
+msgstr "Latensi saat sibuk diukur selama uji kecepatan."
+
+msgid "No changes in the last 10 minutes"
+msgstr "Tidak ada perubahan dalam 10 menit terakhir"
+
+msgid "No fix"
+msgstr "Posisi belum ditemukan"
+
+msgid "Last fix"
+msgstr "Posisi terakhir"
+
+msgid "Position fix"
+msgstr "Posisi ditemukan"
+
+msgid "Load map"
+msgstr "Muat peta"
+
+msgid "Second modem"
+msgstr "Modem kedua"

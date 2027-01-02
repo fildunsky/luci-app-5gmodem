@@ -275,6 +275,7 @@ class Owner:
         self.primary_dns = []
         self.recovery = SilentRecovery()
         self.retry_at = self.misses = 0
+        self.last_dial = None
         self.missing_since = None
 
     def request(self, action, ident, args):
@@ -432,6 +433,12 @@ class Owner:
                          suggested=automatic_apn(row), busy=busy or self.pending is not None,
                          external=external, error=self.error or self.warning, direct=True, managed=bool(self.save))
             state["recovery"] = self.recovery.snapshot()
+            if busy and row.get('state') == 'connecting':
+                self.last_dial = monotonic()
+            if self.last_dial is not None and not external:
+                state["last_dial"] = self.last_dial
+                if self.enabled and self.error and self.retry_at:
+                    state["next_dial"] = self.retry_at
             state.update(self.options, ip_types=['ipv4', 'ipv4v6'] if self.device.protocol == 'mbim' else ['ipv4'])
             if row.get('ip_status') and not state['error']:
                 state['notice'] = 'Подключён IPv4. Глобальный адрес IPv6 пока не получен.'
@@ -460,6 +467,7 @@ class Owner:
                 self.enabled, self.apn, self.metric, self.options = self.pending
                 self.pending = None
                 self.retry_at = 0
+                self.last_dial = None
                 self.error = ''
         if not self.enabled and (self.radio.owned or self.radio.cid):
             self.stop()

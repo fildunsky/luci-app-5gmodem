@@ -113,6 +113,7 @@ done
             check = function('check_one', 'sessionwatch.sh').replace('/tmp/5gmodem', '$RUN_DIR')
             check = check.replace('/lib/netifd/proto/', '$RUN_DIR/')
             result = shell(check + r'''
+_now() { echo 10; }
 standby_active() { return 1; }
 usb_path_present() { return 0; }
 uci() { echo /dev/cdc-wdm0; }
@@ -240,6 +241,7 @@ done
     def test_detached_health_reconnect_does_not_restart_a_new_dial(self):
         source = function('_heal_reconnect', 'health.sh') + r'''
 standby_active() { return 1; }
+iface_recovery_id() { echo current; }
 iface_dialing() { [ "$PENDING" = yes ]; }
 ifdown() { echo "down $1"; }
 sleep() { PENDING=$DURING_SLEEP; }
@@ -255,7 +257,7 @@ _heal_reconnect modem
 '''
         result = shell(source)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
-        self.assertEqual(result.stdout.splitlines(), ['down modem', 'down modem', 'iface_up modem'])
+        self.assertEqual(result.stdout.splitlines(), ['down modem', 'down modem', 'iface_up modem current'])
 
     def test_modemmanager_rechecks_netifd_after_checking_the_bearer(self):
         source = '\n'.join(function(name, 'lib.sh') for name in

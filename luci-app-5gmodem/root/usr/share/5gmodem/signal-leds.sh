@@ -107,14 +107,44 @@ case "$STYLE" in
 	*) if [ -z "$LED_NAMES" ] && rgb_present; then STYLE=rgb; else STYLE=$LEVEL_STYLE; fi ;;
 esac
 
+# detect, once and the init script's off run in separate processes.
+RGB_MARK=/tmp/5gmodem/signal-leds.timer
+if [ "$STYLE" = rgb ]; then LED_NAMES=$RGB_NAMES; fi
+
+forget_timer() {
+	local bank
+	if [ -r "$RGB_MARK" ] && read -r bank < "$RGB_MARK" && [ "$bank" = "$RGB_NAMES" ]; then
+		rm -f "$RGB_MARK"
+	fi
+}
+
 # A brightness write can disconnect a kernel trigger. Never claim an active
 # bank, including when a trigger is attached after the service has started.
 triggers_free() {
-	local led triggers
-	for led in $LED_NAMES; do
-		[ -e "$LEDS_DIR/$led/trigger" ] || continue
-		read -r triggers < "$LEDS_DIR/$led/trigger"
-		case " $triggers " in *" [none] "*|" none ") ;; *) return 1 ;; esac
+	local led triggers bank
+	set -- $LED_NAMES
+	RGB_OWNED=0
+	for led in "$@"; do
+		triggers=none
+		if [ -e "$LEDS_DIR/$led/trigger" ]; then
+			read -r triggers < "$LEDS_DIR/$led/trigger" || [ -n "$triggers" ] || return 1
+		fi
+		if [ "$STYLE" = rgb ] && [ "$led" = "$1" ] && [ -r "$RGB_MARK" ] &&
+		   read -r bank < "$RGB_MARK" && [ "$bank" = "$RGB_NAMES" ]; then
+			case " $triggers " in
+				*" [timer] "*|" timer ")
+					if [ "$(cat "$LEDS_DIR/$led/delay_on" 2>/dev/null)" = 500 ] &&
+					   [ "$(cat "$LEDS_DIR/$led/delay_off" 2>/dev/null)" = 500 ]; then
+						RGB_OWNED=1
+						continue
+					fi ;;
+			esac
+			forget_timer
+		fi
+		case " $triggers " in
+			*" [none] "*|" none ") ;;
+			*) return 1 ;;
+		esac
 	done
 	return 0
 }
@@ -123,44 +153,55 @@ triggers_free() {
 # the corresponding interface exists. Check persistent ownership as well.
 bank_free() {
 	local assigned entry
-	triggers_free || return 1
 	assigned=$(uci -q show system | sed -n "s/^[^.]*\.[^.]*\.sysfs='\([^']*\)'$/\1/p")
 	assigned="$assigned $(uci -q show "$CFG" | sed -n "s/^[^.]*\.[^.]*\.leds_[^=]*='\([^']*\)'$/\1/p")"
 	for entry in $assigned; do
+		if [ "$STYLE" = rgb ] && [ "${entry%%=*}" = "${RGB_NAMES%% *}" ]; then forget_timer; fi
 		case " $LED_NAMES " in *" ${entry%%=*} "*) return 1 ;; esac
 	done
-	return 0
+	triggers_free
 }
 
 leds_present() {
-	if [ "$STYLE" = rgb ]; then rgb_present; return; fi
-	bars_present || return 1
-	set -- $LED_NAMES
-	LEVELS=$#
+	if [ "$STYLE" = rgb ]; then
+		rgb_present || return 1
+	else
+		bars_present || return 1
+		set -- $LED_NAMES
+		LEVELS=$#
+	fi
 	bank_free || { BUSY=1; return 1; }
 }
 
 RGB_LAST=""
 
 rgb_set() {
-	[ "$1" = "$RGB_LAST" ] && return 0
-	RGB_LAST="$1"
+	# A trigger may have attached while we were collecting modem data.
+	if [ "$1" = "$RGB_LAST" ] && triggers_free && { [ "$1" != redblink ] || [ "$RGB_OWNED" = 1 ]; }; then return 0; fi
+	RGB_LAST=""
+	bank_free || return 1
 	set -- $RGB_NAMES "$1"
+	if [ "$RGB_OWNED" = 1 ]; then
+		[ "$4" != redblink ] || { RGB_LAST=redblink; return 0; }
+		printf 'none' > "$LEDS_DIR/$1/trigger" 2>/dev/null || return 1
+		forget_timer
+	fi
 	for _l in "$1" "$2" "$3"; do
-		printf 'none' > "$LEDS_DIR/$_l/trigger" 2>/dev/null
-		printf '0' > "$LEDS_DIR/$_l/brightness" 2>/dev/null
+		printf '0' > "$LEDS_DIR/$_l/brightness" 2>/dev/null || return 1
 	done
 	case "$4" in
 		blue)  printf '%s' "$(led_max "$3")" > "$LEDS_DIR/$3/brightness" 2>/dev/null ;;
 		green) printf '%s' "$(led_max "$2")" > "$LEDS_DIR/$2/brightness" 2>/dev/null ;;
 		redblink)
-			if printf 'timer' > "$LEDS_DIR/$1/trigger" 2>/dev/null; then
-				printf '500' > "$LEDS_DIR/$1/delay_on" 2>/dev/null
-				printf '500' > "$LEDS_DIR/$1/delay_off" 2>/dev/null
-			else
-				printf '%s' "$(led_max "$1")" > "$LEDS_DIR/$1/brightness" 2>/dev/null
-			fi ;;
+			if [ -e "$LEDS_DIR/$1/trigger" ] && printf 'timer' > "$LEDS_DIR/$1/trigger" 2>/dev/null; then
+				printf '500' > "$LEDS_DIR/$1/delay_on" 2>/dev/null &&
+					printf '500' > "$LEDS_DIR/$1/delay_off" 2>/dev/null &&
+					printf '%s\n' "$RGB_NAMES" > "$RGB_MARK" && { RGB_LAST=redblink; return 0; }
+				printf 'none' > "$LEDS_DIR/$1/trigger" 2>/dev/null || return 1
+			fi
+			printf '%s' "$(led_max "$1")" > "$LEDS_DIR/$1/brightness" 2>/dev/null ;;
 	esac
+	RGB_LAST="$4"
 }
 
 led_max() {

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Only lpac's legacy uqmi backend sees this directory on PATH. OpenWrt
+# 24.10 prefixes every request with "-s -d <device>", but its UIM client
+# allocation embeds a second command line that selects cdc-wdm0.
+[ -n "$LPAC_QMI_DEV" ] && [ "$1" = -s ] && [ "$2" = -d ] && [ "$3" = "$LPAC_QMI_DEV" ] || exit 1
+# USB device numbers may be reused while a profile is being downloaded.
+if [ -n "$LPAC_USB_GEN" ]; then
+	read -r devnum < "/sys/bus/usb/devices/$LPAC_USB_PATH/devnum" || exit 1
+	event=0
+	eventfile="/tmp/5gmodem/usb_event_${LPAC_USB_KEY}_"
+	[ ! -f "$eventfile" ] || read -r event < "$eventfile" || exit 1
+	[ "$devnum-$event" = "$LPAC_USB_GEN" ] || exit 1
+fi
+shift 3
+if [ "$#" = 6 ] && [ "$*" = "uqmi -s -d /dev/cdc-wdm0 --get-client-id uim" ]; then
+	shift 4
+fi
+# The same driver hardcodes slot 1 in open, send and close.
+prev=""
+for arg in "$@"; do
+	shift
+	case "$arg" in
+		-d|--device|--device=*|uqmi) exit 1 ;;
+		*) [ "$prev" != --uim-slot ] || arg=$LPAC_APDU_QMI_UIM_SLOT ;;
+	esac
+	set -- "$@" "$arg"
+	prev=$arg
+done
+exec "$LPAC_UQMI_BIN" -s -d "$LPAC_QMI_DEV" "$@"

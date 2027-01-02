@@ -300,7 +300,7 @@ function paintIpRow(kind) {
 	// The empty scope belongs to the router's default route, not this modem.
 	var st = _extScope ? extip.state(_extScope) : {};
 	var ext = v4 ? st.ip : st.ip6;
-	if (!local && !ext) { row.style.display = 'none'; return; }
+	if (!local && !ext) { row.style.display = 'none'; val.textContent = ''; return; }
 	var src = v4 ? st.src : st.src6;
 	var country = v4 || st.cc6 == null ? st.cc : st.cc6;
 	var srcTxt = src ? (' (' + src + ')') : '';
@@ -850,9 +850,33 @@ function execW(bin, args) {
 	return p.then(forPage(function() { return fs.exec(bin, a); }));
 }
 var pollTickFn = null;
-var metricsEpoch = 0, pendingMetrics = null;
+var metricsEpoch = 0, pendingMetrics = null, usbGeneration = '';
 
 function resetStickyForModem() {
+	// Clear all projections of the old reading before starting any RPC.
+	[ 'signal', 'operator', 'connst', 'modem', 'fw', 'cport', 'protocol', 'sim',
+		'modemname-text', 'modemchips', 'simtip', 'sc-text', 'sc-advice', 'location', 'apnline' ].forEach(function(id) {
+		var el = document.getElementById(id);
+		if (!el) { return; }
+		el.removeAttribute('data-sig');
+		el.removeAttribute('title');
+		el.textContent = id === 'modemname-text' ? _('Modem') : '';
+		if (id === 'sc-text' && el.parentElement) { el.parentElement.removeAttribute('title'); }
+		if (id === 'apnline' || id === 'location') { el.style.display = 'none'; }
+	});
+	[ 'router-admin-link', 'webpass-hint', 'usbflap-warn', 'dbgmode-btn' ].forEach(function(id) {
+		var el = document.getElementById(id);
+		if (el) { el.remove(); }
+	});
+	var lamp = document.getElementById('sc-lamp'), mark = document.getElementById('stale-mark');
+	if (lamp) { lamp.className = 'netpri-svcdot'; }
+	if (mark) { mark.hidden = true; }
+	updateSimIcon('', '');
+	renderBattery({});
+	networkcard.paintTemperatures(E, _, document.getElementById('tempsn'), document.getElementById('tempn'), '', false);
+	networkcard.METRICS.forEach(function(metric) {
+		networkcard.paintMetric(E, _, document.getElementById(metric[0]), {values: {}}, metric[0]);
+	});
 	_qualRat = 'lte';
 	var drop = function(el) {
 		if (!el) { return; }
@@ -879,7 +903,7 @@ function resetStickyForModem() {
 		pv.style.display = 'none';
 	}
 	var mv = document.getElementById('mode');
-	if (mv) { mv.textContent = '-'; mv.removeAttribute('data-mh'); }
+	if (mv) { mv.textContent = '-'; mv.removeAttribute('data-mh'); networkcard.paintRank(mv.parentElement, _, {}); }
 	var _mibR = document.getElementById('modem-info-block');
 	if (_mibR) { _mibR.removeAttribute('data-rat'); _mibR.removeAttribute('data-modern-rat'); }
 	var nbw = document.getElementById('nb-comp');
@@ -907,10 +931,11 @@ function resetStickyForModem() {
 	_advSticky = false;
 	_lastJson = null;
 	_readChains = networkcard.antennaCache();
+	usbGeneration = '';
 }
 
-function switchModemInPlace(path) {
-	if (!path || path === pageModemPath) { return; }
+function switchModemInPlace(path, replaced) {
+	if (!path || (!replaced && path === pageModemPath)) { return; }
 	pageModemPath = String(path);
 	var epoch = ++metricsEpoch;
 	pendingMetrics = null;
@@ -934,6 +959,7 @@ function switchModemInPlace(path) {
 	initPowerBtn();
 	histDraw(null);
 	if (typeof bandsui.resetForModem === 'function') { bandsui.resetForModem(); }
+	clearModemBusy(true);
 	if (typeof mobileview.reset === 'function') { try { mobileview.reset(); } catch (e) {} }
 	loadMmIdx();
 	if (modemtabs.refreshEsimTab) { modemtabs.refreshEsimTab(); }
@@ -1045,7 +1071,7 @@ function histStore() {
 	return _hist;
 }
 function histKey(json) {
-	return String(pageModemPath || (json && json.path) || '-');
+	return String(pageModemPath || (json && json.path) || '-') + (json && json.usb_generation ? '@' + json.usb_generation : '');
 }
 function histBand(raw) {
 	var band = mutil.caSplitBand(histId(raw)).band;
@@ -1104,6 +1130,7 @@ function histSparks(rows) {
 	var store = histStore(), since = Date.now() / 1000 - HIST_SPAN, traces = {};
 	rows.forEach(function(row) {
 		var h = store[row.key], id = row.cell + '/' + row.band;
+		if (!row.slot && h) { traces.cells = h.p; }
 		if (!row.measured || !h || (row.slot && h.c !== row.cell)) { return; }
 		var start = h.p.length;
 		while (start && h.p[start - 1][0] >= since && h.p[start - 1][6] === id) { start--; }
@@ -1212,7 +1239,10 @@ function histSeed() {
 	_histSeedAt = Date.now();
 	var key = histKey(_lastJson), epoch = metricsEpoch;
 	var args = [ 'hist' ];
-	if (pageModemPath) { args.push('for=' + pageModemPath); }
+	if (pageModemPath) {
+		args.push('for=' + pageModemPath);
+		if (_lastJson.usb_generation) { args.push('generation=' + _lastJson.usb_generation); }
+	}
 	return L.resolveDefault(fs.exec_direct('/usr/share/5gmodem/5gmodem.sh', args), '[]').then(function(out) {
 		var arr = [];
 		try { arr = JSON.parse(out || '[]') || []; } catch (e) {}
@@ -1370,8 +1400,8 @@ function histDraw(json, rows) {
 	var body = document.querySelector('[data-blk="hist"] .tg-collapse');
 	if (!body || !body.classList.contains('open')) { return; }
 	var key = histKey(json), selected = histSelect(ui, rows || histCarriers(json), key);
-	var h = histStore()[selected ? selected.key : key] || { p: [] };
-	if (ui.slot && h.c !== selected.cell) { h = { p: [] }; }
+	var h = (json && histStore()[selected ? selected.key : key]) || { p: [] };
+	if (ui.slot && (!selected || h.c !== selected.cell)) { h = { p: [] }; }
 	var now = Date.now() / 1000;
 	var pts = h.p.filter(function(p) { return p[0] >= now - HIST_SPAN; });
 	var span = pts.length ? Math.max(HIST_MIN_SPAN, Math.min(HIST_SPAN, now - pts[0][0])) : HIST_SPAN;
@@ -2191,6 +2221,16 @@ function applyMetrics(json) {
 						return;
 					}
 					foreignTicks = 0;
+					if (usbGeneration && json.usb_generation && usbGeneration !== json.usb_generation) {
+						switchModemInPlace(pageModemPath || json.path, true);
+						return;
+					}
+					if (json.usb_generation) { usbGeneration = json.usb_generation; }
+					if (json.error && String(json.onbus) === '0' && (usbGeneration || (_lastJson && !_lastJson.error))) {
+						resetStickyForModem();
+						updateIpRows({});
+						mobileview.reset();
+					}
 					if (L.env.desktop && json.ip_revision != null && extip.observeLinks) {
 						if (json.error === 'no_modem') { updateIpRows({}); }
 						extip.observeLinks(json.ip_revision);
@@ -2894,7 +2934,7 @@ simDialog: baseclass.extend({
 	
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40303, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview, dashboard ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40304, [ bandsui, extip, modemtabs, mutil, netpri, healthform, netarrange, mobileview, dashboard ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {

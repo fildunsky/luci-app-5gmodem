@@ -26,6 +26,7 @@ iface_dialing() { return 1; }
 ifdown() { echo "down $1"; }
 ifup() { echo "up $1"; }
 iface_up() { ifup "$1"; }
+iface_recovery_id() { standby_active && return 1; echo config; }
 PAUSE=1
 _stray_redial wan
 rm -f "$FLAG"
@@ -41,6 +42,26 @@ _heal_reconnect wwan
         self.assertEqual(self.run_shell(source), [
             'down modem', 'down wwan', 'up wan', 'down modem', 'up modem', 'down wwan', 'up wwan',
         ])
+
+    def test_recheck_before_each_delayed_up(self):
+        source = '\n'.join(function(n, 'lib.sh') for n in ('iface_recovery_id','iface_up'))
+        source = source.replace('/tmp/5gmodem', '$RUN_DIR') + r'''
+uci() { echo "network.wan.proto='$PROTO'"; }
+iface_up_or_dialing() { [ "$PENDING" = 1 ]; }
+ubus() { [ "$2" != network.interface ] || echo "$3" >> "$RUN_DIR/log"; }
+sleep() {
+    case "$WHEN:$1" in
+        first:2|retry:3) : > "$FLAG" ;;
+        changed:2) PROTO=other ;;
+        busy:2) PENDING=1 ;;
+    esac
+}
+PROTO=qmi
+iface_up wan || :
+cat "$RUN_DIR/log"
+'''
+        for when, calls in [('first',0), ('retry',1), ('changed',0), ('busy',0), ('normal',2)]:
+            self.assertEqual(self.run_shell('WHEN='+when+'\n'+source), ['down'] + ['up']*calls)
 
     def test_watchdog_checks_before_and_after_probe(self):
         source = '\n'.join([

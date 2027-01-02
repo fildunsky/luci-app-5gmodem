@@ -122,8 +122,9 @@ For a section with `kind=tether` and `tether=android`, `bands.sh` answers `json`
 (`{"source":"vendor"}`), `getmode`, `getsupportedmodes`, `setmode`, `setall` and `restorebands`
 (a no-op) before the profile logic, through `android_radio_json`, `android_set_mode` and
 `android_set_bands` in `android.sh`. They address the active data SIM through the packaged DEX helper
-(no AT port, no root); the mode ids are `1:Auto 8:2G 2:3G 4:4G 20:4G/5G`. The supported band lists are
-the modem's own, learned once and stored in `5gmodem.<section>.android_caps`. `setall` reports
+(no AT port, no root). The mode ids are `1:Auto 8:2G 2:3G 4:4G 20:4G/5G`. Reading the mode or
+opening the band controls preserves any restrictions. Until an explicit reset supplies a full
+list for `5gmodem.<section>.android_caps`, selections use the current phone's live list. `setall` reports
 `lte`/`nsa`/`3g`/`2g`/`mode` in the same `applyresult` format as other vendors; a band that is not in the
 list is a `badband` failure. Details, measured behaviour and limits (GSM 1800 and UMTS B26 cannot be
 written, modem camping on EDGE after a change and the background recovery) are in

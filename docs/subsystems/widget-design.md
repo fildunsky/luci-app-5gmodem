@@ -27,6 +27,11 @@ block arranger and its router settings in Classic. Start from the existing
 order of sections and the existing visibility settings. Cancel or switch
 modes to discard the current preview.
 
+If the modem disconnects during editing, keep the full draft and Undo
+history. Hide the radio widgets until a modem returns. Moving or resizing
+the remaining cards uses their visible order. Save keeps edits to hidden
+radio cards and respects widgets removed before disconnection.
+
 Save the Pro and simple layouts separately on the host. LuCI uses
 `/etc/5gmodem/widget-layouts`, included in upgrades that keep settings.
 Standalone Web uses `widget-layouts.json` in the server's data directory.
@@ -213,6 +218,12 @@ incomplete row, its chosen size controls type, spacing and chart scale.
 | Ping | x1, x2, x4, x8, x16 | Keep the current latency visible. At half or full size, draw the recent successful samples when space permits. From 490 px show their minimum, mean and maximum. |
 | Service | x1, x2, x4, x8 | Put status and address below the name on narrow cards. Keep the existing profile selector and panel action. |
 | Speed test | x1, x2, x4, x8, x12, x16 | See the example below. |
+| Internet quality | x4, x8, x16 | Compare missed checks, jitter and latency during a speed test for each ping target on the current uplink. |
+| Cell changes | x4, x8, x16 | Show the time, bands, PCI and SINR change for each primary cell transition and the observed link interruptions. |
+| GPS | x2, x4, x8, x16 | Show cached fix status, satellites and age. From x8, reuse the GPS page’s raster style when maps are enabled. Vector styles offer an explicit OpenStreetMap fallback. |
+| Second modem | x16 | Reuse the read-only modem header for the first other device. Omit private contact and addressing fields. |
+| All modems | x4, x8, x16 | Choose bars, segments, rings or numbers. Compare both rates against a shared peak. Highlight the selected modem. Arrange two devices side by side from 376 px of usable width. Stack them on narrow screens. Show model, operator, radio generation, status, RSRP, SINR and both transfer rates. |
+| Watchdog and dialer | x4, x8, x16 | Keep the current status above the last action, reason and observed recovery count. Wrap the details into columns as space allows. |
 | Signal and temperature | x2, x4, x8, x16 | At x2 fill the space below the reading with a vertical meter. In Numbers mode centre the unit below the larger value. Add a trend from x4 and a summary from x8. Use only samples for the selected device. |
 | SIM traffic limit | x2, x4, x8 | Show usage and billing period progress. Link to the Statistics page for configuration. |
 | Current speed | x2, x4, x8, x16 | Share the range between directions. Show green download and blue upload arrows. |
@@ -270,6 +281,10 @@ own choice at the end of its layout entry. Use `-b0` for no background,
 `-b1` for numbers and `-b2` for icons. Number uplinks in priority order
 and other network widgets in visible order. Use the same blurred speedometer for all
 speed test providers. Crop the left third of the icon at the card edge.
+During a test, animate the background needle near the end of the dial
+and pulse the active uplink icon. These effects indicate a running test.
+The numeric rates show actual throughput. Keep numbered backgrounds
+static and respect the system preference for reduced motion.
 Keep the provider name and stop control in the foreground.
 
 Choose the network colour or a fixed palette, background intensity and
@@ -323,6 +338,39 @@ For x8 and larger speed cards use the following breakpoints.
 | 405–509 px | Name and address on the left, paired rates on the right, available traces below. |
 | 510 px and up | Use the centre for available traces. Keep the paired rates on half-width cards. |
 | 650 px and up, x12 or full | Give each direction its own caption, value, unit and available trace. |
+
+## Passive modem and connection widgets
+
+Add these cards from the gallery in simple or Pro mode. Existing layouts
+keep their current contents. The cards share a read of published data on
+the normal dashboard tick, at most once every five seconds while visible.
+No card starts a modem poll, a network check or a background job.
+
+- Keep ten minutes of completed checks per destination and uplink. Jitter
+  is the mean absolute difference between consecutive successful checks
+  within 30 seconds. Only count probes made during actual transfer in
+  the most recent observed test for the loaded average.
+- Compare consecutive primary cell samples up to a minute apart. Never
+  infer an outage from silence. Use the interface event log for outages.
+- Read GPS only from a matching receiver snapshot less than ten minutes
+  old. Label positions older than 30 seconds as the last fix. Omit
+  coordinates in compact, private and editing views. Never turn GPS on.
+- Use the selected tab's own readings for the highlighted device. The
+  selected modem can differ from the active Internet route. Match watchdog
+  state by device path, USB generation when present and interface.
+- Show the age of other devices' snapshots. Discard readings after 90 seconds
+  on OpenWrt and 30 seconds in Web. A device without a snapshot keeps a
+  placeholder. Derive transfer rates from two recent samples belonging to
+  the same device. Leave missing rates blank after a counter reset.
+- Show a dial in progress only when the connection owner reports it.
+  A retry countdown indicates the next check. A successful check, a manual
+  stop or an available backup can change what happens next.
+- Count observed returns from down or gone to up, full or limited on the
+  selected interface during the last 24 hours. Manual stops, gaps and changes
+  of preferred route alone do not count. The in-memory link history holds
+  up to 64 transitions across all interfaces. Use ≥ for a known lower bound
+  and a dash when the history is unavailable. If the owner no longer
+  reports a recovery action, show the last observed return to service.
 
 ## Groups, history and saved sets
 

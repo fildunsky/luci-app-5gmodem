@@ -221,7 +221,7 @@ function clearSig() {
 }
 
 return baseclass.extend({
-	API: 40303,
+	API: 40304,
 
 	prepare: function(root, unmeasured, initialLayout) {
 		st = null;
@@ -277,7 +277,7 @@ return baseclass.extend({
 
 	reset: function() {
 		dashboard.reset();
-		if (st) { st.validUntil = 0; }
+		if (st) { st.validUntil = 0; st.json = null; }
 		if (st && st.host.isConnected) { clearSig(); tagChildren(); }
 	},
 

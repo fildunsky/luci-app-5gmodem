@@ -333,7 +333,11 @@ cmd() { [ "$*" = 'phone get-phone-number 5 1' ] && echo +15551234567; }
             (root / 'android.sh').write_text("""android_json() { [ "$AUTH" = ready ] || return 1; echo '{"backend":"android","earfcn":"1892"}'; }
 """)
             (root / 'lte-earfcn.tsv').write_bytes((SHARE / 'lte-earfcn.tsv').read_bytes())
-            prefix = function('earfcn2band', '5gmodem.sh') + r'''
+            prefix = '\n'.join(function(n, '5gmodem.sh') for n in (
+                'earfcn2band', '_snapshot_current', '_snapshot_owned', 'serve_cache',
+                '_publish_snapshot', '_publish_locked')) + r'''
+alias_for_path() { :; }
+_history_record() { :; }
 jsonfilter() { cat >/dev/null; case "$*" in *@.earfcn*) echo 1892 ;; esac; }
 json_esc() { printf '%s' "$1"; }
 uptime_s() { echo 123; }

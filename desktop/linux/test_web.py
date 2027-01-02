@@ -1,5 +1,6 @@
 """Offline regression tests for the standalone Linux server."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from ipaddress import IPv4Interface
 from pathlib import Path
@@ -47,6 +48,24 @@ class OpenStickTest(unittest.TestCase):
     def test_standalone_signal_history_is_available(self):
         config = self.api.uci('get', {'config': '5gmodem'})
         self.assertEqual(config['values']['main']['show_history'], '1')
+
+    def test_overview_never_refreshes_stick(self):
+        self.api.status()
+        with patch.object(self.panel, "request", side_effect=AssertionError("unexpected poll")):
+            row, = Session(self.api).execute("/usr/share/5gmodem/setopt.sh", ["overview"])["modems"]
+            self.assertEqual((row["path"], row["operator_name"], row["data_connected"]), (PATH, "Example", True))
+            self.assertNotIn("ipaddr", row)
+            from time import monotonic
+            snapshot = Session(self.api)
+            self.api.position = (monotonic(), dict(fix=2, lat=0.1, lon=0.2, sats=7))
+            def read(detail):
+                return snapshot.execute("/usr/share/5gmodem/setopt.sh", ["overview", PATH, detail])["modems"][0]
+            self.assertEqual(read("map")["gps"]["sats"], 7)
+            self.assertNotIn("lon", read("status")["gps"])
+            self.api.position = (monotonic()-601, self.api.position[1])
+            self.assertNotIn("gps", read("map"))
+            self.api.status_at -= 45
+            self.assertNotIn("operator_name", self.api.overview()[0])
 
     def call(self, cmd, *args):
         return self.api.exec("/usr/share/5gmodem/" + cmd + ".sh", list(args))
@@ -208,7 +227,7 @@ class BrowserTest(unittest.TestCase):
             left = site.session(site.create(FakePanel()))
             right = site.session(site.create(FakePanel()))
             self.assertEqual(call(left), {"pro": "0:auto", "simple": "0:auto"})
-            data = ("route=4-b2,ping-abc=2-histogram-h1-b1,services-x=1-b0,speed=12-b2,trial=0,cell=16,ant=2-bars,quota=4-pace,rates=4-plotfixed,sinr=8-delta,"
+            data = ("second=16,modems=8-bars,watchdog=4,quality=4,handover=8,gps=2,route=4-b2,ping-abc=2-histogram-h1-b1,services-x=1-b0,speed=12-b2,trial=0,cell=16,ant=2-bars,quota=4-pace,rates=4-plotfixed,sinr=8-delta,"
                     "rsrp=4-ring,rsrq=4-bars,rssi=8-value,carriers=2-value,chart=4-line,ttl=2,hist=4,stack=4-cycle,compare=2-rates")
             call(left, "pro", "0", data)
             self.assertEqual(call(right)["pro"], "1:" + data)
@@ -223,7 +242,7 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(call(right, "sets", "simple"), {"sets": {}})
             self.assertTrue(call(right, "sets", "pro", "1", "0", record)["conflict"])
             self.assertEqual(call(right, "sets", "pro", "1", "1", "none:auto")["sets"]["1"], "2:none:auto")
-            for bad in ("group1=8", "group1=8-gabcc", "group1=2-rab", "group4=4-raz",
+            for bad in ("quality=2", "gps=1", "handover=0", "modems=0", "watchdog=2", "modems=4-range", "second=8", "group1=8", "group1=8-gabcc", "group1=2-rab", "group4=4-raz",
                         "group5=4-rab", "rsrp=4-fabcd", "checks=4-cycle", "timeline=4"):
                 call(left, "pro", "1", bad, valid=False)
                 call(right, "sets", "simple", "3", "0", "aa:" + bad, valid=False)
@@ -298,16 +317,39 @@ class BrowserTest(unittest.TestCase):
             first = session()
             self.assertEqual(json.loads(first.file("read", {"path": path})["data"]), {})
             data = dict(path=path, data=json.dumps(favorites))
-            self.assertEqual(first.rpc(dict(id=1, method="call",
-                params=[first.token, "file", "write", data]))["result"][0], 0)
+            key, = favorites
+
+            def save(client, group, row, action="put", previous=None):
+                payload = dict(key=group, items=[row], action=action, previous=previous)
+                args = dict(command="/usr/share/5gmodem/setopt.sh", params=["favorites"],
+                            env=dict(TG_AT_FAVORITES=json.dumps(payload)))
+                reply = client.rpc(dict(id=1, method="call",
+                    params=[client.token, "file", "exec", args]))["result"]
+                self.assertEqual(reply[0], 0)
+                return reply[1]
+
+            self.assertEqual(save(first, key, favorites[key][0])["code"], 0)
             self.assertEqual((directory / "at-favorites.json").stat().st_mode & 0o777, 0o600)
             second = session()
             self.assertEqual(json.loads(second.file("read", {"path": path})["data"]), favorites)
-            for invalid in (dict(data, path=path + ".other"), dict(data, data="[]"),
+            for invalid in (data, dict(data, path=path + ".other"), dict(data, data="[]"),
                             dict(data, data="invalid")):
                 with self.assertRaises(ValueError):
                     second.file("write", invalid)
             self.assertEqual(json.loads(second.file("read", {"path": path})["data"]), favorites)
+            alt = key.replace("model", "second")
+            item = dict(type="cmd", name="Info", code="ATI")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                edits = [pool.submit(save, first, key, item), pool.submit(save, second, alt, item)]
+                self.assertEqual([edit.result()["code"] for edit in edits], [0, 0])
+            self.assertEqual(save(second, key, item, "import")["code"], 0)
+            self.assertEqual(save(first, key, item, "remove", "Outdated")["code"], 1)
+            self.assertEqual(save(first, key, dict(item, code="AT\nATI"))["code"], 1)
+            self.assertEqual(save(first, key, dict(item, name="x" * 32768), previous="Info")["code"], 1)
+            favorites[key].insert(0, item)
+            self.assertEqual(json.loads(first.file("read", {"path": path})["data"]), {**favorites, alt: [item]})
+            self.assertEqual(save(second, alt, item, "remove", "Info")["code"], 0)
+            self.assertEqual(json.loads(first.file("read", {"path": path})["data"]), favorites)
 
     def test_short_routes_and_legacy_aliases(self):
         self.assertEqual(NAV_ICONS.keys(), PAGES)

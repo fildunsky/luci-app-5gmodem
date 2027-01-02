@@ -524,6 +524,7 @@ _rt4_args() {
 }
 
 _move_defaults() {
+	local _mt_routes _mt_failed=0 _fam _mt_l _mt_seen _mt _mt_a _ln _cm _gw
 	for _fam in -4 -6; do
 		if [ "$_fam" = "-4" ]; then
 			_mt_l="$(ucinet_get "$3" ip4table)"
@@ -535,19 +536,25 @@ _move_defaults() {
 			case " $_mt_seen " in *" ${_mt:-main} "*) continue ;; esac
 			_mt_seen="$_mt_seen ${_mt:-main}"
 			_mt_a=""; [ -n "$_mt" ] && _mt_a="table $_mt"
-			ip "$_fam" route show default $_mt_a 2>/dev/null | while read -r _ln; do
+			_mt_routes=$(ip "$_fam" route show default $_mt_a 2>/dev/null) || {
+				_mt_failed=1; continue
+			}
+			while read -r _ln; do
 				case "$_ln" in "default from "*) continue ;; "default "*) ;; *) continue ;; esac
 				case "$_ln " in *" dev $1 "*) ;; *) continue ;; esac
 				_cm=0
 				case "$_ln" in *" metric "*) _cm=${_ln##* metric }; _cm=${_cm%% *} ;; esac
 				[ "$_cm" = "$2" ] && continue
 				_gw=$(printf '%s' "$_ln" | sed -n 's/.*via \([^ ]*\).*/\1/p')
-				route_add_default "$_fam" "$1" "$2" "$_gw" "$_mt_a" || continue
+				route_add_default "$_fam" "$1" "$2" "$_gw" "$_mt_a" || { _mt_failed=1; continue; }
 				[ "$RAD_METRIC" = "$_cm" ] && continue
-				ip "$_fam" route del default dev "$1" metric "$_cm" $_mt_a 2>/dev/null
-			done
+				ip "$_fam" route del default dev "$1" metric "$_cm" $_mt_a 2>/dev/null || _mt_failed=1
+			done <<EOF
+$_mt_routes
+EOF
 		done
 	done
+	return "$_mt_failed"
 }
 
 _nd_gw() {
@@ -826,12 +833,13 @@ _heal_start() {
 }
 
 _heal_reconnect() {
-	standby_active && return 0
+	local intent
+	intent=$(iface_recovery_id "$1") || return 0
 	iface_dialing "$1" && return 0
 	ifdown "$1"
 	sleep 3
 	iface_dialing "$1" && return 0
-	_heal_cmd iface_up "$1"
+	_heal_cmd iface_up "$1" "$intent"
 }
 
 # The native protocol owns the modem, registration and PDP lifecycle.
@@ -1014,10 +1022,15 @@ heal() {
 	[ "$H_HEAL" = "1" ] || [ "$H_HEALWIFI" = "1" ] || return 0
 	local failures native_iface best_up="$1" selected="$2" priority
 	fg360_native && native_iface=$(fg360_native_iface)
+	# Reuse one eligible set for proxy protection, common outages and
+	# recovery. A connected manual-only link may have no default route.
+	set --
 	_h_cnt=0; _h_anyup=""
 	for _h_f in "$HDIR"/*; do
 		[ -f "$_h_f" ] || continue; case "$_h_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
 		read -r _h_st _ _ _ _ < "$_h_f" || continue
+		[ -n "$H_MAN" ] && uplink_manual_blocked "${_h_f##*/}" "$selected" "$H_MAN" && continue
+		set -- "$@" "$_h_f"
 		_h_cnt=$((_h_cnt + 1))
 		[ "$_h_st" = up ] && _h_anyup=1
 	done
@@ -1032,16 +1045,14 @@ heal() {
 		return 0
 	fi
 	_h_dmax=0
-	for _h_f in "$HDIR"/*; do
-		[ -f "$_h_f" ] || continue; case "$_h_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
+	for _h_f in "$@"; do
 		read -r _h_st _ _ _ _h_since < "$_h_f" || continue
 		[ "$_h_st" = down ] || continue
 		case "$_h_since" in ''|*[!0-9]*) continue ;; esac
 		[ "$_h_since" -gt "$_h_dmax" ] && _h_dmax="$_h_since"
 	done
 	_h_dcnt=0
-	for _h_f in "$HDIR"/*; do
-		[ -f "$_h_f" ] || continue; case "$_h_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
+	for _h_f in "$@"; do
 		read -r _h_st _ _ _ _h_since < "$_h_f" || continue
 		[ "$_h_st" = down ] || continue
 		case "$_h_since" in ''|*[!0-9]*) continue ;; esac
@@ -1057,8 +1068,7 @@ heal() {
 		fi
 		return 0
 	fi
-	for _h_f in "$HDIR"/*; do
-		[ -f "$_h_f" ] || continue; case "$_h_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto) continue ;; esac
+	for _h_f in "$@"; do
 		_h_if="${_h_f##*/}"
 		read -r _h_st failures _ _ _h_since < "$_h_f" || continue
 		if [ "$_h_if" = "$native_iface" ]; then
@@ -1067,7 +1077,6 @@ heal() {
 		fi
 		if [ "$H_HEALWIFI" = "1" ] && is_wifi_iface "$_h_if"; then
 			case "$_h_st" in down|gone) ;; *) continue ;; esac
-			uplink_manual_blocked "$_h_if" "$selected" "$H_MAN" && continue
 			if [ -n "$best_up" ]; then
 				priority=$(base_metric "$_h_if")
 				if [ "$H_FO" = 1 ] && [ -f "$_h_f.demoted" ] && [ "$_h_if" != "$selected" ]; then
@@ -1506,17 +1515,41 @@ lock_guard() {
 }
 
 _teardown() {
-	_HDUMP=$(ubus call network.interface dump 2>/dev/null)
-	for _td_f in "$HDIR"/*; do
+	local _td_f _td_if _td_dev state pending=0 seen=""
+	_HDUMP=$(ubus call network.interface dump 2>/dev/null) || return 1
+	[ -n "$(printf '%s' "$_HDUMP" | jsonfilter -e '@.interface[0].interface' 2>/dev/null)" ] || return 1
+	# A DHCP child can outlive its main health file. Revisit outstanding DNS
+	# markers too, until netifd has supplied all the previously removed DNS.
+	for _td_f in "$HDIR"/* "$HDIR"/.dns_*; do
 		[ -f "$_td_f" ] || continue
-		case "$_td_f" in */.t|*.heal|*.demoted|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto|*.last_event) continue ;; esac
-		_td_if="${_td_f##*/}"
-		[ ! -f "$HDIR/.dns_$_td_if" ] || _dns_restore "$_td_if"
+		_td_if=${_td_f##*/}
+		case "$_td_if" in
+			.dns_*) _td_if=${_td_if#.dns_} ;;
+			*.demoted) _td_if=${_td_if%.demoted} ;;
+			*.heal|*.nosim|*.nodata|*.mmoff|*.on2g|*.srch|*.radio|*.mmbusy|*.noproto|*.last_event) continue ;;
+		esac
+		case " $seen " in *" $_td_if "*) continue ;; esac
+		seen="$seen $_td_if"
 		_td_dev=$(iface_dev "$_td_if")
-		[ -n "$_td_dev" ] || continue
-		_move_defaults "$_td_dev" "$(base_metric "$_td_if")" "$_td_if"
+		if [ -z "$_td_dev" ]; then
+			state=$(printf '%s' "$_HDUMP" | jsonfilter \
+				-e "@.interface[@.interface=\"$_td_if\"].up" \
+				-e "@.interface[@.interface=\"$_td_if\"].pending" 2>/dev/null)
+			# A stopped interface has no live routes or DNS to restore.
+			[ "$state" = "false
+false" ] && continue
+			if [ -z "$state" ] && ! ucinet_has "$_td_if" && uci -q show network >/dev/null; then continue; fi
+			pending=1
+			continue
+		fi
+		if [ -f "$HDIR/.dns_$_td_if" ]; then
+			_dns_restore "$_td_if" || pending=1
+			[ ! -f "$HDIR/.dns_$_td_if" ] || pending=1
+		fi
+		_move_defaults "$_td_dev" "$(base_metric "$_td_if")" "$_td_if" || pending=1
 	done
-	rm -rf "$HDIR"
+	[ "$pending" = 0 ] || return 1
+	rm -rf "$HDIR" || return 1
 	logger -t 5gmodem "watchdog disabled: penalties lifted, metrics restored from uci, state cleared"
 }
 
@@ -1530,7 +1563,7 @@ _off_cleanup() {
 		flock 9 || exit 0
 	fi
 	[ -d "$HDIR" ] || exit 0
-	_teardown
+	_teardown || exit 1
 	uplink_notify health
 	exit 0
 }

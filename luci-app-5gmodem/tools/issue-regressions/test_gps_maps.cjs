@@ -2,7 +2,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/gps.js'), 'utf8');
-const maps = source.slice(source.indexOf('var OSM_TILES ='), source.indexOf('var POLL_MS ='));
+const styles = fs.readFileSync(path.join(__dirname,'../../htdocs/luci-static/resources/view/modem5g/mapstyles.js'),'utf8');
+const maps = styles.slice(styles.indexOf('var OSM_TILES ='),styles.indexOf('function preference('));
+const options = new Function('baseclass','window',styles)({extend:x=>x},{localStorage:{getItem:()=> 'yandex'}});
+assert.equal(options.preference('osm').key,'yandex');
+assert.equal(options.preference('osm').styleOf('yandex').crs,3395);
 const start = source.indexOf('function setMapStyle(k, remember) {');
 const change = source.slice(start, source.indexOf('\n\t\tsetMapStyle(mapKey, false);', start));
 const build = new Function('st', 'mp', 'mapSec', 'window', 'loadMapLibre', 'isDarkUI', 'ui', 'E', '_',
@@ -113,9 +117,20 @@ async function main() {
  const removed=[], receiverPositions=[], head={style:{}}, hd={reg:{}};
  const state={last:{supported:1,fix:3,lat:1,lon:2},lastPollAt:1000,map:{removeLayer:x=>removed.push(x)},marker:'marker',ring:'ring'};
  let clock=2000;
- const gps=new Function('st','performance','hd','head','unsup','updateRow','main','gpsSet','gpsClock','_','externalLayers','L',
-  drawBody+'}'+showBody+'} return {show,drawMap};')(
-  state,{now:()=>clock},hd,head,{style:{}},{style:{}},{style:{}},{style:{}},{sample(){}},s=>s,{setReceiverPosition:pos=>receiverPositions.push(pos)},{env:{}});
+ const link={href:'previous',removeAttribute(k){delete this[k];},setAttribute(k,v){this[k]=v;}};
+ const ui=()=>new Proxy({}, {get(o,k){return o[k]||(o[k]={style:{},classList:{add(){}}});}});
+ const header=Object.assign(ui(),hd);
+ state.map.setView=()=>{};
+ const saved=deferred(),selected=[],gpsWin={__5gmSwitchP:saved.promise};
+ const change=source.slice(source.indexOf('window.__5gmInPlaceSwitch ='),source.indexOf('/* ---------- settings'));
+ const gps=new Function('window','selected','mp','rx','tl','st','performance','hd','head','unsup','updateRow','main','gpsSet','gpsClock','_','externalLayers','L',
+  'let receiverEpoch=0,updateAt,updatePeriod;const updateBox={},arrow={style:{}},rxPassive={style:{}},rxManaged={style:{}},mutil={tileMeter(){}},paintClock=()=>{},setTile=()=>{},setBusy=()=>{};'+
+  source.slice(source.indexOf('function mapLinks()'),source.indexOf('\n\t\t}',source.indexOf('function mapLinks()')))+'}'+
+  source.slice(source.indexOf('function resetReceiver()'),showStart)+
+  drawBody+'}'+showBody+'} let pollId=0,pageModemPath;function tick(){selected.push(pageModemPath);}'+
+  change+'return {show,drawMap};')(gpsWin,selected,
+  {links:{map:link},open:{classList:{toggle(){}}}},ui(),ui(),
+  state,{now:()=>clock},header,head,{style:{}},{style:{}},{style:{}},{style:{}},{sample(){}},s=>s,{modemChanged(){},setReceiverPosition:pos=>receiverPositions.push(pos)},{env:{}});
  for(const reply of [null, {}, {supported:0,busy:1}])gps.show(reply);
  assert.equal(head.style.display,undefined,'failed reads leave the current GPS view visible');
  assert.equal(state.last.fix,3);
@@ -124,6 +139,19 @@ async function main() {
  clock=12000;gps.show({supported:0,busy:1});
  assert.deepEqual(removed,['marker','ring'],'a stale position and its accuracy ring disappear during prolonged contention');
  assert.deepEqual(receiverPositions,[null],'a stale fix clears the serving tower line');
+ assert.equal(link.href,undefined);
+ assert.equal(state.last,null);
+ state.last={supported:1,fix:3,lat:1,lon:2};link.href='another';header.coordTxt.textContent='old';
+ gpsWin.__5gmInPlaceSwitch('1-2');
+ assert.equal(link.href,undefined);
+ gpsWin.__5gmInPlaceSwitch('1-3');
+ assert.deepEqual(selected,[]);
+ saved.resolve();await saved.promise;
+ assert.deepEqual(selected,['1-3']);
+ gps.show({busy:1});
+ assert.equal(header.coordTxt.textContent,'No coordinates');
+ assert.equal(header.power.style.display,'none');
+ assert.equal(link.href,undefined);
  gps.show({supported:1,fix:0});state.marker='old-marker';gps.drawMap();
  assert.equal(removed.at(-1),'old-marker','a genuine fix loss immediately removes the previous marker');
  gps.show({supported:0});assert.equal(head.style.display,'none','a genuine unsupported result still hides the view');

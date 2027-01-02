@@ -189,54 +189,69 @@ class AndroidRadioShell(unittest.TestCase):
                 self.assertEqual(result.stdout, 'SUB|5\nBANDS|3|1 3\n__5GM_RADIO_END__\n')
                 self.assertEqual(calls, [f'-s phone-serial shell CLASSPATH=/data/local/tmp/5gmodem-cells.dex app_process /system/bin CellProbe {expected}'])
 
-    def test_first_read_learns_the_modem_band_list_and_later_reads_do_not_write(self):
-        result, calls, stored = self.run_shell('android_radio_json 1-1 Phone', reply=radio())
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('CellProbe reset-bands active', calls[0])
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(stored[0], f'5gmodem.m_1_1.android_caps={CAPS}')
-        self.assertEqual(json.loads(result.stdout)['currentmode'], '1')
-        result, calls, stored = self.run_shell('android_radio_json 1-1 Phone', reply=radio(lte='3'), caps=CAPS)
-        self.assertEqual(len(calls), 1)
-        self.assertIn('CellProbe radio active', calls[0])
-        self.assertEqual(stored, [])
-        self.assertEqual(json.loads(result.stdout)['enabled'], [3])
+    def test_automatic_reads_never_reset_or_learn_a_restricted_band_list(self):
+        for setup, caps, expected in [('', '', [3]), ('', 'invalid', [3]), ('CAPS_FOR=;', CAPS, [3]),
+                                      ('CAPS_FOR=other-phone;', CAPS, [3]), ('', CAPS, list(map(int, LTE.split())))]:
+            with self.subTest(setup=setup, caps=caps):
+                result, calls, stored = self.run_shell(setup + 'android_radio_json 1-1 Phone', reply=radio(lte='3'), caps=caps)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].endswith('CellProbe radio active'))
+                self.assertEqual(stored, [])
+                data = json.loads(result.stdout)
+                self.assertEqual(data['enabled'], [3])
+                self.assertEqual([b['band'] for b in data['supported']], expected)
+        for reply in [radio(end=False), radio(error='denied'), radio(writable=0)]:
+            result, calls, stored = self.run_shell('android_radio_json 1-1 Phone', reply=reply)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0].endswith('CellProbe radio active'))
+            self.assertEqual(stored, [])
+        self.assertEqual(json.loads(result.stdout)['readonly'], 1)
 
-    def test_the_learned_list_belongs_to_one_phone(self):
-        # Another phone on the same USB port (the section is named after the port) must not use the first one's bands.
-        result, calls, stored = self.run_shell('CAPS_FOR=other-phone; export CAPS_FOR\nandroid_radio_json 1-1 Phone', reply=radio(lte='1 3 7'), caps=CAPS)
+    def test_only_a_successful_deliberate_reset_learns_the_full_list(self):
+        command = 'android_mode_recover() { :; }\nandroid_set_bands 1-1 default "" "" ""'
+        result, calls, stored = self.run_shell(command, reply=radio())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('CellProbe reset-bands active', calls[0])
-        self.assertEqual(stored[0], '5gmodem.m_1_1.android_caps=1:8 10 12 13;2:1 2 4 5 8 19 26;3:1 3 7;6:' + NR)
-        self.assertEqual(stored[1], '5gmodem.m_1_1.android_caps_for=phone-serial')
-        self.assertEqual([b['band'] for b in json.loads(result.stdout)['supported']], [1, 3, 7])
-        # A list stored by an older version carries no serial and is learnt again.
-        result, calls, stored = self.run_shell('CAPS_FOR=; export CAPS_FOR\nandroid_radio_json 1-1 Phone', reply=radio(), caps=CAPS)
-        self.assertIn('CellProbe reset-bands active', calls[0])
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].endswith('CellProbe reset-bands active'))
+        self.assertEqual(stored, [f'5gmodem.m_1_1.android_caps={CAPS}', '5gmodem.m_1_1.android_caps_for=phone-serial', 'committed'])
+        for reply in [radio(end=False), radio(error='denied'), radio_without_bands()]:
+            result, calls, stored = self.run_shell(command, reply=reply)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(stored, [])
+        result, calls, stored = self.run_shell('android_cells_ready() { echo other-phone; }\n' + command, reply=radio())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((calls, stored), ([], []))
+
+    def test_uncached_manual_selection_checks_live_bands_without_implying_a_reset(self):
+        command = 'android_mode_recover() { :; }\nandroid_set_bands 1-1 20 "" "" ""'
+        result, calls, stored = self.run_shell(command, reply=radio(lte='20', nr='', gsm='', umts=''))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c.split('CellProbe ')[1] for c in calls], ['radio active', 'set-bands active 3=20'])
+        self.assertEqual(stored, [])
+        for reply in [radio(lte='3'), radio(end=False), radio_without_bands()]:
+            result, calls, stored = self.run_shell(command, reply=reply)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0].endswith('CellProbe radio active'))
+            self.assertEqual(stored, [])
 
     def test_a_phone_without_the_band_api_is_not_written_and_offers_only_modes(self):
         result, calls, stored = self.run_shell('android_radio_json 1-1 Phone', reply=radio_without_bands())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(stored[:2], ['5gmodem.m_1_1.android_caps=0:nobands', '5gmodem.m_1_1.android_caps_for=phone-serial'])
+        self.assertEqual(stored, [])
+        self.assertTrue(calls[0].endswith('CellProbe radio active'))
         data = json.loads(result.stdout)
         self.assertEqual(data['nobandctl'], 1)
         self.assertEqual(data['supported'], [])
-        # Choosing a mode uses the stored marker, so NR is offered without a band list.
-        out = radio_without_bands(allowed=790528)
-        result, calls, _ = self.run_shell('android_mode_recover() { :; }\nandroid_set_mode 1-1 20; wait', reply=out, caps='0:nobands')
-        self.assertEqual(json.loads(result.stdout), {'ok': True, 'allowed_types': '790528'})
-        self.assertIn('CellProbe set-mode active 790528', calls[0])
-        # Band requests are refused before the phone is touched.
-        result, calls, _ = self.run_shell('android_set_bands 1-1 3 "" "" ""; echo rc=$?', reply=out, caps='0:nobands')
+        for caps in ['', '0:nobands']:
+            result, calls, _ = self.run_shell('android_mode_recover() { :; }\nandroid_set_mode 1-1 20; wait',
+                                               reply=radio_without_bands(allowed=790528), caps=caps)
+            self.assertEqual(json.loads(result.stdout), {'ok': True, 'allowed_types': '790528'})
+            self.assertIn('CellProbe set-mode active 790528', calls[-1])
+        result, calls, _ = self.run_shell('android_set_bands 1-1 3 "" "" ""; echo rc=$?', caps='0:nobands')
         self.assertIn('rc=2', result.stdout)
         self.assertEqual(calls, [])
-
-    def test_a_failed_reset_falls_back_to_a_plain_read(self):
-        script = 'android_adb() { printf "%s\\n" "$*" >> "$CALLS"; case "$*" in *reset-bands*) echo "ERROR|SecurityException: no" ;; *) printf "%s" "$REPLY" ;; esac; }\nandroid_radio_json 1-1 Phone'
-        result, calls, stored = self.run_shell(script, reply=radio(writable=0))
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(stored, [])
-        self.assertEqual(json.loads(result.stdout)['readonly'], 1)
 
     def test_mode_is_computed_from_the_modem_list_and_refused_for_unknown_ids(self):
         out = radio(allowed=266240)

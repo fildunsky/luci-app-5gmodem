@@ -337,12 +337,13 @@ gnss_parse_mm() {
 _TGT=""; _args=""
 for _a in "$@"; do
 	case "$_a" in
-		for=*) _TGT="${_a#for=}" ;;
+		for=*) [ -z "$_TGT" ] || exit 1
+			_TGT="${_a#for=}"
+			case "$_TGT" in ''|.|..|*[!A-Za-z0-9._:-]*) exit 1 ;; esac ;;
 		*)     _args="$_args $_a" ;;
 	esac
 done
 set -- $_args
-case "$_TGT" in *[!A-Za-z0-9._:-]*) _TGT="" ;; esac
 
 case "$1" in
 	clock)
@@ -381,14 +382,37 @@ if [ -n "$_sec" ]; then
 	_atp=$(uci -q get "5gmodem.$_sec.at_port")
 	_kind=$(uci -q get "5gmodem.$_sec.kind")
 fi
-[ -n "$_atp" ] || _atp=$(uci -q get 5gmodem.@5gmodem[0].at_port)
+# Only a legacy setup without a selected modem can use a global port.
+[ -n "$_TGT" ] || _atp=$(uci -q get 5gmodem.@5gmodem[0].at_port)
+_gps_port_owned() {
+	[ -n "$1" ] && is_devpath "$1" || return 1
+	[ -z "$_TGT" ] || [ "$(tty_usbpath "$1" 2>/dev/null)" = "$_TGT" ]
+}
+_gps_port_owned "$_atp" || _atp=""
 QMI_TARGET_PATH=$_TGT
 _K=$(printf '%s' "${_sec:-none}" | tr -c 'A-Za-z0-9_\n' '_')
+# Cache entries, including the shared last fix, belong to one enumeration.
+_gps_generation() {
+	usb_attachment_id "$SYS/bus/usb/devices/$_TGT" "$TD/usb_event_$_gps_key"
+}
+_gps_key=""; _gps_gen=""
+case "$_TGT" in
+	*[!0-9.-]*) ;;
+	[0-9]*-[0-9]*)
+		_gps_key=$(printf '%s\n' "$_TGT" | tr -c 'A-Za-z0-9' '_')
+		_gps_gen=$(_gps_generation 2>/dev/null) && _K="${_K}_$_gps_gen"
+		;;
+esac
 CAPS="$TD/gnss_caps_$_K"
 LAST="$TD/gnss_last_$_K.json"
 OS_RETRY="$TD/gnss_osretry_$_K"
 
-_at() { at_query "$_atp" "$1" "${2:-6}" 8; }
+_gps_query() {
+	_gps_port_owned "$1" || return 1
+	[ -z "$_gps_gen" ] || [ "$_gps_gen" = "$(_gps_generation)" ] || return 1
+	AT_TARGET_PATH="$_TGT" AT_TARGET_DEVNUM="${_gps_gen%%-*}" at_query "$@"
+}
+_at() { _gps_query "$_atp" "$1" "${2:-6}" 8; }
 
 # a command with a time limit when busybox has "timeout"
 _tmo() {
@@ -425,8 +449,7 @@ _gps_profile() {
 		   { command -v mm_owns_path >/dev/null 2>&1 && mm_owns_path "$_TGT"; }; then
 			_gps_owner=mm
 			_atp=
-		elif [ -n "$_atp" ] && command -v tty_usbpath >/dev/null 2>&1 &&
-		     [ "$(tty_usbpath "$_atp")" != "$_TGT" ]; then _atp=; fi
+		fi
 		_attachment="$_vp:$(cat "$node/devnum" 2>/dev/null):$_hint:$_atp:$_gps_owner"
 	fi
 }
@@ -533,13 +556,13 @@ _nmea_port() {
 	_np_c="$TD/gnss_port_$_K"
 	if [ -s "$_np_c" ]; then
 		_np=$(cat "$_np_c")
-		[ -c "$_np" ] && { echo "$_np"; return 0; }
+		[ -c "$_np" ] && _gps_port_owned "$_np" && { echo "$_np"; return 0; }
 	fi
 	_np_skip=$(_np_skip)
 	# PCIe modems (T99W175/T99W373 over MHI) give NMEA on /dev/wwanXnmeaY, which listmodems does not list
 	for _np in $(_tty_order $(_tty_list)) $(ls /dev/wwan*nmea* 2>/dev/null); do
 		case "$_np_skip" in *" $_np "*) continue ;; esac
-		is_devpath "$_np" || continue
+		_gps_port_owned "$_np" || continue
 		if [ -n "$(_nmea_read "$_np" 2)" ]; then
 			echo "$_np" > "$_np_c"
 			echo "$_np"
@@ -939,7 +962,7 @@ vp=$_vp"
 					for _gp in $(_tty_list); do
 						[ "$_gp" = "$_atp" ] && continue
 						is_devpath "$_gp" || continue
-						_st=$(at_query "$_gp" 'AT+GTGPSPOWER?' 4 4 | gnss_parse_state fibocom)
+						_st=$(_gps_query "$_gp" 'AT+GTGPSPOWER?' 4 4 | gnss_parse_state fibocom)
 						[ -n "$_st" ] && { _gap="$_gp"; _atp="$_gp"; break; }
 					done
 				fi
@@ -1004,7 +1027,14 @@ pending=1"
 _kv() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 
 # the AT port that takes the GNSS commands, when caps found it on another tty of the modem
-_use_gnss_atp() { _ua=$(_kv "$1" atport); [ -n "$_ua" ] && [ -c "$_ua" ] && _atp="$_ua"; return 0; }
+_use_gnss_atp() {
+	local port
+	port=$(_kv "$1" atport)
+	[ -n "$port" ] || return 0
+	_atp=""
+	[ -c "$port" ] && _gps_port_owned "$port" && _atp="$port"
+	return 0
+}
 
 # caps with a USB GNSS receiver: an explicit gps_port wins over the modem, a u-blox found on its
 # own is used when the modem has no source. Not cached: a receiver can be plugged in at any time.
@@ -1217,11 +1247,16 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 			fi
 		elif [ "$_st" != off ] && _port=$(_nmea_port); then
 			_src=nmea
-			_d=$(_nmea_read "$_port" 2 | gnss_parse_nmea)
+			_d=$(_gps_port_owned "$_port" && _nmea_read "$_port" 2 | gnss_parse_nmea)
 			[ "$_fam" = sierra ] && [ -n "$_d" ] && _st=on
 		fi
 	fi
 	_out=$(_json "$_c" "$_d" "$_st" "$_src" "$_port")
+	if [ -n "$_gps_gen" ] && [ "$_gps_gen" != "$(_gps_generation)" ]; then
+		rmdir "$_lk" 2>/dev/null
+		echo '{"supported":0,"busy":1}'
+		return
+	fi
 	printf '%s\n' "$_out" > "$LAST"
 	rmdir "$_lk" 2>/dev/null
 	printf '%s\n' "$_out"
@@ -1232,10 +1267,10 @@ utc=$(date -u -d "@$((_um / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
 # sentence; AT+GTCFGNMEA=1 left only $GNACCURACY after a power cycle) only for the read
 # and off again, under the port lock, so the stream never lands in another command's answer.
 _fm_urc_read() {
-	[ -n "$_atp" ] || return 1
+	_gps_port_owned "$_atp" || return 1
 	command -v at_lock >/dev/null 2>&1 || . "$RES/atlock.sh" 2>/dev/null
 	at_lock "$_atp" 10 || return 1
-	_at 'AT+ELCSNMEACFG=1' >/dev/null
+	_at 'AT+ELCSNMEACFG=1' >/dev/null || { at_unlock; return 1; }
 	_fu_o=$(mktemp "$TD/nmea.XXXXXX" 2>/dev/null) || { _at 'AT+ELCSNMEACFG=0' >/dev/null; at_unlock; return 1; }
 	# raw, no echo: in the default line mode the tty would echo the +ELCSNMEA lines back to the modem
 	stty -F "$_atp" raw -echo 2>/dev/null

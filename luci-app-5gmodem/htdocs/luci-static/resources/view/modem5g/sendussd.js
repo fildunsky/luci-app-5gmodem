@@ -539,16 +539,21 @@ return view.extend({
 		});
 	},
 
-	handleFileChange: function(fileName) {
-		var self = this;
-		if (!fileName) { return; }
-		this.saveSettingsToLocalStorage(fileName);
+	handleFileChange: function(fileName, initial) {
+		var self = this, c = this._c;
+		if (!fileName || !c || !c.codes) { return; }
+		// A second visit to the same tab must supersede its first read too.
+		var request = c.codesRequest = {};
+		if (!initial) { this.saveSettingsToLocalStorage(fileName); }
 		this.paintSeg(fileName);
+		c.codes.replaceChildren(E('div', { 'class': 'tg-ussd-none' }, E('span', { 'class': 'tg-ussd-spin' })));
 		return fs.read_direct(codeFilePath(fileName)).then(function(content) {
+			if (self._c !== c || c.codesRequest !== request) { return; }
 			self.fillCodes(parseCodes(content));
-		}).catch(function(err) {
+		}, function() {
+			if (self._c !== c || c.codesRequest !== request) { return; }
 			self.fillCodes([]);
-			ui.addNotification(null, E('p', [ _('Error loading USSD codes file:') + ' ' + fileName ]), 'error');
+			if (!initial) { ui.addNotification(null, E('p', [ _('Error loading USSD codes file:') + ' ' + fileName ]), 'error'); }
 		});
 	},
 
@@ -805,7 +810,7 @@ return view.extend({
 
 	load: function() {
 		var self = this, args = arguments;
-		return fresh.check(40303, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
+		return fresh.check(40304, [ editors, smssettings, modemtabs, mutil ]).then(function() { return self._load5g.apply(self, args); });
 	},
 
 	_load5g: function() {
@@ -948,7 +953,7 @@ return view.extend({
 		this._zteNative = st.native === 'zte' ? 'm_' + (uci.get('5gmodem', '@5gmodem[0]', 'active_modem') || '').replace(/[^A-Za-z0-9]/g, '_') : null;
 		var tp = this.ussdTransport();
 		var hd = this.renderHead(st, tp);
-		if (hd.unavailable) { return E('div', { 'class': 'tg-ussd' }, [ hd.head ]); }
+		if (hd.unavailable) { this._c = null; return E('div', { 'class': 'tg-ussd' }, [ hd.head ]); }
 
 		/* ---------- chat ---------- */
 		var c = this._c = {};
@@ -1060,11 +1065,7 @@ return view.extend({
 			])
 		]);
 		if (start) {
-			this.paintSeg(start);
-			c.codes.appendChild(E('div', { 'class': 'tg-ussd-none' }, E('span', { 'class': 'tg-ussd-spin' })));
-			L.resolveDefault(fs.read_direct(codeFilePath(start)), '').then(function(content) {
-				self.fillCodes(parseCodes(content));
-			});
+			this.handleFileChange(start, true);
 		} else {
 			this.fillCodes([]);
 		}
@@ -1078,6 +1079,7 @@ return view.extend({
 	},
 
 	leave: function() {
+		if (this._c) { this._c.codesRequest = null; }
 		if (this._ussdTimer) { clearInterval(this._ussdTimer); this._ussdTimer = null; }
 	}
 });

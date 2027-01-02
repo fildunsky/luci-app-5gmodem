@@ -31,13 +31,41 @@ function fixture() {
 	vm.runInNewContext([
 		"String.prototype.format = function(n) { return this.replace('%d', n); }; function _(s) { return s; }",
 		'var self = {', section('isBundledContact: function', 'handleContacts: function'), '};',
-		section('function sms_is_number', 'function sms_dlg_key'),
+		section('function sms_is_number', '/* ---------- encoding'),
 		section('var bookChanged', 'Promise.resolve(self._bookP)'),
 		section('self._bookSaved =', 'var fab = mkWrite'),
 		section('function sendTo(', 'self._clearNew =')
 	].join('\n'), f);
 	return f;
 }
+
+test('a reply to a local sender stays in the same conversation as the prefixed contact', async () => {
+	const local = '4000000000';
+	for (const prefix of ['+1', '+44', '44', '+84', '+886', '+7']) {
+		const f = fixture();
+		const international = '+' + prefix.replace('+', '') + local;
+		const other = (prefix === '+7' ? '+44' : '+7') + local;
+		f.uci.get = (_, sec, key) => ({ prefix: '1', pnumber: prefix })[key];
+		f.S = { msgs: [{ raw: local, shown: '##########', epoch: 1 }], sent: {} };
+		f.sms_local_now = () => '12:00';
+		f.smsExec = async args => { f.calls.push(args[1]); return { stdout: 'sms sent sucessfully' }; };
+		vm.runInNewContext([
+			section('var bookName = function', 'var S = {'),
+			section('function buildDialogs()', 'function dlgTitle('),
+			section('var sentId = 0', 'function sendTo(')
+		].join('\n'), f);
+		f.loadBook('Other;' + other + '\nTest;' + international);
+		f.S.open = f.buildDialogs()[0].key;
+		await f.sendTo(f.c, local, 'test', false);
+		assert.deepEqual(f.calls, [prefix + local]);
+		assert.equal(f.buildDialogs().length, 1, prefix);
+		assert.equal(f.openDlg().name, 'Test');
+		assert.equal(f.openDlg().out[0].state, 'ok');
+		assert.equal(f.openDlg().msgs[0].shown, '##########');
+		f.addSent(other, 'different country', 'ok');
+		assert.equal(f.buildDialogs().length, 2);
+	}
+});
 
 test('no bundled destination, including upgrades with a mixed contact file', () => {
 	assert.equal(fs.readFileSync(path.join(__dirname, '../../root/etc/5gmodem/modem/phonebook.user'), 'utf8').trim(), '');

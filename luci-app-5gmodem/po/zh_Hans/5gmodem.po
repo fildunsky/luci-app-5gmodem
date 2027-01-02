@@ -7764,6 +7764,9 @@ msgstr "当前接口已隐藏：%s"
 msgid "Could not load the settings."
 msgstr "无法加载设置。"
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr "已保存优先级，但无法确认连接是否已切换。"
+
 msgid "Could not switch to the selected interface."
 msgstr "无法切换到选定的接口。"
 
@@ -8618,3 +8621,90 @@ msgstr "单行"
 
 msgid "Set name"
 msgstr "组合名称"
+
+msgid "All modems"
+msgstr "所有调制解调器"
+
+msgid "Based on available connection history"
+msgstr "根据现有连接记录统计"
+
+msgid "Connection stable"
+msgstr "连接稳定"
+
+msgid "Data session lost"
+msgstr "数据会话已断开"
+
+msgid "Incoming traffic detected"
+msgstr "正在接收数据"
+
+msgid "Last action"
+msgstr "上次操作"
+
+msgid "Last recovery"
+msgstr "上次恢复"
+
+msgid "Modem restart"
+msgstr "重启调制解调器"
+
+msgid "Next check in %s s"
+msgstr "%s 秒后再次检查"
+
+msgid "No incoming traffic"
+msgstr "无入站流量"
+
+msgid "Radio restart"
+msgstr "重启无线模块"
+
+msgid "Reason"
+msgstr "原因"
+
+msgid "Receive errors"
+msgstr "接收错误"
+
+msgid "Reconnection attempt"
+msgstr "尝试重新连接"
+
+msgid "Recoveries in 24 h"
+msgstr "24 小时内恢复次数"
+
+msgid "Retry limit reached"
+msgstr "已达重试次数上限"
+
+msgid "Selected modem"
+msgstr "已选调制解调器"
+
+msgid "Watchdog and dialer"
+msgstr "看门狗与拨号器"
+
+msgid "Internet quality"
+msgstr "互联网质量"
+
+msgid "Cell changes"
+msgstr "小区切换"
+
+msgid "Jitter"
+msgstr "抖动"
+
+msgid "Under load"
+msgstr "负载时"
+
+msgid "Under load uses pings during a speed test."
+msgstr "负载延迟取自测速期间的 ping。"
+
+msgid "No changes in the last 10 minutes"
+msgstr "近 10 分钟无变化"
+
+msgid "No fix"
+msgstr "尚未定位"
+
+msgid "Last fix"
+msgstr "上次定位"
+
+msgid "Position fix"
+msgstr "已定位"
+
+msgid "Load map"
+msgstr "加载地图"
+
+msgid "Second modem"
+msgstr "第二个调制解调器"

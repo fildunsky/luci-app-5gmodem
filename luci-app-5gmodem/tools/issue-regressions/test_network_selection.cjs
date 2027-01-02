@@ -84,3 +84,46 @@ async function main() {
     console.log('PASS: SMS, manual restart, power method and IP rows stay with the selected modem');
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });
+
+// Run the actual tab queue and card reset with independent, delayed RPCs.
+async function switching() {
+    const tabs = fs.readFileSync(path.join(__dirname, '../../htdocs/luci-static/resources/view/modem5g/modemtabs.js'), 'utf8');
+    for (const [bOK, cOK] of [[false,true],[true,true],[true,false],[false,false]]) {
+        const c = page(), fields = {}, paints = [], writes = [], peeks = [], errors = [];
+        const ids = ['signal','operator','connst','modem','fw','cport','protocol','sim','modemname-text','phone','simtip','temp','apnline','rsrp'];
+        for (const key of ids) fields[key] = {textContent:'A',style:{},removeAttribute(){}};
+        c.document.getElementById = key => fields[key];
+        c.fs.exec = (bin,args) => new Promise(resolve => writes.push({path:args[1],resolve}));
+        c.fs.exec_direct = (bin,args) => new Promise(resolve => {
+            if (args[0] !== 'peek') return;
+            for (const key of ids) assert.notEqual(fields[key].textContent,'A',key);
+            peeks.push({path:args[1],resolve});
+        });
+        Object.assign(c, {
+            CELL_ROWS:[], networkcard:{METRICS:[['rsrp']], paintMetric(E,_,el){el.textContent='';},
+                paintTemperatures(){},antennaCache(){return {};}},
+            updateSimIcon(){},renderBattery(){},ui:{addNotification(){errors.push('failure');}},
+            applyMetrics(j){paints.push(j.modem);c._lastJson=j;}, setModemBusy(){paints.push('loading');}
+        });
+        vm.runInContext(part('function resetStickyForModem(', 'function switchModemInPlace(')
+            + tabs.slice(tabs.indexOf('function switchFailure('), tabs.indexOf('function tabsBar(')), c);
+        c.queueSwitch(null,'1-1','1-2',c.switchModemInPlace);
+        await settle();
+        c.queueSwitch(null,'1-2','1-3',c.switchModemInPlace);
+        assert.equal(c.pageModemPath,'1-3');
+        assert.equal(writes.length,1);
+        peeks[1].resolve('{}');
+        await settle();
+        peeks[0].resolve('{"modem":"B","path":"1-2"}');
+        writes[0].resolve({code:bOK?0:1});
+        await settle();
+        assert.equal(c.pageModemPath,'1-3');
+        assert.deepEqual(paints,['loading']);
+        assert.deepEqual(writes.map(r=>r.path),['1-2','1-3']);
+        writes[1].resolve({code:cOK?0:1});
+        await c.window.__5gmSwitchP;
+        assert.equal(c.pageModemPath,cOK?'1-3':bOK?'1-2':'1-1');
+        assert.equal(errors.length,cOK?0:1);
+    }
+}
+switching().catch(e=>{console.error(e);process.exitCode=1;});

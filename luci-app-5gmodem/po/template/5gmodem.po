@@ -2196,6 +2196,9 @@ msgstr ""
 msgid "Could not load the settings."
 msgstr ""
 
+msgid "Priority saved, but the switch could not be confirmed."
+msgstr ""
+
 msgid "Could not switch to the selected interface."
 msgstr ""
 
@@ -2992,4 +2995,91 @@ msgid "Row"
 msgstr ""
 
 msgid "Set name"
+msgstr ""
+
+msgid "All modems"
+msgstr ""
+
+msgid "Based on available connection history"
+msgstr ""
+
+msgid "Connection stable"
+msgstr ""
+
+msgid "Data session lost"
+msgstr ""
+
+msgid "Incoming traffic detected"
+msgstr ""
+
+msgid "Last action"
+msgstr ""
+
+msgid "Last recovery"
+msgstr ""
+
+msgid "Modem restart"
+msgstr ""
+
+msgid "Next check in %s s"
+msgstr ""
+
+msgid "No incoming traffic"
+msgstr ""
+
+msgid "Radio restart"
+msgstr ""
+
+msgid "Reason"
+msgstr ""
+
+msgid "Receive errors"
+msgstr ""
+
+msgid "Reconnection attempt"
+msgstr ""
+
+msgid "Recoveries in 24 h"
+msgstr ""
+
+msgid "Retry limit reached"
+msgstr ""
+
+msgid "Selected modem"
+msgstr ""
+
+msgid "Watchdog and dialer"
+msgstr ""
+
+msgid "Internet quality"
+msgstr ""
+
+msgid "Cell changes"
+msgstr ""
+
+msgid "Jitter"
+msgstr ""
+
+msgid "Under load"
+msgstr ""
+
+msgid "Under load uses pings during a speed test."
+msgstr ""
+
+msgid "No changes in the last 10 minutes"
+msgstr ""
+
+msgid "No fix"
+msgstr ""
+
+msgid "Last fix"
+msgstr ""
+
+msgid "Position fix"
+msgstr ""
+
+msgid "Load map"
+msgstr ""
+
+msgid "Second modem"
 msgstr ""

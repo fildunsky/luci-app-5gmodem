@@ -110,6 +110,60 @@ async function checkLinux3gOption() {
 }
 checkLinux3gOption().catch(err => { console.error(err); process.exitCode = 1; });
 
+async function checkCodeTabs() {
+    const reads = [], errors = [], saved = [];
+    const rpc = { read_direct: file => new Promise((resolve, reject) => reads.push({file, resolve, reject})) };
+    const make = (...args) => ({
+        ...element(...args),
+        set innerHTML(_) { this.children = []; },
+        replaceChildren(...items) { this.children = items; }
+    });
+    const page = new Function('view', 'fs', 'ui', 'E', '_', 'L', 'modemtabs', source)(
+        {extend: v => v}, rpc, {addNotification: () => errors.push('error')}, make, t => t,
+        {env, resolveDefault: (p, fallback) => p.catch(() => fallback)}, {});
+    page.renderHead = page.ussdTransport = () => ({});
+    page.renderModemPager = () => '';
+    page.saveSettingsToLocalStorage = file => saved.push(file);
+    page.paintSeg = name => { page.selected = name; };
+    const render = () => page.renderMain([null, ['a.user', 'b.user'].map(name => ({type:'file', name}))]);
+    const codes = () => page._c.codes.children.filter(n => n.attrs.role === 'button').map(n => n.attrs.title);
+    render();
+    assert.ok(reads[0].file.endsWith('/a.user'));
+    const next = page.handleFileChange('b.user');
+    reads[1].resolve('Current;*002#');
+    await next;
+    reads[0].resolve('Previous;*001#');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.selected, 'b.user');
+    assert.deepEqual(saved, ['b.user']);
+    assert.deepEqual(codes(), ['*002#'], 'slow initial read cannot replace the selected list');
+
+    const old = page.handleFileChange('a.user');
+    assert.deepEqual(codes(), [], 'previous codes cannot be picked during a read');
+    const failed = page.handleFileChange('b.user');
+    const latest = page.handleFileChange('a.user');
+    reads[4].resolve('Updated;*003#');
+    await latest;
+    reads[2].resolve('Old;*001#');
+    reads[3].reject(new Error('late'));
+    await Promise.all([old, failed]);
+    assert.deepEqual(codes(), ['*003#'], 'first A cannot win after A-B-A');
+    assert.equal(errors.length, 0);
+    const current = page.handleFileChange('b.user');
+    reads[5].reject(new Error('missing'));
+    await current;
+    assert.deepEqual(codes(), []);
+    assert.equal(errors.length, 1);
+    const last = page.handleFileChange('a.user');
+    render();
+    reads[7].resolve('New view;*004#');
+    reads[6].reject(new Error('old view'));
+    await last;
+    assert.deepEqual(codes(), ['*004#']);
+    assert.equal(errors.length, 1);
+}
+checkCodeTabs().catch(err => { console.error(err); process.exitCode = 1; });
+
 const fgHead = renderHead({ supported: 1, native: 'fg360', rat: 'LTE | B1' }, { native: true });
 assert.match(JSON.stringify(fgHead.head), /Ready to send/);
 assert.doesNotMatch(JSON.stringify(fgHead.head), /USSD works/);

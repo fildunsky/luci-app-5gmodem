@@ -66,13 +66,14 @@ printf '%s|%s|%s|%s|%s\n' "$PBAND" "$EARFCN" "$RSRP" "$RSRQ" "$SINR"
     def test_gps_explanation_requires_missing_radio_report_and_current_receiver(self):
         profile = (SHARE / 'modem/usb/05c690d6').read_text()
         with tempfile.TemporaryDirectory() as work:
-            caps = Path(work) / 'gnss_caps_m_1_1'
-            last = Path(work) / 'gnss_last_m_1_1.json'
+            caps = Path(work) / 'gnss_caps_m_1_1_2-7'
+            last = Path(work) / 'gnss_last_m_1_1_2-7.json'
             script = r'''
 DEVICE=/dev/null
 PROFILE_AT_TRANSPORT=1
 PROFILE_FAMILY=compal
 _hl_sec=m_1_1
+_USB_GEN=2-7
 REGOK=1
 MODE_NUM=7
 MODE=LTE

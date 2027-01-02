@@ -1,6 +1,14 @@
 #!/bin/sh
 
 # UI preferences are independent of modem state and pending UCI transactions.
+if [ "$1" = overview ]; then
+	shift
+	exec ucode /usr/share/5gmodem/widget-overview.uc "$@"
+fi
+if [ "$1" = favorites ]; then
+	umask 077
+	exec ucode /usr/share/5gmodem/at-favorites.uc
+fi
 if [ "$1" = widgets ]; then
 	shift
 	exec /bin/sh /usr/share/5gmodem/widget-layout.sh "$@"

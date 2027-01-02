@@ -552,7 +552,7 @@ function summarySample(j, now) {
 	}
 	var rx = raw('rx'), tx = raw('tx'), duration = parseInt(j.conn_time_sec, 10);
 	if (!Number.isSafeInteger(rx) || !Number.isSafeInteger(tx) || !(duration >= 0)) { return null; }
-	return { device: [j.path,j.modem,j.iface,j.simslot,j.imsi,j.iccid,j.sim_state].join('|'),
+	return { device: [j.path,j.usb_generation,j.modem,j.iface,j.simslot,j.imsi,j.iccid,j.sim_state].join('|'),
 		time: now - Math.max(0, Number(j.age) || 0), duration: duration, rx: rx, tx: tx };
 }
 // Resolve only catalog icons. In roaming the decoration belongs to the home SIM.

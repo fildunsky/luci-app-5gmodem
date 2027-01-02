@@ -17,7 +17,13 @@ function fn(file, name, deps = {}) {
         mutil, ...Object.values(deps));
 }
 const sender = fn('sms', 'sms_fmt_sender');
-const key = fn('sms', 'sms_dlg_key', { sms_is_number: fn('sms', 'sms_is_number') });
+function dialogKey(prefix, enabled = '1') {
+    const uci = { get: (_, section, k) => ({ prefix: enabled, pnumber: prefix })[k] };
+    return fn('sms', 'sms_dlg_key', {
+        sms_is_number: fn('sms', 'sms_is_number'), sms_destination: fn('sms', 'sms_destination', { uci })
+    });
+}
+const key = dialogKey('+7');
 const label = fn('5gstats', 'prettyTrafficLabel');
 const popup = fn('5gdetail', 'SIMdata', { ui: { itemlist: (_, rows) => rows }, E: () => ({}), _: s => s });
 
@@ -75,4 +81,19 @@ test('SMS contacts and threads distinguish identical suffixes and keep local ali
     assert.notEqual(key('+' + tail), key(tail));
     assert.notEqual(key('000100'), key('0100'));
     assert.equal(key('Service'), key('SERVICE'));
+});
+
+test('only national ten-digit senders follow the configured SMS prefix', () => {
+    const tail = '4000000000';
+    for (const prefix of ['1','33','44','49','84','91','971','998']) {
+        const local = dialogKey('+' + prefix);
+        assert.equal(local(tail), local('+' + prefix + tail));
+        assert.equal(local('400 000-00-00'), local('00' + prefix + tail));
+        assert.notEqual(local(tail), local('+7' + tail));
+        assert.notEqual(local(tail), local('8' + tail));
+        for (const raw of ['+7' + tail, '8' + tail, '+8400000000', '000100', '000', 'Service']) {
+            assert.equal(local(raw), key(raw));
+        }
+        assert.notEqual(dialogKey('+' + prefix, '0')(tail), local('+' + prefix + tail));
+    }
 });

@@ -8,7 +8,7 @@ Verbs: `status`, `status-cached`, `status-probe`, `recheck`, `dump`, `dump-cache
 
 - lpac 2.3.x: binary `/usr/lib/lpac/lpac` plus driver plugins in `/usr/lib/lpac/driver`. The loader finds them via `LPAC_DRIVER_HOME` (our patch, OpenWrt strips RUNPATH).
 - lpac 2.1.x: single file `/usr/lib/lpac`.
-- Official OpenWrt package: `/usr/bin/lpac` is a UCI wrapper that ignores env and defaults to uqmi, so we call the real binary directly when possible. If only the wrapper is present, we still use it.
+- OpenWrt wrappers may override the selected device and drivers from global UCI defaults. Use the actual executable in either layout. A leftover wrapper by itself indicates an incomplete installation.
 - Broken install (`LPAC_BROKEN`): the patched package cannot be installed over the official one (official ships `/usr/lib/lpac` as a FILE, ours needs a DIRECTORY). apk prints "failed to extract ... Not a directory", removes the binary, keeps the wrapper, and the package still counts as installed. We report this explicitly instead of "no eSIM"; fix is `apk del lpac; rm -rf /usr/lib/lpac /usr/bin/lpac` and reinstall.
 - `http_local_drv`: lpac initialises its HTTP driver even for local operations and dies with "No HTTP driver found" if the requested one is absent. Some builds ship only `driver_http_stdio.so`; hard-coding `curl` broke chip info on MV31-W/T99W175. We pick whatever plugin exists.
 - `httpinfo` exists because the old diagnostic (`strings /usr/lib/lpac | grep curl`) lied on the directory layout and also flagged a missing curl when the stdio driver (router does HTTP) is in use.
@@ -43,16 +43,17 @@ The list is a hint for tab visibility and for labelling an unvisited second slot
 
 - Manual `qmi`/`mbim` choices are checked against the actual cdc-wdm driver and its data protocol. A modem without cdc-wdm falls back to the AT bridge. A stale choice from a different USB composition can fail `euicc_init`.
 - Auto for `mbim|modemmanager|qmi|qmiraw` starts with the cdc-wdm driver. Qualcomm SDX55 under ModemManager can expose `qmi_wwan`, where the MBIM backend cannot open an eUICC channel.
-- A node configured for netifd `qmi` or `qmiraw` uses lpac's `uqmi` backend, including when libqmi was selected manually. If `uqmi` or its lpac plugin is missing, use the AT bridge. This check applies while the link is down as well, since a proxy started between dial attempts can outlive lpac and block the next dial.
+- An enabled netifd `qmi` or `qmiraw` interface reserves its node even between dial attempts and with `auto=0`. Prefer `uqmi` there, including for manual QMI. Fall back to the AT bridge if unavailable. Ignore a disabled duplicate unless netifd still reports it up or pending.
 - Auto for AT-class protocols (fibocom/atc/xmm/ncm/3g/wwan) is `bridge`, not lpac's native `at` driver. The native driver was tried for faster downloads on FM350 with patched lpac 2.3.x, but its persistent `at_expect` buffer desynchronises on long CGLA chains: `es10b_prepare_download` stalled exactly 240 s twice in a row. The only download verified end-to-end on FM350 (Tele2) went through the bridge. Native `at` stays available via `esim_apdu='at'`.
-- Old 2.1.x layout (no `/usr/lib/lpac/lpac`) supports only the bridge.
+- The stock OpenWrt 24.10 monolithic driver identifies its device through `LPAC_QMI_DEV`. It uses `uqmi` even when the separate libqmi package is installed. On plugin builds check for the matching driver before selecting it.
+- Some versions of the [OpenWrt uqmi driver](https://github.com/openwrt/packages/blob/openwrt-24.10/utils/lpac/patches/0001-driver-add-uqmi-backend.patch) append a second device argument when opening the UIM client and hardcode slot 1. Only when this command is present, lpac receives a private `PATH` containing `lpac-compat/uqmi`. It preserves the selected device, applies the requested slot and leaves netifd's own `uqmi` untouched.
 - `wdm_backend` (mbim/qmi/uqmi) skips AT port discovery, so QMI modems without AT ports can read eSIM profiles.
 - `apduinfo` prints backend, manual/auto, node and its driver for diagnostic reports; without it "euicc_init -1" gave no clue which transport was used.
 
 ## cdc-wdm node resolution
 
 - `_is_wdm_node`: a char device is not enough; ttyUSB is one too, and `network.<iface>.device` holds the AT tty for atc/xmm/fibocom (seen: "cdc-wdm node: /dev/ttyUSB1" on FM350 in RNDIS). A real node is registered under `/sys/class/usbmisc` or `/sys/class/wwan` (`/dev/wwanXpYMBIM`).
-- `esim_wdm` falls back to the single `/dev/cdc-wdm*` only when listmodems knows nothing about our modem and the node is not attributed to another modem. On a multi-modem router FM350 in RNDIS has `wdm: []` and the only node belonged to an EP06; we sent APDUs to the neighbour's chip.
+- With an explicit target, `esim_wdm` takes only its registry node and checks the USB parent. A missing node cannot fall back to another modem. LuCI sends the page's original path with each request. Detached downloads and retries check the USB attachment before using the control channel.
 - `euicc_probe_wdm` refuses to run with an empty device: lpac would pick its default node, again possibly another modem.
 
 ## Channel ownership
@@ -62,7 +63,8 @@ The list is a hint for tab visibility and for labelling an unvisited second slot
 - `_mm_owns_channel`: opening mbim-proxy on a cdc-wdm that ModemManager is using rebooted a T99W175 (two masters on the control channel). Diagnostics did not trigger it because they run sequentially; the page polls in parallel.
 - Temporary takeover (`_mm_esim_take`): `mmcli --inhibit-device` is kept alive by a background process (inhibit lasts while the process lives; on kill MM rebuilds the modem and netifd redials). One takeover covers a batch of operations; a watchdog releases it after 90 s of eSIM idle. Costs ~1-2 min without internet through the modem; the UI asks for explicit consent.
 - If MM has not assembled the modem and holds none of its nodes (`_mm_busy_on_dev` reads `/proc/<pid>/fd`), the channel is free and we proceed without inhibit instead of waiting 60 s per verb (some firmware is never assembled: "no primary AT port").
-- The watchdog subshell must detach stdio, otherwise rpcd waits for EOF.
+- Inhibition is scoped to one attachment. A live operation holds its lease through a long download. The idle timeout starts again at completion. The watchdog subshell detaches stdio to let rpcd finish.
+- A physical SIM slot may contain a removable eUICC. Offer to read it after consent and keep any dedicated eSIM slot available separately. A cached result cannot grant consent. Diagnostics skip AT channel scans and profile reads on ModemManager devices.
 
 ### umbim (kernel `proto=mbim`)
 
@@ -88,7 +90,7 @@ The list is a hint for tab visibility and for labelling an unvisited second slot
 - After ifdown we wait until netifd reports the interface down; umbim lingers a second or two.
 - `dump-free` is an explicit user consent to release the modem for reading; a plain `dump` never takes the link down because it runs on every tab open.
 - `ESIM_READONLY=1` (used by the diagnostics collector) forbids any uplink release. A report run reached "eSIM: notifications", the verb took the MV31-W interface down, and the redial hit a PIN2 trap; the user lost internet by pressing "collect report".
-- `netcheck` returns `sole=1` when the modem carries the only default route: download needs internet mid-operation, and releasing the only uplink breaks it.
+- Check both IPv4 and IPv6 default routes. Warn before borrowing the only uplink from ModemManager. A successful general HTTPS check does not establish access to the operator's SM-DP+ server. Failure to reach its root URL is a warning because a profile request may still work.
 
 ## MBIM slot mapping protection (SDX55)
 
@@ -156,7 +158,7 @@ HTTP bodies are hex both ways (`driver/http/stdio.c` in lpac). Usage: `esim-apdu
 - Completion is polled with `kill -0`, not `wait`: busybox reaps the pipeline subshell badly (zombie + 40 s hang).
 - With `LPAC_APDU=at`/`mbim` the bridge still sits in the pipeline to serve HTTP and capture progress; its apdu branch is never hit, so it does not compete for the tty.
 - mbim with `LPAC_HTTP=stdio` must also run through the bridge. It used to run lpac directly: local operations worked, but download wrote `{"type":"http"}` to stdout with nobody answering ("HTTP transport failed", empty progress log; MV31-W with a test profile).
-- Every non-apdu/http line is appended to the result file and to `LIVELOG` (`/tmp/5gmodem/esim_progress.log`) so the UI shows progress while it happens; the result file is PID-named and invisible to the UI.
+- Every non-apdu/http line is appended to the result file and to `LIVELOG` (`/tmp/5gmodem/esim_progress_<attachment>.log`) so the UI shows progress while it happens; the result file is PID-named and invisible to the UI.
 
 ### APDU over AT
 
@@ -209,7 +211,7 @@ HTTP bodies are hex both ways (`driver/http/stdio.c` in lpac). Usage: `esim-apdu
 - `esim_reset_after_switch_maybe`: per SGP.22 the eUICC issues REFRESH and the modem should reread the card, but some firmware does not, so the old profile keeps working. `quirks.sh: esim_reset_after_switch` decides per model; reset (`reboot_modem.sh hard`, `AT+CFUN=1,1`) costs USB re-enumeration and about a minute offline, so it is not done where REFRESH works (FM350-GL). SDX55 has it as a standard step.
 - The reset runs in the background with fds detached on the subshell; rpcd's 30 s limit would otherwise return "XHR error" on a successful operation.
 - The response gets `payload.reset:1` (`_ers_echo`) so the page does not start a second `reboot_modem.sh hard`. Two parallel resets each ran their own "wait for disappearance, ifdown, ifup" watcher and interleaved.
-- `reapply` waits until the modem answers AT again (up to 120 s) and does ifdown/ifup; otherwise netifd keeps the old lease and route (interface up with the previous operator's address, no traffic). Interface name lookup: global `network`, then the modem section `m_<path>`, then any interface with `iface_proto`.
+- `reapply` targets only the original interface. ModemManager handles its own recovery when inhibition ends. Other protocols wait for the modem to return before refreshing the lease.
 - `flush` returns lpac's real answer; a constant `code:0` made "Send all" report success with no network.
 
 ## Locking and temp files

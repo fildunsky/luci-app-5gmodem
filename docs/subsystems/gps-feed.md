@@ -91,9 +91,9 @@ units that read a network GPS.
   `gpsfeed.sh nmea-ready` agrees: a valid port, GPS allowed, a tool installed, a listen address.
   It reloads on a `5gmodem` config change (LuCI Save & Apply) and on `lan` interface events.
   `postinst-bg.sh` enables it like the other services.
-- **Watchdog.** The tick checks `/proc/net/tcp` and `/proc/net/tcp6` for a listening socket on
-  the port. If none, it runs `restart` at most every 5 minutes (a port set with `uci` alone, a late
-  LAN, socat installed later). When the port is cleared it runs `stop` once.
+- **Watchdog.** Each tick checks the LAN IPv4 address, port and listening socket owned
+  by the procd instance. Changing the endpoint triggers a restart immediately. Failed
+  starts on the same endpoint are retried every five minutes. Clearing the port stops the service once.
 - **Address.** The LAN IPv4 address from `ubus call network.interface.lan status`. There is no
   password, so it never listens on the WAN unless `gps_nmea_bind` says so (`0.0.0.0` for all).
   The LAN zone accepts input by default; no firewall rule is added.

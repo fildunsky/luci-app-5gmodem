@@ -373,9 +373,9 @@ from `--get-current-settings`. Differences from upstream:
 - `--network-register` only if not already registered or searching.
 - Read WDS status and static settings up to three times on the allocated
   client before announcing the link. DHCP clients still obtain their own
-  addresses. An IPv6 start failure unwinds IPv4 as before. Once both
-  sessions have connected, discard only the family with invalid static
-  settings. Rollback targets each allocated handle before releasing its
+  addresses. With dual stack, start and validate IPv4 and IPv6 independently.
+  Keep a working session if the other family fails to acquire a client,
+  start, establish a link or obtain valid static settings. Rollback targets each allocated handle before releasing its
   client. IPv4 gateway routes use /32 and IPv6 gateway routes use /128.
 - `peerdns=0` is honoured for both families.
 - Teardown skips missing paths and stops at the first match.
